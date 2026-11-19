@@ -61,6 +61,10 @@
       this.winner = null;
       this.winText = '';
       this.pendingRequest = null;
+      this.lordGeneral = null; // 主公已选武将（身份局，公开信息，供 UI 显示）
+      this._isIdentityDraft = false;
+      this._draftPer = 5;
+      this._lordCandidatesFixed = 0;
       this.recent = []; // 最近事件（UI 动画用）
       this.groupWaiting = [];
       this.paused = false;
@@ -172,8 +176,35 @@
       if (this.mode === '1v1') per = Math.min(4, per);
       if (def.team) per = 3;
       if (def.ddz) per = 3;
-      const candidates = [];
-      for (let i = 0; i < n; i++) candidates.push(pool.slice(i * per, (i + 1) * per));
+      this._draftPer = per;
+      this._isIdentityDraft = this.mode === '5p' || this.mode === '8p';
+      this._lordCandidatesFixed = 0;
+      let candidates = [];
+      if (this._isIdentityDraft) {
+        // 原版身份局：主公候选 = 全部已启用主公技武将 + 恰好 2 名随机非主公武将
+        const lordBase = pool.filter((g) => this.hasLordSkill(g));
+        const nonLord = pool.filter((g) => !this.hasLordSkill(g));
+        const extra = [];
+        while (extra.length < 2 && nonLord.length) {
+          const idx = this.rand(nonLord.length);
+          extra.push(nonLord.splice(idx, 1)[0]);
+        }
+        const lordCandidates = lordBase.concat(extra);
+        this._lordCandidatesFixed = lordBase.length;
+        // 抽出主公候选后，其余武将先给其他人；主公未选中的主公武将仍在池中，
+        // 可在主公选将后进入他人候选（由 syncOtherCandidatesAfterLord 负责补位）。
+        const extraIds = new Set(extra.map((g) => g.id));
+        const rest = pool.filter((g) => !extraIds.has(g.id));
+        const lordSeat = roles.indexOf('lord');
+        let k = 0;
+        for (let seat = 0; seat < n; seat++) {
+          if (seat === lordSeat) { candidates[seat] = lordCandidates.slice(); continue; }
+          candidates[seat] = rest.slice(k * per, (k + 1) * per);
+          k++;
+        }
+      } else {
+        for (let i = 0; i < n; i++) candidates.push(pool.slice(i * per, (i + 1) * per));
+      }
       this.players = [];
       for (let seat = 0; seat < n; seat++) {
         this.players.push({
@@ -182,6 +213,8 @@
           role: roles[seat],
           isHuman: seat === this.humanSeat,
           candidates: candidates[seat],
+          lordCandidatesFixed: 0,
+          lordPool: false,
           general: null,
           kingdom: '',
           gender: 'male',
@@ -204,7 +237,18 @@
       }
       const lordP = this.players.find((p) => p.role === 'lord');
       this.lordSeat = lordP ? lordP.seat : -1;
+      this.lordGeneral = null;
+      if (this._isIdentityDraft && lordP) {
+        lordP.lordCandidatesFixed = this._lordCandidatesFixed;
+        lordP.lordPool = true;
+      }
       this.currentSeat = this.lordSeat;
+    }
+
+    // 武将是否带主公技（data.js SKILLS 中 lord:true，经 GENERAL.skills 关联）
+    hasLordSkill(g) {
+      if (!g || !Array.isArray(g.skills)) return false;
+      return g.skills.some((s) => !!(D.SKILLS && D.SKILLS[s] && D.SKILLS[s].lord));
     }
 
     // 选将池：与 setup() 的分配口径保持一致；swapCandidates 只读它，不改变 setup。
@@ -236,10 +280,24 @@
       if (player.general || player.secondGeneral) return fail('已选定武将，无法更换');
       const current = Array.isArray(player.candidates) ? player.candidates : [];
       if (!current.length) return fail('当前没有候选武将');
-      const per = current.length;
+      // 身份局主公：固定段（全部主公技武将）保留，只重抽后面的 2 名随机陪选
+      const identityLord = (this.mode === '5p' || this.mode === '8p') &&
+        player.lordPool === true && player.role === 'lord' && player.lordCandidatesFixed > 0;
+      let per = current.length;
+      let lordFixed = 0;
+      if (identityLord) {
+        lordFixed = Math.min(player.lordCandidatesFixed, current.length);
+        per = current.length - lordFixed;
+        if (per <= 0) return fail('没有更多可换的武将', per);
+      }
       const used = new Set();
       for (const p of this.players) {
         if (p === player) continue;
+        // 主公已选定后，未选中的主公武将已回池：只排除其已选武将，不再占用整批候选
+        if (p.general && p.role === 'lord') {
+          used.add(p.general.id);
+          continue;
+        }
         for (const g of (p.candidates || [])) used.add(g.id);
         if (p.general) used.add(p.general.id);
         if (p.secondGeneral) used.add(p.secondGeneral.id);
@@ -248,7 +306,7 @@
       for (const g of current) used.add(g.id);
       const pool = this.candidatePool().filter((g) => !used.has(g.id));
       if (pool.length < per) return fail('没有更多可换的武将', per);
-      return { ok: true, reason: '', per: per, pool: pool };
+      return { ok: true, reason: '', per: per, pool: pool, lordFixed: identityLord ? lordFixed : null };
     }
 
     // 给选将 UI 预判按钮是否置灰（不改状态）
@@ -270,16 +328,45 @@
         const idx = this.rand(pool.length);
         picked.push(pool.splice(idx, 1)[0]);
       }
-      player.candidates = picked;
+      const fixed = st.lordFixed != null ? player.candidates.slice(0, st.lordFixed) : null;
+      player.candidates = fixed ? fixed.concat(picked) : picked;
       if (this.pendingRequest && this.pendingRequest.type === 'chooseGeneral' && this.pendingRequest.player === player) {
-        this.pendingRequest.candidates = picked;
+        this.pendingRequest.candidates = player.candidates;
       }
       this.emit();
-      return { ok: true, candidates: picked.slice(), reason: '' };
+      return { ok: true, candidates: player.candidates.slice(), reason: '' };
+    }
+
+    // 主公选完后：其他玩家候选剔除主公已选武将，并从池中补足（未选中的主公武将可回池补入）
+    syncOtherCandidatesAfterLord(lord) {
+      if (!this._isIdentityDraft || !lord || !lord.general) return;
+      const per = this._draftPer || 0;
+      const used = new Set([lord.general.id]);
+      for (const p of this.players) {
+        if (p === lord) continue;
+        p.candidates = (p.candidates || []).filter((g) => g.id !== lord.general.id);
+        for (const g of p.candidates) used.add(g.id);
+      }
+      for (const p of this.players) {
+        if (p === lord) continue;
+        let guard = 0;
+        while (p.candidates.length < per && guard++ < 40) {
+          const pool = this.candidatePool().filter((g) => !used.has(g.id));
+          if (!pool.length) break;
+          const idx = this.rand(pool.length);
+          const g = pool[idx];
+          p.candidates.push(g);
+          used.add(g.id);
+        }
+      }
     }
 
     async draft() {
-      for (const p of this.players) {
+      // 身份局主公先选；其他人随后（候选已由 syncOtherCandidatesAfterLord 剔除主公已选）
+      const identity = this._isIdentityDraft;
+      const lord = identity ? this.players.find((p) => p.role === 'lord') : null;
+      const order = identity && lord ? [lord].concat(this.players.filter((p) => p !== lord)) : this.players;
+      for (const p of order) {
         const agent = this.agentOf(p);
         let choice = 0;
         if (p.isHuman) {
@@ -297,6 +384,7 @@
         }
         const g = p.candidates[Math.max(0, Math.min(choice, p.candidates.length - 1))];
         this.initGeneral(p, g);
+        if (identity && p === lord) this.syncOtherCandidatesAfterLord(p);
       }
       this.emit();
     }
@@ -320,7 +408,10 @@
       p.skills = g.skills.slice();
       p.marks = p.marks || {};
       if (p.skills.includes('j_xijue')) p.marks.jue = 4; // 袭爵：游戏开始时获得 4 枚“爵”
-      if (p.role === 'lord') p.revealed = true;
+      if (p.role === 'lord') {
+        p.revealed = true;
+        this.lordGeneral = g;
+      }
     }
 
     // ---------------- agent / 询问 ----------------
@@ -524,6 +615,8 @@
       this.ddzMaxMultiple = ((D.DDZ_SCENES || {})[this.ddzScene] || {}).maxMultiple || this.ddzMaxMultiple;
       this.currentSeat = snap.currentSeat == null ? 0 : snap.currentSeat;
       this.lordSeat = snap.lordSeat == null ? -1 : snap.lordSeat;
+      const lordP = this.players[this.lordSeat];
+      this.lordGeneral = lordP && lordP.general ? lordP.general : null;
       this.over = false;
       this.started = true;
       this.winner = null;
@@ -607,7 +700,7 @@
       const g2 = pool[idx];
       lord.secondGeneral = g2;
       for (const s2 of (g2.skills || [])) if (!lord.skills.includes(s2)) lord.skills.push(s2);
-      const names = (g2.skills || []).map((s2) => (D.SKILLS[s2] ? D.SKILLS[s2].name : s2)).join('、');
+      const names = (g2.skills || []).map((s2) => D.sourceName(s2)).filter(Boolean).join('、');
       this.log(`${this.nameOf(lord)} 地主双将：第二武将 ${g2.name}，获得技能 ${names}（体力仍为 4）`, 'skill');
       this.emit();
     }
@@ -1993,6 +2086,16 @@
       // 获得牌后的异步技能钩子（清俭等）；保持 afterCardGain 同步语义，调用方无需 await。
       // 同一同步批次的多次获得合并为一次钩子（避免“逐张”导致清俭重复询问/只看到一张）。
       if (!p || !p.alive || !cards || !cards.length) return;
+      // 防御：个别技能直接 hand.push 判定牌（判定牌此前已被 judge 放入弃牌堆/展示区）；
+      // 以“已进手牌”为准清理同一 id 的陈旧副本，避免同一实体牌在弃牌堆与手牌同时存在、
+      // 洗牌后变成两张相同 id 的牌（后续弃牌请求会误带他人牌）。
+      for (const c of cards) {
+        if (!c || c.id == null) continue;
+        if ((p.hand || []).some((x) => x && x.id === c.id)) {
+          this.discardPile = (this.discardPile || []).filter((x) => !x || x.id !== c.id);
+          this.table = (this.table || []).filter((x) => !x || x.id !== c.id);
+        }
+      }
       if (!p._gainBatch) {
         Object.defineProperty(p, '_gainBatch', { value: [], configurable: true, writable: true, enumerable: false });
         Promise.resolve().then(() => {

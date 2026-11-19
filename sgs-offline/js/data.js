@@ -463,6 +463,18 @@
   SKILLS.juzhong = { name: '聚众', ddz: true, desc: '当农民的队友使用一张基本牌时，你可以弃置一张同名基础牌强化此牌效果：【杀】伤害+1；【闪】响应生效后弃置一名角色一张牌；【桃】生效后可以摸两张牌；【酒】的回复量+1或令使用的下一张【杀】的伤害额外+1。' };
   SKILLS.gongji = { name: '共济', ddz: true, limited: true, desc: '限定技，当你的队友受到伤害时，你可以弃置一张牌并转移此伤害至你。' };
 
+  // 统一来源名称：先技能表，再卡牌表（丈八蛇矛等装备转化），查不到返回空并告警。
+  // 任何界面/战报都不能把内部 id 直接显示给玩家（CLAUDE.md 工作规则）。
+  const sourceName = (id) => {
+    if (id == null || id === '') return '';
+    if (SKILLS[id] && SKILLS[id].name) return SKILLS[id].name;
+    if (CARDS[id] && CARDS[id].name) return CARDS[id].name;
+    const key = Object.keys(CARDS).find((k) => CARDS[k].name === id);
+    if (key) return CARDS[key].name;
+    if (typeof console !== 'undefined' && console.warn) console.warn('[SGS] 未找到名称来源：' + id);
+    return '';
+  };
+
   const DUEL_POOL = ['黄月英','孙权','黄盖','周瑜','陆逊','吕布','黄忠','魏延','夏侯渊','周泰','于吉','典韦','太史慈','庞德','孙坚','祝融','贾诩','姜维','孙策'];
 const PACKS = [
     { id: 'standard', name: '标准包', generals: GENERALS.filter((g) => g.pack === '标准') },
@@ -483,5 +495,5 @@ const PACKS = [
   };
   const isExtrasEnabled = (packs) => (packs || []).indexOf('extras') >= 0;
 
-  global.SGS_DATA = { SUITS, RANK_CN, CARDS, DECK_STANDARD, DECK_MANEUVERING, DECK_1V1_BAN, DECK_DDZ, DDZ_MAX_MULTIPLE, DDZ_SCENES, GENERALS, SKILLS, KINGDOM_COLOR, PACKS, DUEL_POOL, GENERAL_GRADATION, EXTRA_GENERALS, EXTRAS_PACK, isExtrasEnabled, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES, NEW_DUEL_PACK };
+  global.SGS_DATA = { SUITS, RANK_CN, CARDS, sourceName, DECK_STANDARD, DECK_MANEUVERING, DECK_1V1_BAN, DECK_DDZ, DDZ_MAX_MULTIPLE, DDZ_SCENES, GENERALS, SKILLS, KINGDOM_COLOR, PACKS, DUEL_POOL, GENERAL_GRADATION, EXTRA_GENERALS, EXTRAS_PACK, isExtrasEnabled, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES, NEW_DUEL_PACK };
 })(typeof window !== 'undefined' ? window : globalThis);

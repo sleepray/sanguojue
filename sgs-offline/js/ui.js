@@ -183,7 +183,15 @@
     const s = suitOf(c);
     return s && s.color === 'red' ? '#ff8270' : '#e9e1cf';
   }
-  function skillName(id) { return (SKILLS[id] && SKILLS[id].name) || id; }
+  function sourceName(id) {
+    if (D.sourceName) return D.sourceName(id);
+    if (SKILLS[id] && SKILLS[id].name) return SKILLS[id].name;
+    const key = Object.keys(CARDS).find(function (k) { return CARDS[k].name === id || CARDS[k].pinyin === id; });
+    if (key) return CARDS[key].name;
+    if (window.console && console.warn) console.warn('[SGS] 未找到名称来源：' + id);
+    return '';
+  }
+  function skillName(id) { return sourceName(id); }
   function skillDesc(id) { return (SKILLS[id] && SKILLS[id].desc) || ''; }
   function typeCn(def) {
     if (!def) return '';
@@ -504,6 +512,7 @@
     els.generalRow = q('general-row');
     els.selectRole = q('select-role');
     els.selectGoal = q('select-goal');
+    els.selectLord = q('select-lord');
     els.selectReason = q('select-reason');
     els.selectHint = q('select-hint');
     els.selectPicked = q('select-picked');
@@ -769,6 +778,7 @@
     window.addEventListener('resize', function () {
       applyViewportScale();
       placeActionBar();
+      layoutJudgeOverlay();
       if (screen === 'select') { try { layoutSelectCards(); } catch (e) { /* ignore */ } }
       // 横竖屏切换时座位坐标/尺寸需要重算；重建座位后保持原事件绑定
       seatGame = null;
@@ -1734,6 +1744,45 @@
     if (!judgeShowing) showNextJudge();
   }
 
+  // 判定浮层统一布局：顶排座位（含外挂栏）下沿 +4 与玩家区上沿 -6 之间居中；
+  // 空间不足时整体等比缩小。不再按视口写 top 百分比（1.0.8 收尾3 / 1.1、1.2）。
+  function layoutJudgeOverlay() {
+    const overlay = els.judgeOverlay;
+    const screenEl = els.screenGame;
+    const humanEl = document.getElementById('human-panel');
+    if (!overlay || !screenEl || !humanEl) return;
+    const sr = screenEl.getBoundingClientRect();
+    const hr = humanEl.getBoundingClientRect();
+    if (!sr.width || !hr.height) return;
+    const topbar = screenEl.querySelector('.topbar');
+    const tr = topbar ? topbar.getBoundingClientRect() : null;
+    const ow = overlay.offsetWidth || 140;
+    const oh = overlay.offsetHeight || 180;
+    const cx = sr.left + sr.width / 2;
+    const half = Math.max(70, ow / 2) + 6;
+    let topBound = Math.max(tr ? tr.bottom : sr.top, sr.top) + 6;
+    const seats = screenEl.querySelectorAll('#seats .seat');
+    Array.prototype.forEach.call(seats, function (seat) {
+      const r = seat.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      if (r.right < cx - half || r.left > cx + half) return; // 只看与判定层横向相交的座位
+      if (r.top > hr.top) return;
+      let bottom = r.bottom;
+      const rail = seat.querySelector('.seat-equip-list');
+      if (rail) {
+        const rr = rail.getBoundingClientRect();
+        if (rr.width > 0 && rr.height > 0) bottom = Math.max(bottom, rr.bottom);
+      }
+      topBound = Math.max(topBound, bottom + 4);
+    });
+    const bottomBound = hr.top - 6;
+    const avail = Math.max(40, bottomBound - topBound);
+    const scale = Math.max(0.42, Math.min(1, avail / oh));
+    const center = topBound + avail / 2;
+    overlay.style.setProperty('--judge-top', Math.round(center - sr.top) + 'px');
+    overlay.style.setProperty('--judge-scale', String(Math.round(scale * 1000) / 1000));
+  }
+
   function showNextJudge() {
     if (!els.judgeOverlay) return;
     if (!judgeQueue.length) {
@@ -1764,6 +1813,7 @@
     }
     els.judgeOverlay.classList.remove('is-on', 'is-red', 'is-black');
     els.judgeOverlay.classList.add(info.color === 'red' ? 'is-red' : 'is-black');
+    layoutJudgeOverlay();
     void els.judgeOverlay.offsetWidth;
     els.judgeOverlay.classList.add('is-on');
 
@@ -2587,6 +2637,9 @@
       el.classList.toggle('is-unusable', !!unusable && !selected);
       el.classList.toggle('is-dim', !!dim && !selected);
     });
+    // 手牌区按需向上扩展，给选中上抬留空间（1.0.8 收尾3 / 0c）
+    const wrap = els.hand && els.hand.parentElement;
+    if (wrap) wrap.classList.toggle('is-hand-lift', !!els.hand.querySelector('.hand-card.is-selected'));
   }
 
   let layoutRaf = 0;
@@ -3183,11 +3236,12 @@
         els.played.classList.toggle('is-stacked', table.length > 4);
         els.played.innerHTML = shown.map(function (c) {
           const def = cardDef(c.name);
-          const tag = c.skill ? skillName(c.skill) : (c.virtual ? '转化' : '');
+          const tag = c.skill ? sourceName(c.skill) : (c.virtual ? '转化' : '');
+          const srcLabel = [srcName, tag].filter(Boolean).join(' · ');
           return '<div class="played-card' + (def.name.length >= 4 ? ' is-four' : '') + '" data-tip="' + esc(cardTip(c)) + '">' +
-            (srcName ? '<span class="pc-src">' + esc(srcName) + '</span>' : '') +
+            (srcLabel ? '<span class="pc-src">' + esc(srcLabel) + '</span>' : '') +
             cardFaceHTML(c) +
-            (tag ? '<span class="pc-tag">' + esc(tag) + '</span>' : '') + '</div>';
+            (!srcName && tag ? '<span class="pc-tag">' + esc(tag) + '</span>' : '') + '</div>';
         }).join('');
         // 出牌音效统一由 recent use 事件驱动（覆盖 AI/装备/锦囊）
       }
@@ -3497,10 +3551,17 @@
       els.selectRole.dataset.role = selectRoleClass(g, me);
       els.selectRole.hidden = duel || !roleText;
     }
+    // 主公已选武将：仅身份局（5p/8p）且自己不是主公时显示，便于据此选将
+    const lordGen = g && g.lordGeneral;
+    const showLord = !duel && !!(g && (g.mode === '5p' || g.mode === '8p') && me && me.role !== 'lord' && lordGen && lordGen.name);
     if (els.selectGoal) {
       const goal = selectGoalText(g, me);
       els.selectGoal.textContent = goal;
-      els.selectGoal.hidden = !goal;
+      els.selectGoal.hidden = !goal || showLord;
+    }
+    if (els.selectLord) {
+      els.selectLord.textContent = showLord ? ('主公：' + lordGen.name) : '';
+      els.selectLord.hidden = !showLord;
     }
     if (els.selectReason) {
       const reason = req.reason || '';
@@ -3579,14 +3640,7 @@
     let cardH = Math.floor((availH - gap * (rows - 1)) / rows);
     cardH = Math.max(110, Math.min(cardH, 250));
     grid.style.setProperty('--card-h', cardH + 'px');
-    // style.css 里仍有 `#screen-select .general-card{height:300px}` 一类遗留规则，
-    // 用内联高度兜底，保证实际渲染高度与 --card-h / 描述行数一致。
-    for (let i = 0; i < grid.children.length; i++) {
-      // style.css 里存在 `#screen-select .general-card{height:120px!important}`（手机横屏遗留），
-      // 只有内联 !important 才能压住，否则卡片高度会被锁死、描述行数算不准。
-      grid.children[i].style.setProperty('height', cardH + 'px', 'important');
-      grid.children[i].style.setProperty('min-height', cardH + 'px', 'important');
-    }
+    // 卡片高度统一由 --card-h 控制（style.css 旧选将规则已清理，不再需要内联 !important）
     // 用首张卡实测「头部 + 称号 + 内边距」占高，再推行数；
     // 不同视口字体/行高会变，固定常数会算多一行导致末行被横向切断。
     const first = grid.children[0];
@@ -3606,6 +3660,9 @@
       lines = Math.max(1, Math.floor(avail / lh));
     }
     grid.style.setProperty('--desc-lines', String(Math.min(lines, 9)));
+    // 1.5：内容不足一屏时卡片区垂直居中，避免两行卡片下方空出一大片
+    const contentH = rows * cardH + gap * Math.max(0, rows - 1);
+    grid.classList.toggle('is-fill', contentH <= scroll.clientHeight - 4);
     updateSelectMore();
   }
 

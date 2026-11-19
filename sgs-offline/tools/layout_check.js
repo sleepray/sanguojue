@@ -2,9 +2,10 @@
 /*
  * 1.0.7 子 agent A：移动端/平板 UI 布局检查
  * 用法：
- *   node tools/layout_check.js                     # 5 视口全量（会滚动 latest/prev）
+ *   node tools/layout_check.js                     # 10 视口全量（会滚动 latest/prev）
  *   node tools/layout_check.js --viewport=412x915 --scene=play5,target
  *   node tools/layout_check.js --viewport=323x792 --scene=all --no-shot
+ *   node tools/layout_check.js --scene=judge       # 只跑判定浮层，遍历全部 10 个视口
  * 说明：puppeteer-core 启动本机 Chrome，不下载 Chromium；只读页面，不修改业务源码。
  */
 'use strict';
@@ -110,7 +111,7 @@ async function main() {
   });
   let page = await browser.newPage();
   page.on('pageerror', e => console.error('PAGEERROR', e.message));
-  let report = { generated: new Date().toISOString(), viewports: [], issues: [], notes: [], audits: [], seatmax: [], highres: [], judgeShots: [], shots8: [] };
+  let report = { generated: new Date().toISOString(), viewports: [], issues: [], notes: [], audits: [], seatmax: [], highres: [], judgeShots: [], shots8: [], judgeGeo: [] };
   if (!full) {
     try {
       const old = JSON.parse(fs.readFileSync(path.join(LATEST, 'layout-report.json'), 'utf8'));
@@ -126,6 +127,10 @@ async function main() {
           highres: (old.highres || []).filter(a => !ids.has(a.viewport)),
           judgeShots: (old.judgeShots || []).filter(a => !ids.has(a.viewport)),
           shots8: (old.shots8 || []).filter(a => !ids.has(a.viewport)),
+          judgeGeo: (old.judgeGeo || []).filter(a => a && a.viewport != null).map(a => {
+            if (Array.isArray(a.viewport)) a.viewport = a.viewport[0] + 'x' + a.viewport[1];
+            return a;
+          }).filter(a => !ids.has(a.viewport)),
         };
       }
     } catch (e) { /* first incremental run */ }
@@ -142,6 +147,8 @@ async function main() {
       const idle = await waitForIdle(page, 5000);
       const res = await page.evaluate(() => {
         const out = [];
+        const screens = Array.from(document.querySelectorAll('.screen')).filter((e) => getComputedStyle(e).display !== 'none');
+        if (screens.length !== 1) out.push({ level: 'P0', type: '.screen 同时可见数量不为1', selector: '.screen', measure: 'count=' + screens.length + ' visible=' + screens.map((e) => '#' + e.id).join(',') });
         const vis = (e) => { const r = e.getBoundingClientRect(), c = getComputedStyle(e); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden'; };
         const actions = document.querySelector('.b5-actions,.menu-actions');
         if (!actions || !vis(actions)) out.push({ level: 'P1', type: '菜单右栏不可见', selector: '.b5-actions', measure: '' });
@@ -209,6 +216,7 @@ async function main() {
     return;
   }
   let shotIndex = 0;
+  const runJudgeVps = new Set();
   for (const vp of onlyVp) {
     await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.width < 800, hasTouch: vp.width < 800 });
     // 尝试 safe-area；Chrome 不支持时记录，不影响检查。
@@ -253,6 +261,10 @@ async function main() {
         if (one.idle && !one.idle.idle) report.notes.push({ viewport: vp.id, mode, scene, note: 'waitForIdle timeout residue=' + one.idle.residue.join(',') });
         vpres.scenes.push({ mode, scene, count: one.issues.length, p0: one.issues.filter(x => x.level === 'P0').length, p1: one.issues.filter(x => x.level === 'P1').length, p2: one.issues.filter(x => x.level === 'P2').length });
         one.issues.forEach(i => { i.viewport = vp.id; i.mode = mode; i.scene = scene; report.issues.push(i); });
+        if (one.judgeGeo) {
+          runJudgeVps.add(vp.id);
+          report.judgeGeo.push(Object.assign({}, one.judgeGeo, { viewport: vp.id, mode: mode, scene: scene }));
+        }
         if (!vpShot && !A['no-shot']) {
           try {
             await page.screenshot({ path: path.join(LATEST, `full_${vp.id}.jpg`), type: 'jpeg', quality: 70, fullPage: false });
@@ -331,6 +343,14 @@ async function main() {
   fs.writeFileSync(outFile, JSON.stringify(report, null, 2));
   await browser.close();
   try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch (e) { /* Chrome may still hold profile */ }
+  const judgeVps = Array.from(new Set((report.judgeGeo || []).map(g => g.viewport)));
+  console.log('JUDGE_COVERAGE', JSON.stringify({
+    ran: runJudgeVps.size, targeted: onlyVp.length, complete: runJudgeVps.size === onlyVp.length,
+    ranViewports: Array.from(runJudgeVps),
+    reportCount: judgeVps.length, total: VIEWPORTS.length, reportViewports: judgeVps,
+    missingInReport: VIEWPORTS.map(v => v.id).filter(id => judgeVps.indexOf(id) < 0),
+    records: (report.judgeGeo || []).length,
+  }));
   const bad = report.issues.filter(x => x.level === 'P0' || x.level === 'P1');
   console.log('SUMMARY', JSON.stringify({ viewports: report.viewports.map(v => ({ id: v.id, P0: v.p0, P1: v.p1, P2: v.p2 })), P0: bad.filter(x => x.level === 'P0').length, P1: bad.filter(x => x.level === 'P1').length, P2: report.issues.filter(x => x.level === 'P2').length }));
   console.log('REPORT', path.relative(ROOT, outFile));
@@ -359,6 +379,8 @@ async function runSelectScene(page, vp, animOff) {
 
   const r = await page.evaluate(() => {
     const out = { cards: 0, issues: [], more: null, fonts: [], buttons: {} };
+    const screens = Array.from(document.querySelectorAll('.screen')).filter((e) => getComputedStyle(e).display !== 'none');
+    if (screens.length !== 1) out.issues.push(['P0', '.screen 同时可见数量不为1', '.screen', 'count=' + screens.length + ' visible=' + screens.map((e) => '#' + e.id).join(',')]);
     const scroll = document.getElementById('select-scroll');
     const grid = document.getElementById('general-row');
     const cards = [...document.querySelectorAll('#general-row .gcard')];
@@ -626,6 +648,25 @@ async function runScene(page, vp, mode, scene, whitelist) {
     }
   }, { scene, mode });
 
+  // 判定浮层只显示 1.5s，而 waitForIdle 会等它消失；必须在窗口内先测几何。
+  let judgeMeasured = null;
+  if (scene === 'judge') {
+    await page.waitForFunction(() => {
+      const o = document.querySelector('#judge-overlay.is-on');
+      if (!o) return false;
+      const c = getComputedStyle(o);
+      return c.display !== 'none' && c.visibility !== 'hidden';
+    }, { timeout: 2500 }).catch(() => {});
+    await sleep(120);
+    judgeMeasured = await page.evaluate(measureJudgeGeometry).catch(() => null);
+    if (judgeMeasured && judgeMeasured.geo) {
+      console.log('JUDGE_GEO', vp.id, mode, JSON.stringify({
+        card: judgeMeasured.geo.card, meta: judgeMeasured.geo.meta,
+        topRow: judgeMeasured.geo.topRowNames, human: judgeMeasured.geo.human,
+      }));
+    }
+  }
+
   await sleep(scene === 'pause' ? 900 : 350);
   if (scene === 'judge' && !A['no-shot'] && [997,1067,1280,1600].indexOf(vp.width) >= 0) {
     await sleep(700);
@@ -636,6 +677,15 @@ async function runScene(page, vp, mode, scene, whitelist) {
   await sleep(80);
   const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
   found.idle = idle;
+  if (judgeMeasured) {
+    if (judgeMeasured.issues && judgeMeasured.issues.length) found.issues = judgeMeasured.issues.concat(found.issues);
+    found.judgeGeo = judgeMeasured.geo;
+    if (!judgeMeasured.geo) {
+      found.issues.push({ level: 'P1', type: '判定浮层未显示/无法测几何', selector: '#judge-overlay', measure: JSON.stringify(judgeMeasured.visible), rect: null });
+    }
+  } else if (scene === 'judge') {
+    found.issues.push({ level: 'P1', type: '判定浮层未显示/无法测几何', selector: '#judge-overlay', measure: 'measure=null', rect: null });
+  }
   return found;
 }
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -669,6 +719,67 @@ async function waitForIdle(page, timeoutMs) {
   return { idle: false, residue };
 }
 
+/* 判定浮层几何：必须在 .judge-overlay.is-on 的 1.5s 窗口内调用（runScene 在 waitForIdle 前单独测）。
+ * 输出精确 rect：judge overlay / judge-card / judge-meta / 顶排 seat 名 / #human-panel。
+ * 口径：判定牌与说明框不得压顶排 .seat 的姓名区，也不得压 #human-panel 上沿。
+ */
+function measureJudgeGeometry() {
+  const issues = [];
+  const rect = (e) => {
+    const r = e.getBoundingClientRect();
+    return { left: +r.left.toFixed(1), top: +r.top.toFixed(1), right: +r.right.toFixed(1), bottom: +r.bottom.toFixed(1), width: +r.width.toFixed(1), height: +r.height.toFixed(1) };
+  };
+  const visible = (e) => {
+    if (!e || !e.getBoundingClientRect) return false;
+    const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+    return c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01 && r.width > 1 && r.height > 1;
+  };
+  const intersects = (a, b) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+  const fmt = (r) => r ? '[' + r.left + ',' + r.top + ',' + r.right + ',' + r.bottom + ']' : 'null';
+  const ov = document.querySelector('#judge-overlay.is-on');
+  const card = document.querySelector('#judge-card');
+  const meta = document.querySelector('#judge-overlay .judge-meta');
+  const human = document.getElementById('human-panel');
+  const seen = { overlay: visible(ov), card: visible(card), meta: visible(meta), human: visible(human) };
+  if (!seen.overlay || !seen.card || !seen.meta || !seen.human) return { issues: issues, geo: null, visible: seen };
+
+  const o = rect(ov), cr = rect(card), mr = rect(meta), hr = rect(human);
+  const seats = Array.from(document.querySelectorAll('.seat')).filter(visible)
+    .map((s) => ({ seat: s.dataset.seat || '', el: s, r: rect(s) }));
+  const minTop = seats.length ? Math.min.apply(null, seats.map((s) => s.r.top)) : 0;
+  const topRow = seats.filter((s) => Math.abs(s.r.top - minTop) <= 24);
+  const names = [];
+  topRow.forEach((s) => {
+    const name = s.el.querySelector('.seat-name');
+    if (visible(name)) names.push({ seat: s.seat, rect: rect(name) });
+  });
+  const geo = { overlay: o, card: cr, meta: mr, human: hr, topRowSeats: topRow.map((s) => s.seat), topRowNames: names, size: [innerWidth, innerHeight] };
+
+  names.forEach((n) => {
+    if (intersects(cr, n.rect)) {
+      issues.push({ level: 'P1', type: '判定牌压顶排座位名', selector: '.seat[data-seat="' + n.seat + '"] .seat-name',
+        measure: 'judge.card=' + fmt(cr) + ' | seat' + n.seat + '.name=' + fmt(n.rect) + ' | human=' + fmt(hr), rect: cr });
+    }
+    if (intersects(mr, n.rect)) {
+      issues.push({ level: 'P1', type: '判定说明压顶排座位名', selector: '.seat[data-seat="' + n.seat + '"] .seat-name',
+        measure: 'judge.meta=' + fmt(mr) + ' | seat' + n.seat + '.name=' + fmt(n.rect) + ' | human=' + fmt(hr), rect: mr });
+    }
+  });
+  if (o.bottom > hr.top + 0.5) {
+    issues.push({ level: 'P1', type: '判定浮层压玩家区上沿', selector: '#judge-overlay',
+      measure: 'judge.overlay=' + fmt(o) + ' | human=' + fmt(hr) + ' | topRowNames=' + JSON.stringify(names), rect: o });
+  }
+  if (cr.bottom > hr.top + 0.5) {
+    issues.push({ level: 'P1', type: '判定牌压玩家区上沿', selector: '#judge-card',
+      measure: 'judge.card=' + fmt(cr) + ' | human=' + fmt(hr), rect: cr });
+  }
+  if (mr.bottom > hr.top + 0.5) {
+    issues.push({ level: 'P1', type: '判定说明压玩家区上沿', selector: '.judge-meta',
+      measure: 'judge.meta=' + fmt(mr) + ' | human=' + fmt(hr), rect: mr });
+  }
+  return { issues: issues, geo: geo, visible: seen };
+}
+
 /* 页面内审计，必须在页面上下文执行；不要引用 Node。 */
 function auditPage(opts) {
   const issues = [];
@@ -676,6 +787,14 @@ function auditPage(opts) {
   const W = opts.whitelist || [];
   function add(level, type, selector, measure, extra) {
     issues.push(Object.assign({ level, type, selector: selector || '', measure: measure || '', rect: null }, extra || {}));
+  }
+  // 0) 全局不变量：同一时刻可见的 .screen 必须恰好 1 个（1.0.8 收尾3 / 任务0）
+  {
+    const screens = Array.from(document.querySelectorAll('.screen')).filter((e) => getComputedStyle(e).display !== 'none');
+    if (screens.length !== 1) {
+      add('P0', '.screen 同时可见数量不为1', '.screen',
+        'count=' + screens.length + ' visible=' + screens.map((e) => '#' + e.id).join(','));
+    }
   }
   function visible(e) {
     if (!e || !e.getBoundingClientRect) return false;
@@ -795,7 +914,7 @@ function auditPage(opts) {
       const x = Math.max(0, Math.min(vw - 1, pt[0])), y = Math.max(0, Math.min(vh - 1, pt[1]));
       const top = document.elementFromPoint(x, y);
       if (!top) return;
-      const pass = top === e || e.contains(top) || top.contains(e) || (e.matches('.hand-card') && top.closest && top.closest('.hand'));
+      const pass = top === e || e.contains(top) || top.contains(e) || (e.matches('.hand-card') && top.closest && (top.closest('.hand') || (e.matches('.hand-card.is-selected') && top.closest('.seats,.table'))));
       if (!pass) add('P1', '遮挡', pathOf(e), `pt${i}=${Math.round(x)},${Math.round(y)} top=${pathOf(top)} z=${zOf(top)}`);
     });
     // image checks
@@ -1023,7 +1142,9 @@ function auditPage(opts) {
         const pass = top === btn || btn.contains(top);
         if (!pass) add('P1', '动作按钮被遮挡', pathOf(btn), `${name} pt${i} top=${pathOf(top)} z=${getComputedStyle(top).zIndex}`);
       });
-      const blockers = Array.from(document.querySelectorAll('.me-skills-block,.skill-list,.human-right,.hand,.hand-wrap,.seat,.played-cards,.seat-attach,.seat-equip-bar,.seat-external-equips')).filter(visible);
+      // 手牌选中上抬时，容器顶部是透明、不可点击的预留区（按钮 z-index 更高），不算遮挡
+      const isHandLift = (el) => el.classList.contains('is-hand-lift') || (el.matches('.hand') && el.closest('.hand-wrap.is-hand-lift'));
+      const blockers = Array.from(document.querySelectorAll('.me-skills-block,.skill-list,.human-right,.hand,.hand-wrap,.seat,.played-cards,.seat-attach,.seat-equip-bar,.seat-external-equips')).filter(visible).filter((el) => !isHandLift(el));
       blockers.forEach(sk => {
         const sr = rect(sk);
         if (r.left < sr.right - 1 && r.right > sr.left + 1 && r.top < sr.bottom - 1 && r.bottom > sr.top + 1) {
@@ -1187,7 +1308,12 @@ function auditPage(opts) {
   seats.forEach(s => centers.forEach(c => { if (intersects(s.r, c.r)) add('P1', '外框重叠', pathOf(s.e), 'seat∩' + pathOf(c.e) + ' area'); }));
   const hand = context === 'game' ? boxes('.hand,.hand-wrap') : [];
   const bars = context === 'game' ? boxes('.action-bar,.tb-right,.pick-bar') : [];
-  hand.forEach(h => bars.forEach(b => { if (intersects(h.r, b.r)) add('P1', '外框重叠', pathOf(h.e), 'hand∩' + pathOf(b.e)); }));
+  const liftHand = (el) => el.classList.contains('is-hand-lift') || (el.matches('.hand') && el.closest('.hand-wrap.is-hand-lift'));
+  hand.forEach(h => bars.forEach(b => {
+    // 上抬预留区与动作栏的空隙重叠是预期（透明、不拦截点击），不记 P1
+    if (liftHand(h.e) && b.e.classList.contains('action-bar')) return;
+    if (intersects(h.r, b.r)) add('P1', '外框重叠', pathOf(h.e), 'hand∩' + pathOf(b.e));
+  }));
   const topbar = boxes('.topbar');
   topbar.forEach(t => seats.forEach(s => { if (intersects(t.r, s.r)) add('P0', '外框重叠', pathOf(s.e), 'seat∩topbar'); }));
   // 3) 座位内部子元素重叠（白名单）

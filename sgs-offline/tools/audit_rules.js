@@ -4438,6 +4438,86 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       '主公：ok=' + r.ok + ' 数量=' + r.candidates.length + '；1v1：ok=' + r1.ok + ' 数量=' + r1.candidates.length + ' 均为经典池=' + r1.candidates.every((x) => poolNames.has(x.name)));
   }
 
+  // T276 sourceName 统一来源名称：技能表/卡牌表都能得到中文，且不回显内部 id
+  {
+    const canon = {
+      zhangba: '丈八蛇矛', bagua: '八卦阵', wusheng: '武圣', longdan: '龙胆',
+      qingguo: '倾国', guose: '国色', qixi: '奇袭', duanliang: '断粮',
+      huoji: '火计', kanpo: '看破', guhuo: '蛊惑', shuangxiong: '双雄',
+      luanji: '乱击', hanbing: '寒冰剑', qinglong: '青龙偃月刀',
+      guanshi: '贯石斧', qilin: '麒麟弓', cixiong: '雌雄双股剑', gudingdao: '古锭刀',
+    };
+    // 提示词里给的 4 个长拼音 id 在 CARDS 中不存在，真实内部 id 如下；两者都检查，长 id 至少不能回显。
+    const alias = { hanbingjian: 'hanbing', guanshifu: 'guanshi', qilingong: 'qilin', cixiongjian: 'cixiong' };
+    const taskIds = ['zhangba', 'bagua', 'wusheng', 'longdan', 'qingguo', 'guose', 'qixi', 'duanliang', 'huoji', 'kanpo',
+      'guhuo', 'shuangxiong', 'luanji', 'hanbingjian', 'qinglong', 'guanshifu', 'qilingong', 'cixiongjian', 'gudingdao'];
+    const bad = [], echoed = [];
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      taskIds.forEach((raw) => {
+        const key = alias[raw] || raw;
+        const got = D.sourceName(key);
+        if (!got || got === key || !/[\u4e00-\u9fff]/.test(got)) bad.push(raw + '→' + key + '=' + JSON.stringify(got));
+        if (got !== canon[key]) bad.push(key + ' 期望 ' + JSON.stringify(canon[key]) + ' 实得 ' + JSON.stringify(got));
+        const echo = D.sourceName(raw);
+        if (echo && echo === raw) echoed.push(raw);
+      });
+    } finally {
+      console.warn = warn;
+    }
+    const aliasNote = Object.keys(alias).map((k) => k + '→' + alias[k]).join('、');
+    t('T276', 'sourceName 装备/技能来源均为中文', bad.length === 0 && echoed.length === 0,
+      '检查 ' + taskIds.length + ' 个；真实 id 全中文且与卡名一致=' + (bad.length === 0) +
+      (bad.length ? '（' + bad.join('；') + '）' : '') +
+      '；任务列出的 4 个长拼音 id 数据中不存在，按真实 id 校验：' + aliasNote +
+      '；内部 id 回显=' + JSON.stringify(echoed));
+  }
+
+  // T277 真实战报文本不含内部拼音（中文来源名允许，拼音 id 不允许）
+  {
+    const logs = [];
+    const collect = (g) => {
+      (g.logs || []).forEach((l) => logs.push(l.text));
+    };
+    // 丈八蛇矛：两张手牌当【杀】
+    {
+      const g = game([{ name: '典韦', skills: [] }, { name: '甲', skills: [] }]);
+      const p = g.players[0];
+      p.equips.weapon = C('zhangba', 'spade', 12);
+      p.hand = [C('sha', 'spade', 7), C('sha', 'club', 8)];
+      const act = g.buildPlayActions(p).find((a) => a.skill === 'zhangba');
+      if (act) await g.executeAction(p, Object.assign({}, act, { cards: p.hand.map((c) => c.id), targets: [1] }));
+      collect(g);
+    }
+    // 武圣：红牌当【杀】
+    {
+      const g = game([{ name: '关羽', skills: ['wusheng'] }, { name: '甲', skills: [] }]);
+      const p = g.players[0];
+      p.hand = [C('sha', 'heart', 7)];
+      const act = g.buildPlayActions(p).find((a) => a.skill === 'wusheng');
+      if (act) await g.executeAction(p, Object.assign({}, act, { cards: [p.hand[0].id], targets: [1] }));
+      collect(g);
+    }
+    // 八卦阵：判定为红色视为【闪】
+    {
+      const g = game([{ name: '甲', skills: [] }, { name: '乙', skills: [] }]);
+      const q = g.players[0];
+      q.equips.armor = C('bagua', 'spade', 2);
+      g.deck = [C('tao', 'heart', 2)];
+      g.handler = async (p, req) => (req.type === 'chooseOption' ? 'yes' : null);
+      await g.askForShan(q, {});
+      collect(g);
+    }
+    const text = logs.join('\n');
+    const py = /(?:zhangba|wusheng|bagua|longdan|qingguo|guose|qixi|duanliang|huoji|kanpo|guhuo|shuangxiong|luanji|hanbing|guanshi|qilin|cixiong|gudingdao)/i;
+    const hit = text.match(py);
+    const hasCn = /丈八蛇矛/.test(text) && /武圣/.test(text) && /八卦阵/.test(text);
+    t('T277', '真实战报不含内部拼音来源', text.length > 0 && hasCn && !hit,
+      '日志 ' + logs.length + ' 行，中文来源齐备=' + hasCn + '，拼音命中=' + (hit ? hit[0] : '无') +
+      '；样例=' + JSON.stringify(logs.slice(0, 4)));
+  }
+
   // 汇总（SKIP 不计入失败，单独统计）
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);

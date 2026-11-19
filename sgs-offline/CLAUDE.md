@@ -39,6 +39,11 @@
 - 截图前必须等动画结束（waitForIdle），文件名与画面内容一致
 - 扩大点击热区只能用透明伪元素，不能放大带背景 / 阴影 / backdrop-filter 的元素本身；座位内角标禁止 backdrop-filter / filter
 - 所有显示卡名的地方都走卡名归一化函数，页面中不得出现拼音卡名
+- 新增手机 / 平板专属样式时，避免用 `#screen-game .xxx` 这类高优先级选择器整体重写 transform 等属性，否则会覆盖 `.is-selected` 等状态样式；改完要验证选中、悬停、禁用等状态
+- 各 .screen 容器的 display 只能由 .is-active 控制，不要在 #screen-xxx 上直接写 display
+- 界面上显示的名称不能用内部 id 兜底（查不到技能就查卡牌，都查不到返回空并告警）
+- 全屏浮层（判定/五谷等）位置用同一套实测约束（顶排座位含外挂栏下沿、玩家区上沿），不在各视口分别写 top 百分比；空间不足整体缩放
+- 手牌选中上抬的容器预留空间要计入 scale 扩张（transform-origin 在底部时约 +3% 牌高）
 - 截图用 JPEG q70、deviceScaleFactor 1，只放 out/ui/latest；out/ 不提交
 
 ## 验证命令

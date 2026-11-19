@@ -6,6 +6,8 @@
  *   2) 手动暂停：倒计时冻结、恢复后从剩余时间继续
  *   3) 静音：持久化、静音后切后台再回来不自动有声、解除静音恢复
  *   4) 选目标 pick-bar 内暂停入口（注入 chooseTargets 请求验证 UI 路径）
+ *   5) 全局屏幕唯一：主菜单→选将→返回→对局→退出→结算→主菜单，每步可见 .screen 必须恰好 1 个
+ *   6) 手牌选中上抬：注入 chooseCards 后点击手牌，上移≥10px、完整在 .hand-wrap padding-box 内、再点回落
  *
  * 用法：
  *   node tools/ui_probe.js
@@ -36,12 +38,15 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--float-check') out.floatCheck = true;
     else if (a === '--base-url') out.baseUrl = argv[++i];
+    else if (a.indexOf('--base-url=') === 0) out.baseUrl = a.slice('--base-url='.length);
     else if (a === '--chrome') out.chrome = argv[++i];
+    else if (a.indexOf('--chrome=') === 0) out.chrome = a.slice('--chrome='.length);
     else if (a === '--viewport') out.viewport = argv[++i];
+    else if (a.indexOf('--viewport=') === 0) out.viewport = a.slice('--viewport='.length);
     else if (a === '--json') out.json = true;
     else if (a === '--headed') out.headless = false;
     else if (a === '--help' || a === '-h') {
-      console.log('用法: node tools/ui_probe.js [--base-url URL] [--chrome PATH] [--viewport 412x915] [--json] [--headed]');
+      console.log('用法: node tools/ui_probe.js [--base-url=URL] [--chrome=PATH] [--viewport=997x448] [--json] [--headed]');
       process.exit(0);
     }
   }
@@ -170,6 +175,55 @@ async function closeModal(page) {
     if (b) b.click();
   });
   await sleep(250);
+}
+
+/* ---------------- 共用：.screen 唯一可见 ---------------- */
+const SCREEN_IDS = ['screen-menu', 'screen-select', 'screen-game', 'screen-result'];
+
+async function screenDisplay(page) {
+  return page.evaluate((ids) => {
+    const rows = ids.map((id) => {
+      const el = document.getElementById(id);
+      return { id: id, present: !!el, display: el ? getComputedStyle(el).display : null };
+    });
+    return { rows: rows, visible: rows.filter((r) => r.present && r.display !== 'none').map((r) => r.id) };
+  }, SCREEN_IDS);
+}
+
+async function checkOnlyOneScreen(page, label, expectId) {
+  const st = await screenDisplay(page);
+  const brief = st.rows.map((r) => r.id.replace('screen-', '') + ':' + r.display).join(' ');
+  const ok = st.visible.length === 1 && st.visible[0] === expectId;
+  if (ok) pass(label, '可见=' + st.visible[0].replace('screen-', '') + ' | ' + brief);
+  else fail(label, '可见=' + JSON.stringify(st.visible) + ' | ' + brief);
+  return ok;
+}
+
+async function waitScreen(page, id, timeoutMs) {
+  return waitFor(page, () => page.evaluate((sid) => {
+    const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+    return !!(st && st.screen === sid);
+  }, id), timeoutMs || 10000);
+}
+
+async function handGeometry(page) {
+  return page.evaluate(() => {
+    const card = document.querySelector('#hand .hand-card');
+    const wrap = card && card.closest('.hand-wrap');
+    if (!card || !wrap) return null;
+    const r = card.getBoundingClientRect();
+    const wr = wrap.getBoundingClientRect();
+    const cs = getComputedStyle(wrap);
+    const bt = parseFloat(cs.borderTopWidth) || 0;
+    const bb = parseFloat(cs.borderBottomWidth) || 0;
+    const round = (n) => Math.round(n * 100) / 100;
+    return {
+      top: round(r.top), bottom: round(r.bottom),
+      padTop: round(wr.top + bt), padBottom: round(wr.bottom - bb),
+      selected: card.classList.contains('is-selected'),
+      scale: getComputedStyle(document.documentElement).getPropertyValue('--ui-scale').trim(),
+    };
+  });
 }
 
 /* ---------------- 1. SGS_BACK 矩阵 ---------------- */
@@ -394,12 +448,14 @@ async function probeRealTarget(page) {
     const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
     const skill = document.querySelector('.me-skills-block');
     const sr = skill ? skill.getBoundingClientRect() : { width: 0, left: 0 };
+    // 只有技能列与按钮纵向重叠时才要求横向避让；412×915 竖屏技能区在按钮下方，不构成遮挡
+    const skillOverlaps = sr.width >= 1 && (sr.height || 0) >= 1 && r.top < sr.bottom && r.bottom > sr.top;
     return {
-      ok: !!(hit && hit.closest('#action-bar')) && r.right <= innerWidth - 2 && (sr.width < 1 || r.right <= sr.left + 0.5),
+      ok: !!(hit && hit.closest('#action-bar')) && r.right <= innerWidth - 2 && (!skillOverlaps || r.right <= sr.left + 0.5),
       hit: hit ? hit.tagName + '.' + hit.className : null,
       rect: [Math.round(r.x), Math.round(r.right), Math.round(r.width), Math.round(r.height)],
       vw: innerWidth,
-      skill: [Math.round(sr.left), Math.round(sr.width)],
+      skill: [Math.round(sr.left), Math.round(sr.width), Math.round(sr.top), Math.round(sr.height || 0)],
     };
   });
   if (targetGuard.ok) pass('真实选目标/确认按钮完整可点且不被技能列遮挡', JSON.stringify(targetGuard.rect));
@@ -522,6 +578,131 @@ async function probePickPause(page) {
   await page.evaluate(() => document.querySelector('#btn-resume').click());
 }
 
+/* ---------------- 6. 全局：同一时刻只能有一个 .screen 可见 ---------------- */
+async function probeScreenUnique(page) {
+  const VIEWS = [
+    { id: '792x323', width: 792, height: 323 },
+    { id: '997x448', width: 997, height: 448 },
+    { id: '1280x800', width: 1280, height: 800 },
+  ];
+  for (const vp of VIEWS) {
+    await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1 });
+    const tag = '屏幕唯一可见/' + vp.id;
+    try {
+      await open(page, '?screen=menu');
+      if (!(await waitScreen(page, 'menu'))) { fail(tag + ' 初始主菜单', '未进入 menu'); continue; }
+      await checkOnlyOneScreen(page, tag + ' 初始主菜单', 'screen-menu');
+
+      await page.evaluate(() => { const b = document.querySelector('#btn-start'); if (b) b.click(); });
+      if (!(await waitScreen(page, 'select'))) { fail(tag + ' 开始→选将', '未进入 select'); continue; }
+      await checkOnlyOneScreen(page, tag + ' 开始→选将', 'screen-select');
+
+      await page.evaluate(() => { const b = document.querySelector('#btn-select-back'); if (b) b.click(); });
+      if (!(await waitScreen(page, 'menu'))) { fail(tag + ' 选将返回→主菜单', '未回到 menu'); continue; }
+      await checkOnlyOneScreen(page, tag + ' 选将返回→主菜单', 'screen-menu');
+
+      await page.evaluate(() => { const b = document.querySelector('#btn-start'); if (b) b.click(); });
+      if (!(await waitScreen(page, 'select'))) { fail(tag + ' 确定出战→对局', '未进入 select'); continue; }
+      const cardReady = await waitFor(page, () => page.evaluate(() => !!document.querySelector('.general-card')), 6000);
+      if (!cardReady) { fail(tag + ' 确定出战→对局', '选将卡片未渲染'); continue; }
+      await page.evaluate(() => { const c = document.querySelector('.general-card'); if (c) c.click(); });
+      const confirmReady = await waitFor(page, () => page.evaluate(() => {
+        const b = document.querySelector('#btn-general-confirm');
+        return !!(b && !b.disabled);
+      }), 6000);
+      if (!confirmReady) { fail(tag + ' 确定出战→对局', '确定出战按钮未启用'); continue; }
+      await page.evaluate(() => { const b = document.querySelector('#btn-general-confirm'); if (b) b.click(); });
+      if (!(await waitScreen(page, 'game', 15000))) { fail(tag + ' 确定出战→对局', '未进入 game'); continue; }
+      await checkOnlyOneScreen(page, tag + ' 确定出战→对局', 'screen-game');
+
+      await page.evaluate(() => { const b = document.querySelector('#btn-more'); if (b) b.click(); });
+      const moreOpen = await waitFor(page, () => page.evaluate(() => {
+        const m = document.querySelector('#more-menu');
+        return !!(m && m.classList.contains('is-open'));
+      }), 4000);
+      if (!moreOpen) { fail(tag + ' 更多→退出→主菜单', '更多菜单未打开'); continue; }
+      await page.evaluate(() => { const b = document.querySelector('#btn-quit'); if (b) b.click(); });
+      const quitConfirm = await waitFor(page, () => page.evaluate(() => !!document.querySelector('.modal-mask [data-c="1"]')), 4000);
+      if (!quitConfirm) { fail(tag + ' 更多→退出→主菜单', '退出确认未出现'); continue; }
+      await page.evaluate(() => { const b = document.querySelector('.modal-mask [data-c="1"]'); if (b) b.click(); });
+      if (!(await waitScreen(page, 'menu'))) { fail(tag + ' 更多→退出→主菜单', '未回到 menu'); continue; }
+      await checkOnlyOneScreen(page, tag + ' 更多→退出→主菜单', 'screen-menu');
+
+      await page.evaluate(() => SGS_UI.showScreen('result'));
+      if (!(await waitScreen(page, 'result'))) { fail(tag + ' 结算页返回→主菜单', '未进入 result'); continue; }
+      await checkOnlyOneScreen(page, tag + ' 结算页', 'screen-result');
+      await page.evaluate(() => { const b = document.querySelector('#btn-home'); if (b) b.click(); });
+      if (!(await waitScreen(page, 'menu'))) { fail(tag + ' 结算页返回→主菜单', '未回到 menu'); continue; }
+      await checkOnlyOneScreen(page, tag + ' 结算页返回→主菜单', 'screen-menu');
+    } catch (e) {
+      fail(tag, e && e.message ? e.message : String(e));
+    }
+  }
+  await page.setViewport({ width: args.width, height: args.height, deviceScaleFactor: 1 });
+}
+
+/* ---------------- 7. 手牌选中上抬（1.0.8 收尾3 / 0c） ---------------- */
+async function probeHandLift(page) {
+  const VIEWS = [
+    { id: '792x323', width: 792, height: 323 },
+    { id: '997x448', width: 997, height: 448 },
+    { id: '1280x576', width: 1280, height: 576 },
+    { id: '1280x800', width: 1280, height: 800 },
+  ];
+  for (const vp of VIEWS) {
+    await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1 });
+    const tag = '手牌选中上抬/' + vp.id;
+    try {
+      await open(page, '?mode=1v1&screen=game&seed=2');
+      const ready = await waitFor(page, () => page.evaluate(() => {
+        const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+        const cards = Array.prototype.slice.call(document.querySelectorAll('#hand .hand-card'));
+        return !!(st && st.screen === 'game' && cards.length && cards[0].getBoundingClientRect().width > 10);
+      }), 12000);
+      if (!ready) { skip(tag, '手牌未渲染'); continue; }
+      const injected = await page.evaluate(() => {
+        const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+        const g = st && st.game;
+        if (!g) return false;
+        const me = g.players[g.humanSeat];
+        if (!me || !me.hand || !me.hand.length) return false;
+        SGS_UI.request({ type: 'chooseCards', player: me, cards: me.hand.slice(0, 3), min: 1, max: 1, reason: 'probe' }, function () {});
+        return true;
+      });
+      if (!injected) { fail(tag, '无法注入 chooseCards（无 me.hand）'); continue; }
+      await sleep(400);
+      const before = await handGeometry(page);
+      if (!before) { fail(tag, '找不到手牌或 .hand-wrap'); continue; }
+      await page.evaluate(() => { const c = document.querySelector('#hand .hand-card'); if (c) c.click(); });
+      await sleep(400);
+      const selected = await handGeometry(page);
+
+      if (selected && selected.selected) {
+        const lift = Math.round((before.top - selected.top) * 100) / 100;
+        const detail = 'before=' + before.top + ' selected=' + selected.top + ' lift=' + lift +
+          ' pad=' + selected.padTop + '..' + selected.padBottom + ' card=' + selected.top + '..' + selected.bottom + ' scale=' + before.scale;
+        if (lift >= 10) pass(tag + ' 上移≥10px', detail);
+        else fail(tag + ' 上移应≥10px', detail);
+        if (selected.top >= selected.padTop - 0.5 && selected.bottom <= selected.padBottom + 0.5) pass(tag + ' 完整在容器内', detail);
+        else fail(tag + ' 应完整在容器 padding-box 内', detail);
+      } else {
+        fail(tag + ' 上移应≥10px', '首张手牌点击后未进入 is-selected：' + JSON.stringify(selected));
+        fail(tag + ' 应完整在容器 padding-box 内', '未选中，无法测量容器裁切');
+      }
+
+      await page.evaluate(() => { const c = document.querySelector('#hand .hand-card'); if (c) c.click(); });
+      await sleep(400);
+      const after = await handGeometry(page);
+      const diff = after ? Math.round(Math.abs(after.top - before.top) * 100) / 100 : 999;
+      if (after && !after.selected && diff <= 0.6) pass(tag + ' 再点回落', 'before=' + before.top + ' after=' + after.top + ' diff=' + diff);
+      else fail(tag + ' 再点应回落且不残留选中', 'before=' + before.top + ' after=' + (after && after.top) + ' selected=' + (after && after.selected) + ' diff=' + diff);
+    } catch (e) {
+      fail(tag, e && e.message ? e.message : String(e));
+    }
+  }
+  await page.setViewport({ width: args.width, height: args.height, deviceScaleFactor: 1 });
+}
+
 /* ---------------- main ---------------- */
 (async () => {
   let browser;
@@ -558,6 +739,8 @@ async function probePickPause(page) {
     await probeMute(page);
     await probeRealTarget(page);
     await probePickPause(page);
+    await probeScreenUnique(page);
+    await probeHandLift(page);
 
     const p = results.filter((r) => r.level === 'PASS').length;
     const f = results.filter((r) => r.level === 'FAIL').length;

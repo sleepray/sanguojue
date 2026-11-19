@@ -542,7 +542,8 @@ img { display: block; }
   background: linear-gradient(180deg, transparent, rgba(0,0,0,.82));
 }
 .played-card .pc-tag {
-  position: absolute; left: 4px; top: 4px; padding: 1px 5px; border-radius: 3px;
+  position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%);
+  padding: 1px 5px; border-radius: 3px; white-space: nowrap;
   font-size: 9px; color: #1a1206; background: var(--gold);
 }
 .played-empty { font-size: 11px; letter-spacing: .2em; color: rgba(220,210,190,.22); }
@@ -1560,7 +1561,9 @@ body.reduce-motion .fx-ring { animation: none !important; opacity: .5; }
 
 /* 判定牌浮层（八卦阵等）：桌面中央翻牌 1.5s，不阻塞操作 */
 .judge-overlay {
-  position: absolute; left: 50%; top: 58%; transform: translate(-50%, -50%);
+  position: absolute; left: 50%; top: var(--judge-top, 58%);
+  transform: translate(-50%, -50%) scale(var(--judge-scale, 1));
+  transform-origin: 50% 50%;
   z-index: 29; pointer-events: none; opacity: 0; visibility: hidden;
   display: flex; justify-content: center; transition: opacity .18s ease;
 }
@@ -2359,7 +2362,6 @@ body > .sgs-tooltip {
     flex-wrap: wrap; align-content: flex-start; justify-content: center;
     overflow-y: auto; padding: 8px 0 82px; gap: 10px;
   }
-  #screen-select .general-card { flex: 0 0 94%; max-width: 94%; height: 300px; min-width: 0; }
   #screen-select .select-foot { justify-content: space-between; gap: 8px; }
   #screen-select .select-hint { font-size: 11px; line-height: 1.45; }
   #screen-select .select-foot .btn { min-width: 104px; padding: 10px 10px; font-size: 13px; }
@@ -2457,7 +2459,6 @@ body > .sgs-tooltip {
   #screen-game .wugu-card { width: 56px; height: 78px; }
   #screen-game .wugu-tray .wugu-card .wc-name { font-size: 9px; }
   #screen-game .reveal-box { top: 36%; }
-  #screen-game .judge-overlay { top: 38%; }
   #screen-game .judge-card { width: 84px; height: 116px; }
   #screen-game .skill-banner { max-width: 92vw; }
   #screen-game .skill-line { font-size: 17px; }
@@ -2471,7 +2472,6 @@ body > .sgs-tooltip {
   #screen-game .wugu-tray .wugu-card .wc-name { font-size: 8px; }
   #screen-game .wugu-head b { font-size: 13px; }
   #screen-game .reveal-box { top: 34%; }
-  #screen-game .judge-overlay { top: 34%; }
   #screen-game .judge-card { width: 68px; height: 94px; }
   #screen-game .skill-banner { transform: translate(-50%, -50%) scale(.66); max-width: 90vw; }
 }
@@ -2532,7 +2532,6 @@ body > .sgs-tooltip {
   #screen-select .select-meta { font-size: 11px; gap: 8px; }
   #screen-select .select-role { padding: 2px 8px; }
   #screen-select .general-row { padding: 4px 0; gap: 8px; }
-  #screen-select .general-card { flex: 0 0 170px; max-width: 170px; min-width: 0; height: 248px; }
   #screen-select .gc-name { font-size: 20px; }
   #screen-select .gc-title { font-size: 9px; }
   #screen-select .gc-body { padding: 6px 10px 8px; }
@@ -2700,29 +2699,6 @@ body > .sgs-tooltip {
     align-content: start; justify-content: stretch;
     gap: 7px; padding: 5px 0; overflow-y: auto;
   }
-  #screen-select .general-card {
-    position: relative; display: grid;
-    grid-template-columns: 64px minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    column-gap: 8px; row-gap: 2px;
-    width: auto; max-width: none; min-width: 0; height: auto; min-height: 92px;
-    padding: 6px; border-radius: 8px; overflow: hidden;
-    text-align: left; flex: none;
-  }
-  #screen-select .general-card::before { display: none; }
-  #screen-select .general-card:hover,
-  #screen-select .general-card.is-picked { transform: none; }
-  #screen-select .general-card.is-picked { box-shadow: 0 0 0 2px rgba(216,179,106,.32), var(--shadow-md); }
-
-  #screen-select .gc-art {
-    grid-column: 1; grid-row: 1 / span 2;
-    width: 64px; height: 88px; align-self: start;
-    border-radius: 5px; overflow: hidden; background: #0b0e11;
-  }
-  #screen-select .gc-art img {
-    width: 100%; height: 100%; object-fit: cover; object-position: 50% 28%;
-    filter: none;
-  }
   #screen-select .gc-kingdom {
     left: 3px; top: 3px; width: 18px; height: 18px;
     font-size: 10px; box-shadow: 0 0 0 2px rgba(0,0,0,.4);
@@ -2732,8 +2708,6 @@ body > .sgs-tooltip {
     font-size: 9px; line-height: 1; color: #f4e8cf;
   }
   #screen-select .gc-hp .bead { display: none; }
-  #screen-select .gc-hp::before { content: "♥"; color: #ff6b5a; font-size: 10px; }
-  #screen-select .gc-hp::after { content: attr(data-hp); font-size: 9px; letter-spacing: .02em; }
   #screen-select .gc-body {
     grid-column: 2; grid-row: 1; min-width: 0; padding: 0; overflow: hidden;
   }
@@ -2747,8 +2721,6 @@ body > .sgs-tooltip {
     margin-top: 1px; font-size: 8px; letter-spacing: .04em;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  #screen-select .gc-skills { display: block; margin-top: 3px; }
-  #screen-select .gc-skills .gc-skill { display: none; }
   #screen-select .gc-skill-descs { display: flex; flex-direction: column; gap: 1px; }
   #screen-select .gc-skill-descs p {
     margin: 0; font-size: 8px; line-height: 1.28; color: var(--text-2);
@@ -3099,13 +3071,6 @@ body > .sgs-tooltip {
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22px;
   }
 }
-/* 选将卡统一高度，长技能描述裁切，避免同排高低不一/压出边界 */
-@media (orientation: landscape) and (max-height: 520px) and (max-width: 1400px) {
-  #screen-select .general-card { height: 120px !important; min-height: 120px !important; }
-  #screen-select .gc-body { overflow: hidden; }
-  #screen-select .gc-skills { max-height: 52px; overflow: hidden; }
-  #screen-select .gc-skill { pointer-events: auto; }
-}
 /* reveal 亮牌期间隐藏阶段横幅，避免中央牌与“出牌阶段”叠字 */
 #screen-game.is-revealing .phase-banner,
 #screen-game.is-revealing .phase-orbit { opacity: 0 !important; visibility: hidden !important; }
@@ -3223,7 +3188,6 @@ body > .sgs-tooltip {
 /* 640 短屏：选将改 2 列，给技能描述留宽度 */
 @media (orientation: landscape) and (max-height: 520px) and (max-width: 700px) {
   #screen-select .general-row { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-  #screen-select .general-card { height: 120px !important; min-height: 120px !important; }
   #screen-select .gc-skill-descs p { font-size: 8.5px; line-height: 1.3; }
   #screen-select .gc-name { font-size: 15px; }
 }
@@ -3525,7 +3489,6 @@ body > .sgs-tooltip {
   #screen-game .played-cards { top: 64%; }
   #screen-game .reveal-box { top: 63%; }
   #screen-game .wugu-tray { top: 64%; }
-  #screen-game .judge-overlay { top: 64%; }
 }
 
 /* ===== 1.0.7 A: 短方屏手牌裁切 / 顶栏换行 / 选目标条遮挡 ===== */
@@ -3754,6 +3717,22 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   #screen-game .hand-wrap { grid-column: 1; grid-row: 2; height: 90px; min-height: 90px; margin: 0; border-radius: 6px; }
   #screen-game .hand { height: 100%; }
   #screen-game .hand-card { --hand-w: 68px; --hand-h: 90px; --rot: 0deg !important; --y: 0px !important; bottom: 0; transform: translateX(var(--x, 0)) translateY(0) rotate(0deg); }
+  /* 选中上抬：容器内预留 16px，上抬 14px，完整可见（1.0.8 收尾3 / 0c） */
+  /* 选中时手牌区向上临时扩展 20px（负 margin，不占玩家区高度），保证 15px 上抬完整可见 */
+  #screen-game .hand-wrap { transition: height .15s ease, margin-top .15s ease; }
+  #screen-game .hand-wrap.is-hand-lift {
+    height: 110px; min-height: 110px; margin-top: -20px; z-index: 6;
+    /* 顶部 20px 是纯上抬预留区：透明、不拦截点击，避免压住动作栏 */
+    background: none; border-color: transparent; box-shadow: none; pointer-events: none;
+  }
+  #screen-game .hand-wrap.is-hand-lift .hand { pointer-events: none; }
+  #screen-game .hand-wrap.is-hand-lift .hand-card { pointer-events: auto; }
+  #screen-game .hand-card.is-selected {
+    transform: translateX(var(--x, 0)) translateY(calc(-15px * var(--ui-scale, 1))) rotate(0deg) scale(1.03);
+    border-color: var(--gold);
+    box-shadow: 0 0 0 2px rgba(216,179,106,.55), 0 16px 30px rgba(0,0,0,.7), 0 0 28px rgba(216,179,106,.28);
+    z-index: 110 !important;
+  }
   #screen-game .hand-card .hc-suit { top: 2px; bottom: auto; left: 2px; font-size: 12px; z-index: 4; }
   #screen-game .hand-card .hc-rank { top: auto; bottom: 2px; right: 2px; font-size: 11px; padding: 0 3px; border-radius: 3px; background: rgba(0,0,0,.62); z-index: 4; }
   #screen-game .hand-card .hc-name { left: 2px; right: 22px; bottom: 0; padding: 12px 0 2px; font-size: 10px; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }

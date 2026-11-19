@@ -5,7 +5,6 @@
 
 /* ---------- 整体骨架：标题固定 / 卡片区滚动 / 底栏固定 ---------- */
 #screen-select {
-  display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
@@ -16,6 +15,9 @@
     radial-gradient(900px 480px at 50% 0%, rgba(38, 50, 48, .8), transparent 70%),
     linear-gradient(180deg, #0b0f11, #07080a);
 }
+
+/* display 只能由 .is-active 控制（CLAUDE.md 规则） */
+#screen-select.is-active { display: flex; }
 
 /* ---------- 顶部：标题左 / 身份居中 / 提示右 ---------- */
 #screen-select .sel-head {
@@ -104,6 +106,7 @@
 
 #screen-select .sel-role[hidden],
 #screen-select .sel-goal[hidden],
+#screen-select .sel-lord[hidden],
 #screen-select .sel-reason[hidden],
 #screen-select .sel-more[hidden] { display: none; }
 
@@ -114,6 +117,17 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+#screen-select .sel-lord {
+  font-size: 12px;
+  color: #f2d68f;
+  letter-spacing: .04em;
+  white-space: nowrap;
+  padding: 1px 8px;
+  border-radius: 4px;
+  background: rgba(216, 179, 106, .14);
+  border: 1px solid rgba(216, 179, 106, .32);
 }
 
 #screen-select .sel-hint {
@@ -333,8 +347,16 @@
 
 #screen-select .gc-picked-mark {
   position: absolute;
+  /* style.css 里遗留 left:50% / top:12px / translateX(-50%)，
+     与这里的 right/bottom 同时生效会把角标拉成整卡大小的金色圆斑，必须显式清掉 */
+  left: auto;
+  top: auto;
   right: 8px;
   bottom: 6px;
+  transform: none;
+  padding: 1px 9px;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .45);
   font-size: 12px;
   letter-spacing: .1em;
   color: var(--gold-2);
@@ -615,6 +637,7 @@
   #screen-select .sel-ident { grid-area: id; justify-content: flex-end; }
   #screen-select .sel-hint { grid-area: hint; justify-self: start; text-align: left; }
   #screen-select .sel-goal { display: none; }
+  #screen-select .sel-lord { display: none; }
   #screen-select .sel-foot { gap: 6px; }
   #screen-select .sel-foot .btn { padding: 0 9px; font-size: 13px; }
   /* 返回按钮任何布局都保持 >= 88px（1.9 硬性要求） */
@@ -644,3 +667,58 @@
   #screen-select .sd-head { padding: 7px 12px; }
   .sd-body { padding: 8px 12px 10px; }
 }
+
+/* ============================================================
+   1.0.8 收尾3 · 1.4 / 1.5 / 1.6
+   style.css 的 `@media (orientation:landscape) and (max-height:520px)
+   and (max-width:1400px)` 里把 `.gc-art` 写死成 64×88 + align-self:start，
+   并把 `.general-card` 的列/行模板改回 `64px / auto auto`；
+   那一段优先于基础样式，只能用 `.sel-grid` 再提一级特异性覆盖（不改 style.css）。
+   ============================================================ */
+
+/* --- 1.4 卡片骨架：固定两列一行，立绘列占满整行高 --- */
+#screen-select .sel-grid .gcard {
+  grid-template-columns: clamp(64px, 26%, 116px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  column-gap: 0;
+  row-gap: 0;
+  padding: 0;
+  align-items: stretch;
+}
+
+#screen-select .sel-grid .gc-art {
+  grid-column: 1;
+  grid-row: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  align-self: stretch;
+  justify-self: stretch;
+  border-radius: 0;
+  border-right: 1px solid var(--line);
+  background: #0b0e11;
+}
+
+#screen-select .sel-grid .gc-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 16%;
+  filter: none;
+}
+
+/* --- 1.6 选中态：2px 金环 + 发光 + 背景提亮 --- */
+#screen-select .sel-grid .gcard.is-picked {
+  border-color: #f2d68f;
+  background: linear-gradient(180deg, rgba(52, 44, 26, .98), rgba(24, 20, 12, .98));
+  box-shadow:
+    0 0 0 2px rgba(242, 214, 143, .92),
+    0 0 18px rgba(226, 187, 99, .38),
+    0 12px 26px rgba(0, 0, 0, .55);
+}
+#screen-select .sel-grid .gcard.is-picked .gc-art { border-right-color: rgba(242, 214, 143, .55); }
+#screen-select .sel-grid .gcard.is-picked .gc-name { color: #fff6e2; }
+
+/* --- 1.5 内容不足一屏时垂直居中，消除底部大片空白 --- */
+#screen-select .sel-grid.is-fill { min-height: 100%; align-content: center; }

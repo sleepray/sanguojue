@@ -119,7 +119,7 @@
       if (needTarget && targets.length === 0 && !(asName === 'tiesuo')) return null;
       const a = {
         kind: 'card', subcards: cards.map((c) => c.id), as: asName, skill: skill || null,
-        label: (skill ? `【${D.SKILLS[skill] ? D.SKILLS[skill].name : skill}】` : '') + this.cardName(asName),
+        label: (skill && D.sourceName(skill) ? `【${D.sourceName(skill)}】` : '') + this.cardName(asName),
         targetCandidates: targets, minTargets: 0, maxTargets: 0, needsTargets: false,
       };
       if (['sha', 'huosha', 'leisha'].includes(asName)) {
@@ -248,7 +248,7 @@
         cards: cards.slice(), skill, nature: def.nature || 'normal', range: def.range || 0,
         virtual: cards.length > 1 || !!skill,
       };
-      this.log(`${this.nameOf(p)} 使用 ${this.cardText(vc)}${skill ? '（' + (D.SKILLS[skill] ? D.SKILLS[skill].name : skill) + '）' : ''}${targets.length ? ' → ' + targets.map((q) => this.nameOf(q)).join('、') : ''}`, 'use');
+      this.log(`${this.nameOf(p)} 使用 ${this.cardText(vc)}${skill && D.sourceName(skill) ? '（' + D.sourceName(skill) + '）' : ''}${targets.length ? ' → ' + targets.map((q) => this.nameOf(q)).join('、') : ''}`, 'use');
       this.emit();
       await this.pause(120);
       // 涯角（赵云 Po）：回合外使用手牌时触发
@@ -1139,7 +1139,7 @@
       this.toDiscard([c]);
       this.afterLoseCards(p, [c]);
       if (res.as === 'sha' || ['sha', 'huosha', 'leisha'].includes(c.name)) p.slashCount = (p.slashCount || 0) + 1;
-      this.log(`${this.nameOf(p)} 打出 ${this.cardText(c)}${res.skill ? '（' + (D.SKILLS[res.skill] ? D.SKILLS[res.skill].name : res.skill) + '）' : ''}`, 'respond');
+      this.log(`${this.nameOf(p)} 打出 ${this.cardText(c)}${res.skill && D.sourceName(res.skill) ? '（' + D.sourceName(res.skill) + '）' : ''}`, 'respond');
       this.emit();
       return true;
     },
