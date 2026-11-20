@@ -1246,6 +1246,9 @@
     g.players.forEach(function (p) {
       if (p && p.general && p.general.id != null) urls.push('assets/seat/' + String(p.general.id).padStart(3, '0') + '.png');
     });
+    // 玩家区/对局头像用的是大立绘：提前解码，避免进入对局时空白一瞬
+    const me = g.players[g.humanSeat];
+    if (me && me.general && me.general.id != null) urls.push('assets/big/' + String(me.general.id).padStart(3, '0') + '.png');
     (g.players || []).forEach(function (p) {
       (p.hand || []).slice(0, 12).forEach(function (c) {
         const def = cardDef(c.name);
