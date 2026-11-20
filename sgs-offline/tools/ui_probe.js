@@ -329,7 +329,12 @@ async function probePause(page) {
     const ok = document.querySelector('#btn-general-confirm');
     if (ok && !ok.disabled) ok.click();
   });
-  const hasCountdown = await waitFor(page, async () => !!(await countdownText(page)), 45000, 400);
+  // 必须等对局真正开始（game.started）且当前不是弹窗请求，否则手动暂停会被引擎正确拒绝
+  await waitFor(page, () => page.evaluate(() => {
+    const st = SGS_UI._state();
+    return !!(st && st.game && st.game.started && (!st.pending || ['play', 'response', 'chooseCards', 'chooseTargets'].indexOf(st.pending.req.type) >= 0));
+  }), 45000, 300);
+  const hasCountdown = await waitFor(page, async () => !!(await countdownText(page)), 20000, 300);
   if (!hasCountdown) {
     skip('暂停/倒计时冻结', '45s 内未等到玩家读秒（AI 回合较慢），本条跳过');
     return;
@@ -364,9 +369,10 @@ async function countdownSpots(page) {
       const r = el.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) return;
       if (!/\d+\s*s/.test(el.textContent || '')) return;
-      out.push({ where: name, text: el.textContent.replace(/\s+/g, ' ').trim(), warn: el.classList.contains('is-warn') });
+      out.push({ where: name, text: el.textContent.replace(/\s+/g, ' ').trim(), warn: el.classList.contains('is-warn'), enabled: !el.disabled });
     };
     Array.prototype.forEach.call(document.querySelectorAll('#action-bar .bar-btn'), (b, i) => add(b, 'bar' + i));
+    Array.prototype.forEach.call(document.querySelectorAll('#pick-bar [data-pick]'), (b) => add(b, 'pick-' + b.dataset.pick));
     add(document.querySelector('#hand-timer'), 'hand');
     add(document.querySelector('#tb-count'), 'tb');
     add(document.querySelector('#orbit-timer'), 'orbit');
@@ -544,9 +550,10 @@ async function probePickPause(page) {
     if (ok && !ok.disabled) ok.click();
   });
   await waitFor(page, () => page.evaluate(() => {
+    const st = SGS_UI._state();
     const b = document.querySelector('#btn-pause');
-    return !!b && b.getBoundingClientRect().width >= 44 && SGS_UI._state().screen === 'game';
-  }), 15000);
+    return !!b && b.getBoundingClientRect().width >= 44 && st.screen === 'game' && st.game && st.game.started;
+  }), 20000);
   await sleep(600);
   const injected = await page.evaluate(() => {
     const st = SGS_UI._state();
@@ -769,7 +776,13 @@ async function probeTipAndCountdown(page) {
       if (!ready) { fail(tag, '冻结 8p 未就绪'); continue; }
       const setup = await page.evaluate(() => {
         const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
-        me.skills = ['zhiheng'];
+        // 任务 6：用真正拥有【制衡】的孙权，不把技能注入到随机武将
+        const gen = (SGS_DATA.GENERALS || []).find((x) => x.name === '孙权');
+        me.general = gen;
+        me.skills = gen.skills.slice();
+        me.kingdom = gen.kingdom; me.gender = gen.gender;
+        me.maxHp = gen.hp + (me.role === 'lord' ? 1 : 0);
+        me.hp = me.maxHp;
         me.equips = me.equips || {};
         me.equips.weapon = g.makeCard('qilin', 'heart', 5, 990101);
         const acts = (g.buildPlayActions ? g.buildPlayActions(me) : []).filter((a) => a.kind === 'skill' && a.skill === 'zhiheng');
@@ -858,11 +871,13 @@ async function probeTipAndCountdown(page) {
       else fail(tag + ' 长按技能行异常', JSON.stringify({ longTip, longSel }));
 
       // 5) 出牌/响应/选牌/弹窗四类请求：可见读秒只 1 处
+      // 读秒宿主规则（1.0.8 收尾5 / 任务 9）：可点主按钮 > 同组可点按钮 > 手牌区角标，任何时刻恰好一处
       const cases = [
-        { key: '出牌请求', type: 'play', reason: 'ui_probe 出牌读秒', where: 'bar' },
-        { key: '响应请求', type: 'response', reason: 'ui_probe 响应读秒', where: 'bar' },
-        { key: '选牌请求', type: 'chooseCards', reason: 'ui_probe 选牌读秒', where: 'bar' },
-        { key: '弹窗请求', type: 'chooseTargets', reason: 'ui_probe 弹窗读秒', where: 'hand' },
+        { key: '出牌请求', type: 'play', reason: 'ui_probe 出牌读秒', allow: ['bar'] },
+        { key: '响应请求', type: 'response', reason: 'ui_probe 响应读秒', allow: ['bar'] },
+        { key: '选牌请求', type: 'chooseCards', reason: 'ui_probe 选牌读秒', allow: ['bar', 'hand'] },
+        { key: '选目标浮条', type: 'chooseTargets', reason: 'ui_probe 选目标读秒', allow: ['pick'] },
+        { key: '弹窗请求', type: 'chooseCardFrom', reason: 'ui_probe 弹窗读秒', allow: ['hand'] },
       ];
       for (const c of cases) {
         await page.evaluate((spec) => {
@@ -872,13 +887,15 @@ async function probeTipAndCountdown(page) {
           if (spec.type === 'response') { req.need = 'sha'; req.options = []; }
           if (spec.type === 'chooseCards') { req.cards = me.hand.slice(0, 2); req.min = 1; req.max = 1; }
           if (spec.type === 'chooseTargets') { req.candidates = g.players.map((p, i) => i).filter((i) => i !== g.humanSeat); req.min = 1; req.max = 1; }
+          if (spec.type === 'chooseCardFrom') { const foe = g.players.find((q) => q.seat !== g.humanSeat && q.alive); req.target = foe; req.choices = [{ zone: 'hand', count: 2 }]; }
           SGS_UI.request(req, () => {});
         }, { type: c.type, reason: c.reason });
         await sleep(700);
         const spots = await countdownSpots(page);
-        const whereOk = spots.length === 1 && (c.where === 'bar' ? spots[0].where.indexOf('bar') === 0 : spots[0].where === 'hand');
-        if (whereOk) pass(tag + ' ' + c.key + '读秒只 1 处', spots[0].where + '=' + spots[0].text);
-        else fail(tag + ' ' + c.key + '读秒应只 1 处', JSON.stringify(spots));
+        const whereOk = spots.length === 1 && c.allow.some((w) => (w === 'bar' ? spots[0].where.indexOf('bar') === 0 : spots[0].where.indexOf(w) === 0));
+        const clickable = spots.length === 1 ? spots[0].enabled !== false : false;
+        if (whereOk && clickable) pass(tag + ' ' + c.key + '读秒只 1 处且宿主可点', spots[0].where + '=' + spots[0].text);
+        else fail(tag + ' ' + c.key + '读秒宿主异常', JSON.stringify(spots));
       }
       await page.evaluate(() => SGS_UI.answerPending(null));
       await sleep(200);

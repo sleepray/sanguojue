@@ -606,6 +606,7 @@ function pageState() {
         out.push({ where: name, text: el.textContent.replace(/\s+/g, ' ').trim(), warn: el.classList.contains('is-warn') });
       };
       Array.prototype.forEach.call(document.querySelectorAll('#action-bar .bar-btn'), (b, i) => add(b, 'bar' + i));
+      Array.prototype.forEach.call(document.querySelectorAll('#pick-bar [data-pick]'), (b) => add(b, 'pick-' + b.dataset.pick));
       add(document.querySelector('#hand-timer'), 'hand');
       add(document.querySelector('#tb-count'), 'tb');
       add(document.querySelector('#orbit-timer'), 'orbit');
@@ -1039,6 +1040,31 @@ function pageState() {
     await cdp.click('#btn-general-confirm');
     const entered = await enterGameAfterSelect({ seats: 7, label: '8p 重开：牌桌' });
     return await waitState((s) => s.screenActive.game && s.mode === '8p' && s.seats === 7, 8000, '8p 重开：牌桌');
+  }
+
+  // 固定 seed 的「正常新开局」（人类 0 号位）：URL screen=select 直接进选将，再真实点击候选与确定出战。
+  // extra 可附加 URL 参数（例如 mulligan=1 显式打开产品默认关闭的手气卡流程）。
+  async function startSelectGame(mode, seed, extra) {
+    // pace=fast：与菜单里 setMenuPace('fast') 保持一致，后续用例（如 T10 设置面板）读取的是同一个节奏
+    const qs = '?nofx=1&screen=select&mode=' + mode + '&seed=' + seed + '&pace=fast' + (extra ? '&' + extra : '');
+    await cdp.navigate(BASE + qs);
+    await waitState((s) => s.screenActive.select, 8000, mode + ' 选将页（seed=' + seed + '）');
+    // index.html 的 b5 菜单脚本会在 window load 时用 localStorage(sgs.menu.b5) 恢复节奏，
+    // 可能把 URL 的 pace=fast 覆盖回 normal；这里把菜单节奏同步回 fast，保证后续用例读到一致值。
+    await cdp.eval(() => {
+      const b = document.querySelector('#seg-pace [data-pace="fast"]');
+      if (b && !b.classList.contains('is-on')) b.click();
+    });
+    const cards = await cdp.eval(() => document.querySelectorAll('#general-row .general-card').length);
+    // 选一个不含开局/弃牌阶段询问的武将，保证能直接到达出牌阶段
+    const safeIdx = await cdp.eval(() => {
+      const bad = ['观星', '洛神', '英姿', '突袭', '裸衣', '双雄', '再起', '好施', '神速', '巧变', '克己', '放权', '固政', '闭月', '清俭'];
+      const list = [].slice.call(document.querySelectorAll('#general-row .general-card'));
+      return list.findIndex(function (c) { return !bad.some(function (b) { return c.textContent.indexOf(b) >= 0; }); });
+    });
+    await cdp.click('#general-row .general-card', safeIdx >= 0 ? safeIdx : 0);
+    await cdp.click('#btn-general-confirm');
+    return { cards, safeIdx };
   }
 
   // 冻结演示 8p：demo 在首个 play 请求处 freeze，游戏循环不再推进，适合稳定验证合成 UI 请求
@@ -1510,51 +1536,68 @@ function pageState() {
       return { actual: '候选选中切换正常；手气卡弹窗选项=使用/保留手牌，手牌=4，剩余 3 次' };
     });
 
-    /* ---------- T06b 手气卡弹窗展示手牌 ---------- */
-    await runCase('T06b', '手气卡弹窗展示 4 张手牌', [
+    /* ---------- T06b 手气卡弹窗展示手牌（显式 mulligan=1） ---------- */
+    await runCase('T06b', '手气卡弹窗展示 4 张手牌（mulligan=1 显式开启）', [
+      '用 ?mode=8p&mulligan=1&screen=select&seed= 固定开局并选将确认',
       '等待手气卡弹窗',
-      '读取 .mul-preview 中的卡牌数量与名称',
-      '对照当前手牌数并截图',
-    ], '弹窗内展示 4 张手牌（图片+牌名），与当前手牌数一致；截图 qa_mulligan_hand.png', 'P1', async (row) => {
-      const mm = await detectMulligan(1500);
-      if (!mm.present) return { skip: '手气卡功能已临时关闭（js/game.js mulliganPhase return），无法验证弹窗内 4 张手牌' };
+      '读取标题/说明、.mul-preview 中的卡牌数与图片数',
+      '对照当前手牌数并截图 qa_mulligan_hand.png',
+    ], '弹窗标题/说明含“手气卡”且剩余 3 次；预览张数=当时手牌数=4，每张都有卡图与牌名；截图 qa_mulligan_hand.png', 'P1', async (row) => {
+      await startSelectGame('8p', 20261120, 'mulligan=1');
+      const st = await waitState((s) => s.pending && s.pending.type === 'chooseOption' && /手气卡/.test(s.modalReason), 15000, '等待手气卡弹窗（mulligan=1）');
       const m = await cdp.eval(() => ({
+        title: (document.querySelector('#modal-root .modal-title') || {}).textContent || '',
+        reason: (document.querySelector('#modal-root .modal-reason') || {}).textContent || '',
         preview: document.querySelectorAll('#modal-root .mul-preview .mul-card').length,
         names: [].map.call(document.querySelectorAll('#modal-root .mul-preview .mul-name'), (el) => el.textContent),
         imgs: document.querySelectorAll('#modal-root .mul-preview .mul-card img').length,
         hand: document.querySelectorAll('#hand .hand-card').length,
+        options: [].map.call(document.querySelectorAll('#modal-root .option-btn'), (b) => b.textContent),
       }));
-      assertEq(m.preview, 4, '弹窗展示手牌数');
-      assertEq(m.imgs, 4, '弹窗手牌图片数');
-      assertEq(m.hand, 4, '当前手牌数');
-      assert(m.names.length === 4 && m.names.every((n) => n && n.trim().length > 0), '手牌名称缺失：' + m.names.join('/'));
+      assert(/手气卡/.test(m.title + m.reason), '弹窗标题/说明未提到手气卡：' + m.title + ' / ' + m.reason);
+      assert(/剩余 3 次/.test(m.reason), '8p 手气卡初始次数不是 3：' + m.reason);
+      assertEq(m.hand, 4, '开局手牌数');
+      assertEq(m.preview, m.hand, '弹窗预览张数=当时手牌数');
+      assertEq(m.imgs, m.preview, '弹窗手牌卡图数');
+      assert(m.names.length === m.preview && m.names.every((n) => n && n.trim().length > 0), '手牌牌名缺失：' + m.names.join('/'));
+      assert(m.options.indexOf('使用') >= 0 && m.options.indexOf('保留手牌') >= 0, '手气卡选项缺失：' + m.options.join('/'));
       await shot('qa_mulligan_hand.png', row);
-      return { actual: '弹窗展示 4 张手牌：' + m.names.join('、') + '；与当前手牌 4 张一致' };
+      row.notes.push('手气卡是产品默认关闭的功能，本用例用 URL ?mulligan=1 显式开启；8p 人类座位 3 次');
+      return { actual: '说明=“' + truncate(st.modalReason, 40) + '”；预览 ' + m.preview + ' 张（' + m.names.join('、') + '）=当前手牌 ' + m.hand + ' 张' };
     });
 
-    /* ---------- T07 手气卡使用 ---------- */
-    await runCase('T07', '手气卡“使用”重摸', [
-      '记录当前手牌数',
-      '点击“使用”',
-      '等待再次弹出弹窗',
-      '读取剩余次数、手牌数与弃牌数',
-    ], '手牌仍为 4 张；弃牌堆 +4；弹窗再次出现且剩余次数变为 2', 'P1', async (row) => {
-      const mm = await detectMulligan(600);
-      if (!mm.present) return { skip: '手气卡功能已临时关闭（js/game.js mulliganPhase return），跳过“使用”重摸断言' };
-      const before = await state();
-      assertEq(before.handDom, 4, '使用前手牌数');
-      const discardBefore = before.discard;
-      await cdp.click('#modal-root .option-btn', 0);
-      const st = await waitState((s) => s.pending && s.pending.type === 'chooseOption' && s.modalReason.indexOf('剩余 2 次') >= 0, 4000, '等待第二次手气卡弹窗');
-      const detail = await cdp.eval(() => ({
-        reason: document.querySelector('#modal-root .modal-reason').textContent,
-        hand: document.querySelectorAll('#hand .hand-card').length,
-        discard: Number(document.querySelector('#tb-discard').textContent),
-      }));
-      assert(detail.reason.indexOf('剩余 2 次') >= 0, '剩余次数未变为 2：' + detail.reason);
-      assertEq(detail.hand, 4, '重摸后手牌数');
-      assertEq(detail.discard, discardBefore + 4, '弃牌堆增加数');
-      return { actual: '重摸后手牌=4，弃牌 ' + discardBefore + '→' + detail.discard + '，剩余 2 次' };
+    /* ---------- T07 手气卡使用/保留 ---------- */
+    await runCase('T07', '手气卡“使用”重摸 / “保留手牌”不重摸', [
+      '承接 T06b 停在手气卡弹窗（单独跑时用 mulligan=1 重新开局）',
+      '记录手牌 id 与弃牌堆',
+      '点“使用”，等待第二次弹窗（剩余 2 次）',
+      '校验手牌数不变、id 全变、弃牌堆 +4',
+      '点“保留手牌”，校验手牌 id 未变并进入对局',
+    ], '使用后手牌仍 4 张但牌 id 全部变化、弃牌堆 +4、剩余次数 3→2；保留手牌后手牌 id 不变且进入 8p 对局', 'P1', async (row) => {
+      let st = await state();
+      if (!(st.pending && st.pending.type === 'chooseOption' && /手气卡/.test(st.modalReason))) {
+        await startSelectGame('8p', 20261120, 'mulligan=1');
+        st = await waitState((s) => s.pending && s.pending.type === 'chooseOption' && /手气卡/.test(s.modalReason), 15000, '等待手气卡弹窗（mulligan=1）');
+      }
+      const idsBefore = st.hand.map((c) => c.id);
+      const discardBefore = st.discard;
+      assertEq(idsBefore.length, 4, '使用前手牌数');
+      await cdp.click('#modal-root .option-btn', 0); // 使用
+      const st2 = await waitState((s) => s.pending && s.pending.type === 'chooseOption' && /剩余 2 次/.test(s.modalReason), 8000, '等待第二次手气卡弹窗');
+      const idsAfter = st2.hand.map((c) => c.id);
+      assert(/剩余 2 次/.test(st2.modalReason), '剩余次数未变为 2：' + st2.modalReason);
+      assertEq(idsAfter.length, 4, '重摸后手牌数');
+      assert(idsAfter.join(',') !== idsBefore.join(','), '重摸后手牌 id 未变化');
+      assert(idsAfter.every((id) => idsBefore.indexOf(id) < 0), '重摸后仍包含使用前的牌：' + idsAfter.join(','));
+      assertEq(st2.discard, discardBefore + 4, '弃牌堆增加数（弃置全部旧手牌）');
+      const keepIds = idsAfter.join(',');
+      await cdp.click('#modal-root .option-btn', 1); // 保留手牌
+      await waitGone('#modal-root .modal', 5000, '手气卡弹窗未关闭');
+      const st3 = await waitState((s) => s.screenActive.game && s.seats === 7 && !s.pending, 10000, '保留手牌后进入 8p 对局');
+      assertEq(st3.hand.map((c) => c.id).join(','), keepIds, '保留手牌后手牌被改动');
+      assertEq(st3.hand.length, 4, '保留手牌后手牌数');
+      await shot('qa_mulligan_keep.png', row);
+      return { actual: '使用后手牌=4 且 id 全换（弃牌堆 ' + discardBefore + '→' + st2.discard + '，剩余 2 次）；保留后手牌 id 不变，进入对局（座位 7）' };
     });
 
     /* ---------- T08 保留手牌 ---------- */
@@ -2282,220 +2325,226 @@ function pageState() {
       return { actual: left + 's 时 is-warn=true，color=' + warn.color };
     });
 
-    /* ---------- T22 弃牌弹窗 ---------- */
-    await runCase('T22', '弃牌弹窗（结束出牌后）', [
-      '等待弃牌请求弹窗',
-      '读取弹窗标题/需要张数',
-      '点选需要弃置的牌',
-      '点击“确认”',
-    ], '出现“选择牌”弹窗且 reason 含弃牌/弃置；选中张数与 min 一致；确认后手牌减少、弃牌堆增加', 'P1', async (row) => {
-      let st = null;
-      try {
-        st = await waitState((s) => s.pending && s.pending.type === 'chooseCards' && /弃/.test(s.modalReason), 5000, '等待弃牌弹窗');
-      } catch (e) {
-        return { skip: '未触发弃牌（手牌未超过体力）：' + e.message };
-      }
-      const before = await state();
-      const need = st.pending.min;
-      assert(need > 0, '弃牌张数为 0');
-      assert(st.modalTitle.indexOf('选择牌') >= 0, '弃牌弹窗标题异常：' + st.modalTitle);
-      await shot('qa_discard.png', row);
-      const modalCards = await cdp.eval(() => [].map.call(document.querySelectorAll('.pick-card'), (el) => ({
-        id: Number(el.dataset.cid),
-        name: (el.querySelector('.pc-name') || {}).textContent || '',
-      })));
-      // 优先保留【闪】【桃】【杀】与指向性锦囊，先弃置价值较低的牌，保证后续响应/出牌用例有牌可用
-      const keepScore = (name) => {
-        if (/闪/.test(name)) return 5;
-        if (/桃/.test(name)) return 4;
-        if (/杀/.test(name)) return 3;
-        if (/决斗|过河拆桥|顺手牵羊|南蛮入侵|万箭齐发|火攻|铁索连环|酒|无懈可击/.test(name)) return 2;
-        return 0;
-      };
-      const order = modalCards.slice().sort((a, b) => keepScore(a.name) - keepScore(b.name));
-      const picked = order.slice(0, need);
-      for (const c of picked) {
-        await cdp.click('.pick-card[data-cid="' + c.id + '"]');
-      }
-      const selected = await cdp.eval(() => document.querySelectorAll('.pick-card.is-picked').length);
-      assertEq(selected, need, '弃牌选中数');
-      await cdp.click('[data-m="confirm"]');
-      await waitGone('#modal-root .modal', 3000, '弃牌弹窗未关闭');
-      const after = await state();
-      assertEq(after.handDom, before.handDom - need, '弃牌后手牌数');
-      assert(after.discard > before.discard, '弃牌堆未增加');
-      row.notes.push('弃置：' + picked.map((c) => c.name).join('、'));
-      return { actual: '弃 ' + need + ' 张（' + picked.map((c) => c.name).join('、') + '），手牌 ' + before.handDom + '→' + after.handDom + '，弃牌堆 ' + before.discard + '→' + after.discard };
-    });
-
-    /* ---------- T23 响应【闪】 ---------- */
-    await runCase('T23', '响应【闪】（AI 使用【杀】时）', [
-      '等待 AI 回合中出现响应请求',
-      '若可响应，点选手牌中的【闪】',
-      '点击“打出”',
-      '若 60 秒内无【闪】可响应则记录原因',
-    ], '响应请求出现且手牌有【闪】时，点选后“打出”可用，点击后手牌减少并继续对局', 'P1', async (row) => {
+    /* ---------- T22 弃牌阶段（注入确定局面） ---------- */
+    await runCase('T22', '弃牌阶段：结束出牌 → 弃牌提示 → 弃够张数', [
+      '用固定 seed 开 1v1 正常对局并选将',
+      '等待自己出牌阶段，注入 hp=3、手牌固定 6 张',
+      '点“结束出牌”',
+      '读取弃牌提示的需弃张数并真实点选 3 张手牌 → 点“弃牌”',
+    ], '出现“弃牌阶段：请弃置 3 张手牌”提示，需弃张数=手牌 6-体力 3；选够 3 张后“弃牌”可点；确认后手牌=3、弃牌堆 +3', 'P1', async (row) => {
+      await startSelectGame('1v1', 20261121);
+      // 清掉开局阶段可能出现的技能询问（观星/洛神等），直到出现人类出牌请求
       const t0 = Date.now();
-      let sawResponse = 0, noShan = 0, passed = 0;
-      while (Date.now() - t0 < 60000) {
-        const st = await state();
-        if (st.screenActive.result || st.over) break;
-        if (st.pending) {
-          if (st.pending.type === 'response' && st.pending.need === 'shan') {
-            sawResponse++;
-            if (st.pending.options.length > 0) {
-              const cid = st.pending.options[0].cardId;
-              const before = st.handDom;
-              const cardName = await cdp.eval((id) => {
-                const el = document.querySelector('.hand-card[data-cid="' + id + '"] .hc-name');
-                return el ? el.textContent : '?';
-              }, cid);
-              await cdp.click('.hand-card[data-cid="' + cid + '"]');
-              const sel = await cdp.eval(() => ({
-                picked: document.querySelectorAll('#hand .hand-card.is-selected').length,
-                tip: (document.querySelector('#action-bar .bar-sub') || {}).textContent || '',
-                disabled: (document.querySelector('[data-act="resp-confirm"]') || {}).disabled,
-              }));
-              assert(sel.picked >= 1, '点选【闪】后手牌未高亮');
-              assert(!sel.disabled, '点选【闪】后“打出”仍禁用');
-              assert(sel.tip.indexOf('已选') >= 0, '操作条未显示已选：' + sel.tip);
-              await shot('qa_response_shan.png', row);
-              await cdp.click('[data-act="resp-confirm"]');
-              await sleep(400);
-              const after = await state();
-              assert(after.handDom < before || !after.pending || after.pending.type !== 'response',
-                '打出【闪】后手牌未减少且请求未结束');
-              row.notes.push('响应牌=' + cardName + '，选项数=' + st.pending.options.length);
-              return { actual: 'AI 第 ' + sawResponse + ' 次【杀】：点选【' + cardName + '】并打出，手牌 ' + before + '→' + after.handDom };
-            }
-            noShan++;
-            await cdp.click('[data-act="resp-pass"]').catch(() => {});
-          } else if (st.pending.type === 'play') {
-            await cdp.click('[data-act="play-end"]').catch(() => {});
-            passed++;
-          } else {
-            await pumpPending('响应等待');
-          }
+      let st = null;
+      while (Date.now() - t0 < 20000) {
+        st = await state();
+        if (st.over || st.screenActive.result) break;
+        if (st.pending && st.pending.type === 'play') break;
+        if (st.pending && st.pending.type === 'chooseOption') {
+          const n = await cdp.eval(() => document.querySelectorAll('#modal-root .option-btn').length);
+          if (n > 0) { await cdp.click('#modal-root .option-btn', n - 1); await sleep(200); continue; }
+        }
+        if (st.pending && st.pending.type === 'chooseCards') {
+          const ids = st.pending.cards.slice(0, st.pending.min || 0).map((c) => c.id);
+          for (const id of ids) await cdp.click('.hand-card[data-cid="' + id + '"]').catch(() => {});
+          await cdp.click('[data-act="pick-confirm"]').catch(() => {});
+          await cdp.click('#modal-root [data-m="confirm"]').catch(() => {});
+          await sleep(250);
+          continue;
         }
         await sleep(150);
       }
-      return { skip: '60s 内未出现可响应的【闪】：响应请求 ' + sawResponse + ' 次，其中无【闪】' + noShan + ' 次，自动结束出牌 ' + passed + ' 次' };
+      assert(st && st.pending && st.pending.type === 'play', 'T22 未到达人类出牌阶段：' + JSON.stringify(st && st.pending));
+      const inj = await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        const me = g.players[g.humanSeat];
+        while (me.hand.length < 6 && g.deck.length) me.hand.push(g.deck.pop());
+        while (me.hand.length > 6) g.toDiscard([me.hand.pop()]);
+        me.hp = 3;
+        g.emit();
+        return { hand: me.hand.length, hp: me.hp };
+      });
+      await sleep(300);
+      const before = await state();
+      assertEq(before.handDom, inj.hand, '注入后手牌数');
+      assertEq(inj.hp, 3, '注入后体力');
+      await cdp.click('[data-act="play-end"]');
+      const disc = await waitState((s) => s.pending && s.pending.type === 'chooseCards' && /弃牌阶段/.test(s.pending.reason), 12000, '等待弃牌提示');
+      assertEq(disc.pending.min, before.handDom - inj.hp, '需弃张数应=手牌-体力上限');
+      const bar = await cdp.eval(() => ({
+        title: (document.querySelector('#action-bar .bar-title') || {}).textContent || '',
+        sub: (document.querySelector('#action-bar .bar-sub') || {}).textContent || '',
+        confirm: (document.querySelector('[data-act="pick-confirm"]') || {}).textContent || '',
+        modal: document.querySelectorAll('#modal-root .modal').length,
+      }));
+      assert(/弃牌阶段/.test(bar.title), '弃牌提示标题异常：' + JSON.stringify(bar));
+      assertEq(bar.confirm, '弃牌', '弃牌按钮文案');
+      assertEq(bar.modal, 0, '手牌弃牌走操作条，不应再叠一层弹窗');
+      const ids = disc.pending.cards.slice(0, disc.pending.min).map((c) => c.id);
+      assertEq(ids.length, disc.pending.min, '可弃手牌数不足');
+      for (const id of ids) await cdp.click('.hand-card[data-cid="' + id + '"]');
+      const picked = await cdp.eval(() => ({
+        selected: document.querySelectorAll('#hand .hand-card.is-selected').length,
+        disabled: (document.querySelector('[data-act="pick-confirm"]') || {}).disabled,
+        sub: (document.querySelector('#action-bar .bar-sub') || {}).textContent || '',
+      }));
+      assertEq(picked.selected, disc.pending.min, '已选手牌数');
+      assert(!picked.disabled, '选够牌后“弃牌”仍禁用');
+      await shot('qa_discard.png', row);
+      await cdp.click('[data-act="pick-confirm"]');
+      await waitGone('[data-act="pick-confirm"]', 5000, '弃牌操作条未结束');
+      await sleep(350);
+      const after = await state();
+      assertEq(after.handDom, before.handDom - disc.pending.min, '弃牌后手牌数');
+      assertEq(after.discard, before.discard + disc.pending.min, '弃牌堆增加数');
+      row.notes.push('注入：手牌=' + before.handDom + '，体力=' + inj.hp + '，需弃=' + disc.pending.min);
+      return { actual: '提示“' + truncate(bar.title, 26) + '”；需弃 ' + disc.pending.min + ' 张=手牌 ' + before.handDom + '-体力 ' + inj.hp + '；选 ' + picked.selected + ' 张点“弃牌”，手牌 ' + before.handDom + '→' + after.handDom + '，弃牌堆 ' + before.discard + '→' + after.discard };
     });
 
-    /* ---------- T24 手牌→目标→确认 ---------- */
-    await runCase('T24', '手牌点选 → 目标座位 → 确认（含目标箭头）', [
-      '等待自己的出牌阶段',
-      '点击一张需要目标的牌',
-      '悬停合法目标座位，读取箭头 SVG',
-      '点击目标座位并确认出牌',
-    ], '手牌被选中；合法座位出现 seat-targetable；悬停出现箭头；点击后 seat-picked 且箭头 is-picked；确认后手牌减少', 'P0', async (row) => {
-      const deadline = Date.now() + 90000;
-      let attempts = 0;
-      let tested = null;
-      let lastHand = [];
-      let equipTried = false;
-      while (Date.now() < deadline && attempts < 3 && !tested) {
-        // 等自己的出牌阶段（期间自动处理响应/弃牌，避免卡死）
-        let st = null;
-        while (Date.now() < deadline) {
-          st = await state();
-          if (st.screenActive.result || st.over) break;
-          if (st.pending && st.pending.type === 'play') break;
-          if (st.pending) await pumpPending('等待出牌').catch(() => {});
-          await sleep(150);
+    /* ---------- T23 响应【闪】（注入 response 请求） ---------- */
+    await runCase('T23', '响应【闪】：注入 response 请求，真实点选并打出', [
+      '加载 1v1 冻结出牌画面',
+      '注入确定 response 请求（手牌保证有一张【闪】）',
+      '真实点击手牌 → 点“打出”',
+      '断言回答 {cardId, as:"shan"} 且手牌 -1',
+    ], '响应条提示使用【闪】；未选牌时“打出”禁用；点选手牌后高亮、“打出”可点且显示已选；打出后回答 cardId 正确、as=shan、手牌 -1', 'P1', async (row) => {
+      await cdp.navigate(BASE + '?nofx=1&demo=1&freeze=play&mode=1v1&seed=20261122');
+      await waitState((s) => s.screenActive.game && s.pending && s.pending.type === 'play', 12000, 'T23 冻结出牌画面');
+      const ctx = await cdp.eval(() => {
+        const st = SGS_UI._state();
+        const g = st.game;
+        const me = g.players[g.humanSeat];
+        let shan = me.hand.find((c) => c.name === 'shan');
+        if (!shan) {
+          const i = g.deck.findIndex((c) => c.name === 'shan');
+          if (i < 0) return { error: '手牌与牌堆均无【闪】，无法构造响应请求' };
+          shan = g.deck.splice(i, 1)[0];
+          me.hand.push(shan);
         }
-        if (!st || st.over || st.screenActive.result || !st.pending || st.pending.type !== 'play') break;
-        lastHand = st.hand;
-        const action = st.pending.actions.find((a) =>
-          a.kind === 'card' && a.maxTargets > 0 && a.subcards.length === 1 &&
-          st.hand.some((c) => c.id === a.subcards[0]));
-        if (!action) {
-          // 没有合法指向牌时，若手里有武器且未装备，先装备以扩大攻击范围，再重试
-          const equip = !equipTried && st.pending.actions.find((a) =>
-            a.kind === 'card' && a.subcards.length === 1 &&
-            st.hand.some((c) => c.id === a.subcards[0] && c.type === 'equip' && c.subtype === 'weapon'));
-          if (equip) {
-            equipTried = true;
-            await cdp.click('.hand-card[data-cid="' + equip.subcards[0] + '"]');
-            let eqs = await state();
-            if (eqs.chooseOpen) {
-              await cdp.click('#card-chooser .cc-opt', 0);
-            }
-            await sleep(350);
-            continue;
+        window.__qaResp = null;
+        SGS_UI.request({
+          type: 'response', player: me, need: 'shan',
+          options: [{ cardId: shan.id, as: 'shan', skill: null }],
+          reason: '请使用一张【闪】',
+        }, function (ans) {
+          window.__qaResp = ans;
+          if (ans && ans.cardId != null) {
+            const moved = g.removeFromHand(me, [ans.cardId]);
+            g.toDiscard(moved);
+            g.emit();
           }
-          attempts++;
-          await cdp.click('[data-act="play-end"]').catch(() => {});
-          await sleep(500);
-          continue;
-        }
-        const cid = action.subcards[0];
-        const cardName = await cdp.eval((id) => {
-          const el = document.querySelector('.hand-card[data-cid="' + id + '"] .hc-name');
-          return el ? el.textContent : '?';
-        }, cid);
-        const beforeHand = st.handDom;
-        await cdp.click('.hand-card[data-cid="' + cid + '"]');
-        let sel = await state();
-        if (sel.chooseOpen) {
-          await cdp.click('#card-chooser .cc-opt', 0);
-          sel = await state();
-        }
-        assert(sel.sel && sel.sel.action, '点选手牌后未进入选目标状态');
-        if (!(sel.targetable > 0)) {
-          await cdp.eval(() => { try { document.querySelector('[data-act="cancel"]') && document.querySelector('[data-act="cancel"]').click(); } catch (e) {} });
-          return { skip: '随机手牌没有合法目标座位（seat-targetable=0）' };
-        }
-        const targetSeat = await cdp.eval(() => {
-          const el = document.querySelector('#seats .seat-targetable');
-          return el ? el.dataset.seat : null;
         });
-        assert(targetSeat != null, '读取合法目标座位失败');
-        await cdp.move('.seat[data-seat="' + targetSeat + '"]');
-        await sleep(250);
-        const hover = await state();
-        assert(hover.aimPaths >= 1, '悬停目标时未绘制目标箭头（aim-layer path=' + hover.aimPaths + '）');
-        await shot('qa_target_arrow.png', row);
-        await cdp.eval((seat) => { const el = document.querySelector('.seat[data-seat="' + seat + '"]'); if (el) el.click(); }, targetSeat);
-        const pickedState = await state();
-        assert(pickedState.picked >= 1, '点击目标座位后未出现 seat-picked');
-        assert(pickedState.aimPaths >= 1, '选目标后箭头消失');
-        const confirmDisabled = await cdp.eval(() => (document.querySelector('[data-act="play-confirm"]') || {}).disabled);
-        assert(!confirmDisabled, '选好目标后“确认”仍禁用');
-        await cdp.eval(() => { const b = document.querySelector('[data-act="play-confirm"]'); if (b) b.click(); });
-        let after = await state();
-        const changed = (x) => x && (x.handDom < beforeHand || x.turn !== st.turn || x.phase !== st.phase ||
-          x.over || x.screenActive.result || (x.pending && x.pending.type !== 'play') || !x.pending);
-        const tw = Date.now();
-        while (Date.now() - tw < 4000 && !changed(after)) {
-          await sleep(200);
-          after = await state();
+        const def = (window.SGS_DATA && window.SGS_DATA.CARDS && window.SGS_DATA.CARDS[shan.name]) || null;
+        return { cid: shan.id, name: (def && def.name) || shan.name, hand: me.hand.length };
+      });
+      assert(!ctx.error, ctx.error || '构造响应请求失败');
+      await sleep(400);
+      const before = await state();
+      assertEq(before.handDom, ctx.hand, '注入后手牌数');
+      const bar0 = await cdp.eval(() => ({
+        title: (document.querySelector('#action-bar .bar-title') || {}).textContent || '',
+        sub: (document.querySelector('#action-bar .bar-sub') || {}).textContent || '',
+        disabled: (document.querySelector('[data-act="resp-confirm"]') || {}).disabled,
+      }));
+      assert(/闪/.test(bar0.title), '响应条未提示【闪】：' + bar0.title);
+      assert(bar0.disabled, '未选牌时“打出”应禁用');
+      await cdp.click('.hand-card[data-cid="' + ctx.cid + '"]');
+      const picked = await cdp.eval(() => ({
+        selected: document.querySelectorAll('#hand .hand-card.is-selected').length,
+        tip: (document.querySelector('#action-bar .bar-sub') || {}).textContent || '',
+        disabled: (document.querySelector('[data-act="resp-confirm"]') || {}).disabled,
+      }));
+      assertEq(picked.selected, 1, '点选【闪】后高亮数');
+      assert(!picked.disabled, '点选【闪】后“打出”仍禁用');
+      assert(picked.tip.indexOf('已选') >= 0, '操作条未显示已选：' + picked.tip);
+      await shot('qa_response_shan.png', row);
+      await cdp.click('[data-act="resp-confirm"]');
+      const ans = await cdp.eval(() => window.__qaResp);
+      assert(ans && ans.cardId === ctx.cid, '提交的 cardId 不正确：' + JSON.stringify(ans));
+      assert(ans.as === 'shan', '提交的 as 不是 shan：' + JSON.stringify(ans));
+      await sleep(300);
+      const after = await state();
+      assertEq(after.handDom, before.handDom - 1, '打出【闪】后手牌数');
+      row.notes.push('响应牌=' + ctx.name + '，选项数 1，真实点击手牌→打出');
+      return { actual: '响应条“' + truncate(bar0.title, 20) + '”；点选【' + ctx.name + '】后“打出”可点，回答 cardId=' + ans.cardId + ' as=' + ans.as + '，手牌 ' + before.handDom + '→' + after.handDom };
+    });
+
+    /* ---------- T24 手牌→目标→确认（注入 play 请求） ---------- */
+    await runCase('T24', '手牌点选 → 目标座位 → 确认（含目标箭头）', [
+      '加载 1v1 冻结出牌画面',
+      '注入保证有一张【杀】的手牌与 buildPlayActions 构造的 play 请求',
+      '真实点击手牌 → 悬停目标座位 → 点击座位 → 点“确认”',
+      '断言目标箭头、提交答案 subcards/as/targets 与手牌 -1',
+    ], '手牌被选中；合法座位出现 seat-targetable；悬停出现目标箭头；点击后 seat-picked 且箭头仍在；确认后答案 subcards=[该杀]、as="sha"、targets=[目标座位]，手牌 -1', 'P0', async (row) => {
+      await cdp.navigate(BASE + '?nofx=1&demo=1&freeze=play&mode=1v1&seed=20261123');
+      await waitState((s) => s.screenActive.game && s.pending && s.pending.type === 'play', 12000, 'T24 冻结出牌画面');
+      const ctx = await cdp.eval(() => {
+        const st = SGS_UI._state();
+        const g = st.game;
+        const me = g.players[g.humanSeat];
+        let sha = me.hand.find((c) => c.name === 'sha');
+        if (!sha) {
+          const i = g.deck.findIndex((c) => c.name === 'sha');
+          if (i < 0) return { error: '手牌与牌堆均无【杀】，无法构造出牌请求' };
+          sha = g.deck.splice(i, 1)[0];
+          me.hand.push(sha);
         }
-        if (!changed(after)) {
-          // 确认按钮偶发被重渲染吃掉：再点一次确认（若仍在）
-          if (await cdp.eval(() => !!document.querySelector('[data-act="play-confirm"]'))) {
-            await cdp.click('[data-act="play-confirm"]').catch(() => {});
-            const tw2 = Date.now();
-            while (Date.now() - tw2 < 2000 && !changed(after)) { await sleep(200); after = await state(); }
+        const actions = g.buildPlayActions(me);
+        const act = actions.find((a) => a.kind === 'card' && (a.subcards || []).length === 1 &&
+          a.subcards[0] === sha.id && (a.maxTargets || 0) > 0 && (a.targetCandidates || []).length > 0);
+        if (!act) return { error: '【杀】没有合法目标动作' };
+        window.__qaPlay = null;
+        SGS_UI.request({ type: 'play', player: me, actions: actions, reason: 'QA 出牌：手牌→目标→确认' }, function (ans) {
+          window.__qaPlay = ans;
+          if (ans && ans.kind === 'card' && ans.subcards && ans.subcards.length) {
+            const moved = g.removeFromHand(me, ans.subcards);
+            g.toDiscard(moved);
+            g.emit();
           }
-        }
-        if (!changed(after)) {
-          return { skip: '确认出牌后手牌/状态 6s 内无变化（' + cardName + '→座位' + targetSeat + '），可能是 UI 重渲染竞态；已由 T24b 覆盖箭头' };
-        }
-        tested = { cardName, targetSeat, hover, beforeHand, afterHand: after.handDom };
+        });
+        return { cid: sha.id, as: act.as, target: act.targetCandidates[0], hand: me.hand.length };
+      });
+      assert(!ctx.error, ctx.error || '构造出牌请求失败');
+      await sleep(400);
+      const before = await state();
+      assert(before.pending && before.pending.type === 'play', '注入后 pending 不是 play：' + JSON.stringify(before.pending));
+      const targetSeat = String(ctx.target);
+      const cardName = await cdp.eval((id) => {
+        const el = document.querySelector('.hand-card[data-cid="' + id + '"] .hc-name');
+        return el ? el.textContent : '?';
+      }, ctx.cid);
+      await cdp.click('.hand-card[data-cid="' + ctx.cid + '"]');
+      let sel = await state();
+      if (sel.chooseOpen) {
+        await cdp.click('#card-chooser .cc-opt', 0);
+        sel = await state();
       }
-      if (!tested) {
-        const names = lastHand.map((c) => c.name).join('、');
-        return { skip: '90s/3 个出牌阶段内无合法指向性卡牌：' + names };
-      }
-      // 结束剩余出牌，避免阻塞后续流程
-      try {
-        const st2 = await state();
-        if (st2.pending && st2.pending.type === 'play') await cdp.click('[data-act="play-end"]');
-        if (st2.pending && st2.pending.type === 'chooseCards') await pumpPending('出牌后弃牌');
-      } catch (e) { /* ignore */ }
-      row.notes.push('出牌=' + tested.cardName + ' → 座位 ' + tested.targetSeat + '，悬停箭头 ' + tested.hover.aimPaths + ' 条');
-      return { actual: '【' + tested.cardName + '】→ 座位 ' + tested.targetSeat + '，箭头=' + tested.hover.aimPaths + '，确认后手牌 ' + tested.beforeHand + '→' + tested.afterHand };
+      assert(sel.sel && sel.sel.action && sel.sel.action.kind === 'card', '点选【杀】后未进入选目标状态');
+      assertEq(sel.sel.cards.join(','), String(ctx.cid), '选中的牌 id');
+      assert(sel.targetable >= 1, '未出现合法目标座位（seat-targetable=0）');
+      await cdp.move('.seat[data-seat="' + targetSeat + '"]');
+      await sleep(300);
+      const hover = await state();
+      assert(hover.aimPaths >= 1, '悬停目标时未绘制目标箭头（aim-layer path=' + hover.aimPaths + '）');
+      await shot('qa_target_arrow.png', row);
+      await cdp.click('.seat[data-seat="' + targetSeat + '"]');
+      const pickedState = await state();
+      assert(pickedState.picked >= 1, '点击目标座位后未出现 seat-picked');
+      assert(pickedState.aimPaths >= 1, '选目标后箭头消失');
+      const confirmDisabled = await cdp.eval(() => (document.querySelector('[data-act="play-confirm"]') || {}).disabled);
+      assert(!confirmDisabled, '选好目标后“确认”仍禁用');
+      await cdp.click('[data-act="play-confirm"]');
+      const ans = await cdp.eval(() => window.__qaPlay);
+      assert(ans && ans.kind === 'card', '未提交出牌答案：' + JSON.stringify(ans));
+      assertEq((ans.subcards || []).join(','), String(ctx.cid), '提交的 subcards');
+      assertEq(ans.as, ctx.as, '提交的 as');
+      assertEq((ans.targets || []).join(','), targetSeat, '提交的 targets');
+      await sleep(300);
+      const after = await state();
+      assertEq(after.handDom, before.handDom - 1, '确认出牌后手牌数');
+      await resetMenu();
+      row.notes.push('出牌=【' + cardName + '】→座位 ' + targetSeat + '，悬停箭头 ' + hover.aimPaths + ' 条');
+      return { actual: '【' + cardName + '】→座位 ' + targetSeat + '，箭头=' + hover.aimPaths + '，答案 subcards=' + JSON.stringify(ans.subcards) + ' as=' + ans.as + ' targets=' + JSON.stringify(ans.targets) + '，手牌 ' + before.handDom + '→' + after.handDom };
     });
 
     /* ---------- T25 1v1 结算一致性 ---------- */
@@ -3455,14 +3504,18 @@ function pageState() {
         return { logs, gens, sfxKeys };
       });
       const normOwner = (s) => String(s || '').replace(/^#\d+\s*/, '').replace(/\s*对\s+.+$/, '').replace(/^你（(.+)）$/, '$1').trim();
-      // 确定性 owner 场景：1/2 号位都拥有【仁德】，战报写 2 号位发动，验证不会取第一个有该技能的 1 号位
+      // 确定性 owner 场景：1/2 号位使用真实武将（马超/庞德，均拥有【马术】），
+      // 战报写 2 号位发动，验证不会取第一个有该技能的 1 号位
       const synthetic = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         const p1 = g.players[1], p2 = g.players[2];
-        p1.skills = ['rende']; p2.skills = ['rende'];
+        const gen1 = (SGS_DATA.GENERALS || []).find((x) => x.name === '马超');
+        const gen2 = (SGS_DATA.GENERALS || []).find((x) => x.name === '庞德');
+        p1.general = gen1; p1.skills = gen1.skills.slice(); p1.kingdom = gen1.kingdom; p1.gender = gen1.gender;
+        p2.general = gen2; p2.skills = gen2.skills.slice(); p2.kingdom = gen2.kingdom; p2.gender = gen2.gender;
         window.__qaAudioGeneral = [];
         g.logs = [];
-        g.logs.push({ type: 'skill', text: p2.general.name + ' 发动【仁德】' });
+        g.logs.push({ type: 'skill', text: p2.general.name + ' 发动【马术】' });
         SGS_UI.render(g);
         const calls = (window.__qaAudioGeneral || []).filter((x) => x.kind === 'skill');
         return {
@@ -3506,7 +3559,8 @@ function pageState() {
       await startFrozenDemo8p();
       const snap = await cdp.eval(() => {
         const g = SGS_UI._state().game;
-        g.players.forEach((p) => { p.skills = []; });
+        // 任务 6：保留真实武将技能，不再清空 p.skills 造成「武将/技能不一致」；
+        // 合成日志的发动者名与真实武将都不匹配，不会误触发武将语音。
         g.logs = g.logs || [];
         g.logs.length = 0;
         for (let i = 0; i < 5; i++) g.logs.push({ type: 'skill', text: '测试武将' + i + ' 发动【测试技能' + (i + 1) + '】' });
@@ -4579,7 +4633,12 @@ function pageState() {
       await waitState((s) => s.screenActive.game && s.seats === 7 && s.pending && s.pending.type === 'play' && s.pending.seat === 0, 35000, 'T57 冻结出牌请求');
       const setup = await cdp.eval(() => {
         const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
-        me.skills = ['wusheng'];
+        // 任务 6：用真正拥有【武圣】的关羽，不再把技能注入随机武将
+        const gen = (SGS_DATA.GENERALS || []).find((x) => x.name === '关羽');
+        me.general = gen;
+        me.skills = gen.skills.slice();
+        me.kingdom = gen.kingdom; me.gender = gen.gender;
+        me.maxHp = gen.hp + (me.role === 'lord' ? 1 : 0); me.hp = me.maxHp;
         me.equips = me.equips || {};
         const eq = g.makeCard('qilin', 'heart', 5, 990101);
         me.equips.weapon = eq;
@@ -4641,7 +4700,12 @@ function pageState() {
       await waitState((s) => s.screenActive.game && s.seats === 7 && s.pending && s.pending.type === 'play' && s.pending.seat === 0, 35000, 'T58 冻结出牌请求');
       const setup = await cdp.eval(() => {
         const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
-        me.skills = ['wusheng'];
+        // 任务 6：用真正拥有【武圣】的关羽，不再把技能注入随机武将
+        const gen = (SGS_DATA.GENERALS || []).find((x) => x.name === '关羽');
+        me.general = gen;
+        me.skills = gen.skills.slice();
+        me.kingdom = gen.kingdom; me.gender = gen.gender;
+        me.maxHp = gen.hp + (me.role === 'lord' ? 1 : 0); me.hp = me.maxHp;
         me.equips = me.equips || {};
         const eq = g.makeCard('qilin', 'heart', 5, 990101);
         me.equips.weapon = eq;
@@ -4709,7 +4773,12 @@ function pageState() {
       await waitState((s) => s.screenActive.game && s.seats === 7 && s.pending && s.pending.type === 'play' && s.pending.seat === 0, 35000, 'T59 冻结出牌请求');
       const setup = await cdp.eval(() => {
         const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
-        me.skills = ['qixi'];
+        // 任务 6：用真正拥有【奇袭】的甘宁
+        const gen = (SGS_DATA.GENERALS || []).find((x) => x.name === '甘宁');
+        me.general = gen;
+        me.skills = gen.skills.slice();
+        me.kingdom = gen.kingdom; me.gender = gen.gender;
+        me.maxHp = gen.hp + (me.role === 'lord' ? 1 : 0); me.hp = me.maxHp;
         me.equips = me.equips || {};
         const eq = g.makeCard('qinglong', 'spade', 5, 990102);
         me.equips.weapon = eq;
@@ -4815,7 +4884,12 @@ function pageState() {
       await waitState((s) => s.screenActive.game && s.seats === 7 && s.pending && s.pending.type === 'play' && s.pending.seat === 0, 35000, 'T61 冻结出牌请求');
       const setup = await cdp.eval(() => {
         const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
-        me.skills = ['zhiheng'];
+        // 任务 6：用真正拥有【制衡】的孙权
+        const gen = (SGS_DATA.GENERALS || []).find((x) => x.name === '孙权');
+        me.general = gen;
+        me.skills = gen.skills.slice();
+        me.kingdom = gen.kingdom; me.gender = gen.gender;
+        me.maxHp = gen.hp + (me.role === 'lord' ? 1 : 0); me.hp = me.maxHp;
         me.equips = me.equips || {};
         me.equips.weapon = g.makeCard('qilin', 'heart', 5, 990101);
         const acts = g.buildPlayActions(me).filter((a) => a.kind === 'skill' && a.skill === 'zhiheng');
@@ -4896,8 +4970,10 @@ function pageState() {
       const CASES = [
         { key: '出牌', en: 'play', type: 'play', reason: 'QA 出牌读秒', where: 'bar', seconds: '90s' },
         { key: '响应', en: 'response', type: 'response', reason: 'QA 响应读秒', where: 'bar', seconds: '45s' },
-        { key: '选牌', en: 'pick', type: 'chooseCards', reason: 'QA 选牌读秒', where: 'bar', seconds: '60s' },
-        { key: '弹窗', en: 'modal', type: 'chooseTargets', reason: 'QA 弹窗读秒', where: 'hand', seconds: '60s' },
+        // 选牌：操作条上的「确认/需选择」在未选够时是禁用态，读秒按规则退到手牌区角标
+        { key: '选牌', en: 'pick', type: 'chooseCards', reason: 'QA 选牌读秒', where: 'handOrBar', seconds: '60s' },
+        // 选目标：确认禁用时读秒落在浮条「取消」上
+        { key: '弹窗', en: 'modal', type: 'chooseTargets', reason: 'QA 弹窗读秒', where: 'pickOrHand', seconds: '60s' },
       ];
       const report = [];
       for (const vp of VIEWS) {
@@ -4918,7 +4994,9 @@ function pageState() {
           const spots = await countdownSpots();
           report.push({ vp: vp.id, type: c.key, spots: spots });
           assertEq(spots.length, 1, vp.id + '/' + c.key + ' 读秒应只显示 1 处：' + JSON.stringify(spots));
-          const whereOk = c.where === 'bar' ? spots[0].where.indexOf('bar') === 0 : spots[0].where === 'hand';
+          const whereOk = c.where === 'bar' ? spots[0].where.indexOf('bar') === 0
+            : (c.where === 'handOrBar' ? (spots[0].where === 'hand' || spots[0].where.indexOf('bar') === 0)
+              : (c.where === 'pickOrHand' ? (spots[0].where.indexOf('pick') === 0 || spots[0].where === 'hand') : spots[0].where === 'hand'));
           assert(whereOk, vp.id + '/' + c.key + ' 读秒位置错误（期望 ' + c.where + '）：' + JSON.stringify(spots));
           assert(spots[0].text.indexOf(c.seconds) >= 0, vp.id + '/' + c.key + ' 读秒应为 ' + c.seconds + '：' + spots[0].text);
           // 截图取证：792/1280 各拍出牌/响应/选牌；弹窗读秒在手牌角标，另拍 792 一张

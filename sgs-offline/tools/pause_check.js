@@ -37,8 +37,10 @@ function check(name, cond, detail) {
 // 倒计时只显示一处：优先主操作按钮（.bar-btn.is-primary/.is-danger），
 // 没有主按钮时才在手牌区角标 / 顶栏 / 中央计时。四处都读，取第一个有值的。
 function readCountdown() {
-  const bar = document.querySelector('#action-bar .bar-btn.is-primary, #action-bar .bar-btn.is-danger');
-  const list = [bar, document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')];
+  const list = [].concat(
+    Array.from(document.querySelectorAll('#action-bar .bar-btn, #action-bar .bar-option, #pick-bar [data-pick]')),
+    [document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')]
+  );
   for (const el of list) {
     if (!el) continue;
     const m = String(el.textContent || '').match(/(\d+)\s*s/);
@@ -49,8 +51,10 @@ function readCountdown() {
 
 async function countdown(page) {
   return page.evaluate(() => {
-    const bar = document.querySelector('#action-bar .bar-btn.is-primary, #action-bar .bar-btn.is-danger');
-    const list = [bar, document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')];
+    const list = [].concat(
+      Array.from(document.querySelectorAll('#action-bar .bar-btn, #action-bar .bar-option, #pick-bar [data-pick]')),
+      [document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')]
+    );
     for (const el of list) {
       if (!el) continue;
       const m = String(el.textContent || '').match(/(\d+)\s*s/);
@@ -64,8 +68,9 @@ async function snapshot(page) {
   return page.evaluate(() => {
     const st = window.SGS_UI && window.SGS_UI._state ? window.SGS_UI._state() : null;
     const g = st && st.game;
-    const bar = document.querySelector('#action-bar .bar-btn.is-primary, #action-bar .bar-btn.is-danger');
-    const el = (bar && /\d+\s*s/.test(bar.textContent || '')) ? bar : document.getElementById('tb-count');
+    const scan = Array.from(document.querySelectorAll('#action-bar button, #pick-bar button'))
+      .filter((b) => /\d+\s*s/.test(b.textContent || ''));
+    const el = scan[0] || document.getElementById('tb-count');
     const req = st && st.pending && st.pending.req ? st.pending.req : null;
     return {
       logs: g ? g.logs.length : -1,
@@ -121,8 +126,8 @@ async function resume(page) {
 async function runTiming(page, label, expectSecs) {
   // 先等读秒走低，确保「恢复不重置」可判别
   await page.waitForFunction((secs) => {
-    const bar = document.querySelector('#action-bar .bar-btn.is-primary, #action-bar .bar-btn.is-danger');
-    const list = [bar, document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')];
+    const list = Array.from(document.querySelectorAll('#action-bar button, #pick-bar button'))
+      .concat([document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')]);
     for (const el of list) {
       if (!el) continue;
       const m = String(el.textContent || '').match(/(\d+)\s*s/);
@@ -188,21 +193,29 @@ async function openHumanGame(page) {
   await page.goto(BASE + '?mode=1v1&screen=select&seed=12345&pace=fast&speed=0', { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForSelector('.general-card', { timeout: 20000 });
   await page.click('.general-card[data-index="0"]');
-  await page.waitForFunction(() => { const b = document.getElementById('btn-general-confirm'); return b && !b.disabled; }, { timeout: 5000 });
+  await page.waitForFunction(() => { const b = document.getElementById('btn-general-confirm'); return b && !b.disabled; }, { timeout: 5000, polling: 100 });
   await page.click('#btn-general-confirm');
   await page.waitForFunction(() => {
     const st = window.SGS_UI && window.SGS_UI._state ? window.SGS_UI._state() : null;
     return !!(st && st.pending && st.pending.req && st.pending.req.type === 'play');
-  }, { timeout: 30000 });
+  }, { timeout: 30000, polling: 100 });
   await page.waitForFunction(() => {
-    const bar = document.querySelector('#action-bar .bar-btn.is-primary, #action-bar .bar-btn.is-danger');
-    if (bar && /\d+\s*s/.test(bar.textContent || '')) return true;
-    const el = document.getElementById('hand-timer') || document.getElementById('tb-count');
-    return !!(el && /\d+\s*s/.test(el.textContent || ''));
-  }, { timeout: 10000 });
+    const list = Array.from(document.querySelectorAll('#action-bar .bar-btn, #action-bar .bar-option, #pick-bar [data-pick]'))
+      .concat([document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')]);
+    return list.some((el) => el && /\d+\s*s/.test(el.textContent || ''));
+  }, { timeout: 10000, polling: 100 });
 }
 
 async function injectPeachRequest(page) {
+  // 先结束掉上一步残留的出牌请求，避免注入的求桃请求被旧请求/自动代操作覆盖
+  await page.evaluate(() => {
+    const st = window.SGS_UI && window.SGS_UI._state ? window.SGS_UI._state() : null;
+    if (st && st.pending) {
+      const t = st.pending.req && st.pending.req.type;
+      window.SGS_UI.answerPending(t === 'play' ? { kind: 'end' } : null);
+    }
+  });
+  await sleep(500);
   await page.evaluate(() => {
     const st = window.SGS_UI._state();
     const g = st.game;
@@ -217,17 +230,37 @@ async function injectPeachRequest(page) {
     };
     g.askForPeach(healer, dying);
   });
+  try {
+    await page.waitForFunction(() => {
+      const st = window.SGS_UI && window.SGS_UI._state ? window.SGS_UI._state() : null;
+      const req = st && st.pending && st.pending.req;
+      return !!(req && req.type === 'response' && /桃/.test(req.reason || ''));
+    }, { timeout: 10000, polling: 100 });
+  } catch (e) {
+    const dbg = await page.evaluate(() => {
+      const st = window.SGS_UI && window.SGS_UI._state ? window.SGS_UI._state() : null;
+      const req = st && st.pending && st.pending.req;
+      return { pending: req ? req.type : null, reason: req ? (req.reason || '') : '', phase: st && st.game ? st.game.phase : null, paused: !!(st && st.game && st.game.paused) };
+    });
+    console.error('[peach 注入未生效]', JSON.stringify(dbg));
+    throw e;
+  }
   await page.waitForFunction(() => {
-    const st = window.SGS_UI && window.SGS_UI._state ? window.SGS_UI._state() : null;
-    const req = st && st.pending && st.pending.req;
-    return !!(req && req.type === 'response' && /桃/.test(req.reason || ''));
-  }, { timeout: 10000 });
-  await page.waitForFunction(() => {
-    const bar = document.querySelector('#action-bar .bar-btn.is-primary, #action-bar .bar-btn.is-danger');
-    if (bar && /\d+\s*s/.test(bar.textContent || '')) return true;
+    const list = Array.from(document.querySelectorAll('#action-bar button, #pick-bar button'));
+    if (list.some((el) => /\d+\s*s/.test(el.textContent || ''))) return true;
     const el = document.getElementById('hand-timer') || document.getElementById('tb-count');
     return !!(el && /\d+\s*s/.test(el.textContent || ''));
-  }, { timeout: 10000 });
+  }, { timeout: 10000 }).catch(async (e) => {
+    const dbg = await page.evaluate(() => {
+      const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+      const req = st && st.pending && st.pending.req;
+      const txt = Array.from(document.querySelectorAll('#action-bar button, #pick-bar button, #hand-timer, #tb-count, #orbit-timer'))
+        .map((b) => (b.className || b.id) + '=' + (b.textContent || '').trim()).slice(0, 8);
+      return { pending: req ? req.type : null, reason: req ? (req.reason || '') : '', btns: txt, screen: st ? st.screen : null };
+    });
+    console.error('[倒计时等待失败]', JSON.stringify(dbg));
+    throw e;
+  });
 }
 
 (async () => {
