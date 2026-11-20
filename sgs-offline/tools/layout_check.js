@@ -6,6 +6,8 @@
  *   node tools/layout_check.js --viewport=412x915 --scene=play5,target
  *   node tools/layout_check.js --viewport=323x792 --scene=all --no-shot
  *   node tools/layout_check.js --scene=judge       # 只跑判定浮层，遍历全部 10 个视口
+ *   node tools/layout_check.js --scene=menu        # 主菜单 5 短横屏 × 6 模式可达性 + b8j/9b 截图
+ *   node tools/layout_check.js --scene=menu --viewport=998x448 --no-shot
  * 说明：puppeteer-core 启动本机 Chrome，不下载 Chromium；只读页面，不修改业务源码。
  */
 'use strict';
@@ -61,6 +63,18 @@ const ONLY_MODE = A.mode && ['8p','3v3','1v1','5p'].indexOf(String(A.mode)) >= 0
 const onlyVp = A.viewport ? VIEWPORTS.filter(v => v.id === A.viewport || String(v.width) === A.viewport) : VIEWPORTS;
 const onlyScene = A.scene && A.scene !== 'all' ? String(A.scene).split(',') : null;
 
+/* 10.2 主菜单矩阵：792×323～1067×480 短横屏，六种模式。
+   998×448 是 APK 实测 CSS 视口，正好踩在 (orientation:landscape) and (min-width:998px)
+   断点上，与 997×448 规则不同，必须单独覆盖。 */
+const MENU_MODES = ['5p', '8p', '1v1', '2v2', '3v3', 'ddz'];
+const MENU_VPS = [
+  { id: '792x323', width: 792, height: 323 },
+  { id: '915x412', width: 915, height: 412 },
+  { id: '997x448', width: 997, height: 448 },
+  { id: '998x448', width: 998, height: 448 },
+  { id: '1067x480', width: 1067, height: 480 },
+];
+
 function ensureDirs() {
   fs.mkdirSync(OUT, { recursive: true });
   if (full && !A['no-rotate']) {
@@ -99,6 +113,136 @@ function cssPath(el) {
   return parts.join(' > ');
 }
 
+/* ---------- 10.2 主菜单「视口 × 模式」可达性 ----------
+ * 每个模式下主菜单关键项（开始游戏 / 牌堆 / 节奏，1v1 另加单挑将池）必须：
+ *   visible    = 完整落在「视口 ∩ 所有 overflow!=visible 祖先的 client 区」内，且中心点 elementFromPoint 命中自身或子元素
+ *   scrollable = 不满足上面时，在其可滚动祖先（overflow auto/scroll 且真的溢出）内 scrollIntoView 后必须满足
+ *   unreachable= 以上都失败（P1）
+ * 同时检查：.screen 唯一且为 menu、模式真的切换成功、整框内容不被裁、左列内容溢出时必须能滚。
+ * 只在页面上下文执行，不引用外部函数，供 page.evaluate(auditMenuMatrix, {mode}) 调用。
+ */
+function auditMenuMatrix(arg) {
+  const out = { screen: '', mode: '', issues: [], groups: {}, keys: [], left: {}, frame: {} };
+  const add = (level, type, selector, measure) => out.issues.push({ level, type, selector, measure: measure || '' });
+  const vis = (el) => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+    return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01;
+  };
+  const rect = (el) => {
+    const r = el.getBoundingClientRect();
+    return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), w: Math.round(r.width), h: Math.round(r.height) };
+  };
+
+  // 1) 屏幕唯一且就是主菜单
+  const screens = Array.from(document.querySelectorAll('.screen')).filter((e) => getComputedStyle(e).display !== 'none');
+  if (screens.length !== 1) add('P0', '.screen 同时可见数量不为1', '.screen', 'count=' + screens.length + ' visible=' + screens.map((e) => '#' + e.id).join(','));
+  else out.screen = screens[0].id;
+  if (screens.length === 1 && screens[0].id !== 'screen-menu') add('P0', '主菜单未激活', '.screen', screens[0].id);
+
+  // 2) 模式真的切过去了；1v1 必须多出「单挑将池」
+  const on = document.querySelector('#seg-mode .seg-btn.is-on');
+  out.mode = on ? on.dataset.mode : '';
+  if (out.mode !== arg.mode) add('P1', '菜单模式未切换', '#seg-mode', 'want=' + arg.mode + ' got=' + out.mode);
+  const duel = document.getElementById('row-duel-pool');
+  const duelVis = vis(duel);
+  if (arg.mode === '1v1' && !duelVis) add('P1', '单挑模式未显示单挑将池', '#row-duel-pool', duel ? 'display=' + getComputedStyle(duel).display : 'missing');
+  if (arg.mode !== '1v1' && duelVis) add('P1', '非单挑模式显示单挑将池', '#row-duel-pool', 'mode=' + arg.mode);
+
+  const menu = document.getElementById('screen-menu');
+  const frame = document.querySelector('#screen-menu .b5-menu');
+  const left = document.querySelector('#screen-menu .b5-left');
+  const fcs = getComputedStyle(frame), lcs = getComputedStyle(left);
+  out.frame = Object.assign(rect(frame), {
+    cssHeight: fcs.height, maxHeight: fcs.maxHeight, rows: fcs.gridTemplateRows, alignItems: fcs.alignItems,
+    zoom: fcs.zoom || '1', scrollHeight: frame.scrollHeight, clientHeight: frame.clientHeight, overflow: fcs.overflow,
+  });
+  out.left = Object.assign(rect(left), { scrollHeight: left.scrollHeight, clientHeight: left.clientHeight, overflowY: lcs.overflowY, minHeight: lcs.minHeight, canScroll: false, maxScroll: 0 });
+
+  // 3) 整框内容被裁：内容高于可视高度（#screen-menu 多为 overflow:hidden）
+  if (frame.scrollHeight > frame.clientHeight + 1) add('P1', '主菜单内容被裁切', '.b5-menu', `scrollH=${frame.scrollHeight} clientH=${frame.clientHeight} overflow=${fcs.overflow}`);
+
+  // 4) 左列内容溢出时必须真的能滚动（scrollTop 可变化）
+  if (left.scrollHeight > left.clientHeight + 1) {
+    const t = left.scrollTop;
+    left.scrollTop = 1e6;
+    out.left.canScroll = left.scrollTop > 0;
+    out.left.maxScroll = Math.round(left.scrollTop);
+    left.scrollTop = t;
+    if (!out.left.canScroll) add('P1', '左列内容溢出但不可滚动', '.b5-left', `scrollH=${left.scrollHeight} clientH=${left.clientHeight} overflowY=${lcs.overflowY}`);
+  }
+
+  // 5) 裁剪区 = 视口 ∩ 所有 overflow!=visible 祖先的 client 区
+  const clipOf = (el) => {
+    const r = { t: 0, l: 0, b: innerHeight, r: innerWidth };
+    for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+      const c = getComputedStyle(n);
+      if (c.overflowX !== 'visible' || c.overflowY !== 'visible') {
+        const b = n.getBoundingClientRect();
+        r.t = Math.max(r.t, b.top); r.l = Math.max(r.l, b.left);
+        r.b = Math.min(r.b, b.bottom); r.r = Math.min(r.r, b.right);
+      }
+    }
+    return r;
+  };
+  const fullyIn = (el, clip) => {
+    // 容差 1.5px：1067×480 的 .b5-menu 带 zoom:1.07，滚到底时 scrollTop 取整会留下 <1px
+    // 的亚像素差（实测 0.69px），元素本体已完整可点，不应判为不可达。
+    const TOL = 1.5;
+    const b = el.getBoundingClientRect();
+    return b.top >= clip.t - TOL && b.bottom <= clip.b + TOL && b.left >= clip.l - TOL && b.right <= clip.r + TOL;
+  };
+  const hitSelf = (el) => {
+    const b = el.getBoundingClientRect(), clip = clipOf(el);
+    const x = Math.min(Math.max(b.left + b.width / 2, clip.l + 1), clip.r - 1);
+    const y = Math.min(Math.max(b.top + b.height / 2, clip.t + 1), clip.b - 1);
+    const hit = document.elementFromPoint(x, y);
+    return !!(hit && (hit === el || el.contains(hit)));
+  };
+  const scrollersOf = (el) => {
+    const list = [];
+    for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+      const c = getComputedStyle(n);
+      if (/(auto|scroll)/.test(c.overflowY) && n.scrollHeight > n.clientHeight + 1) list.push(n);
+    }
+    return list;
+  };
+  const checkKey = (name, sel) => {
+    const el = document.querySelector(sel);
+    if (!el || !vis(el)) return { name, sel, state: 'hidden' };
+    let state = 'unreachable';
+    if (fullyIn(el, clipOf(el)) && hitSelf(el)) state = 'visible';
+    else {
+      const scrollers = scrollersOf(el);
+      if (scrollers.length) {
+        const saved = scrollers.map((s) => s.scrollTop);
+        el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        state = (fullyIn(el, clipOf(el)) && hitSelf(el)) ? 'scrollable' : 'unreachable';
+        scrollers.forEach((s, i) => { s.scrollTop = saved[i]; });
+      }
+    }
+    if (state === 'unreachable') add('P1', '菜单关键项不可达', sel, name + ' ' + JSON.stringify(rect(el)));
+    return { name, sel, state, rect: rect(el) };
+  };
+  out.keys.push(checkKey('开始游戏', '#btn-start'));
+  out.keys.push(checkKey('牌堆', '#row-deck'));
+  out.keys.push(checkKey('节奏', '#screen-menu .b5-adv'));
+  if (arg.mode === '1v1') out.keys.push(checkKey('单挑将池', '#row-duel-pool'));
+
+  // 6) 分组可见性（报告素材）
+  const groups = { modes: '#seg-mode', packs: '#seg-packs', duel: '#row-duel-pool', deck: '#row-deck', pace: '#screen-menu .b5-adv', actions: '#screen-menu .b5-actions' };
+  Object.keys(groups).forEach((k) => {
+    const el = document.querySelector(groups[k]);
+    if (!el || !vis(el)) { out.groups[k] = { visible: false }; return; }
+    out.groups[k] = { visible: true, fully: fullyIn(el, clipOf(el)), rect: rect(el) };
+  });
+
+  // 截图/读数都从顶部开始
+  if (left) left.scrollTop = 0;
+  if (menu) menu.scrollTop = 0;
+  return out;
+}
+
 async function main() {
   ensureDirs();
   const whitelist = readWhitelist();
@@ -134,6 +278,80 @@ async function main() {
         };
       }
     } catch (e) { /* first incremental run */ }
+  }
+  /* 10.2：主菜单 × 模式矩阵。用法：
+   *   node tools/layout_check.js --scene=menu                  # 5 个短横屏视口 × 6 模式
+   *   node tools/layout_check.js --scene=menu --viewport=997x448 --no-shot
+   * 截图写 out/ui/b8j/9b_menu_<mode>_<vp>.jpg（JPEG q70、dsf=1，拍前断言 menu + 空闲）。
+   * 注意：?mode= 会被 index.html 末尾内联启动脚本按 localStorage 覆盖，这里按真实用户
+   * 操作点 #seg-mode 的模式按钮，确保测到的就是画面上的模式。 */
+  if (A.scene === 'menu') {
+    const menuVps = A.viewport ? MENU_VPS.filter(v => v.id === A.viewport || String(v.width) === A.viewport) : MENU_VPS;
+    if (!menuVps.length) { console.error('MENU: 未知视口', A.viewport, '可选', MENU_VPS.map(v => v.id).join(',')); process.exit(2); }
+    const B8J = path.join(OUT, 'b8j');
+    fs.mkdirSync(B8J, { recursive: true });
+    const matrix = [], menuIssues = [], shots = [];
+    for (const vp of menuVps) {
+      await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+      for (const mode of MENU_MODES) {
+        await page.goto(BASE + '?screen=menu', { waitUntil: 'domcontentloaded', timeout: 20000 });
+        await page.waitForFunction(() => document.querySelector('#screen-menu.is-active'), { timeout: 15000 }).catch(() => {});
+        await sleep(250);
+        const clicked = await page.evaluate((m) => {
+          const b = document.querySelector('#seg-mode [data-mode="' + m + '"]');
+          if (!b) return false;
+          if (!b.classList.contains('is-on')) b.click();
+          return b.classList.contains('is-on');
+        }, mode);
+        await sleep(350);
+        const idle = await waitForIdle(page, 4000);
+        const m = await page.evaluate(auditMenuMatrix, { mode });
+        m.issues.forEach(i => { i.viewport = vp.id; i.mode = mode; i.scene = 'menu'; menuIssues.push(i); });
+        if (!clicked) menuIssues.push({ level: 'P1', type: '菜单模式未切换', selector: '#seg-mode', measure: mode, viewport: vp.id, mode, scene: 'menu' });
+        if (!idle.idle) menuIssues.push({ level: 'P1', type: '主菜单截图非空闲', selector: '.screen', measure: 'residue=' + idle.residue.join(','), viewport: vp.id, mode, scene: 'menu' });
+        // 截图：断言只有一个 .screen 且为 menu、无 toast / 阶段大字，且动画已空闲
+        if (!A['no-shot']) {
+          const cond = await page.evaluate(() => {
+            const screens = Array.from(document.querySelectorAll('.screen')).filter((e) => getComputedStyle(e).display !== 'none');
+            const live = (sel) => Array.from(document.querySelectorAll(sel)).filter((e) => {
+              const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+              return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01;
+            }).length;
+            return { screens: screens.map((e) => e.id), toast: live('.toast'), banner: live('.phase-banner.is-on'), flow: live('.flow-card,.fx-card,.fx-float') };
+          });
+          const okShot = idle.idle && cond.screens.length === 1 && cond.screens[0] === 'screen-menu' && !cond.toast && !cond.banner && !cond.flow;
+          if (okShot) {
+            const f = path.join(B8J, `9b_menu_${mode}_${vp.id}.jpg`);
+            await page.screenshot({ path: f, type: 'jpeg', quality: 70, fullPage: false });
+            shots.push({ viewport: vp.id, mode, path: path.relative(ROOT, f), bytes: fs.statSync(f).size, idle: true, screen: 'screen-menu' });
+          } else {
+            menuIssues.push({ level: 'P1', type: '主菜单截图条件不满足', selector: '.screen', measure: JSON.stringify(cond), viewport: vp.id, mode, scene: 'menu' });
+          }
+        }
+        matrix.push({ viewport: vp.id, width: vp.width, height: vp.height, mode, clicked, idle: idle.idle, screen: m.screen, frame: m.frame, left: m.left, groups: m.groups, keys: m.keys });
+        console.log('MENU_MATRIX', JSON.stringify({
+          vp: vp.id, mode,
+          frame: { h: m.frame.cssHeight, maxH: m.frame.maxHeight, rows: m.frame.rows, scrollH: m.frame.scrollHeight, clientH: m.frame.clientHeight, overflow: m.frame.overflow },
+          left: { clientH: m.left.clientHeight, scrollH: m.left.scrollHeight, canScroll: m.left.canScroll, maxScroll: m.left.maxScroll, overflowY: m.left.overflowY },
+          keys: m.keys.map(k => k.state[0] + ':' + k.name).join(' '),
+        }));
+      }
+    }
+    const outFile = path.join(B8J, 'menu-matrix.json');
+    fs.writeFileSync(outFile, JSON.stringify({ generated: new Date().toISOString(), viewports: menuVps.map(v => v.id), modes: MENU_MODES, matrix, issues: menuIssues, shots }, null, 2));
+    const bad = menuIssues.filter(x => x.level === 'P0' || x.level === 'P1');
+    console.log('MENU_SUMMARY', JSON.stringify({ rows: matrix.length, shots: shots.length, P0: bad.filter(x => x.level === 'P0').length, P1: bad.filter(x => x.level === 'P1').length }));
+    if (bad.length) {
+      bad.slice(0, 80).forEach(i => console.log(i.level, i.type, i.viewport, i.mode, i.selector, i.measure));
+      process.exitCode = 1;
+    } else {
+      console.log('MENU_NO_P0_P1', 'rows=' + matrix.length);
+    }
+    shots.forEach(s => console.log('SHOT', s.path));
+    console.log('REPORT', path.relative(ROOT, outFile));
+    await browser.close();
+    try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch (e) { /* ignore */ }
+    return;
   }
   if (A.menu) {
     const B5 = path.join(OUT, 'b6');
@@ -667,7 +885,9 @@ async function runScene(page, vp, mode, scene, whitelist) {
       }
     } else if (scene === 'liftbar') {
       // 7.8：手牌上抬与桌面右下角操作按钮的关系。依次选最左、中间、最右、全部。
-      setHand(6);
+      // 任务 7：手牌要足够多，最右一张才会横向落在右下角按钮正下方（997×448 用 10 张、792×323 用 8 张）
+      const liftN = innerWidth >= 900 ? 10 : 8;
+      setHand(liftN);
       SGS_UI.render(g);
       const cardsNow = p.hand.map(function (c) { return c.id; });
       SGS_UI.request({ type: 'chooseCards', player: p, cards: p.hand.slice(), min: 1, max: 6, reason: '布局检查：手牌上抬' }, () => {});
@@ -702,6 +922,19 @@ async function runScene(page, vp, mode, scene, whitelist) {
       await pick('right', [cardsNow.length - 1]);
       await pick('all', 'all');
       window.__liftRes = steps;
+      window.__liftOverlapX = (function () {
+        const cards = Array.from(document.querySelectorAll('#hand .hand-card'));
+        const last = cards[cards.length - 1];
+        const btns = Array.from(document.querySelectorAll('#action-bar .bar-btn')).filter(function (b) {
+          const r = b.getBoundingClientRect(); return r.width > 2 && r.height > 2;
+        });
+        if (!last || !btns.length) return false;
+        const cr = last.getBoundingClientRect();
+        return btns.some(function (b) {
+          const br = b.getBoundingClientRect();
+          return cr.left < br.right && cr.right > br.left;
+        });
+      })();
     } else if (scene === 'skilldesc') {
       const portrait = document.querySelector('#me-portrait');
       if (portrait) portrait.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
@@ -1271,6 +1504,7 @@ function auditPage(opts) {
   // 1f) 15 手牌：每张露出宽度≥36（792 等手机横屏）
   // 7.8：手牌上抬 vs 操作按钮
   if (opts.scene === 'liftbar') {
+    if (!window.__liftOverlapX) add('P2', '上抬场景未覆盖按钮正下方', '#hand .hand-card', '最右手牌与按钮无横向交集');
     const res = window.__liftRes || [];
     res.forEach(function (st) {
       const overlap = function (a, b) { return a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5; };
@@ -1524,6 +1758,28 @@ function auditPage(opts) {
   const py = /(?:^|[^a-z])(dayuan|sha|shan|tao|zhuge|qinggang|bagua|chitu|dilu|guohe|wuxie|juedou|wugu|lebu|bingliang|shandian|jiedao|tiesuo|huogong|shunshou|cixiong|qingnang|zhangba|fangtian|qilin|hanbing|tengjia|renwang|jueying|zhuahuang|dawan|zhuque)(?:$|[^a-z])/i;
   const pinyinEls = Array.from(document.querySelectorAll(opts.textSel + ',.eq-bar,.eq-short,.eq-name,.eq-type,.judge-chip')).filter(e => visible(e) && inContext(e));
   pinyinEls.forEach(e => { const t = (e.innerText || '').trim(); if (t && py.test(t)) add('P1', '纯拼音卡名', pathOf(e), t.slice(0, 50)); });
+
+  // 5b) 内部文字：花色英文 / undefined / null / NaN / 技能内部 id
+  // 扫描平面：中央出牌区、战报、弹窗、toast、玩家区、座位、判定浮层
+  const internalEls = Array.from(document.querySelectorAll(
+    '.played-card,.played-cards,#log-body .log-line,#modal-root,.toast,.tip,.judge-overlay,.wugu-tray,.purchase,.reveal-box,.hand-reveal,' +
+    '#human-panel,#seats,.pick-bar,.action-bar,.me-skills,.me-equips,.judge-list'
+  )).filter(e => visible(e));
+  // 紧连写法也要命中（真实 case：「diamondQ」叠在中央牌上）；后面跟小写字母才不算（diamonds/healthy 之类）
+  // 紧连写法也要命中（真实 case：「diamondQ」叠在中央牌上）：后面紧跟点数（JQKA2-9）也算命中；
+  // 后面跟小写字母（diamonds/healthy）不算。故意不加 /i，避免字符类被大小写折叠。
+  const suitEn = /(?:^|[^a-zA-Z])(?:spade|heart|club|diamond)(?=$|[^a-zA-Z]|[JQKA0-9])/;
+  const junk = /(?:^|[^a-zA-Z])(undefined|null|NaN)(?:$|[^a-zA-Z])/;
+  const skillIds = Object.keys((window.SGS_DATA && window.SGS_DATA.SKILLS) || {});
+  internalEls.forEach(e => {
+    const t = (e.innerText || '').trim();
+    if (!t) return;
+    if (suitEn.test(t)) add('P1', '内部花色英文', pathOf(e), t.slice(0, 60));
+    if (junk.test(t)) add('P1', '内部占位文字', pathOf(e), t.slice(0, 60));
+    // 技能内部 id：只在整段文本等于某个 id 或形如「技能 id」时判定，避免误伤正常中文
+    const hit = skillIds.find(id => t === id || new RegExp('(?:^|[^a-zA-Z_])' + id + '(?:$|[^a-zA-Z_])').test(t));
+    if (hit && /^[a-z_][a-z0-9_]*$/.test(hit)) add('P1', '技能内部 id', pathOf(e), hit + ' | ' + t.slice(0, 40));
+  });
   return { issues };
 }
 

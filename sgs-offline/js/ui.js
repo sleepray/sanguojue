@@ -47,7 +47,7 @@
   const seatEls = new Map();
   const last = {
     handSig: '', skillSig: '', equipSig: '', judgeSig: '__init__',
-    logLen: -1, logTail: null, recentLen: 0, tableSig: '',
+    logLen: -1, logTail: null, recentLen: 0, tableSig: '', pickBarSig: '',
     sfxLogLen: 0, sfxLogTail: null, judgeSig: '', judgeAt: 0,
     judgeLogLen: 0, judgeLogTail: null,
     flowLogLen: 0, flowLogTail: null,
@@ -179,6 +179,14 @@
   }
   function rankCn(r) { return (D.RANK_CN || {})[r] || (r || ''); }
   function suitOf(c) { return c && SUITS[c.suit] ? SUITS[c.suit] : null; }
+  // 界面显示统一走这里：接受内部 id（spade/heart/…）或已转好的符号，禁止把内部 id 显示给玩家
+  function suitCnOf(c) {
+    const raw = c && c.suit != null ? String(c.suit) : '';
+    if (!raw) return '';
+    if (SUITS[raw]) return SUITS[raw].cn;
+    const hit = Object.keys(SUITS).find(function (k) { return SUITS[k].cn === raw; });
+    return hit ? raw : '';
+  }
   function suitColor(c) {
     const s = suitOf(c);
     return s && s.color === 'red' ? '#ff8270' : '#e9e1cf';
@@ -992,15 +1000,40 @@
     runCountdown(countdownReq);
   }
 
+  // 读秒只在「当前可点的主操作按钮」里：先 action-bar / pick-bar 的主按钮，
+  // 主按钮不可点时退到同组可点按钮（不响应/取消），都没有才用手牌区角标。
+  let countdownHost = null;
+
+  function countdownCandidates() {
+    const list = [];
+    const push = function (b) { if (b) list.push(b); };
+    if (els.actionBar) {
+      Array.prototype.forEach.call(els.actionBar.querySelectorAll('.bar-btn'), push);
+    }
+    if (els.pickBar) {
+      Array.prototype.forEach.call(els.pickBar.querySelectorAll('[data-pick]'), push);
+    }
+    return list;
+  }
+
   function activeCountdownButton() {
-    if (!els.actionBar) return null;
-    return els.actionBar.querySelector('.bar-btn.is-primary') || els.actionBar.querySelector('.bar-btn.is-danger');
+    const list = countdownCandidates().filter(function (b) {
+      const r = b.getBoundingClientRect();
+      return r.width > 2 && r.height > 2;
+    });
+    if (!list.length) return null;
+    const primary = list.find(function (b) {
+      return !b.disabled && (b.classList.contains('is-primary') || b.classList.contains('is-danger') ||
+        b.classList.contains('btn-primary') || b.dataset.pick === 'ok');
+    });
+    if (primary) return primary;
+    const anyEnabled = list.find(function (b) { return !b.disabled && b.dataset.pick !== 'pause'; });
+    return anyEnabled || null;
   }
 
   // 清掉主操作按钮上的读秒后缀，恢复按钮原文
   function resetBarCountdown() {
-    if (!els.actionBar) return;
-    Array.prototype.forEach.call(els.actionBar.querySelectorAll('.bar-btn'), function (b) {
+    countdownCandidates().forEach(function (b) {
       if (b.dataset.base) { b.textContent = b.dataset.base; delete b.dataset.base; }
       b.classList.remove('is-warn');
       b.removeAttribute('title');
@@ -1008,6 +1041,7 @@
   }
 
   function clearCountdown() {
+    countdownHost = null;
     if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = 0; }
     countdownEnd = 0;
     countdownReq = null;
@@ -1040,6 +1074,16 @@
       els.actionProgress.classList.toggle('is-warn', warn);
     }
     const main = activeCountdownButton();
+    // 换宿主按钮时先把上一个按钮的读秒后缀清掉，保证任何时刻只有一处读秒
+    if (countdownHost && countdownHost !== main) {
+      if (countdownHost.dataset.base) {
+        countdownHost.textContent = countdownHost.dataset.base;
+        delete countdownHost.dataset.base;
+      }
+      countdownHost.classList.remove('is-warn');
+      countdownHost.removeAttribute('title');
+    }
+    countdownHost = main || null;
     if (main) {
       const base = main.dataset.base || main.textContent.replace(/\s+\d+s$/, '');
       main.dataset.base = base;
@@ -1190,6 +1234,29 @@
   /* ============================================================
      主渲染
      ============================================================ */
+  // 进入对局前预加载本局用到的武将头像与手牌卡图，避免首帧空白
+  function preloadGameAssets(g) {
+    if (!g || !g.players || !global.Image) return;
+    const urls = [];
+    g.players.forEach(function (p) {
+      if (p && p.general && p.general.id != null) urls.push('assets/seat/' + String(p.general.id).padStart(3, '0') + '.png');
+    });
+    (g.players || []).forEach(function (p) {
+      (p.hand || []).slice(0, 12).forEach(function (c) {
+        const def = cardDef(c.name);
+        if (def && !def.noArt && def.pinyin) urls.push('assets/cards/' + def.pinyin + '.png');
+      });
+    });
+    urls.forEach(function (u) {
+      if (preloaded[u]) return;
+      preloaded[u] = true;
+      const img = new global.Image();
+      img.decoding = 'async';
+      img.src = u;
+    });
+  }
+  const preloaded = {};
+
   function render(g) {
     if (!g) return;
     game = g;
@@ -1203,6 +1270,7 @@
       lastPhaseShown = g.phase;
       showPhaseBanner(g);
     }
+    preloadGameAssets(g);
     renderSeats(g);
     renderMe(g);
     renderHand(g);
@@ -1464,7 +1532,7 @@
       els.wuguCards.innerHTML = list.map(function (c, i) {
         return '<div class="wugu-card" data-i="' + i + '" data-label="' + esc(c.label) + '">' +
           (c.img ? '<img src="' + c.img + '" alt="">' : '') +
-          '<span class="wc-suit" style="color:' + (c.color === 'red' ? '#ff8270' : '#e9e1cf') + '">' + c.suit + '</span>' +
+          '<span class="wc-suit" style="color:' + (c.color === 'red' ? '#ff8270' : '#e9e1cf') + '">' + (SUITS[c.suit] ? SUITS[c.suit].cn : (c.suit || '')) + '</span>' +
           '<span class="wc-rank">' + c.rank + '</span>' +
           '<span class="wc-name">' + esc(c.name) + '</span></div>';
       }).join('');
@@ -1485,7 +1553,7 @@
     const list = (cards || []).map(function (c) {
       const def = cardDef(c.name);
       return {
-        name: c.name, suit: c.suit || '', rank: c.rank == null ? '' : c.rank,
+        name: c.name, suit: suitCnOf(c), rank: c.rank == null ? '' : rankCn(c.rank),
         color: (c.color === 'red' || c.suit === '♥' || c.suit === '♦') ? 'red' : 'black',
         label: '【' + c.name + '】' + (c.suit || '') + (c.rank == null ? '' : c.rank),
         img: def && !def.noArt ? ('assets/cards/' + def.pinyin + '.png') : '',
@@ -1547,8 +1615,8 @@
     if (els.revealTitle) els.revealTitle.textContent = info.title || '亮牌';
     if (els.revealSub) els.revealSub.textContent = info.sub || '';
     if (els.revealSuit) {
-      els.revealSuit.textContent = card.suit || '';
-      els.revealSuit.style.color = card.color === 'red' ? '#ff8270' : '#e9e1cf';
+      els.revealSuit.textContent = suitCnOf(card);
+      els.revealSuit.style.color = (card.color === 'red' || suitColor(card) === '#ff8270') ? '#ff8270' : '#e9e1cf';
     }
     if (els.revealRank) els.revealRank.textContent = card.rank || '';
     if (els.revealName) els.revealName.textContent = card.name || '';
@@ -1696,7 +1764,7 @@
       img.style.visibility = '';
       img.src = def && !def.noArt ? ('assets/cards/' + def.pinyin + '.png') : '';
     }
-    if (q('hr-suit')) q('hr-suit').textContent = c.suit || '';
+    if (q('hr-suit')) q('hr-suit').textContent = suitCnOf(c);
     if (q('hr-rank')) q('hr-rank').textContent = c.rank == null ? '' : rankCn(c.rank);
     if (q('hr-name')) q('hr-name').textContent = def ? def.name : (c.name || '');
     if (q('hr-caption')) q('hr-caption').textContent = ev.reason || '展示手牌';
@@ -1721,7 +1789,7 @@
         img.style.visibility = '';
         img.src = def && !def.noArt ? ('assets/cards/' + def.pinyin + '.png') : '';
       }
-      if (q('pd-' + side + '-suit')) q('pd-' + side + '-suit').textContent = c.suit || '';
+      if (q('pd-' + side + '-suit')) q('pd-' + side + '-suit').textContent = suitCnOf(c);
       if (q('pd-' + side + '-rank')) q('pd-' + side + '-rank').textContent = c.rank == null ? '' : rankCn(c.rank);
       if (q('pd-' + side + '-cname')) q('pd-' + side + '-cname').textContent = def ? def.name : (c.name || '');
     };
@@ -3336,6 +3404,12 @@
   function onJudgeClick(e) {
     const chip = e.target.closest ? e.target.closest('.judge-chip') : null;
     if (!chip) return;
+    // 制衡等「弃任意张牌」技能正在选牌时，判定区的牌不属于「你的牌」，给出准确原因而不是通用提示
+    if (sel.action && sel.action.kind === 'skill' && sel.action.needsCards) {
+      hideTip();
+      toast('判定区的牌不能被制衡');
+      return;
+    }
     const tip = chip.getAttribute('data-tip') || '';
     if (tip) showTip(tip, chip);
   }
@@ -3481,6 +3555,7 @@
     if (!els.pickBar) return;
     if (!tablePick) {
       if (els.pickBar.innerHTML) els.pickBar.innerHTML = '';
+      last.pickBarSig = '';
       document.body.classList.remove('is-table-pick');
       return;
     }
@@ -3489,13 +3564,23 @@
     const min = req.min || 0;
     const max = req.max == null ? (req.candidates || []).length : req.max;
     const n = tablePick.selected.length;
-    els.pickBar.innerHTML = '<div class="pick-bar-inner">' +
-      '<span class="pick-bar-text">' + esc(req.reason || '选择目标') + '</span>' +
-      '<b class="pick-bar-count">' + n + ' / ' + max + '</b>' +
-      '<button class="btn btn-ghost pick-pause" data-pick="pause">暂停</button>' +
-      '<button class="btn btn-ghost" data-pick="cancel">取消</button>' +
-      '<button class="btn btn-primary" data-pick="ok"' + (n < min ? ' disabled' : '') + '>确认</button>' +
-      '</div>';
+    // 只在内容变化时重建：否则每秒读秒写的后缀会被下一次 render 冲掉
+    const sig = [req.reason || '', n, min, max].join('|');
+    if (sig !== last.pickBarSig) {
+      last.pickBarSig = sig;
+      els.pickBar.innerHTML = '<div class="pick-bar-inner">' +
+        '<span class="pick-bar-text">' + esc(req.reason || '选择目标') + '</span>' +
+        '<b class="pick-bar-count">' + n + ' / ' + max + '</b>' +
+        '<button class="btn btn-ghost pick-pause" data-pick="pause">暂停</button>' +
+        '<button class="btn btn-ghost" data-pick="cancel">取消</button>' +
+        '<button class="btn btn-primary" data-pick="ok"' + (n < min ? ' disabled' : '') + '>确认</button>' +
+        '</div>';
+    }
+    // 重建/状态变化后把当前读秒补回宿主按钮，保证读秒始终可见且只一处
+    if (countdownEnd && !countdownPaused) {
+      const left = Math.ceil((countdownEnd - Date.now()) / 1000);
+      if (left > 0) setCountdownDisplay(left);
+    }
   }
 
   function onPickBarClick(e) {
