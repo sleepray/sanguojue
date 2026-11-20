@@ -123,6 +123,34 @@ const names = (p) => p.hand.map((c) => c.name).join(',');
     await g.useSkillAction(p, { kind: 'skill', skill: 'shen_yeyan', targets: [1] });
     t('D7', '业炎分配 0 点中止且不消耗限定技', !p.once.shen_yeyan && g.players[1].hp === 4, 'once=' + !!p.once.shen_yeyan + '，甲 hp=' + g.players[1].hp);
   }
+  // E1 狂风/大雾：标记在被标记者自己的回合结束时到期，别人回合不清理
+  {
+    const g = game([{ name: '神诸葛亮', skills: ['shen_qixing', 'shen_kuangfeng', 'shen_dawu'], hp: 3 }, { name: '甲', hp: 4 }, { name: '乙', hp: 4 }]);
+    const p = g.players[0], a = g.players[1], b = g.players[2];
+    g.turnCount = 3;
+    a.marks.kuangfeng = 1; a.marks.kuangfengFrom = 3;
+    b.marks.dawu = 1; b.marks.dawuFrom = 3;
+    g.handler = async () => null;
+    await g.phaseEnd(p); // 施放者回合：不应清理别人标记
+    const kept = a.marks.kuangfeng === 1 && b.marks.dawu === 1;
+    g.turnCount = 5;
+    await g.phaseEnd(a); // 甲的回合结束：甲的狂风到期
+    const aCleared = a.marks.kuangfeng == null && b.marks.dawu === 1;
+    await g.phaseEnd(b); // 乙的回合结束：乙的大雾到期
+    const bCleared = b.marks.dawu == null;
+    t('E1', '狂风/大雾在被标记者自己的回合末到期', kept && aCleared && bCleared,
+      '施放者回合保留=' + kept + '，甲到期=' + aCleared + '，乙到期=' + bCleared);
+  }
+  // E2 飞影：与马匹距离叠加（有 -1 马时仍比普通目标远 1）
+  {
+    const g = game([{ name: '甲', hp: 4 }, { name: '神曹操', skills: ['shen_guixin', 'shen_feiying'], hp: 3 }, { name: '乙', hp: 4 }, { name: '丙', hp: 4 }, { name: '丁', hp: 4 }]);
+    const a = g.players[0];
+    a.equips.offhorse = Object.assign(C('chitu', 'heart', 5), { type: 'equip', subtype: 'offhorse' });
+    const dToCao = g.distance(a, g.players[1]);
+    const dToYi = g.distance(a, g.players[2]);
+    t('E2', '飞影与 -1 马叠加后仍 +1', dToCao === dToYi + 1, '甲→神曹操=' + dToCao + '，甲→乙=' + dToYi + '（应差 1）');
+  }
+
   const pass = results.filter((r) => r.pass).length;
   console.log('\nSUMMARY pass=' + pass + ' fail=' + (results.length - pass) + ' total=' + results.length);
   process.exit(results.some((r) => !r.pass) ? 1 : 0);

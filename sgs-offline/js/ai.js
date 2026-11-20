@@ -861,6 +861,33 @@
       const enemies = cands.filter((q) => this.isEnemy(q));
       const friends = cands.filter((q) => this.isFriend(q) && q.seat !== p.seat);
       switch (a.skill) {
+        // ---------------- 神将主动技 ----------------
+        case 'shen_shenfen': {
+          if (!(p.marks && p.marks.baonu >= 6) || (p.used && p.used.shen_shenfen)) return 0;
+          // 神愤是无目标动作，不能按目标候选算敌人
+          const allEnemies = this.alive.filter((q) => q.seat !== p.seat && this.isEnemy(q));
+          return allEnemies.length ? 12 : 0;
+        }
+        case 'shen_wuqian': {
+          if (!(p.marks && p.marks.baonu >= 2) || !enemies.length) return 0;
+          const armored = enemies.some((q) => q.equips && q.equips.armor);
+          const weak = enemies.some((q) => q.hp <= 2);
+          return (armored || weak) ? 9 : 4;
+        }
+        case 'shen_gongxin': {
+          return enemies.some((q) => q.hand.length > 0) ? 6 : 0;
+        }
+        case 'shen_yeyan': {
+          if (p.once && p.once.shen_yeyan) return 0;
+          if (!enemies.length || p.hp <= 1) return 0;
+          const killable = enemies.filter((q) => q.hp <= 1).length;
+          const costOk = this.countDistinctSuits(p.hand) >= 4 && p.hp > 3;
+          const bigHit = costOk && enemies.some((q) => q.hp <= 2);
+          if (killable >= 2) return 10;
+          if (killable >= 1 && enemies.length >= 1) return costOk ? 8 : 6;
+          if (bigHit) return 7;
+          return 0;
+        }
         case 'rende': {
           if (hand.length < 2 || !friends.length) return 0;
           if (p.hp < p.maxHp && hand.length >= 3) return 10;
@@ -1613,6 +1640,12 @@
       return v;
     }
 
+    countDistinctSuits(cards) {
+      const set = new Set();
+      (cards || []).forEach((c) => { if (c) set.add(this.cardSuit(c)); });
+      return set.size;
+    }
+
     chooseCards(req) {
       const p = this.p;
       const cards = (req.cards || []).map((c) => (c && typeof c === 'object' ? c : this.game.findCard(p, c))).filter(Boolean);
@@ -1633,6 +1666,17 @@
         return [low.id];
       }
 
+      // 七星：用低价值手牌换高价值「星」
+      if (/七星：选择要替换/.test(reason)) {
+        const stars = (p.marks && p.marks.stars) || [];
+        const sortedHand = cards.slice().sort((a, b) => valueOf(a) - valueOf(b));
+        const sortedStars = stars.slice().sort((a, b) => valueOf(b) - valueOf(a));
+        const out = [];
+        for (let i = 0; i < Math.min(sortedHand.length, sortedStars.length, max); i++) {
+          if (valueOf(sortedStars[i]) > valueOf(sortedHand[i]) + 1) out.push(sortedHand[i].id);
+        }
+        return out;
+      }
       // 攻心：选择价值最高的红桃牌弃置（牌池已是目标手牌中的红桃）
       if (/攻心/.test(reason)) {
         const best = cards.slice().sort((a, b) => valueOf(b) - valueOf(a) || a.id - b.id)[0];
@@ -1688,6 +1732,35 @@
         return f.slice(0, n).map((x) => x.q.seat);
       }
 
+      // 神将主动技的目标选择
+      if (/业炎/.test(reason)) {
+        const en = this.rankTargets(cands.filter((q) => this.isEnemy(q)), (q) => -q.hp * 10 - q.hand.length);
+        const pick = (en.length ? en : this.rankTargets(cands, (q) => -q.hp)).slice(0, n);
+        return pick.map((x) => x.q.seat);
+      }
+      if (/无前/.test(reason)) {
+        const en = cands.filter((q) => this.isEnemy(q));
+        const withArmor = en.filter((q) => q.equips && q.equips.armor);
+        const pool2 = withArmor.length ? withArmor : en;
+        const best = this.rankTargets(pool2.length ? pool2 : cands, (q) => this.scoreTarget(q))[0];
+        return best ? [best.q.seat] : [];
+      }
+      if (/攻心/.test(reason)) {
+        const en = cands.filter((q) => this.isEnemy(q) && q.hand.length > 0);
+        const best = this.rankTargets(en.length ? en : cands, (q) => q.hand.length * 10 + this.scoreTarget(q))[0];
+        return best ? [best.q.seat] : [];
+      }
+      if (/狂风/.test(reason)) {
+        const en = this.rankTargets(cands.filter((q) => this.isEnemy(q)), (q) => -q.hp * 10 + (q.equips && q.equips.armor ? 5 : 0));
+        const pick = (en.length ? en : this.rankTargets(cands, (q) => -q.hp))[0];
+        return pick ? [pick.q.seat] : [];
+      }
+      if (/大雾/.test(reason)) {
+        const fr = this.rankTargets(cands.filter((q) => q.seat === p.seat || this.isFriend(q)), (q) => this.healNeed(q) - q.hp);
+        const pick = (fr.length ? fr : this.rankTargets(cands, (q) => this.healNeed(q))).slice(0, n);
+        return pick.map((x) => x.q.seat);
+      }
+
       const wantEnemy = /驱虎|雷击|伤害|转移|流离|天香|杀的目标|挑衅|决斗|乱武|蛊惑|放逐|巧变/.test(reason);
       const wantFriend = !wantEnemy && /回复|交给|仁德|青囊|结姻|放权|直谏|节命|英魂|好施|遗计|补至|回血/.test(reason);
 
@@ -1708,6 +1781,55 @@
       const ids = opts.map((o) => o.id);
       const has = (id) => ids.includes(id);
       const reason = req.reason || '';
+
+      // ---------------- 神将询问 ----------------
+      // 业炎：为某角色分配伤害点数（剩余 N 点）
+      if (/【业炎】：为/.test(reason)) {
+        const remainM = reason.match(/剩余 (\d+) 点/);
+        const remain = remainM ? Number(remainM[1]) : 3;
+        const nameM = reason.match(/为 (.+?) 分配/);
+        const target = nameM ? this.game.players.find((q) => q && q.alive && this.game.nameOf(q) === nameM[1]) : null;
+        const hp = target ? Math.max(1, target.hp) : 1;
+        const distinct = this.countDistinctSuits(p.hand);
+        let want = Math.min(remain, hp);
+        // 分配 ≥2 需要 4 花色 + 失 3 体力：不划算或凑不齐就只打 1 点
+        if (want >= 2 && (distinct < 4 || p.hp <= 3)) want = 1;
+        if (want < 1) return ids.includes('0') ? '0' : ids[0];
+        return ids.includes(String(want)) ? String(want) : ids[0];
+      }
+      // 琴音：友方更多就回复，敌方更多就失去
+      if (/【琴音】/.test(reason) && has('heal') && has('lose')) {
+        const others = this.alive.filter((q) => q.seat !== p.seat);
+        const fr = others.filter((q) => this.isFriend(q)).length;
+        const en = others.filter((q) => this.isEnemy(q)).length;
+        return fr > en ? 'heal' : 'lose';
+      }
+      // 七星：手牌里有烂牌、星里有好牌才换
+      if (/【七星】/.test(reason) && has('yes') && has('no')) {
+        const stars = (p.marks && p.marks.stars) || [];
+        if (!stars.length || !p.hand.length) return 'no';
+        const bestStar = Math.max.apply(null, stars.map((c) => valueOf(c)));
+        const worstHand = Math.min.apply(null, p.hand.map((c) => valueOf(c)));
+        return bestStar > worstHand + 1 ? 'yes' : 'no';
+      }
+      // 狂风：有星且场上有敌人时挂给最脆的敌人
+      if (/【狂风】/.test(reason) && has('yes') && has('no')) {
+        const stars = (p.marks && p.marks.stars) || [];
+        const en = this.alive.filter((q) => this.isEnemy(q));
+        return (stars.length && en.length) ? 'yes' : 'no';
+      }
+      // 大雾：按缺口大小决定置入几张星（保底 1 张）
+      if (/【大雾】/.test(reason)) {
+        const maxX = ids.filter((x) => /^\d+$/.test(x) && x !== '0').length;
+        const wounded = this.alive.filter((q) => (q.seat === p.seat || this.isFriend(q)) && q.hp < q.maxHp).length;
+        const x = Math.max(1, Math.min(maxX, Math.max(wounded, 1)));
+        return ids.includes(String(x)) ? String(x) : (ids.includes('0') ? '0' : ids[0]);
+      }
+      // 归心：人多时值得拿牌翻面（残血时不冒险）
+      if (/【归心】/.test(reason)) {
+        const others = this.alive.filter((q) => q.seat !== p.seat).length;
+        return (others >= 2 && p.hp > 1) ? 'yes' : 'no';
+      }
 
       // 斗地主叫/抢地主：按手牌强度决定
       if (this.game.ddzMode && /叫地主|抢地主/.test(reason)) {
