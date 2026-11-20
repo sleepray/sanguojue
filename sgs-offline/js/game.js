@@ -1091,7 +1091,7 @@
         this.toDiscard(moved);
         p.lastDiscarded = moved.slice();
         this.log(`${this.nameOf(p)} 弃置了 ${moved.length} 张牌`, 'discard');
-        this.afterLoseCards(p, moved);
+        this.afterLoseCards(p, moved, true);
         // 固政
         const gz = this.alivePlayers.find((q) => q.seat !== p.seat && q.skills.includes('guzheng'));
         if (gz && moved.length) {
@@ -1316,7 +1316,7 @@
               const c = target.hand.find((x) => x.id === sel[0].id);
               target.hand = target.hand.filter((x) => x !== c);
               this.toDiscard([c]);
-              this.afterLoseCards(target, [c]);
+              this.afterLoseCards(target, [c], true);
               const ts = await this.ask(target, { type: 'chooseTargets', player: target, reason: '天香：选择伤害转移目标', candidates: cands.map((q) => q.seat), min: 1, max: 1 });
               const to = ts && this.players[ts[0]];
               if (to) {
@@ -1471,6 +1471,7 @@
       const c = opponent.hand[this.rand(opponent.hand.length)];
       if (!c) return;
       opponent.hand = opponent.hand.filter((x) => x.id !== c.id);
+      this.afterLoseCards(opponent, [c], true);
       p.hand.push(c);
       this.afterCardGain(p, [c]);
       this.log(`${this.nameOf(p)} 发动【冲阵】获得 ${this.nameOf(opponent)} 一张手牌`, 'skill');
@@ -1702,7 +1703,7 @@
               const sel = await this.ask(source, { type: 'chooseCards', player: source, reason: '刚烈：弃置两张手牌', cards: source.hand.slice(), min: 2, max: 2, from: 'hand' });
               const moved = this.removeFromHand(source, (sel || []).slice(0, 2).map((c) => c.id));
               this.toDiscard(moved);
-              this.afterLoseCards(source, moved);
+              this.afterLoseCards(source, moved, true);
               this.log(`${this.nameOf(source)} 因【刚烈】弃置两张手牌`, 'skill');
             } else {
               await this.damage({ source: target, target: source, amount: 1, reason: '刚烈' });
@@ -1780,7 +1781,7 @@
           this.toDiscard(all);
           // 弃置所有牌：手牌、装备分别走失去钩子（判定区不触发连营/枭姬）
           if (lostHand.length) await this.afterLoseCards(p, lostHand, true);
-          if (lostEquip.length) await this.afterLoseCards(p, lostEquip);
+          if (lostEquip.length) await this.afterLoseCards(p, lostEquip, false, false, true);
           p.hp = Math.min(p.maxHp, 3);
           p.flipped = false; p.chained = false;
           this.drawCards(p, 3, '涅槃');
@@ -1879,7 +1880,7 @@
           for (const k of Object.keys(source.equips)) source.equips[k] = null;
           this.toDiscard([...lostHand, ...lostEquip]);
           await this.afterLoseCards(source, lostHand, true);
-          if (lostEquip.length) await this.afterLoseCards(source, lostEquip);
+          if (lostEquip.length) await this.afterLoseCards(source, lostEquip, false, false, true);
           this.log(`主公误杀忠臣，弃置所有手牌和装备`, 'punish');
         }
       }
@@ -2125,23 +2126,34 @@
       for (const c of cards) if (c) p._gainBatch.push(c);
     }
 
-    afterLoseCards(p, cards, fromHand, fromJudge) {
+    // cards 是从哪个区域失去的，决定了会不会触发连营/枭姬/白银狮子：
+    //   fromHand=true 手牌；fromJudge=true 判定区（直接 return）；fromEquip=true 装备区。
+    // 没传 fromEquip 时按旧行为兜底推断（fromHand===false 或装备牌型 → 视为装备区），
+    // 避免 90+ 个旧调用点一次性改签名时静默丢钩子。
+    afterLoseCards(p, cards, fromHand, fromJudge, fromEquip) {
       if (!p.alive) return;
       cards = (cards || []).filter(Boolean);
       if (!cards.length) return;
       // 判定区里的牌不是「失去手牌/装备」：不触发连营/枭姬/屯田等钩子（巧变移判定牌同理）
       if (fromJudge) return;
-      // 连营：失去最后一张手牌
-      if (!p.flags.noSkills && p.skills.includes('lianying') && p.hand.length === 0 && (fromHand || cards.some((c) => c.type !== 'equip'))) {
+      let equipZone;
+      if (fromEquip === true) equipZone = true;
+      else if (fromEquip === false) equipZone = false;
+      else if (fromHand === false) equipZone = true;
+      else equipZone = !fromHand && cards.some((c) => c && c.type === 'equip');
+      // 连营：失去最后一张手牌（按区域判断，不能用「牌是不是装备牌型」代理）
+      const lostHand = fromHand === true || (fromHand == null && !equipZone);
+      if (!p.flags.noSkills && p.skills.includes('lianying') && p.hand.length === 0 && lostHand) {
         this.drawCards(p, 1, '连营');
         this.log(`${this.nameOf(p)} 发动【连营】摸一张牌`, 'skill');
       }
-      if (cards.some((c) => c.name === 'baiyinshizi') && p.alive && p.hp < p.maxHp) {
+      // 白银狮子：只有从装备区失去才回血（手牌里打出/弃置装备牌不算）
+      if (equipZone && cards.some((c) => c.name === 'baiyinshizi') && p.alive && p.hp < p.maxHp) {
         this.recover(p, 1, null, '白银狮子');
       }
       this.afterLoseCardsHook(p, cards, fromHand).catch((e) => console.error(e));
-      // 枭姬：失去装备
-      const lostEquip = cards.filter((c) => c && (c.type === 'equip'));
+      // 枭姬：失去装备区的牌
+      const lostEquip = equipZone ? cards.filter((c) => c && c.type === 'equip') : [];
       if (!p.flags.noSkills && p.skills.includes('xiaoji') && lostEquip.length > 0 && !this._xiaojiBusy) {
         this._xiaojiBusy = true;
         this.drawCards(p, 2 * lostEquip.length, '枭姬');
@@ -2196,7 +2208,7 @@
         if (!c) return null;
         target.equips[res.slot] = null;
         if (c.name === 'diqi') { this.destroyCard(c); this.log('【地契】离开防具栏，销毁', 'info'); return null; }
-        this.afterLoseCards(target, [c]);
+        this.afterLoseCards(target, [c], false, false, true);
         return c;
       }
       if (res.zone === 'judge') {

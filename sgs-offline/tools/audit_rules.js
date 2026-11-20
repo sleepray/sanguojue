@@ -4900,6 +4900,120 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       '（应0），自己打出后手牌=' + drawOnPlay + '（应≥1）');
   }
 
+  // T286 枭姬：手牌里打出装备牌不算「失去装备」
+  {
+    const g = game([{ name: '孙尚香', skills: ['xiaoji'] }, { name: 'B', skills: [] }]);
+    const bagua = C('bagua', 'spade', 2);
+    g.players[0].hand = [bagua];
+    await g.useVirtualCard(g.players[0], [bagua], 'bagua', null, []);
+    t('T286', '枭姬不因手牌出装备触发', g.players[0].hand.length === 0,
+      '官方：失去装备区里的牌才摸 2。实际手牌=' + g.players[0].hand.length + '（应0）');
+  }
+
+  // T287 连营：最后一张是「装备牌型」的手牌，失去后仍应摸牌
+  {
+    const g = game([{ name: '陆逊', skills: ['lianying'] }, { name: 'B', skills: [] }]);
+    const bagua = C('bagua', 'spade', 2);
+    const p = g.players[0];
+    p.hand = [bagua];
+    g.deck = [C('sha', 'spade', 7)];
+    p.hand = p.hand.filter((c) => c !== bagua);
+    g.toDiscard([bagua]);
+    g.afterLoseCards(p, [bagua], true);
+    t('T287', '连营覆盖装备牌型手牌', p.hand.length === 1,
+      '官方：失去最后一张手牌即摸。实际手牌=' + p.hand.length + '（应1）');
+  }
+
+  // T288 拼点弃牌也应触发连营
+  {
+    const g = game([{ name: '陆逊', skills: ['lianying'] }, { name: 'B', skills: [] }]);
+    g.players[0].hand = [C('sha', 'spade', 5)];
+    g.players[1].hand = [C('sha', 'heart', 3)];
+    g.deck = [C('tao', 'heart', 1)];
+    g.handler = async (p2, req) => (req && req.type === 'chooseCards' ? req.cards.slice(0, 1) : null);
+    await g.pindian(g.players[0], g.players[1], '天义');
+    t('T288', '拼点失去手牌触发连营', g.players[0].hand.length === 1,
+      '官方：拼点牌置入弃牌堆属于失去手牌。实际手牌=' + g.players[0].hand.length + '（应1）');
+  }
+
+  // T289 白银狮子：只有从装备区失去才回血；手牌打出不回
+  {
+    const g = game([{ name: '甲', skills: [] }, { name: 'B', skills: [] }]);
+    const p = g.players[0];
+    p.maxHp = 4; p.hp = 3;
+    const baiyin = C('baiyinshizi', 'club', 2);
+    p.hand = [baiyin];
+    await g.useVirtualCard(p, [baiyin], 'baiyinshizi', null, []);
+    const hpAfterHand = p.hp;
+    const g2 = game([{ name: '甲', skills: [] }, { name: 'B', skills: [] }]);
+    const p2 = g2.players[0];
+    p2.maxHp = 4; p2.hp = 3;
+    const b2 = C('baiyinshizi', 'club', 2);
+    p2.equips.armor = b2;
+    p2.equips.armor = null;
+    g2.afterLoseCards(p2, [b2], false, false, true);
+    t('T289', '白银狮子只在装备区失去时回血', hpAfterHand === 3 && p2.hp === 4,
+      '官方：失去装备区里的白银狮子回 1。实际手牌打出后 hp=' + hpAfterHand + '（应3），装备区失去后 hp=' + p2.hp + '（应4）');
+  }
+
+  // T290 装备区牌被转化使用（奇袭）：失去装备要触发枭姬
+  {
+    const g = game([{ name: '孙尚香', skills: ['xiaoji'] }, { name: 'B', skills: [] }]);
+    const p = g.players[0];
+    const qinggang = C('qinggang', 'spade', 6);
+    p.equips.weapon = qinggang;
+    g.deck = [C('sha', 'spade', 7), C('sha', 'club', 8)];
+    await g.useVirtualCard(p, [qinggang], 'guohe', 'xiaoji', [g.players[1].seat]);
+    t('T290', '转化使用装备区牌触发枭姬', p.hand.length >= 2,
+      '官方：装备区的牌离手即失去装备，枭姬摸 2。实际手牌=' + p.hand.length + '（应≥2）');
+  }
+
+  // T291 鬼道替换判定牌只入弃牌堆一次（牌数守恒）
+  {
+    const g = game([{ name: '张角', skills: ['guidao'] }, { name: '甲', skills: [] }]);
+    const black = C('sha', 'spade', 7);
+    g.players[0].hand = [black];
+    g.deck = [C('tao', 'heart', 2)];
+    g.handler = async (p, req) => (req && req.need === 'guidao' ? { cardId: black.id } : null);
+    await g.judge(g.players[1], '测试');
+    const dup = g.discardPile.filter((c) => c.id === black.id).length;
+    t('T291', '鬼道替换牌只弃一次', dup === 1, '官方/守恒：同一张实体牌只能进弃牌堆一次。实际=' + dup + '（应1）');
+  }
+
+  // T292 集智：使用【无懈可击】也是使用普通锦囊
+  {
+    const g = game([{ name: '黄月英', skills: ['jizhi'] }, { name: '甲', skills: [] }]);
+    const wx = C('wuxie', 'spade', 2);
+    g.players[0].hand = [wx];
+    g.deck = [C('sha', 'club', 7), C('sha', 'club', 8)];
+    g.handler = async (p, req) => (req && req.need === 'wuxie' ? { cardId: wx.id } : null);
+    await g.isNullified(C('guohe', 'spade', 3), g.players[1], g.players[0]);
+    t('T292', '集智在无懈路径触发', g.players[0].hand.length === 1,
+      '官方：使用普通锦囊摸一张，无懈是普通锦囊。实际手牌=' + g.players[0].hand.length + '（应1）');
+  }
+
+  // T293 流离转移后不继承铁骑的「不能使用【闪】」
+  {
+    const g = game([{ name: '马超', skills: ['tieji'] }, { name: '大乔', skills: ['liuli'] }, { name: '丙', skills: [] }]);
+    const sha = C('sha', 'spade', 7), cost = C('shan', 'diamond', 2), s3 = C('shan', 'club', 9);
+    g.players[0].hand = [sha]; g.players[1].hand = [cost]; g.players[2].hand = [s3];
+    g.deck = [C('tao', 'heart', 5)];
+    let askedNew = false;
+    g.handler = async (who, req) => {
+      if (req && req.type === 'chooseOption' && /铁骑|流离|发动/.test(req.reason || '')) return 'yes';
+      if (req && req.type === 'chooseCards' && /流离/.test(req.reason || '')) return [cost];
+      if (req && req.type === 'chooseTargets' && /流离/.test(req.reason || '')) return [2];
+      if (req && req.need === 'shan') {
+        if (who && who.seat === 2) { askedNew = true; return { cardId: s3.id }; }
+        return null;
+      }
+      return null;
+    };
+    await g.resolveSlash(g.players[0], { id: sha.id, name: 'sha', type: 'basic', nature: 'normal', suit: 'spade', rank: 7, color: 'black', cards: [sha] }, [g.players[1]]);
+    t('T293', '流离转移不继承铁骑禁闪', askedNew && g.players[2].hp === 4,
+      '官方：铁骑只作用于被指定的原目标。实际新目标被问闪=' + askedNew + '，hp=' + g.players[2].hp + '（应4）');
+  }
+
   // 汇总（SKIP 不计入失败，单独统计）
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);

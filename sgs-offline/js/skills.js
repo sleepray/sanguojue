@@ -48,7 +48,8 @@
         });
         if (res && res.cardId != null) {
           const c = this.findCard(p, res.cardId);
-          if (c) { this.removeAnyCard(p, c.id); this.toDiscard([c]); this.afterLoseCards(p, [c]); return c; }
+          // 替换牌由 judge() 收尾统一弃置（与鬼才一致）；这里再弃一次会让同一张牌在弃牌堆出现两份
+          if (c) { this.removeAnyCard(p, c.id); this.afterLoseCards(p, [c]); return c; }
         }
       }
       return null;
@@ -423,7 +424,9 @@
           const opt = await this.askOption(p, `【攻心】：展示 ${this.cardText(c)}，弃置此牌还是置于牌堆顶？`, ['discard', 'top'], ['弃置', '置于牌堆顶']);
           t.hand = t.hand.filter((x) => x.id !== c.id);
           if (opt === 'top') this.deck.push(c);
-          else { this.toDiscard([c]); await this.afterLoseCards(t, [c]); }
+          else this.toDiscard([c]);
+          // 攻心：无论置于牌堆顶还是弃置，目标都失去了这张手牌
+          await this.afterLoseCards(t, [c], true);
           this.log(`${this.nameOf(p)} 发动【攻心】：${opt === 'top' ? '将' : '弃置'} ${this.cardText(c)}${opt === 'top' ? '置于牌堆顶' : ''}`, 'skill');
           this.emit();
           return;
@@ -563,6 +566,7 @@
           this.emit();
           if (this.colorOf(t, shown) === 'red') {
             t.hand = t.hand.filter((c) => c.id !== shown.id);
+            this.afterLoseCards(t, [shown], true);
             p.hand.push(shown);
             this.afterCardGain(p, [shown]);
             this.log(`${this.nameOf(p)} 获得 ${this.nameOf(t)} 展示的 ${this.cardText(shown)}`, 'skill');
@@ -1106,6 +1110,7 @@
           if (!give || (give.name !== 'shan' && give.name !== 'shandian')) { this.log('【黄天】只能将【闪】或【闪电】交给张角', 'info'); return; }
           p.used.huangtian = true;
           p.hand = p.hand.filter((c) => c.id !== give.id);
+          this.afterLoseCards(p, [give], true);
           lord.hand.push(give);
           this.afterCardGain(lord, [give]);
           this.log(`${this.nameOf(p)} 发动【黄天】交给主公 ${this.cardText(give)}`, 'skill');
@@ -1147,6 +1152,9 @@
       p.hand = p.hand.filter((c) => c !== ca); t.hand = t.hand.filter((c) => c !== cb);
       this._pindianCards = [ca, cb];
       this.toDiscard([ca, cb]);
+      // 拼点牌也是失去手牌：连营/屯田等钩子必须触发（业界口径：拼点后置入弃牌堆）
+      this.afterLoseCards(p, [ca], true);
+      this.afterLoseCards(t, [cb], true);
       const win = ca.rank > cb.rank;
       const tie = ca.rank === cb.rank;
       this.log(`【${reason}】拼点：${this.nameOf(p)} ${this.cardText(ca)} vs ${this.nameOf(t)} ${this.cardText(cb)} → ${tie ? '平局' : win ? this.nameOf(p) + ' 赢' : this.nameOf(t) + ' 赢'}`, 'pindian');
@@ -1265,6 +1273,7 @@
                   if (q && q.hand.length) {
                     const got = q.hand[this.rand(q.hand.length)];
                     q.hand = q.hand.filter((x) => x !== got);
+                    this.afterLoseCards(q, [got], true);
                     p.hand.push(got);
                     this.afterCardGain(p, [got]);
                   }

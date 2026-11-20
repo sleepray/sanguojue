@@ -239,7 +239,8 @@
       const def = CARDS[asName];
       if (!def) return;
       const fromHand = cards.filter((c) => p.hand.some((x) => x.id === c.id));
-      // 移出手牌
+      const fromEquip = cards.filter((c) => Object.keys(p.equips || {}).some((k) => p.equips[k] && p.equips[k].id === c.id));
+      // 移出手牌/装备
       for (const c of cards) this.removeAnyCard(p, c.id);
       const usedSuit = this.suitOf(p, cards[0]);
       const vc = {
@@ -286,6 +287,8 @@
         this.installEquip(p, cards[0]);
         this.toDiscard(cards.slice(1));
         if (fromHand.length) await this.afterLoseCards(p, fromHand, true);
+        // 转化自装备区（武圣/奇袭等用装备当牌）：失去装备也要触发枭姬/白银狮子
+        if (fromEquip.length) await this.afterLoseCards(p, fromEquip, false, false, true);
         this.emit();
         return;
       }
@@ -299,6 +302,7 @@
         this.toDiscard(cards.slice(1));
         this.log(`${this.cardText(vc)} 置于 ${this.nameOf(target)} 的判定区`, 'info');
         if (fromHand.length) await this.afterLoseCards(p, fromHand, true);
+        if (fromEquip.length) await this.afterLoseCards(p, fromEquip, false, false, true);
         this.emit();
         return;
       }
@@ -308,6 +312,7 @@
         this.drawCards(p, 1, '铁索重铸');
         this.log(`${this.nameOf(p)} 重铸【铁索连环】摸一张牌`, 'info');
         if (fromHand.length) await this.afterLoseCards(p, fromHand, true);
+        if (fromEquip.length) await this.afterLoseCards(p, fromEquip, false, false, true);
         this.emit();
         return;
       }
@@ -350,6 +355,7 @@
       }
       if (!vc.keep) this.toDiscard(cards);
       if (fromHand.length) await this.afterLoseCards(p, fromHand, true);
+      if (fromEquip.length) await this.afterLoseCards(p, fromEquip, false, false, true);
       this.emit();
     },
 
@@ -522,6 +528,12 @@
         // 打出【无懈可击】也是一次「失去手牌」：必须走失去牌钩子，
         // 否则连营（失去最后手牌）、枭姬（失去装备）、屯田等都不会触发。
         if (pr.length) this.afterLoseCards(played.q, pr, true);
+        // 集智：无懈可击是普通锦囊，使用它同样摸一张（这条路径不走 useVirtualCard）
+        // 只有真的把牌打出去（pr 非空）才触发，避免无懈链里重复询问同一张牌时多摸
+        if (pr.length && !played.q.flags.noSkills && played.q.skills.includes('jizhi')) {
+          this.drawCards(played.q, 1, '集智');
+          this.log(`${this.nameOf(played.q)} 因【集智】摸一张牌`, 'skill');
+        }
         if (pr[0]) await this.yajiaoTrigger(played.q, pr[0]);
         negated = !negated;
         const wt = target ? `（目标：${this.nameOf(target)}）` : '';
@@ -610,6 +622,7 @@
             if (j.card.color === 'red') { noShan = true; this.log('【铁骑】判定为红色，目标不能使用【闪】', 'skill'); }
           }
         }
+        // 流离：成为【杀】的目标时结算，早于「指定目标后」的铁骑
         // 流离
         if (!target.flags.noSkills && target.skills.includes('liuli') && target.hand.length + Object.values(target.equips).filter(Boolean).length > 0) {
           const liuliTargets = this.alivePlayers.filter((q) => q.seat !== target.seat && q.seat !== p.seat && this.inAttackRange(target, q) && !(q.skills.includes('kongcheng') && q.hand.length === 0));
@@ -631,6 +644,8 @@
                 if (nt) {
                   this.log(`${this.nameOf(target)} 发动【流离】，将【杀】转移给 ${this.nameOf(nt)}`, 'skill');
                   target = nt;
+                  // 铁骑的「不能使用【闪】」只作用于原目标，转移后不能由新目标继承
+                  noShan = false;
                 }
               }
             }
@@ -1135,6 +1150,11 @@
       const asName = res.as || c.name;
       if (asName === 'sha' || ['sha', 'huosha', 'leisha'].includes(c.name)) p.slashCount = (p.slashCount || 0) + 1;
       this.log(`${this.nameOf(p)} 打出 ${this.cardText(c)}${res.skill && D.sourceName(res.skill) ? '（' + D.sourceName(res.skill) + '）' : ''}`, 'respond');
+      // 集智：无懈可击是普通锦囊，使用它同样触发（commitResponse 路径不走 useVirtualCard）
+      if (!p.flags.noSkills && p.skills.includes('jizhi') && asName === 'wuxie') {
+        this.drawCards(p, 1, '集智');
+        this.log(`${this.nameOf(p)} 因【集智】摸一张牌`, 'skill');
+      }
       // 激昂（标准孙策）：使用或「打出」一张【决斗】/红色【杀】时摸一张
       if (!p.flags.noSkills && p.skills.includes('jiang')) {
         const su = this.suitOf(p, c);
