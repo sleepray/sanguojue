@@ -500,11 +500,26 @@
     toDiscard(cards) {
       for (const c of [].concat(cards)) if (c) this.discardPile.push(c);
     }
-    findCard(p, id) {
-      return p.hand.find((c) => c.id === id) || Object.values(p.equips).find((c) => c && c.id === id) || p.judges.find((c) => c.id === id);
+    // 「你的牌 / 其一张牌」= 手牌 + 装备区；判定区只在「区域里的牌」中计入
+    // zones 可选：默认 hand+equip+judge（兼容旧调用），只取「自己的牌」时传 ['hand','equip']
+    findCard(p, id, zones) {
+      const z = zones || ['hand', 'equip', 'judge'];
+      if (z.includes('hand')) {
+        const c = p.hand.find((x) => x.id === id);
+        if (c) return c;
+      }
+      if (z.includes('equip')) {
+        const c = Object.values(p.equips).find((x) => x && x.id === id);
+        if (c) return c;
+      }
+      if (z.includes('judge')) return (p.judges || []).find((x) => x.id === id);
+      return undefined;
+    }
+    ownCardsOf(p) {
+      return [...p.hand, ...Object.values(p.equips).filter(Boolean)];
     }
     allCardsOf(p) {
-      return [...p.hand, ...Object.values(p.equips).filter(Boolean), ...p.judges];
+      return [...this.ownCardsOf(p), ...p.judges];
     }
 
     // ---------------- 主流程 ----------------
@@ -1478,6 +1493,7 @@
         if (r === 'yes') {
           const equipBefore = Object.values(target.equips).filter(Boolean);
           const handBefore = target.hand.length;
+          const judgeBefore = (target.judges || []).slice();
           const picked = await this.pickCardFrom(target, source, { zones: ['hand', 'equip', 'judge'], reason: '趫猛：弃置其区域里的一张牌' });
           if (picked) {
             if (picked.type === 'equip' && ['offhorse', 'defhorse'].includes(picked.subtype)) {
@@ -1486,7 +1502,7 @@
             } else {
               this.toDiscard([picked]);
               // 装备已在 pickCardFrom 内触发，避免枭姬双触发
-              if (equipBefore.indexOf(picked) < 0) await this.afterLoseCards(target, [picked], target.hand.length === handBefore - 1);
+              if (equipBefore.indexOf(picked) < 0) await this.afterLoseCards(target, [picked], target.hand.length === handBefore - 1, judgeBefore.indexOf(picked) >= 0);
               this.log(`${this.nameOf(source)} 发动【趫猛】弃置 ${this.nameOf(target)} 的 ${this.cardText(picked)}`, 'skill');
             }
             this.emit();
@@ -1499,10 +1515,11 @@
         if (r === 'yes') {
           const equipBefore = Object.values(target.equips).filter(Boolean);
           const handBefore = target.hand.length;
+          const judgeBefore = (target.judges || []).slice();
           const picked = await this.pickCardFrom(target, source, { zones: ['hand', 'equip', 'judge'], reason: '利驭：获得其区域里的一张牌' });
           if (picked) {
             this.gainSpecific(source, picked);
-            if (equipBefore.indexOf(picked) < 0) await this.afterLoseCards(target, [picked], target.hand.length === handBefore - 1);
+            if (equipBefore.indexOf(picked) < 0) await this.afterLoseCards(target, [picked], target.hand.length === handBefore - 1, judgeBefore.indexOf(picked) >= 0);
             this.log(`${this.nameOf(source)} 发动【利驭】获得 ${this.nameOf(target)} 的 ${this.cardText(picked)}`, 'skill');
             if (picked.type !== 'equip') {
               this.drawCards(target, 1, '利驭');
@@ -1609,7 +1626,7 @@
       if (!target.flags.noSkills && target.skills.includes('j_fankui') && source && source.alive) {
         const points = Math.max(1, Number(amount) || 1);
         for (let i = 0; i < points && target.alive && source.alive; i++) {
-          if (!this.allCardsOf(source).length) break;
+          if (!this.ownCardsOf(source).length) break;
           const res = await this.ask(target, {
             type: 'chooseOption', player: target, reason: `【反馈】：是否获得伤害来源的一张牌？（${i + 1}/${points}）`,
             options: [{ id: 'yes', label: '发动' }, { id: 'no', label: '放弃' }],
@@ -1627,7 +1644,7 @@
         }
       }
       // 反馈：获得伤害来源一张牌
-      if (!target.flags.noSkills && target.skills.includes('fankui') && source && source.alive && this.allCardsOf(source).length > 0) {
+      if (!target.flags.noSkills && target.skills.includes('fankui') && source && source.alive && this.ownCardsOf(source).length > 0) {
         const res = await this.ask(target, {
           type: 'chooseOption', player: target, reason: '是否发动【反馈】获得伤害来源的一张牌？',
           options: [{ id: 'yes', label: '发动' }, { id: 'no', label: '放弃' }],
@@ -1658,7 +1675,8 @@
           } else {
             const equipBefore = Object.values(source.equips).filter(Boolean);
             const handBefore = source.hand.length;
-            const c = await this.pickCardFrom(source, target, { zones: ['hand', 'equip', 'judge'], reason: '刚烈：弃置其一张牌' });
+            // 刚烈（界）：「弃置其一张牌」只含手牌+装备，判定区的牌不属于此范围
+            const c = await this.pickCardFrom(source, target, { zones: ['hand', 'equip'], reason: '刚烈：弃置其一张牌' });
             if (c) {
               this.toDiscard([c]);
               if (equipBefore.indexOf(c) < 0) await this.afterLoseCards(source, [c], source.hand.length === handBefore - 1);
@@ -2044,14 +2062,14 @@
     async juzhongAfterShan(user) {
       const holder = await this.juzhongEnhance(user, 'shan');
       if (!holder) return;
-      const cands = this.alivePlayers.filter((q) => q.seat !== holder.seat && this.allCardsOf(q).length).map((q) => q.seat);
+      const cands = this.alivePlayers.filter((q) => q.seat !== holder.seat && this.ownCardsOf(q).length).map((q) => q.seat);
       if (!cands.length) return;
       const sel = await this.ask(holder, { type: 'chooseTargets', player: holder, reason: '聚众：选择一名角色弃置其一张牌', candidates: cands, min: 1, max: 1 });
       const t = sel && this.players[sel[0]];
       if (!t) return;
       const equipBefore = Object.values(t.equips).filter(Boolean);
       const handBefore = t.hand.length;
-      const c = await this.pickCardFrom(t, holder, { zones: ['hand', 'equip', 'judge'], reason: '聚众：弃置一张牌' });
+      const c = await this.pickCardFrom(t, holder, { zones: ['hand', 'equip'], reason: '聚众：弃置一张牌' });
       if (c) {
         this.toDiscard([c]);
         if (equipBefore.indexOf(c) < 0) await this.afterLoseCards(t, [c], t.hand.length === handBefore - 1);
@@ -2107,10 +2125,12 @@
       for (const c of cards) if (c) p._gainBatch.push(c);
     }
 
-    afterLoseCards(p, cards, fromHand) {
+    afterLoseCards(p, cards, fromHand, fromJudge) {
       if (!p.alive) return;
       cards = (cards || []).filter(Boolean);
       if (!cards.length) return;
+      // 判定区里的牌不是「失去手牌/装备」：不触发连营/枭姬/屯田等钩子（巧变移判定牌同理）
+      if (fromJudge) return;
       // 连营：失去最后一张手牌
       if (!p.flags.noSkills && p.skills.includes('lianying') && p.hand.length === 0 && (fromHand || cards.some((c) => c.type !== 'equip'))) {
         this.drawCards(p, 1, '连营');
@@ -2144,20 +2164,8 @@
         for (const c of target.judges) choices.push({ zone: 'judge', card: c });
       }
       if (!choices.length) return null;
-      if (!choices.length) return null;
-      // 手牌区必须显示牌背，由玩家选择具体位置；其他区域仍走 chooseCardFrom
-      if (choices.length === 1 && choices[0].zone === 'hand') {
-        const idx = await this.ask(chooser, {
-          type: 'chooseHiddenCard', player: chooser, target,
-          count: target.hand.length, reason: opts.reason || '选择一张手牌',
-        });
-        if (idx == null || idx < 0 || idx >= target.hand.length) return null;
-        const c = target.hand.splice(idx, 1)[0];
-        this.recent.push({ kind: 'handReveal', seat: target.seat, card: { name: c.name, suit: c.suit, rank: c.rank, color: c.color }, reason: opts.reason || '选择手牌' });
-        if (this.recent.length > 200) this.recent.shift();
-        this.emit();
-        return c;
-      }
+      // 统一走 chooseCardFrom：只有手牌时也由同一个弹窗显示牌背；
+      // 回答可带 { zone:'hand', index }，直接取该位置，省掉第二次 chooseHiddenCard。
       const res = await this.ask(chooser, {
         type: 'chooseCardFrom', player: chooser, target, choices,
         reason: opts.reason || '选择一张牌',
@@ -2165,10 +2173,12 @@
       if (!res) return null;
       if (res.zone === 'hand') {
         if (!target.hand.length) return null;
-        const idx = await this.ask(chooser, {
-          type: 'chooseHiddenCard', player: chooser, target,
-          count: target.hand.length, reason: opts.reason || '选择一张手牌',
-        });
+        const idx = (Number.isInteger(res.index) && res.index >= 0 && res.index < target.hand.length)
+          ? res.index
+          : await this.ask(chooser, {
+            type: 'chooseHiddenCard', player: chooser, target,
+            count: target.hand.length, reason: opts.reason || '选择一张手牌',
+          });
         if (idx == null || idx < 0 || idx >= target.hand.length) return null;
         const c = target.hand.splice(idx, 1)[0];
         this.recent.push({ kind: 'handReveal', seat: target.seat, card: { name: c.name, suit: c.suit, rank: c.rank, color: c.color }, reason: opts.reason || '选择手牌' });

@@ -8,6 +8,8 @@
  *   4) 选目标 pick-bar 内暂停入口（注入 chooseTargets 请求验证 UI 路径）
  *   5) 全局屏幕唯一：主菜单→选将→返回→对局→退出→结算→主菜单，每步可见 .screen 必须恰好 1 个
  *   6) 手牌选中上抬：注入 chooseCards 后点击手牌，上移≥10px、完整在 .hand-wrap padding-box 内、再点回落
+ *   7) 说明浮层：启动制衡/点装备格不自动弹；装备格中心不被浮层遮挡；点 ⓘ 显示、pointerdown 先关闭、长按仍显示
+ *   8) 读秒只显示一处：出牌/响应/选牌/弹窗四类请求，在 792×323 / 997×448 / 1280×800 / 1376×1032 验证
  *
  * 用法：
  *   node tools/ui_probe.js
@@ -327,20 +329,20 @@ async function probePause(page) {
     const ok = document.querySelector('#btn-general-confirm');
     if (ok && !ok.disabled) ok.click();
   });
-  const hasCountdown = await waitFor(page, () => page.evaluate(() => /剩余\s*\d+s/.test(document.querySelector('#tb-count').textContent)), 45000, 400);
+  const hasCountdown = await waitFor(page, async () => !!(await countdownText(page)), 45000, 400);
   if (!hasCountdown) {
     skip('暂停/倒计时冻结', '45s 内未等到玩家读秒（AI 回合较慢），本条跳过');
     return;
   }
-  const c0 = await page.evaluate(() => document.querySelector('#tb-count').textContent.trim());
+  const c0 = await countdownText(page);
   await page.evaluate(() => document.querySelector('#btn-pause').click());
   await sleep(600);
-  const p0 = await page.evaluate(() => ({ count: document.querySelector('#tb-count').textContent.trim(), overlay: document.querySelector('#resume-overlay').classList.contains('is-on'), sub: document.querySelector('#resume-sub').textContent }));
+  const p0 = await page.evaluate(() => ({ overlay: document.querySelector('#resume-overlay').classList.contains('is-on'), sub: document.querySelector('#resume-sub').textContent }));
   await sleep(2200);
-  const p1 = await page.evaluate(() => document.querySelector('#tb-count').textContent.trim());
+  const p1 = await countdownText(page);
   await page.evaluate(() => document.querySelector('#btn-resume').click());
   await sleep(1400);
-  const c1 = await page.evaluate(() => document.querySelector('#tb-count').textContent.trim());
+  const c1 = await countdownText(page);
   const n0 = parseInt((c0.match(/\d+/) || [0])[0], 10);
   const n1 = parseInt((p1.match(/\d+/) || [0])[0], 10);
   const n2 = parseInt((c1.match(/\d+/) || [0])[0], 10);
@@ -349,6 +351,50 @@ async function probePause(page) {
   } else {
     fail('暂停/倒计时冻结与恢复', `${c0} → ${p1} → ${c1} / overlay=${p0.overlay} / sub=${p0.sub}`);
   }
+}
+
+/* ---------------- 读秒位置（1.0.8 收尾4 / 任务 6）：只允许一处可见 ---------------- */
+async function countdownSpots(page) {
+  return page.evaluate(() => {
+    const out = [];
+    const add = (el, name) => {
+      if (!el) return;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.05) return;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return;
+      if (!/\d+\s*s/.test(el.textContent || '')) return;
+      out.push({ where: name, text: el.textContent.replace(/\s+/g, ' ').trim(), warn: el.classList.contains('is-warn') });
+    };
+    Array.prototype.forEach.call(document.querySelectorAll('#action-bar .bar-btn'), (b, i) => add(b, 'bar' + i));
+    add(document.querySelector('#hand-timer'), 'hand');
+    add(document.querySelector('#tb-count'), 'tb');
+    add(document.querySelector('#orbit-timer'), 'orbit');
+    return out;
+  });
+}
+
+async function countdownText(page) {
+  const spots = await countdownSpots(page);
+  return spots.length ? spots[0].text : '';
+}
+
+async function tooltipState(page) {
+  return page.evaluate(() => {
+    const t = document.querySelector('.sgs-tooltip');
+    if (!t) return { on: false, text: '', covers: [] };
+    const on = t.classList.contains('is-on') && Number(getComputedStyle(t).opacity) > 0.05;
+    const tr = t.getBoundingClientRect();
+    const covers = [];
+    if (on && tr.width > 1 && tr.height > 1) {
+      Array.prototype.forEach.call(document.querySelectorAll('#me-equips .equip-slot'), (el) => {
+        const r = el.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        if (x >= tr.left && x <= tr.right && y >= tr.top && y <= tr.bottom) covers.push(el.dataset.slot);
+      });
+    }
+    return { on, text: (t.textContent || '').trim(), covers };
+  });
 }
 
 /* ---------------- 3. 静音持久化 + 后台 ---------------- */
@@ -703,6 +749,294 @@ async function probeHandLift(page) {
   await page.setViewport({ width: args.width, height: args.height, deviceScaleFactor: 1 });
 }
 
+/* ---------------- 8. 说明浮层不挡装备区 + 读秒只显示一处（1.0.8 收尾4 / 任务 5、6） ---------------- */
+async function probeTipAndCountdown(page) {
+  const VIEWS = [
+    { id: '792x323', width: 792, height: 323 },
+    { id: '997x448', width: 997, height: 448 },
+    { id: '1280x800', width: 1280, height: 800 },
+    { id: '1376x1032', width: 1376, height: 1032 },
+  ];
+  for (const vp of VIEWS) {
+    await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1 });
+    const tag = '说明浮层与读秒/' + vp.id;
+    try {
+      await open(page, '?nofx=1&demo=1&freeze=play&mode=8p&seed=2026');
+      const ready = await waitFor(page, () => page.evaluate(() => {
+        const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+        return !!(st && st.screen === 'game' && st.game && st.game.players && st.game.players.length === 8);
+      }), 12000);
+      if (!ready) { fail(tag, '冻结 8p 未就绪'); continue; }
+      const setup = await page.evaluate(() => {
+        const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+        me.skills = ['zhiheng'];
+        me.equips = me.equips || {};
+        me.equips.weapon = g.makeCard('qilin', 'heart', 5, 990101);
+        const acts = (g.buildPlayActions ? g.buildPlayActions(me) : []).filter((a) => a.kind === 'skill' && a.skill === 'zhiheng');
+        SGS_UI.request({ type: 'play', player: me, actions: acts, reason: 'ui_probe 制衡' }, () => {});
+        SGS_UI.render(g);
+        const row = document.querySelector('#me-skills .skill-row[data-skill="zhiheng"]');
+        const slot = document.querySelector('#me-equips .equip-slot[data-slot="weapon"]');
+        if (!row || !slot) return null;
+        const rr = row.getBoundingClientRect(); const sr = slot.getBoundingClientRect();
+        return {
+          acts: acts.length,
+          row: { x: rr.left + rr.width / 2, y: rr.top + rr.height / 2 },
+          slot: { x: sr.left + sr.width / 2, y: sr.top + sr.height / 2 },
+        };
+      });
+      if (!setup) { fail(tag, '技能行/装备格未渲染'); continue; }
+      if (setup.acts === 1) pass(tag + ' 制衡动作已生成');
+      else fail(tag + ' 制衡动作数量异常', String(setup.acts));
+
+      // 1) 点击技能行发动：不得自动弹说明；装备格中心不被浮层遮挡
+      await page.mouse.move(setup.row.x, setup.row.y);
+      await sleep(120);
+      const hoverTip = await tooltipState(page);
+      await page.mouse.click(setup.row.x, setup.row.y);
+      await sleep(300);
+      const tipAfterSkill = await tooltipState(page);
+      const selAfterSkill = await page.evaluate(() => SGS_UI._state().sel.action && SGS_UI._state().sel.action.skill);
+      if (selAfterSkill === 'zhiheng') pass(tag + ' 启动制衡', 'sel=zhiheng');
+      else fail(tag + ' 启动制衡失败', String(selAfterSkill));
+      if (!tipAfterSkill.on) pass(tag + ' 启动技能后不自动弹说明', 'hover=' + (hoverTip.on ? 'on' : 'off') + ' → off');
+      else fail(tag + ' 启动技能后仍自动弹说明', JSON.stringify(tipAfterSkill));
+      const guard = await page.evaluate(() => {
+        const slot = document.querySelector('#me-equips .equip-slot[data-slot="weapon"]');
+        const r = slot.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return { hitSelf: !!(hit && hit.closest && hit.closest('.equip-slot[data-slot="weapon"]')), x: Math.round(x), y: Math.round(y), w: Math.round(r.width), h: Math.round(r.height) };
+      });
+      if (guard.hitSelf && tipAfterSkill.covers.length === 0) pass(tag + ' 装备格中心未被浮层遮挡', JSON.stringify(guard));
+      else fail(tag + ' 装备格中心被浮层遮挡', JSON.stringify({ guard, tip: tipAfterSkill }));
+
+      // 2) 点装备格参与制衡：选中且不弹说明
+      await page.mouse.click(setup.slot.x, setup.slot.y);
+      await sleep(240);
+      const afterEquip = await page.evaluate(() => ({
+        picked: Array.prototype.map.call(document.querySelectorAll('#me-equips .equip-slot.is-picked'), (e) => e.dataset.slot),
+        cards: SGS_UI._state().sel.cards.slice(),
+      }));
+      const tipAfterEquip = await tooltipState(page);
+      if (afterEquip.picked.indexOf('weapon') >= 0 && !tipAfterEquip.on) pass(tag + ' 点装备格选中且不弹说明', JSON.stringify(afterEquip));
+      else fail(tag + ' 点装备格行为异常', JSON.stringify({ afterEquip, tip: tipAfterEquip }));
+
+      // 3) 点 ⓘ 显示说明；同一位置 pointerdown 先关闭旧浮层，松开后 ⓘ 可再次显示
+      const infoPt = await page.evaluate(() => {
+        const b = document.querySelector('#me-skills .skill-row[data-skill="zhiheng"] [data-info]');
+        const r = b.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+      await page.mouse.move(infoPt.x, infoPt.y);
+      await sleep(100);
+      await page.mouse.click(infoPt.x, infoPt.y);
+      await sleep(180);
+      const infoTip = await tooltipState(page);
+      await page.mouse.move(infoPt.x, infoPt.y);
+      await page.mouse.down();
+      await sleep(90);
+      const downTip = await tooltipState(page);
+      await page.mouse.up();
+      await sleep(180);
+      const upTip = await tooltipState(page);
+      if (infoTip.on) pass(tag + ' 点 ⓘ 显示说明', infoTip.text.slice(0, 24));
+      else fail(tag + ' 点 ⓘ 未显示说明', JSON.stringify(infoTip));
+      if (!downTip.on) pass(tag + ' pointerdown 先关闭旧浮层');
+      else fail(tag + ' pointerdown 未关闭旧浮层', JSON.stringify(downTip));
+      if (upTip.on) pass(tag + ' 点 ⓘ 可再次显示');
+      else fail(tag + ' 点 ⓘ 无法再次显示', JSON.stringify(upTip));
+
+      // 4) 长按技能行仍显示说明，且不误切换当前选择
+      await page.mouse.move(setup.row.x, setup.row.y);
+      await page.mouse.down();
+      await sleep(680);
+      const longTip = await tooltipState(page);
+      const longSel = await page.evaluate(() => SGS_UI._state().sel.action && SGS_UI._state().sel.action.skill);
+      await page.mouse.up();
+      await sleep(180);
+      if (longTip.on && /制衡/.test(longTip.text) && longSel === 'zhiheng') pass(tag + ' 长按技能行仍显示说明', longTip.text.slice(0, 30));
+      else fail(tag + ' 长按技能行异常', JSON.stringify({ longTip, longSel }));
+
+      // 5) 出牌/响应/选牌/弹窗四类请求：可见读秒只 1 处
+      const cases = [
+        { key: '出牌请求', type: 'play', reason: 'ui_probe 出牌读秒', where: 'bar' },
+        { key: '响应请求', type: 'response', reason: 'ui_probe 响应读秒', where: 'bar' },
+        { key: '选牌请求', type: 'chooseCards', reason: 'ui_probe 选牌读秒', where: 'bar' },
+        { key: '弹窗请求', type: 'chooseTargets', reason: 'ui_probe 弹窗读秒', where: 'hand' },
+      ];
+      for (const c of cases) {
+        await page.evaluate((spec) => {
+          const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+          const req = { type: spec.type, player: me, reason: spec.reason };
+          if (spec.type === 'play') req.actions = [];
+          if (spec.type === 'response') { req.need = 'sha'; req.options = []; }
+          if (spec.type === 'chooseCards') { req.cards = me.hand.slice(0, 2); req.min = 1; req.max = 1; }
+          if (spec.type === 'chooseTargets') { req.candidates = g.players.map((p, i) => i).filter((i) => i !== g.humanSeat); req.min = 1; req.max = 1; }
+          SGS_UI.request(req, () => {});
+        }, { type: c.type, reason: c.reason });
+        await sleep(700);
+        const spots = await countdownSpots(page);
+        const whereOk = spots.length === 1 && (c.where === 'bar' ? spots[0].where.indexOf('bar') === 0 : spots[0].where === 'hand');
+        if (whereOk) pass(tag + ' ' + c.key + '读秒只 1 处', spots[0].where + '=' + spots[0].text);
+        else fail(tag + ' ' + c.key + '读秒应只 1 处', JSON.stringify(spots));
+      }
+      await page.evaluate(() => SGS_UI.answerPending(null));
+      await sleep(200);
+    } catch (e) {
+      fail(tag, e && e.message ? e.message : String(e));
+    }
+  }
+  await page.setViewport({ width: args.width, height: args.height, deviceScaleFactor: 1 });
+}
+
+/* ---------------- 9. 按钮 32/44 热区 + 取牌弹窗分档（1.0.8 收尾4 / 任务 7.8、4.1、4.3） ---------------- */
+async function probeButtonsAndPick(page) {
+  const VIEWS = [
+    { id: '792x323', width: 792, height: 323 },
+    { id: '997x448', width: 997, height: 448 },
+    { id: '1280x800', width: 1280, height: 800 },
+    { id: '1376x1032', width: 1376, height: 1032 },
+  ];
+  for (const vp of VIEWS) {
+    await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1 });
+    const tag = '按钮热区与取牌弹窗/' + vp.id;
+    try {
+      await open(page, '?nofx=1&demo=1&freeze=play&mode=8p&seed=2027');
+      const ready = await waitFor(page, () => page.evaluate(() => {
+        const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+        return !!(st && st.screen === 'game' && st.game && st.game.players && st.game.players.length === 8);
+      }), 12000);
+      if (!ready) { fail(tag, '冻结 8p 未就绪'); continue; }
+
+      // --- 7.8 手牌 3 张，选中一张，量按钮可见高/热区高与被遮挡情况
+      const m = await page.evaluate(() => {
+        const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+        const mk = (n, i) => g.makeCard(n, 'spade', i, 770000 + i);
+        me.hand = [mk('shan', 2), mk('tao', 9), mk('sha', 7)];
+        SGS_UI.render(g);
+        SGS_UI.request({ type: 'chooseCards', player: me, cards: me.hand.slice(), min: 1, max: 1, reason: 'ui_probe 按钮热区' }, () => {});
+        return true;
+      });
+      await sleep(320);
+      await page.evaluate(() => { const c = Array.from(document.querySelectorAll('#hand .hand-card')).pop(); if (c) c.click(); });
+      await sleep(280);
+      const btn = await page.evaluate(() => {
+        const b = document.querySelector('#action-bar .bar-btn.is-primary') || document.querySelector('#action-bar .bar-btn');
+        if (!b) return null;
+        const r = b.getBoundingClientRect();
+        const cs = getComputedStyle(b);
+        const before = getComputedStyle(b, '::before');
+        const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+        const hotTop = r.top - (parseFloat(before.height) || 0);
+        const hit = document.elementFromPoint(r.left + r.width / 2, (r.top + hotTop) / 2);
+        const isMobile = innerWidth <= 1400 && innerHeight <= 640 && innerWidth > innerHeight;
+        return { h: r.height, w: r.width, visibleH: parseFloat(cs.height) || r.height, hotH: parseFloat(before.height) || 0,
+          scale, isMobile, hitSelf: !!(hit && hit.closest && hit.closest('.bar-btn')), top: r.top, hotTop };
+      });
+      if (!btn) { fail(tag + ' 操作按钮缺失'); }
+      else if (btn.isMobile) {
+        const okH = btn.visibleH <= 34 * btn.scale + 1 && btn.visibleH >= 30 * btn.scale - 1;
+        if (okH) pass(tag + ' 手机横屏按钮可见高≈32×scale', btn.visibleH.toFixed(1) + 'px scale=' + btn.scale);
+        else fail(tag + ' 手机横屏按钮可见高异常', btn.visibleH.toFixed(1) + 'px scale=' + btn.scale);
+        const okHot = (btn.visibleH + btn.hotH) >= 44 * btn.scale - 1;
+        if (okHot) pass(tag + ' 按钮可点热区≥44×scale', (btn.visibleH + btn.hotH).toFixed(1) + 'px（可见 ' + btn.visibleH.toFixed(1) + ' + 上扩 ' + btn.hotH.toFixed(1) + '）');
+        else fail(tag + ' 按钮热区不足 44×scale', JSON.stringify(btn));
+        if (btn.hitSelf) pass(tag + ' 点击上方扩展区命中按钮', 'hotTop=' + Math.round(btn.hotTop));
+        else fail(tag + ' 上方扩展区未命中按钮', JSON.stringify(btn));
+      } else {
+        if (btn.h >= 40) pass(tag + ' 平板按钮高度正常', btn.h.toFixed(1) + 'px');
+        else fail(tag + ' 平板按钮高度异常', JSON.stringify(btn));
+      }
+
+      // --- 4.1/4.3 取牌弹窗：2 / 3(带 2 装备 + 1 判定) / 20 / 34 张
+      for (const spec of [{ n: 2, side: 0 }, { n: 3, side: 3 }, { n: 20, side: 3 }, { n: 34, side: 3 }]) {
+        await page.evaluate((sp) => {
+          const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+          const foe = g.players.find((q) => q.seat !== g.humanSeat && q.alive) || g.players[1];
+          const mk = (n, i) => g.makeCard(n, 'spade', (i % 13) + 1, 910000 + i);
+          foe.hand = []; for (let i = 0; i < sp.n; i++) foe.hand.push(mk('sha', i));
+          foe.equips = foe.equips || {};
+          foe.judges = [];
+          const choices = [{ zone: 'hand', count: foe.hand.length }];
+          if (sp.side > 0) {
+            foe.equips.weapon = mk('qinggang', 1);
+            foe.equips.armor = mk('bagua', 2);
+            choices.push({ zone: 'equip', slot: 'weapon', card: foe.equips.weapon });
+            choices.push({ zone: 'equip', slot: 'armor', card: foe.equips.armor });
+            foe.judges = [mk('lebu', 3)];
+            choices.push({ zone: 'judge', card: foe.judges[0] });
+          } else {
+            foe.equips = { weapon: null, armor: null, offhorse: null, defhorse: null };
+          }
+          SGS_UI.render(g);
+          SGS_UI.request({ type: 'chooseCardFrom', player: me, target: foe, choices, reason: 'ui_probe 取牌弹窗' + sp.n }, () => {});
+        }, spec);
+        await sleep(420);
+        const geo = await page.evaluate(() => {
+          const modal = document.querySelector('#modal-root .modal');
+          const wrap = document.querySelector('#modal-root .pz-wrap');
+          if (!modal || !wrap) return null;
+          const mr = modal.getBoundingClientRect();
+          const cards = Array.from(document.querySelectorAll('#modal-root .pz-track .hidden-card'));
+          const rects = cards.map((c) => c.getBoundingClientRect());
+          // 两行叠放时按行分组算步长（跨行相邻牌不是同一行）
+          const rowsMap = new Map();
+          rects.forEach((r) => {
+            const key = Math.round(r.top);
+            if (!rowsMap.has(key)) rowsMap.set(key, []);
+            rowsMap.get(key).push(r);
+          });
+          let minStep = Infinity;
+          rowsMap.forEach((list) => {
+            for (let i = 1; i < list.length; i++) minStep = Math.min(minStep, list[i].left - list[i - 1].left);
+          });
+          const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+          const faces = Array.from(document.querySelectorAll('#modal-root .pz-pick .pz-face')).map((f) => f.getBoundingClientRect());
+          const hand = document.querySelector('#modal-root .pz-hand');
+          return {
+            n: cards.length, modal: { l: mr.left, t: mr.top, r: mr.right, b: mr.bottom, w: mr.width, h: mr.height },
+            inViewport: mr.left >= -0.5 && mr.top >= -0.5 && mr.right <= innerWidth + 0.5 && mr.bottom <= innerHeight + 0.5,
+            cardW: rects[0] ? rects[0].width : 0, minStep: isFinite(minStep) ? minStep : (rects[0] ? rects[0].width : 0),
+            faces: faces.length, faceW: faces[0] ? faces[0].width : 0,
+            scroll: hand ? getComputedStyle(hand).overflowX : '', scale,
+            bodyScroll: (() => { const b = document.querySelector('#modal-root .modal-body'); return b ? b.scrollHeight > b.clientHeight + 1 : false; })(),
+          };
+        });
+        if (!geo) { fail(tag + ' 取牌弹窗 ' + spec.n + ' 张未渲染'); continue; }
+        if (!geo.inViewport) fail(tag + ' 取牌弹窗超出视口 ' + spec.n + ' 张', JSON.stringify(geo.modal));
+        else pass(tag + ' 取牌弹窗在视口内 ' + spec.n + ' 张');
+        const minReveal = 24 * geo.scale;
+        if (geo.minStep >= minReveal - 0.6) pass(tag + ' 每张露出≥24×scale ' + spec.n + ' 张', Math.round(geo.minStep) + 'px');
+        else fail(tag + ' 露出不足 24×scale ' + spec.n + ' 张', Math.round(geo.minStep) + '<' + Math.round(minReveal));
+        if (spec.side > 0) {
+          if (Math.abs(geo.faceW - geo.cardW) <= 1) pass(tag + ' 装备/判定牌面与牌背同尺寸 ' + spec.n + ' 张', Math.round(geo.faceW) + '/' + Math.round(geo.cardW));
+          else fail(tag + ' 牌面与牌背尺寸不一致 ' + spec.n + ' 张', JSON.stringify(geo));
+        }
+        if (!geo.bodyScroll) pass(tag + ' 弹窗无纵向滚动条 ' + spec.n + ' 张');
+        else fail(tag + ' 弹窗出现纵向滚动条 ' + spec.n + ' 张', JSON.stringify(geo.modal));
+        // 点第 2 张，确认选中位置与提示
+        await page.evaluate(() => { const c = document.querySelectorAll('#modal-root .pz-track .hidden-card')[1]; if (c) c.click(); });
+        await sleep(200);
+        const pick = await page.evaluate(() => {
+          const picked = Array.from(document.querySelectorAll('#modal-root .hidden-card.is-picked'));
+          const hint = (document.querySelector('#modal-root .modal-foot .modal-hint') || {}).textContent || '';
+          const ok = document.querySelector('#modal-root .modal-foot [data-m="confirm"]');
+          return { picked: picked.length, idx: picked[0] ? picked[0].dataset.idx : null, hint, disabled: ok ? ok.disabled : null };
+        });
+        if (pick.picked === 1 && pick.idx === '1' && !pick.disabled) pass(tag + ' 点击第 2 张选中正确位置 ' + spec.n + ' 张', pick.hint.trim());
+        else fail(tag + ' 点击选中位置异常 ' + spec.n + ' 张', JSON.stringify(pick));
+        await page.evaluate(() => { const b = document.querySelector('#modal-root .modal-foot [data-m="cancel"]'); if (b) b.click(); });
+        await sleep(180);
+        await page.evaluate(() => { if (SGS_UI.answerPending) SGS_UI.answerPending(null); });
+        await sleep(160);
+      }
+    } catch (e) {
+      fail(tag, e && e.message ? e.message : String(e));
+    }
+  }
+  await page.setViewport({ width: args.width, height: args.height, deviceScaleFactor: 1 });
+}
+
 /* ---------------- main ---------------- */
 (async () => {
   let browser;
@@ -741,6 +1075,8 @@ async function probeHandLift(page) {
     await probePickPause(page);
     await probeScreenUnique(page);
     await probeHandLift(page);
+    await probeTipAndCountdown(page);
+    await probeButtonsAndPick(page);
 
     const p = results.filter((r) => r.level === 'PASS').length;
     const f = results.filter((r) => r.level === 'FAIL').length;

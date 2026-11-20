@@ -257,8 +257,12 @@
   /* ============================================================
      提示气泡
      ============================================================ */
-  function showTip(text, target) {
+  let suppressTipUntil = 0;
+  function showTip(text, target, force) {
     if (!tooltipEl || !text || !target) return;
+    // 刚发动技能/点装备格发起动作时，重绘会触发一次 hover，不应自动弹说明；
+    // 显式操作（点 ⓘ、长按、点装备格查看）不受抑制。
+    if (!force && Date.now() < suppressTipUntil) return;
     tooltipEl.textContent = text;
     tooltipEl.classList.add('is-on');
     const r = target.getBoundingClientRect();
@@ -638,6 +642,44 @@
     else host.appendChild(els.actionBar);
   }
 
+  // 7.8：手机横屏按钮组默认上移 15px×scale 给手牌上抬留空间；
+  // 若上移后按钮（含向上 12px 热区）与右下座位外挂栏间距 <4px，改为「兜底留空位」：
+  // 按钮保持原位，手牌区右侧留出按钮宽度，手牌不铺到按钮正下方。
+  function updateBarGuard() {
+    const scr = document.getElementById('screen-game');
+    if (!scr || !els.actionBar) return;
+    const shortL = global.innerWidth > global.innerHeight && global.innerHeight <= 640 && global.innerWidth <= 1400;
+    if (!shortL) {
+      scr.classList.remove('bar-noshift');
+      scr.style.removeProperty('--bar-reserve');
+      return;
+    }
+    const table = document.querySelector('#screen-game .table');
+    const scale = parseFloat(global.getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+    const bar = els.actionBar.getBoundingClientRect();
+    if (!table || bar.width < 2) { scr.classList.remove('bar-noshift'); scr.style.removeProperty('--bar-reserve'); return; }
+    // 用桌面底边推出「未上移」的按钮位置，避免读取当前（可能已上移）位置造成判定漂移
+    const tr = table.getBoundingClientRect();
+    const unshiftBottom = tr.bottom - 4;
+    const unshiftTop = unshiftBottom - 32 * scale;
+    const shiftedTop = unshiftTop - 15 * scale;
+    const hotTop = shiftedTop - 12 * scale;
+    let conflict = false;
+    Array.prototype.forEach.call(document.querySelectorAll('.seat .seat-equip-list'), function (rail) {
+      const r = rail.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return;
+      if (!(r.left < bar.right && r.right > bar.left)) return;
+      if (r.bottom > hotTop - 4 && r.top < shiftedTop) conflict = true;
+    });
+    if (conflict) {
+      scr.classList.add('bar-noshift');
+      scr.style.setProperty('--bar-reserve', String(Math.max(0, Math.round(global.innerWidth - bar.left + 4))));
+    } else {
+      scr.classList.remove('bar-noshift');
+      scr.style.removeProperty('--bar-reserve');
+    }
+  }
+
   function loadSettings() {
     try {
       const raw = global.localStorage && global.localStorage.getItem(SETTINGS_KEY);
@@ -703,6 +745,11 @@
     if (els.logBody) els.logBody.addEventListener('scroll', onLogScroll);
     if (els.logNew) els.logNew.addEventListener('click', function () { els.logBody.scrollTop = els.logBody.scrollHeight; logNewCount = 0; showLogNew(0); });
     els.meSkills.addEventListener('click', onSkillClick);
+    els.meSkills.addEventListener('pointerdown', onSkillPressDown);
+    els.meSkills.addEventListener('pointermove', onSkillPressMove);
+    els.meSkills.addEventListener('pointerup', onSkillPressEnd);
+    els.meSkills.addEventListener('pointercancel', onSkillPressEnd);
+    els.meSkills.addEventListener('pointerleave', onSkillPressEnd);
     els.meEquips.addEventListener('click', onEquipClick);
     if (els.meJudges) els.meJudges.addEventListener('click', onJudgeClick);
     els.generalRow.addEventListener('click', onGeneralClick);
@@ -750,9 +797,9 @@
       if (seat && (sel.action || tablePick) && !t.closest('.eq-bar')) { hideTip(); return; }
       showTip(t.getAttribute('data-tip'), t);
     });
-    // 手机触摸没有 mouseout：点击/触摸任何非 data-tip 区域关闭浮层
-    document.addEventListener('pointerdown', function (e) {
-      if (e.target.closest && e.target.closest('[data-tip]')) return;
+    // 手机触摸没有 mouseout：点击/触摸任何区域先关闭旧浮层（点到另一个 data-tip 元素也一样，
+    // 新的说明只由 ⓘ 单击或长按重新弹出）
+    document.addEventListener('pointerdown', function () {
       hideTip();
     }, true);
     // 「更多」菜单：点外部关闭（顶栏按钮/菜单内部不触发）
@@ -779,6 +826,7 @@
     window.addEventListener('resize', function () {
       applyViewportScale();
       placeActionBar();
+      updateBarGuard();
       layoutJudgeOverlay();
       if (screen === 'select') { try { layoutSelectCards(); } catch (e) { /* ignore */ } }
       // 横竖屏切换时座位坐标/尺寸需要重算；重建座位后保持原事件绑定
@@ -918,6 +966,7 @@
     modalReq = null; m = null;
     last.actionHTML = ''; last.modalHTML = '';
     tablePick = (req.type === 'chooseTargets') ? { req: req, selected: [] } : null;
+    hideTip();
     if (req.type === 'chooseGeneral') {
       selectIdx = -1;
       selectSig = '';
@@ -943,12 +992,28 @@
     runCountdown(countdownReq);
   }
 
+  function activeCountdownButton() {
+    if (!els.actionBar) return null;
+    return els.actionBar.querySelector('.bar-btn.is-primary') || els.actionBar.querySelector('.bar-btn.is-danger');
+  }
+
+  // 清掉主操作按钮上的读秒后缀，恢复按钮原文
+  function resetBarCountdown() {
+    if (!els.actionBar) return;
+    Array.prototype.forEach.call(els.actionBar.querySelectorAll('.bar-btn'), function (b) {
+      if (b.dataset.base) { b.textContent = b.dataset.base; delete b.dataset.base; }
+      b.classList.remove('is-warn');
+      b.removeAttribute('title');
+    });
+  }
+
   function clearCountdown() {
     if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = 0; }
     countdownEnd = 0;
     countdownReq = null;
     countdownPaused = false;
     countdownRemainMs = 0;
+    resetBarCountdown();
     if (els.tbCount) {
       els.tbCount.textContent = '';
       els.tbCount.classList.remove('is-warn');
@@ -964,6 +1029,8 @@
     }
   }
 
+  // 读秒只显示一处：有主操作按钮时只写按钮，否则退到手牌区角标。
+  // 顶栏 tb-count 与桌面中央 orbit-timer 一律清空，避免同一时刻出现多处读秒。
   function setCountdownDisplay(left) {
     const warn = left <= 10;
     const label = '剩余 ' + left + 's';
@@ -972,28 +1039,31 @@
       els.actionProgress.style.width = pct.toFixed(1) + '%';
       els.actionProgress.classList.toggle('is-warn', warn);
     }
-    if (els.actionBar) {
-      const main = els.actionBar.querySelector('.bar-btn.is-primary') || els.actionBar.querySelector('.bar-btn.is-danger');
-      if (main) {
-        const base = main.dataset.base || main.textContent.replace(/\s+\d+s$/, '');
-        main.dataset.base = base;
-        main.textContent = base + ' ' + left + 's';
-      }
+    const main = activeCountdownButton();
+    if (main) {
+      const base = main.dataset.base || main.textContent.replace(/\s+\d+s$/, '');
+      main.dataset.base = base;
+      main.textContent = base + ' ' + left + 's';
+      main.classList.toggle('is-warn', warn);
+      main.title = warn ? '剩余时间不足 10 秒，超时由 AI 代操作' : '剩余操作时间，超时由 AI 代操作';
     }
     if (els.tbCount) {
-      els.tbCount.textContent = label;
-      els.tbCount.classList.toggle('is-warn', warn);
-      els.tbCount.title = warn ? '剩余时间不足 10 秒，超时由 AI 代操作' : '剩余操作时间，超时由 AI 代操作';
-    }
-    if (els.handTimer) {
-      els.handTimer.textContent = '⏱ ' + label;
-      els.handTimer.classList.add('is-on');
-      els.handTimer.classList.toggle('is-warn', warn);
+      els.tbCount.textContent = '';
+      els.tbCount.classList.remove('is-warn');
     }
     if (els.orbitTimer) {
-      els.orbitTimer.textContent = label;
-      els.orbitTimer.classList.add('is-on');
-      els.orbitTimer.classList.toggle('is-warn', warn);
+      els.orbitTimer.textContent = '';
+      els.orbitTimer.classList.remove('is-on', 'is-warn');
+    }
+    if (els.handTimer) {
+      if (main) {
+        els.handTimer.textContent = '';
+        els.handTimer.classList.remove('is-on', 'is-warn');
+      } else {
+        els.handTimer.textContent = '⏱ ' + label;
+        els.handTimer.classList.add('is-on');
+        els.handTimer.classList.toggle('is-warn', warn);
+      }
     }
   }
 
@@ -1141,6 +1211,7 @@
     if (handLayoutTimer) clearTimeout(handLayoutTimer);
     handLayoutTimer = setTimeout(function () { handLayoutTimer = 0; layoutHand(); }, 90);
     renderActionBar(g);
+    updateBarGuard();
     renderCenter(g);
     renderLog(g);
     renderModal(g);
@@ -2507,7 +2578,17 @@
     }
 
     // 装备
-    const eqSig = SLOTS.map(function (s2) { return me.equips && me.equips[s2] ? me.equips[s2].id : '-'; }).join(',') + '|' + ((sel.action && sel.action.anyCards && sel.cards) ? sel.cards.join(',') : '');
+    const eqReq = pending && pending.req;
+    const eqPickedSig = SLOTS.map(function (s2) {
+      const c = me.equips && me.equips[s2];
+      if (!c) return '-';
+      return (sel.cards.indexOf(c.id) >= 0 || (respSel && respSel.cardId === c.id)) ? '1' : '0';
+    }).join('');
+    const eqReadySig = SLOTS.map(function (s2) {
+      const c = me.equips && me.equips[s2];
+      return c && equipUsable(c, eqReq) ? '1' : '0';
+    }).join('');
+    const eqSig = SLOTS.map(function (s2) { return me.equips && me.equips[s2] ? me.equips[s2].id : '-'; }).join(',') + '|' + eqPickedSig + '|' + eqReadySig;
     if (eqSig !== last.equipSig) {
       last.equipSig = eqSig;
       els.meEquips.innerHTML = SLOTS.map(function (slot) {
@@ -2516,8 +2597,8 @@
           const def = cardDef(c.name);
           const su = suitOf(c);
           const tip = cardTip(c);
-          const ready = !!playTmpl.zhangba && c.name === '丈八蛇矛' && me.alive;
-          const picked = !!(sel.action && sel.action.anyCards && sel.cards.indexOf(c.id) >= 0);
+          const ready = equipUsable(c, eqReq);
+          const picked = sel.cards.indexOf(c.id) >= 0 || (respSel && respSel.cardId === c.id);
           return '<div class="equip-slot is-filled' + (ready ? ' is-ready' : '') + (picked ? ' is-picked' : '') + '" data-slot="' + slot + '" data-tip="' + esc(tip) + '">' +
             '<i class="eq-type">' + SLOT_GLYPH[slot] + '</i>' +
             '<img class="eq-ico" src="' + cardImgOf(c) + '" alt="">' +
@@ -2530,7 +2611,7 @@
     }
 
     // 判定区
-    const jdSig = (me.judges || []).map(function (c) { return c.id; }).join(',') + '|' + ((sel.action && sel.action.anyCards && sel.cards) ? sel.cards.join(',') : '');
+    const jdSig = (me.judges || []).map(function (c) { return c.id; }).join(',');
     if (jdSig !== last.judgeSig) {
       last.judgeSig = jdSig;
       if (!(me.judges || []).length) {
@@ -2539,8 +2620,7 @@
         els.meJudges.innerHTML = me.judges.map(function (c) {
           const def = cardDef(c.name);
           const ch = JUDGE_SHORT[c.name] || def.name.slice(0, 1);
-          const picked = !!(sel.action && sel.action.anyCards && sel.cards.indexOf(c.id) >= 0);
-          return '<div class="judge-chip' + (picked ? ' is-picked' : '') + '" data-jid="' + c.id + '" data-tip="' + esc(cardTip(c)) + '">' +
+          return '<div class="judge-chip" data-jid="' + c.id + '" data-tip="' + esc(cardTip(c)) + '">' +
             '<img class="jd-ico" src="' + cardImgOf(c) + '" alt="">' +
             '<span class="jd-ch">' + esc(ch) + '</span>' +
             '<span class="jd-name">' + esc(def.name) + '</span></div>';
@@ -2593,6 +2673,28 @@
     if (sel.action.kind === 'card') return new Set(sel.action.subcards || []);
     if (sel.action.needsCards) return null; // 技能选牌：全部可选（同花色另判）
     return new Set();
+  }
+
+  // 出牌阶段：某张牌（含装备区的牌）可作为哪些「使用」动作的素材
+  function playTemplatesForCard(req, cid) {
+    if (!req || req.type !== 'play') return [];
+    return (req.actions || []).filter(function (a) {
+      return a.kind === 'card' && (a.subcards || []).indexOf(cid) >= 0;
+    });
+  }
+
+  // 装备区的牌当前是否可点用（与手牌可用态同源：出牌转化 / 响应选项 / 任意张牌技能 / 丈八蛇矛）
+  function equipUsable(card, req) {
+    if (!card || !req) return false;
+    if (req.type === 'play') {
+      if (card.name === 'zhangba' && (req.actions || []).some(function (a) { return a.kind === 'skill' && a.skill === 'zhangba'; })) return true;
+      if (sel.action) return !!(sel.action.kind === 'skill' && sel.action.anyCards);
+      return playTemplatesForCard(req, card.id).length > 0;
+    }
+    if (req.type === 'response') {
+      return (req.options || []).some(function (o) { return o.cardId === card.id; });
+    }
+    return false;
   }
 
   function syncHandClasses(g, hand) {
@@ -2711,7 +2813,8 @@
       el.style.setProperty('--y', y.toFixed(1) + 'px');
       el.style.zIndex = String(10 + i);
       const left = start + step * i - (overflow ? handScroll : 0);
-      el.style.visibility = (left + cw <= 0 || left >= wrap.clientWidth || left + cw > wrap.clientWidth) ? 'hidden' : '';
+      // 溢出时手牌区横向滚动（.hand-wrap.is-scroll），牌不能被隐藏，否则滚不到也点不到
+      el.style.visibility = (!overflow && (left + cw <= 0 || left >= wrap.clientWidth)) ? 'hidden' : '';
     });
     if (overflow && wrap.scrollLeft !== handScroll) wrap.scrollLeft = handScroll;
     updateHandClip();
@@ -2796,6 +2899,11 @@
       html = barModalPrompt(req);
     }
     setHTML(els.actionBar, html);
+    // 操作条重绘会丢按钮内的读秒后缀，立即按当前剩余时间补回（仍只显示一处）
+    if (countdownReq && !countdownPaused) {
+      const left = Math.max(0, Math.ceil((countdownEnd - Date.now()) / 1000));
+      setCountdownDisplay(left);
+    }
   }
 
   function barStatic(title, sub) {
@@ -2845,10 +2953,11 @@
         }).join('');
       }
     }
-    let selTip = opts.length ? '点击高亮手牌选择响应' : '没有可用的响应牌';
+    let selTip = opts.length ? '点击高亮手牌或装备选择响应' : '没有可用的响应牌';
     if (respSel) {
       const me = game.players[humanSeat];
-      const picked = (me.hand || []).find(function (c) { return c.id === respSel.cardId; });
+      const picked = ((me && me.hand) || []).find(function (c) { return c.id === respSel.cardId; }) ||
+        Object.values((me && me.equips) || {}).filter(Boolean).find(function (c) { return c.id === respSel.cardId; });
       selTip = '已选：' + (picked ? cardDef(picked.name).name : '一张牌') + (respSel.skill ? '（' + skillName(respSel.skill) + '）' : '');
     }
     return '<div class="bar-prompt"><div class="bar-icon">应</div><div class="bar-text">' +
@@ -2929,7 +3038,7 @@
       if (!card) return;
       const target = document.querySelector('.hand-card[data-cid="' + info.cid + '"]') || el;
       suppressHandClickUntil = Date.now() + 900;
-      showTip(cardTip(card), target);
+      showTip(cardTip(card), target, true);
     }, 550);
   }
   function onHandPressMove(e) {
@@ -2947,7 +3056,7 @@
     e.preventDefault();
     cancelHandPress();
     const card = handCardById(Number(el.dataset.cid));
-    if (card) showTip(cardTip(card), el);
+    if (card) showTip(cardTip(card), el, true);
   }
 
   function onHandClick(e) {
@@ -3000,9 +3109,7 @@
         toggleSkillCard(cid);
         return;
       }
-      const tmpls = (req.actions || []).filter(function (a) {
-        return a.kind === 'card' && (a.subcards || []).indexOf(cid) >= 0;
-      });
+      const tmpls = playTemplatesForCard(req, cid);
       if (!tmpls.length) {
         toast('这张牌现在不能使用');
         return;
@@ -3016,7 +3123,7 @@
         selectPlayAction(tmpls[0]);
         return;
       }
-      chooser = { cid: cid, options: tmpls };
+      chooser = { cid: cid, options: tmpls, anchor: cardEl };
       renderChooser();
       return;
     }
@@ -3026,7 +3133,7 @@
     const t = sel.action;
     if (!t || !t.needsCards) return;
     const idx = sel.cards.indexOf(cid);
-    if (idx >= 0) { sel.cards.splice(idx, 1); render(game); return; }
+    if (idx >= 0) { sel.cards.splice(idx, 1); suppressTipUntil = Date.now() + 700; render(game); return; }
     if (sel.cards.length >= t.needsCards.max) { toast('最多选择 ' + t.needsCards.max + ' 张牌', true); return; }
     if (t.sameSuit && sel.cards.length) {
       const g = game;
@@ -3036,6 +3143,7 @@
       if (first && card && first.suit !== card.suit) { toast('需要选择相同花色的牌', true); return; }
     }
     sel.cards.push(cid);
+    suppressTipUntil = Date.now() + 700;
     render(game);
   }
 
@@ -3045,6 +3153,8 @@
     sel.targets = [];
     chooser = null;
     closeChooser();
+    suppressTipUntil = Date.now() + 700;
+    hideTip();
     render(game);
   }
 
@@ -3105,6 +3215,10 @@
     resolveAnswer({ cardId: respSel.cardId, as: respSel.as, skill: respSel.skill || null });
   }
 
+  let skillPressTimer = 0;
+  let skillPressInfo = null;
+  let suppressSkillClickUntil = 0;
+
   function onSkillClick(e) {
     if (e.target.closest && e.target.closest('[data-more-skills]')) {
       skillsExpanded = !skillsExpanded;
@@ -3116,42 +3230,114 @@
     const id = row.dataset.skill;
     const tip = row.getAttribute('data-tip') || skillName(id);
     if (e.target.closest && e.target.closest('[data-info]')) {
-      showTip(tip, row);
+      showTip(tip, row, true);
       return;
     }
+    // 长按已经展示说明：抑制随后的单击，避免误发动技能
+    if (Date.now() < suppressSkillClickUntil) return;
     const req = pending && pending.req;
     const t = req && req.type === 'play' ? (req.actions || []).find(function (a) { return a.kind === 'skill' && a.skill === id; }) : null;
-    if (!t) { showTip(tip, row); return; }
+    if (!t) { hideTip(); return; }
+    hideTip();
     selectPlayAction(t);
-    showTip(tip, row);
   }
+
+  function onSkillPressDown(e) {
+    if (e.button != null && e.button !== 0) return;
+    if (e.target.closest && e.target.closest('[data-info]')) return;
+    const row = e.target.closest ? e.target.closest('[data-skill]') : null;
+    if (!row) return;
+    cancelSkillPress();
+    skillPressInfo = { row: row, x: e.clientX, y: e.clientY };
+    skillPressTimer = setTimeout(function () {
+      skillPressTimer = 0;
+      const info = skillPressInfo;
+      skillPressInfo = null;
+      if (!info) return;
+      const tip = info.row.getAttribute('data-tip') || skillName(info.row.dataset.skill);
+      suppressSkillClickUntil = Date.now() + 900;
+      hideTip();
+      showTip(tip, info.row, true);
+    }, 550);
+  }
+  function onSkillPressMove(e) {
+    if (!skillPressInfo) return;
+    if (Math.abs(e.clientX - skillPressInfo.x) > 8 || Math.abs(e.clientY - skillPressInfo.y) > 8) cancelSkillPress();
+  }
+  function cancelSkillPress() {
+    if (skillPressTimer) { clearTimeout(skillPressTimer); skillPressTimer = 0; }
+    skillPressInfo = null;
+  }
+  function onSkillPressEnd() { cancelSkillPress(); }
 
   function onEquipClick(e) {
     const slot = e.target.closest ? e.target.closest('[data-slot]') : null;
     if (!slot) return;
     const me = game && game.players[humanSeat];
     const card = me && me.equips && me.equips[slot.dataset.slot];
+    const req = pending && pending.req;
     // 制衡等“任意张牌”技能：装备区的牌也可点选
     if (card && sel.action && sel.action.kind === 'skill' && sel.action.anyCards) {
+      suppressTipUntil = Date.now() + 700;
+      hideTip();
       toggleSkillCard(card.id);
       return;
     }
-    const tip = slot.getAttribute('data-tip') || (card ? cardDef(card.name).name + '：' + cardDef(card.name).desc : '');
-    if (card && card.name === '丈八蛇矛' && pending && pending.req && pending.req.type === 'play') {
-      const t = (pending.req.actions || []).find(function (a) { return a.kind === 'skill' && a.skill === 'zhangba'; });
-      if (t) selectPlayAction(t);
+    // 出牌阶段：装备区的牌可作为转化素材（武圣/奇袭/国色/断粮）
+    if (card && req && req.type === 'play') {
+      const tmpls = playTemplatesForCard(req, card.id);
+      if (tmpls.length) {
+        if (sel.action && sel.action.kind === 'card' && (sel.action.subcards || []).indexOf(card.id) >= 0) {
+          cancelPlay();
+          return;
+        }
+        if (tmpls.length === 1) {
+          if (sel.action === tmpls[0]) { cancelPlay(); return; }
+          hideTip();
+          selectPlayAction(tmpls[0]);
+          return;
+        }
+        hideTip();
+        chooser = { cid: card.id, options: tmpls, anchor: slot };
+        renderChooser();
+        return;
+      }
     }
-    if (tip) showTip(tip, slot);
+    // 响应阶段：与手牌响应同一套 respSel/respCardId 逻辑
+    if (card && req && req.type === 'response') {
+      const variants = (req.options || []).filter(function (o) { return o.cardId === card.id; });
+      if (variants.length) {
+        suppressTipUntil = Date.now() + 700;
+        hideTip();
+        if (variants.length === 1 && respSel && respSel.cardId === card.id) {
+          respSel = null; respCardId = null;
+        } else {
+          respSel = variants[0];
+          respCardId = card.id;
+        }
+        render(game);
+        return;
+      }
+    }
+    // 丈八蛇矛：点击武器格发动「两张手牌当杀」
+    if (card && card.name === 'zhangba' && req && req.type === 'play') {
+      const t = (req.actions || []).find(function (a) { return a.kind === 'skill' && a.skill === 'zhangba'; });
+      if (t) {
+        hideTip();
+        selectPlayAction(t);
+        return;
+      }
+    }
+    const tip = slot.getAttribute('data-tip') || (card ? cardDef(card.name).name + '：' + cardDef(card.name).desc : '');
+    if (tip) showTip(tip, slot, true);
   }
 
+  // 判定区的牌不属于「你的牌」：制衡等 anyCards 技能不提供判定区入口（点击只显示说明）
   function onJudgeClick(e) {
-    const chip = e.target.closest ? e.target.closest('.judge-chip[data-jid]') : null;
+    const chip = e.target.closest ? e.target.closest('.judge-chip') : null;
     if (!chip) return;
-    if (sel.action && sel.action.kind === 'skill' && sel.action.anyCards) {
-      e.preventDefault();
-      e.stopPropagation();
-      toggleSkillCard(Number(chip.dataset.jid));
-    }
+    const tip = chip.getAttribute('data-tip') || '';
+    if (tip) showTip(tip, chip);
   }
 
   function onSeatsClick(e) {
@@ -3160,7 +3346,7 @@
       e.preventDefault();
       e.stopPropagation();
       const tip = eq.getAttribute('data-tip') || '';
-      if (tip) showTip(tip, eq);
+      if (tip) showTip(tip, eq, true);
       return;
     }
     const seatEl = e.target.closest ? e.target.closest('.seat') : null;
@@ -3210,10 +3396,27 @@
   }
 
   /* ---------- 手牌使用方式选择 ---------- */
+  function placeChooser() {
+    if (!chooser || !els.chooser) return;
+    els.chooser.classList.add('is-floating');
+    const anchor = chooser.anchor && chooser.anchor.isConnected ? chooser.anchor : els.hand;
+    const r = anchor.getBoundingClientRect();
+    const w = els.chooser.offsetWidth;
+    const h = els.chooser.offsetHeight;
+    const vw = global.innerWidth || document.documentElement.clientWidth;
+    const vh = global.innerHeight || document.documentElement.clientHeight;
+    let left = r.left + r.width / 2 - w / 2;
+    left = Math.max(8, Math.min(vw - w - 8, left));
+    let top = r.top - h - 8;
+    if (top < 8) top = Math.max(8, Math.min(vh - h - 8, r.bottom + 8));
+    els.chooser.style.left = left + 'px';
+    els.chooser.style.top = top + 'px';
+  }
   function renderChooser() {
     if (!chooser || !els.chooser) return;
     const me = game.players[humanSeat];
-    const card = (me.hand || []).find(function (c) { return c.id === chooser.cid; });
+    const card = (me.hand || []).find(function (c) { return c.id === chooser.cid; }) ||
+      Object.values(me.equips || {}).filter(Boolean).find(function (c) { return c.id === chooser.cid; });
     const head = '<div class="cc-head">' + (card ? esc(cardDef(card.name).name) : '') + ' · 选择使用方式</div>';
     const opts = chooser.options.map(function (t, i) {
       return '<button class="cc-opt" data-cc="' + i + '"><span class="cc-as">' + (t.as ? esc(cardDef(t.as).name) : '技能') + '</span>' +
@@ -3221,6 +3424,7 @@
     }).join('');
     els.chooser.innerHTML = head + opts;
     els.chooser.classList.add('is-open');
+    placeChooser();
   }
   function onChooserClick(e) {
     const btn = e.target.closest ? e.target.closest('[data-cc]') : null;
@@ -3231,7 +3435,9 @@
   function closeChooser() {
     chooser = null;
     if (els.chooser) {
-      els.chooser.classList.remove('is-open');
+      els.chooser.classList.remove('is-open', 'is-floating');
+      els.chooser.style.left = '';
+      els.chooser.style.top = '';
       els.chooser.innerHTML = '';
     }
   }
@@ -3941,12 +4147,89 @@
       els.modalRoot.innerHTML = html;
       els.modalRoot._lastHTML = html;
     }
+    layoutPickZone();
+  }
+
+  // 取牌弹窗手牌行分档（任务 4.1）：按可用宽度算，每张至少露出 24px×--ui-scale。
+  // 平铺 → 单行叠放 → 两行叠放（牌背缩小一档）→ 两行横向滚动（两端渐隐 + 共 N 张）。
+  function pickZoneScale() {
+    const v = parseFloat(global.getComputedStyle(document.documentElement).getPropertyValue('--ui-scale'));
+    return (v > 0 && isFinite(v)) ? v : 1;
+  }
+
+  function layoutPickZone() {
+    const wrap = document.querySelector('#modal-root .pz-wrap');
+    const hand = wrap && wrap.querySelector('.pz-hand');
+    const track = hand && hand.querySelector('.pz-track');
+    if (!track) return;
+    const cards = Array.prototype.slice.call(track.querySelectorAll('.hidden-card'));
+    if (!cards.length) return;
+    const zone = wrap.querySelector('.pz-zone');
+    const sep = wrap.querySelector('.pz-sep');
+    const scale = pickZoneScale();
+    const MIN = 24 * scale;
+    const GAP = 8;
+    const n = cards.length;
+    const sideCount = zone ? zone.children.length : 0;
+    const sepW = sep ? ((sep.offsetWidth || 1) + 14) : 0;
+    const capW = Math.min(780, global.innerWidth * 0.94) - 40;
+    // 装备/判定牌面与牌背同尺寸：尺寸变量放在整行容器上，两侧一起变，
+    // 这样可用宽度可以按目标尺寸直接算出，不会因为先量旧尺寸反复抖动。
+    function sideW(w) { return sideCount ? sideCount * w + (sideCount - 1) * GAP + sepW + 14 : 0; }
+    function availFor(w) { return Math.max(150, capW - sideW(w)); }
+
+    function apply(w, h, perRow, step, scroll) {
+      const rows = Math.ceil(n / perRow);
+      const rowGap = 6;
+      wrap.style.setProperty('--pz-w', w + 'px');
+      wrap.style.setProperty('--pz-h', h + 'px');
+      track.style.width = Math.round(step * (perRow - 1) + w) + 'px';
+      track.style.height = Math.round(rows * h + (rows - 1) * rowGap) + 'px';
+      cards.forEach(function (c, i) {
+        const row = Math.floor(i / perRow);
+        const col = i % perRow;
+        c.style.left = Math.round(col * step) + 'px';
+        c.style.top = Math.round(row * (h + rowGap)) + 'px';
+        c.style.zIndex = String(10 + i);
+      });
+      hand.classList.toggle('is-two-row', rows > 1);
+      hand.classList.toggle('is-tight', n > 1 && step < w + 0.5);
+      hand.classList.toggle('is-overlap', n > 1 && step < w + 0.5);
+      hand.classList.toggle('is-scroll', !!scroll);
+      updatePickZoneCount(n, scroll ? n : 0);
+    }
+
+    // 1) 平铺
+    if (n * 64 + (n - 1) * GAP <= availFor(64)) { apply(64, 90, n, 64 + GAP, false); return; }
+    // 2) 单行叠放（每张至少露出 MIN）
+    if (n > 1) {
+      const step = (availFor(64) - 64) / (n - 1);
+      if (step >= MIN) { apply(64, 90, n, step, false); return; }
+    }
+    // 3) 两行叠放，牌背缩小一档 42×60
+    const perRow = Math.ceil(n / 2);
+    if (perRow > 1) {
+      const step = (availFor(42) - 42) / (perRow - 1);
+      if (step >= MIN) { apply(42, 60, perRow, step, false); return; }
+    }
+    // 4) 两行仍放不下：横向滚动，两端渐隐，显示总张数
+    apply(42, 60, perRow, MIN, true);
+  }
+
+  function updatePickZoneCount(total, scrollTotal) {
+    const wrap = document.querySelector('#modal-root .pz-wrap');
+    if (!wrap) return;
+    const el = wrap.querySelector('.pz-count');
+    if (!el) return;
+    const on = scrollTotal > 0;
+    el.textContent = on ? '共 ' + scrollTotal + ' 张，可横向滑动' : '';
+    el.hidden = !on;
   }
 
   function modalFrame(req, title, body, foot, opts) {
     opts = opts || {};
     const refresh = !!last.modalHTML;
-    return '<div class="modal-mask' + (refresh ? ' is-refresh' : '') + '"><div class="modal' + (opts.wide ? ' is-wide' : '') + '">' +
+    return '<div class="modal-mask' + (refresh ? ' is-refresh' : '') + '"><div class="modal' + (opts.wide ? ' is-wide' : '') + (opts.pickzone ? ' is-pickzone' : '') + '">' +
       '<div class="modal-head"><span class="modal-title">' + esc(title) + '</span>' +
       (opts.count ? '<span class="modal-count">' + opts.count + '</span>' : '') + '</div>' +
       '<div class="modal-reason">' + esc(req.reason || '') + '</div>' +
@@ -4040,33 +4323,47 @@
     return modalFrame(req, title, body, '<span class="modal-hint">选择后立即生效</span>');
   }
 
+  // 取牌弹窗（任务 3）：手牌牌背 + 装备/判定牌面放在同一个弹窗，选中后确认，共 2 次点击。
+  // 沿用现有 .modal 外框、.hidden-card 牌背、.zone-icon.is-card 卡图，不新建组件。
   function modalChooseCardFrom(req) {
     const target = req.target;
     const choices = req.choices || [];
-    const head = '<div class="zone-list">' + choices.map(function (ch, i) {
+    const handCh = choices.find(function (c) { return c.zone === 'hand'; });
+    const sideCh = choices.filter(function (c) { return c.zone !== 'hand'; });
+    const handPick = (handCh && m.hiddenPick != null && m.hiddenPick >= 0) ? m.hiddenPick : null;
+    let handHTML = '';
+    if (handCh) {
+      const n = Math.max(0, handCh.count || 0);
+      handHTML = '<div class="pz-hand"><div class="pz-track">' + Array.from({ length: n }, function (_, i) {
+        return '<button class="hidden-card' + (handPick === i ? ' is-picked' : '') + '" data-m="zhand" data-idx="' + i + '">' +
+          '<span class="hc-back"><i>手牌</i></span><span class="hc-pos">' + (i + 1) + '</span></button>';
+      }).join('') + '</div></div>';
+    }
+    const sideHTML = sideCh.map(function (ch, i) {
       const picked = m.choice && m.choice.key === choiceKey(ch);
-      if (ch.zone === 'hand') {
-        return '<button class="zone-item' + (picked ? ' is-picked' : '') + '" data-m="choice" data-idx="' + i + '">' +
-          '<span class="zone-icon">牌</span><span class="zone-text"><span class="zone-name">手牌 ×' + ch.count + '</span>' +
-          '<span class="zone-sub">随机获得其中一张</span></span></button>';
-      }
-      if (ch.zone === 'equip') {
-        return '<button class="zone-item' + (picked ? ' is-picked' : '') + '" data-m="choice" data-idx="' + i + '">' +
-          '<span class="zone-icon is-card"><img src="' + cardImgOf(ch.card) + '" alt=""></span>' +
-          '<span class="zone-text"><span class="zone-name">' + esc(cardDef(ch.card.name).name) + '</span>' +
-          '<span class="zone-sub">装备区 · ' + SLOT_CN[ch.slot] + '</span></span></button>';
-      }
-      return '<button class="zone-item' + (picked ? ' is-picked' : '') + '" data-m="choice" data-idx="' + i + '">' +
-        '<span class="zone-icon is-card"><img src="' + cardImgOf(ch.card) + '" alt=""></span>' +
-        '<span class="zone-text"><span class="zone-name">' + esc(cardDef(ch.card.name).name) + '</span>' +
-        '<span class="zone-sub">判定区</span></span></button>';
-    }).join('') + '</div>';
-    const headInfo = '<div class="modal-target-head" style="margin-bottom:12px;font-size:12px;color:#a8a08e">目标：<b style="color:#f2dda6">' +
-      esc(target ? displayName(target) : '—') + '</b> · 手牌 ' + (target ? target.hand.length : 0) + ' 张</div>';
-    const foot = '<span class="modal-hint">选择一张牌' + (target ? '（手牌内容不可见）' : '') + '</span>' +
+      const label = ch.zone === 'equip' ? (SLOT_CN[ch.slot] || '装备') : '延时锦囊';
+      return '<button class="pz-pick' + (picked ? ' is-picked' : '') + '" data-m="zpick" data-idx="' + i + '">' +
+        '<span class="zone-icon is-card pz-face"><img src="' + cardImgOf(ch.card) + '" alt=""></span>' +
+        '<span class="pz-label">' + esc(label) + '</span></button>';
+    }).join('');
+    const body = '<div class="pz-wrap">' + (handHTML ? handHTML : '') +
+      '<div class="pz-count" hidden></div>' +
+      (handHTML && sideHTML ? '<i class="pz-sep" aria-hidden="true"></i>' : '') +
+      (sideHTML ? '<div class="pz-zone">' + sideHTML + '</div>' : '') +
+      '</div>';
+    const targetHead = '<div class="pz-target">目标：<b>' + esc(target ? displayName(target) : '—') +
+      '</b> · 手牌 ' + (target ? target.hand.length : 0) + ' 张</div>';
+    let pickedName = '';
+    if (handPick != null) pickedName = '手牌第 ' + (handPick + 1) + ' 张';
+    else if (m.choice && m.choice.zone === 'equip') pickedName = cardDef(m.choice.card.name).name;
+    else if (m.choice && m.choice.zone === 'judge') pickedName = cardDef(m.choice.card.name).name;
+    const hint = pickedName
+      ? '已选：<b style="color:#f2dda6">' + esc(pickedName) + '</b>'
+      : '选择一张牌' + (target ? '（手牌内容不可见）' : '');
+    const foot = '<span class="modal-hint">' + hint + '</span>' +
       '<button class="btn btn-ghost" data-m="cancel">取消</button>' +
-      '<button class="btn btn-primary" data-m="confirm"' + (m.choice ? '' : ' disabled') + '>确认</button>';
-    return modalFrame(req, '选择一张牌', headInfo + head, foot);
+      '<button class="btn btn-primary" data-m="confirm"' + (pickedName ? '' : ' disabled') + '>确认</button>';
+    return modalFrame(req, '选择一张牌', targetHead + body, foot, { pickzone: true });
   }
 
   function choiceKey(ch) {
@@ -4191,6 +4488,26 @@
       render(game);
       return;
     }
+    // 取牌弹窗：手牌按位置选，装备/判定按项选，二选一
+    if (act === 'zhand') {
+      if (req.type !== 'chooseCardFrom') return;
+      const i = Number(btn.dataset.idx);
+      m.hiddenPick = (m.hiddenPick === i) ? null : i;
+      m.choice = null;
+      render(game);
+      return;
+    }
+    if (act === 'zpick') {
+      if (req.type !== 'chooseCardFrom') return;
+      const sideCh = (req.choices || []).filter(function (c) { return c.zone !== 'hand'; });
+      const ch = sideCh[Number(btn.dataset.idx)];
+      if (!ch) return;
+      m.hiddenPick = null;
+      const on = m.choice && m.choice.key === choiceKey(ch);
+      m.choice = on ? null : Object.assign({ key: choiceKey(ch) }, ch);
+      render(game);
+      return;
+    }
     if (act === 'target') {
       if (req.type !== 'chooseTargets') return;
       const seat = Number(btn.dataset.seat);
@@ -4279,10 +4596,10 @@
       return;
     }
     if (req.type === 'chooseCardFrom') {
+      if (m.hiddenPick != null && m.hiddenPick >= 0) { resolveAnswer({ zone: 'hand', index: m.hiddenPick }); return; }
       if (!m.choice) return;
-      if (m.choice.zone === 'hand') resolveAnswer({ zone: 'hand' });
-      else if (m.choice.zone === 'equip') resolveAnswer({ zone: 'equip', slot: m.choice.slot });
-      else resolveAnswer({ zone: 'judge', cardId: m.choice.card.id });
+      if (m.choice.zone === 'equip') resolveAnswer({ zone: 'equip', slot: m.choice.slot });
+      else if (m.choice.zone === 'judge') resolveAnswer({ zone: 'judge', cardId: m.choice.card.id });
       return;
     }
     if (req.type === 'arrange') {

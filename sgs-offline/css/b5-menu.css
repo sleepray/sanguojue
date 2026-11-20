@@ -172,3 +172,13 @@
 #screen-menu .b5-head .logo { margin-left: 0 !important; margin-right: 0 !important; }
 #screen-menu .b5-small-btn { letter-spacing: 0 !important; }
 #screen-menu .b5-head .logo-mark { margin-left: 0 !important; margin-right: 0 !important; }
+
+/* ===== 1.0.8 收尾4 · 7.5：792×323 继续游戏副标题不拆行（日期与时间保持整体） ===== */
+#screen-menu #continue-meta {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

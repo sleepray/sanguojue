@@ -690,6 +690,18 @@
   #screen-game .skill-btn { font-size: calc(12px * var(--ui-scale, 1)); min-height: calc(44px * var(--ui-scale, 1)); }
   #screen-game .equip-slot { height: calc(26px * var(--ui-scale, 1)); }
 }
+
+/* ===== 1.0.8 收尾4 · 7.4：1280×576 右下座位外挂栏满 4 件时，末行与「结束出牌」至少 4px =====
+   外挂栏贴着座位下沿向下排 4 行（约 376px），按钮原为 44×scale 时上沿 373px，扣掉 2.9px。
+   这里按实际缩放把按钮可见高度收到 38×scale（1280×576 下 48.8px，仍 ≥44px 绝对高度），
+   按钮底边仍是 action-bar 的 bottom:4px，上沿随之下移约 7.7px，实测间距 4.8px。
+   7.8 若再把手机横屏按钮收到 32px，本规则会被后写的规则覆盖，间距只会更大。 */
+@media (orientation: landscape) and (min-width: 1200px) and (max-height: 640px) {
+  #screen-game #action-bar .bar-btn {
+    height: calc(38px * var(--ui-scale, 1)) !important;
+    min-height: calc(38px * var(--ui-scale, 1)) !important;
+  }
+}
 /* 1.0.8 收尾：主菜单所有信息字号 ≥12 */
 #screen-menu .b5-modes .seg-btn em,
 #screen-menu .b5-adv-body .seg-btn,
@@ -769,3 +781,55 @@
 /* 弹窗层级：必须高于 action-bar(140)/seat，详情不可被动作栏穿透 */
 #screen-game .modal-root { z-index: 180 !important; }
 #screen-game .general-info-root { z-index: 190 !important; }
+
+/* ===== 1.0.8 收尾4 · 7.8：手牌选中上抬不要压到桌面右下角操作按钮 =====
+   1) 可见高度 44→32px（× --ui-scale），按钮上沿位置不动，下沿抬高约 12px；
+   2) 热区用透明 ::before 只向上扩 12px，凑够 44px，不向下扩（避免与上抬手牌抢点击）；
+   3) 剩下约 15px 由按钮组整体上移补足，保证按钮下沿与手牌区上沿 ≥「上抬高度(15px×scale + 3% 牌高)+4px」。
+   4) 若与右侧座位/外挂栏间距 <4px，layout_check 会报 P1；此时应改为手牌区右侧留空位（本轮实测无冲突，未启用）。
+   必须放在文件末尾，覆盖前面 40/44px 的规则。 */
+@media (orientation: landscape) and (max-height: 640px) and (max-width: 1400px) {
+  #screen-game #action-bar {
+    bottom: calc(4px + 15px * var(--ui-scale, 1));
+  }
+  #screen-game #action-bar .bar-btn,
+  #screen-game #action-bar .bar-option {
+    position: relative;
+    height: calc(32px * var(--ui-scale, 1)) !important;
+    min-height: calc(32px * var(--ui-scale, 1)) !important;
+    max-height: calc(32px * var(--ui-scale, 1)) !important;
+    font-size: calc(12px * var(--ui-scale, 1)) !important;
+    line-height: calc(30px * var(--ui-scale, 1)) !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
+  /* 只向上扩展 12px 的透明热区，合计 44px */
+  #screen-game #action-bar .bar-btn::before,
+  #screen-game #action-bar .bar-option::before {
+    content: "";
+    position: absolute; left: 0; right: 0; bottom: 100%;
+    height: calc(12px * var(--ui-scale, 1));
+    background: transparent;
+  }
+}
+
+/* 7.8 补充：手牌上抬时顶部 3px 进度条会被上抬的牌盖住/相互压叠，
+   上抬期间隐藏进度条（倒计时文字仍在主操作按钮内，不丢信息）。 */
+@media (orientation: landscape) and (max-height: 640px) and (max-width: 1400px) {
+  #screen-game .hand-wrap.is-hand-lift .action-progress { display: none; }
+}
+
+/* 7.8 兜底：与右下座位/外挂栏冲突的视口（实测 1067×480、1280×576）不上移按钮，
+   改为手牌区右侧留出按钮宽度，手牌不铺到按钮正下方。 */
+@media (orientation: landscape) and (max-height: 640px) and (max-width: 1400px) {
+  #screen-game.bar-noshift #action-bar { bottom: 4px; }
+  #screen-game.bar-noshift .hand-wrap { margin-right: calc(var(--bar-reserve, 0) * 1px); }
+}
+
+/* 兜底视口：热区改为向下扩（下方已留空位、无手牌），避免向上扩时贴住右下外挂栏末行 */
+@media (orientation: landscape) and (max-height: 640px) and (max-width: 1400px) {
+  #screen-game.bar-noshift #action-bar .bar-btn::before,
+  #screen-game.bar-noshift #action-bar .bar-option::before {
+    bottom: auto; top: 100%;
+  }
+}

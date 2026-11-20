@@ -110,6 +110,43 @@
     return (d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
   }
   function modeLabel(mode) { return MODE_LABELS[mode] || mode || '对局'; }
+  // 继续游戏副标题：按可用宽度逐级缩短（先去掉「第」「回合」，再缩模式名，最后只留时间），
+  // 日期和时间始终作为一个整体，不拆到两行（7.5）。
+  const MODE_LABELS_SHORT = { '8p': '八人', '5p': '五人', '1v1': '单挑', '2v2': '2v2', '3v3': '3v3', ddz: '斗地主' };
+  function continueMetaVariants(save) {
+    const mode = modeLabel(save && save.mode);
+    const short = MODE_LABELS_SHORT[save && save.mode] || mode;
+    const m = (save && save.meta) || {};
+    const turn = m.turn || 1;
+    const time = formatSaveTime(save && save.time);
+    return [
+      mode + ' · 第 ' + turn + ' 回合 · ' + time,
+      mode + ' · ' + turn + ' 回合 · ' + time,
+      mode + ' · ' + time,
+      short + ' · ' + time,
+      time,
+    ];
+  }
+  // 文本已由 CSS 设为 nowrap；这里只在可见且能量到宽度时才降级，隐藏时保留完整文本。
+  function fitContinueMeta(el, variants) {
+    if (!el) return;
+    if (!variants || !variants.length) { el.textContent = ''; return; }
+    if (!el.getClientRects().length || el.clientWidth <= 0) { el.textContent = variants[0]; return; }
+    for (let i = 0; i < variants.length; i++) {
+      el.textContent = variants[i];
+      if (el.scrollWidth <= el.clientWidth + 1) return;
+    }
+    el.textContent = variants[variants.length - 1];
+  }
+  let continueMetaFitTimer = 0;
+  function scheduleContinueMetaFit() {
+    if (continueMetaFitTimer) clearTimeout(continueMetaFitTimer);
+    continueMetaFitTimer = setTimeout(function () {
+      continueMetaFitTimer = 0;
+      if (autoInfo.status !== 'ok' || !autoInfo.save) return;
+      fitContinueMeta(q('continue-meta'), continueMetaVariants(autoInfo.save));
+    }, 60);
+  }
   function byteLength(str) {
     try { return new TextEncoder().encode(String(str)).length; }
     catch (e) { return String(str).length * 2; }
@@ -209,8 +246,7 @@
     if (meta) {
       meta.classList.toggle('is-hidden', !okAuto);
       if (okAuto) {
-        const m = autoInfo.save.meta || {};
-        meta.textContent = modeLabel(autoInfo.save.mode) + ' · 第 ' + (m.turn || 1) + ' 回合 · ' + formatSaveTime(autoInfo.save.time);
+        fitContinueMeta(meta, continueMetaVariants(autoInfo.save));
       } else {
         meta.textContent = '';
       }
@@ -1115,6 +1151,11 @@
     refreshAllSaves();
     migrateLegacySave();
     updateSaveButtons();
+    // 继续按钮副标题按实际宽度降级：窗口变化或字体就绪后重算（7.5）
+    if (global.addEventListener) global.addEventListener('resize', scheduleContinueMetaFit);
+    if (global.document && global.document.fonts && global.document.fonts.ready && global.document.fonts.ready.then) {
+      global.document.fonts.ready.then(function () { scheduleContinueMetaFit(); }).catch(function () { /* ignore */ });
+    }
     if (saveNotices.length) {
       const notice = saveNotices[0];
       saveNotices = [];

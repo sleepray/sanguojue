@@ -410,7 +410,16 @@ function pageState() {
   const q = (s) => document.querySelector(s);
   const qa = (s) => document.querySelectorAll(s);
   const active = (id) => !!(q(id) && q(id).classList.contains('is-active'));
-  const cnt = q('#tb-count');
+  // 1.0.8 收尾4：读秒只显示一处（主操作按钮优先，无按钮时手牌区角标）
+  const barMain = q('#action-bar .bar-btn.is-primary') || q('#action-bar .bar-btn.is-danger');
+  const handTimer = q('#hand-timer');
+  const tbCount = q('#tb-count');
+  const orbitTimer = q('#orbit-timer');
+  const cnt = (barMain && /\d+\s*s/.test(barMain.textContent)) ? barMain
+    : ((handTimer && handTimer.classList.contains('is-on') && /\d+\s*s/.test(handTimer.textContent)) ? handTimer
+      : ((tbCount && /\d+\s*s/.test(tbCount.textContent)) ? tbCount
+        : ((orbitTimer && orbitTimer.classList.contains('is-on') && /\d+\s*s/.test(orbitTimer.textContent)) ? orbitTimer : null)));
+  const cdMatch = cnt ? /(?:剩余\s*)?(\d+)s/.exec(cnt.textContent) : null;
   return {
     screen: (st && st.screen) || null,
     mode: g ? g.mode : null,
@@ -482,7 +491,7 @@ function pageState() {
       role: (s.querySelector('.seat-role') || {}).textContent || '',
       cls: (s.querySelector('.seat-role') || {}).className || '',
     })),
-    countdown: cnt ? cnt.textContent : '',
+    countdown: cdMatch ? cdMatch[1] + 's' : '',
     countdownWarn: cnt ? cnt.classList.contains('is-warn') : false,
     countdownColor: cnt ? getComputedStyle(cnt).color : null,
     handDom: qa('#hand .hand-card').length,
@@ -581,6 +590,27 @@ function pageState() {
 
   async function state() {
     return await cdp.eval(pageState);
+  }
+
+  // 1.0.8 收尾4：统计当前可见的读秒文本位置（应恒为 0 或 1 处）
+  async function countdownSpots() {
+    return await cdp.eval(() => {
+      const out = [];
+      const add = (el, name) => {
+        if (!el) return;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.05) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) return;
+        if (!/\d+\s*s/.test(el.textContent || '')) return;
+        out.push({ where: name, text: el.textContent.replace(/\s+/g, ' ').trim(), warn: el.classList.contains('is-warn') });
+      };
+      Array.prototype.forEach.call(document.querySelectorAll('#action-bar .bar-btn'), (b, i) => add(b, 'bar' + i));
+      add(document.querySelector('#hand-timer'), 'hand');
+      add(document.querySelector('#tb-count'), 'tb');
+      add(document.querySelector('#orbit-timer'), 'orbit');
+      return out;
+    });
   }
 
   async function setQaViewport(width, height) {
@@ -2211,7 +2241,7 @@ function pageState() {
       '用 Date.now 偏移快进到 ≤10s（不真等 90s 超时）',
       '读取 is-warn class 与计算颜色',
       '截图后结束出牌',
-    ], '秒数 ≤10 时 tb-count 带 is-warn，计算颜色为 rgb(255, 122, 98)，截图记录', 'P1', async (row) => {
+    ], '秒数 ≤10 时唯一读秒（主操作按钮）带 is-warn，计算颜色为 rgb(255, 122, 98)，顶栏/圆环无读秒，截图记录', 'P1', async (row) => {
       if (!DEEP_COUNTDOWN) {
         const st = await state();
         await cdp.click('[data-act="play-end"]').catch(() => {});
@@ -2224,24 +2254,29 @@ function pageState() {
         window.__qaOffset = 82000;
         Date.now = function () { return window.__qaRealNow() + window.__qaOffset; };
         await new Promise((r) => setTimeout(r, 700));
-        const el = document.querySelector('#tb-count');
+        const bar = document.querySelector('#action-bar .bar-btn.is-primary') || document.querySelector('#action-bar .bar-btn.is-danger');
+        const hand = document.querySelector('#hand-timer');
+        const el = (bar && /\d+\s*s/.test(bar.textContent)) ? bar : ((hand && hand.classList.contains('is-on')) ? hand : null);
         return {
           text: el ? el.textContent : '',
           warn: el ? el.classList.contains('is-warn') : false,
           color: el ? getComputedStyle(el).color : '',
-          orbitWarn: document.querySelector('#orbit-timer').classList.contains('is-warn'),
+          where: el ? (el.id || el.className) : null,
+          tb: (document.querySelector('#tb-count') || {}).textContent || '',
+          orbit: (document.querySelector('#orbit-timer') || {}).textContent || '',
           pending: !!(SGS_UI._state().pending && SGS_UI._state().pending.req),
         };
       });
-      const m = /^(?:剩余\s*)?(\d+)s$/.exec(warn.text);
+      const m = /(?:剩余\s*)?(\d+)s/.exec(warn.text);
       assert(m, '告警态倒计时格式异常：' + warn.text);
       const left = Number(m[1]);
       assert(left <= 10, '未快进到 ≤10s，实际=' + left + 's');
-      assert(warn.warn && warn.orbitWarn, '秒数 ≤10 但缺少 is-warn class：' + JSON.stringify(warn));
+      assert(warn.warn, '秒数 ≤10 但唯一读秒缺少 is-warn class：' + JSON.stringify(warn));
+      assert(!warn.tb && !warn.orbit, '告警态顶栏/圆环仍显示读秒：' + JSON.stringify(warn));
       assert(/rgb\(255,\s*(122|154),\s*(98|130)\)/.test(String(warn.color).replace(/\s+/g, ' ')),
         '告警颜色不符：' + warn.color);
       await shot('qa_countdown_warn.png', row);
-      row.notes.push('快进后实测 ' + left + 's，颜色=' + warn.color);
+      row.notes.push('快进后实测 ' + left + 's，位置=' + warn.where + '，颜色=' + warn.color);
       await cdp.eval(() => { Date.now = window.__qaRealNow; delete window.__qaOffset; });
       await cdp.click('[data-act="play-end"]').catch(() => {});
       return { actual: left + 's 时 is-warn=true，color=' + warn.color };
@@ -4175,9 +4210,10 @@ function pageState() {
     /* ---------- T48 判定/五谷/无懈/仁德/中央牌/读秒 ---------- */
     await runCase('T48', '判定牌/五谷托盘/无懈中央牌/仁德飞牌/中央角标/90-45读秒', [
       '冻结 8p 局依次注入 judge/五谷/无懈/仁德日志并 render',
+      '读秒位置统计 countdownSpots（允许 0/1 处）',
       '读取判定浮层、五谷托盘、无懈 reveal、flow 卡、played-card 角标',
       '合成 play/response 请求验证 90s/45s 读秒、10s 红色与超时 AI 代操作',
-    ], '判定牌显示花色/点数/结果；五谷托盘逐张减少；无懈中央牌显示抵消；仁德有飞牌；中央牌图片 naturalWidth/宽高比与手牌一致、顶部不裁；读秒 90/45s、10s 红色、超时清空；截图 qa_judge_card/qa_wugu_tray/qa_wuxie_center/qa_rende_flow/qa_center_card/qa_countdown_ring.png', 'P1', async (row) => {
+    ], '判定牌显示花色/点数/结果；五谷托盘逐张减少；无懈中央牌显示抵消；仁德有飞牌；中央牌图片 naturalWidth/宽高比与手牌一致、顶部不裁；读秒各请求仅 1 处且位于主操作按钮/手牌角标、10s 红色、超时清空；截图 qa_judge_card/qa_wugu_tray/qa_wuxie_center/qa_rende_flow/qa_center_card/qa_countdown_ring.png', 'P1', async (row) => {
       await startFrozenDemo8p();
       // freeze=play 到 seat0 的出牌请求才真正冻结引擎；先等到该请求，避免合成的
       // judge/五谷/无懈日志与真实牌局日志并发，导致五谷托盘被重新渲染
@@ -4328,75 +4364,67 @@ function pageState() {
       assert(center.overflow !== 'hidden', '中央牌容器 overflow:hidden 会裁切卡图');
       await shot('qa_center_card.png', row);
 
-      // 读秒：AI/冻结态不显示；play 90s；10s 红色；超时清空；response 45s
-      const before = await cdp.eval(() => ({
-        count: (document.querySelector('#tb-count') || {}).textContent || '',
-        orbit: document.querySelector('#orbit-timer').classList.contains('is-on'),
-      }));
-      assertEq(before.count, '', 'AI/冻结态不应显示读秒');
-      assert(!before.orbit, 'AI/冻结态圆环读秒不应显示');
-      const play = await cdp.eval(() => {
+      // 读秒：AI/冻结态不显示；任何请求只显示一处；play 90s；10s 红色；超时清空；response 45s
+      const beforeSpots = await countdownSpots();
+      assertEq(beforeSpots.length, 0, 'AI/冻结态不应显示读秒：' + JSON.stringify(beforeSpots));
+      await cdp.eval(() => {
         const g = SGS_UI._state().game;
         SGS_UI.request({ type: 'play', player: g.players[0], actions: [], reason: 'QA 读秒' }, () => {});
-        return {
-          count: (document.querySelector('#tb-count') || {}).textContent || '',
-          orbit: (document.querySelector('#orbit-timer') || {}).textContent || '',
-          orbitOn: document.querySelector('#orbit-timer').classList.contains('is-on'),
-          warn: document.querySelector('#tb-count').classList.contains('is-warn'),
-        };
       });
-      assert(play.count.indexOf('90s') >= 0, '出牌读秒应为 90s：' + play.count);
-      assert(play.orbitOn && play.orbit.indexOf('90s') >= 0, '圆环读秒未显示：' + play.orbit);
-      assert(!play.warn, '90s 不应红色');
+      await sleep(650);
+      const playSpots = await countdownSpots();
+      assertEq(playSpots.length, 1, '出牌读秒应只显示 1 处：' + JSON.stringify(playSpots));
+      assert(playSpots[0] && playSpots[0].where.indexOf('bar') === 0, '出牌读秒应在主操作按钮内：' + JSON.stringify(playSpots));
+      assert(playSpots[0].text.indexOf('90s') >= 0, '出牌读秒应为 90s：' + playSpots[0].text);
+      assert(!playSpots[0].warn, '90s 不应红色');
       await shot('qa_countdown_ring.png', row);
       const warn = await cdp.eval(async () => {
         window.__qaRealNow = Date.now;
         window.__qaOffset = 82000;
         Date.now = function () { return window.__qaRealNow() + window.__qaOffset; };
         await new Promise((r) => setTimeout(r, 650));
+        const bar = document.querySelector('#action-bar .bar-btn.is-primary') || document.querySelector('#action-bar .bar-btn.is-danger');
         return {
-          count: (document.querySelector('#tb-count') || {}).textContent || '',
-          warn: document.querySelector('#tb-count').classList.contains('is-warn'),
-          orbitWarn: document.querySelector('#orbit-timer').classList.contains('is-warn'),
-          color: getComputedStyle(document.querySelector('#tb-count')).color,
+          text: bar ? bar.textContent : '',
+          warn: bar ? bar.classList.contains('is-warn') : false,
+          color: bar ? getComputedStyle(bar).color : '',
+          tb: (document.querySelector('#tb-count') || {}).textContent || '',
+          orbit: (document.querySelector('#orbit-timer') || {}).textContent || '',
         };
       });
-      assert(warn.warn && warn.orbitWarn, '最后 10s 未红色：' + JSON.stringify(warn));
-      assert(warn.count.indexOf('8s') >= 0 || warn.count.indexOf('7s') >= 0 || warn.count.indexOf('9s') >= 0, '10s 内读数异常：' + warn.count);
+      assert(warn.warn, '最后 10s 未红色：' + JSON.stringify(warn));
+      assert(/8s|7s|9s/.test(warn.text), '10s 内读数异常：' + warn.text);
+      assert(!warn.tb && !warn.orbit, '顶栏/圆环不应再有读秒：' + JSON.stringify(warn));
       const timeout = await cdp.eval(async () => {
         window.__qaOffset = 95000;
         await new Promise((r) => setTimeout(r, 900));
         const st = SGS_UI._state();
         return {
           pending: !!(st.pending && st.pending.req),
-          count: (document.querySelector('#tb-count') || {}).textContent || '',
+          bar: (document.querySelector('#action-bar') || {}).innerText || '',
+          tb: (document.querySelector('#tb-count') || {}).textContent || '',
           toast: Array.prototype.map.call(document.querySelectorAll('#toast-root .toast'), (x) => x.textContent).join('|'),
         };
       });
       assert(!timeout.pending, '超时后待处理请求未清空');
-      assertEq(timeout.count, '', '超时后读秒未清空');
+      assert(!/\d+\s*s/.test(timeout.bar), '超时后按钮读秒未清空：' + timeout.bar);
+      assertEq(timeout.tb, '', '超时后读秒未清空');
       assert(timeout.toast.indexOf('AI') >= 0 || timeout.toast.indexOf('超时') >= 0, '超时未提示 AI 代操作：' + timeout.toast);
-      const resp = await cdp.eval(() => {
+      await cdp.eval(() => {
         Date.now = window.__qaRealNow;
         delete window.__qaOffset;
         const g = SGS_UI._state().game;
         SGS_UI.request({ type: 'response', player: g.players[0], need: 'shan', options: [], reason: 'QA 响应读秒' }, () => {});
-        return {
-          count: (document.querySelector('#tb-count') || {}).textContent || '',
-          orbit: (document.querySelector('#orbit-timer') || {}).textContent || '',
-        };
       });
-      assert(resp.count.indexOf('45s') >= 0, '响应读秒应为 45s：' + resp.count);
-      assert(resp.orbit.indexOf('45s') >= 0, '响应圆环读秒未显示：' + resp.orbit);
+      await sleep(650);
+      const respSpots = await countdownSpots();
+      assertEq(respSpots.length, 1, '响应读秒应只显示 1 处：' + JSON.stringify(respSpots));
+      assert(respSpots[0].text.indexOf('45s') >= 0, '响应读秒应为 45s：' + respSpots[0].text);
       await cdp.eval(() => SGS_UI.answerPending(null));
-      await sleep(120);
-      const hidden = await cdp.eval(() => ({
-        count: (document.querySelector('#tb-count') || {}).textContent || '',
-        orbit: document.querySelector('#orbit-timer').classList.contains('is-on'),
-      }));
-      assertEq(hidden.count, '', '响应结束后读秒未清空');
-      assert(!hidden.orbit, '响应结束后圆环读秒未关闭');
-      return { actual: '判定 ♥K 成功；五谷 3→≤2；无懈中央牌抵消+花色点数；仁德飞牌；中央 ♥10 角标；读秒 90/45s、10s 红色、超时 AI 清空；截图已生成' };
+      await sleep(200);
+      const hiddenSpots = await countdownSpots();
+      assertEq(hiddenSpots.length, 0, '响应结束后读秒未清空：' + JSON.stringify(hiddenSpots));
+      return { actual: '判定 ♥K 成功；五谷 3→≤2；无懈中央牌抵消+花色点数；仁德飞牌；中央 ♥10 角标；读秒各请求仅 1 处（按钮/角标）、10s 红色、超时 AI 清空；截图已生成' };
     });
 
     /* ---------- T49 无懈男女声强制校验 ---------- */
@@ -4538,6 +4566,375 @@ function pageState() {
       assert(/蓝队|红队/.test(st.resultSub) && /获胜/.test(st.resultSub), '3v3 结算文案：' + st.resultSub);
       await shot('qa_3v3_result.png', row);
       return { actual: '6 人结算，标题=' + st.resultTitle + '，文案=' + truncate(st.resultSub, 80) + '；截图 qa_3v3_result.png' };
+    });
+
+    /* ---------- T57 装备格发起武圣【杀】（出牌阶段） ---------- */
+    await runCase('T57', '装备格发起【武圣】【杀】：出牌阶段点装备格 → 选目标 → 确认', [
+      '冻结 8p 局，人类装备红色武器（麒麟弓♥5），技能设为关羽【武圣】',
+      '用 buildPlayActions 生成真实出牌动作并注入 play 请求',
+      '真实点击装备格，读取选中态/操作条；点目标座位并确认',
+      '读取注入请求的回调答案',
+    ], '装备格带 is-ready；点击后 is-picked 且 sel.action=武圣杀、无浮层；确认答案 as=sha、skill=wusheng、subcards/targets 正确；截图 qa_equip_wusheng_play.png', 'P1', async (row) => {
+      await startFrozenDemo8p();
+      await waitState((s) => s.screenActive.game && s.seats === 7 && s.pending && s.pending.type === 'play' && s.pending.seat === 0, 35000, 'T57 冻结出牌请求');
+      const setup = await cdp.eval(() => {
+        const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+        me.skills = ['wusheng'];
+        me.equips = me.equips || {};
+        const eq = g.makeCard('qilin', 'heart', 5, 990101);
+        me.equips.weapon = eq;
+        g.slashCount = 0;
+        const acts = g.buildPlayActions(me).filter((a) => a.kind === 'card' && a.skill === 'wusheng' && (a.subcards || []).indexOf(eq.id) >= 0);
+        window.__qaEquipAns = [];
+        SGS_UI.request({ type: 'play', player: me, actions: acts, reason: 'QA 装备格武圣' }, (ans) => window.__qaEquipAns.push(ans));
+        SGS_UI.render(g);
+        const slot = document.querySelector('#me-equips .equip-slot[data-slot="weapon"]');
+        let target = null;
+        for (const seat of (acts[0] && acts[0].targetCandidates) || []) {
+          const el = document.querySelector('#seats .seat[data-seat="' + seat + '"]');
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (hit && el.contains(hit)) { target = seat; break; }
+        }
+        return { acts: acts.length, target: target, ready: !!(slot && slot.classList.contains('is-ready')), eq: eq.id };
+      });
+      assertEq(setup.acts, 1, '武圣动作数量');
+      assert(setup.ready, '可被使用的装备格缺少 is-ready');
+      assert(setup.target != null, '找不到可点击的【杀】目标');
+      await cdp.click('#me-equips .equip-slot[data-slot="weapon"]');
+      await sleep(260);
+      const picked = await cdp.eval(() => {
+        const st = SGS_UI._state();
+        return {
+          sel: st.sel.action ? { kind: st.sel.action.kind, as: st.sel.action.as, skill: st.sel.action.skill } : null,
+          picked: Array.prototype.map.call(document.querySelectorAll('#me-equips .equip-slot.is-picked'), (e) => e.dataset.slot),
+          tooltip: !!document.querySelector('.sgs-tooltip.is-on'),
+          bar: (document.querySelector('#action-bar') || {}).innerText || '',
+        };
+      });
+      assert(picked.sel && picked.sel.as === 'sha' && picked.sel.skill === 'wusheng', '装备格未发起武圣【杀】：' + JSON.stringify(picked.sel));
+      assert(picked.picked.indexOf('weapon') >= 0, '发起的装备格未显示 is-picked');
+      assert(!picked.tooltip, '从装备格发起动作后仍自动弹说明');
+      assert(/确认/.test(picked.bar), '操作条未出现确认按钮：' + picked.bar);
+      await shot('qa_equip_wusheng_play.png', row);
+      await cdp.click('#seats .seat[data-seat="' + setup.target + '"]');
+      await sleep(180);
+      await cdp.click('[data-act="play-confirm"]');
+      await sleep(220);
+      const ans = await cdp.eval(() => (window.__qaEquipAns || []).slice());
+      assertEq(ans.length, 1, '答案回调次数');
+      assert(ans[0].kind === 'card' && ans[0].as === 'sha' && ans[0].skill === 'wusheng', '答案不是武圣【杀】：' + JSON.stringify(ans[0]));
+      assert((ans[0].subcards || []).indexOf(setup.eq) >= 0, '答案 subcards 未含装备牌：' + JSON.stringify(ans[0].subcards));
+      assertEq((ans[0].targets || [])[0], setup.target, '答案目标');
+      return { actual: '装备格点击→武圣杀→目标 ' + setup.target + '；答案=' + JSON.stringify(ans[0]) + '；截图 qa_equip_wusheng_play.png' };
+    });
+
+    /* ---------- T58 响应阶段用装备区红色牌打出武圣【杀】 ---------- */
+    await runCase('T58', '响应【杀】时从装备格打出【武圣】【杀】（含同牌多方案）', [
+      '冻结 8p 局，人类装备红色武器且技能为【武圣】',
+      '用 shaOptions 生成真实响应选项并注入 response 请求',
+      '真实点击装备格 → 打出，读取回调答案',
+      '再注入同牌两方案选项，验证按钮切换与手牌响应一致',
+    ], '装备格 is-ready；点击后 is-picked、操作条显示已选牌名；答案 cardId=装备牌、as=sha、skill=wusheng；多方案时可切换 j_wusheng；截图 qa_equip_wusheng_resp.png', 'P1', async (row) => {
+      await startFrozenDemo8p();
+      await waitState((s) => s.screenActive.game && s.seats === 7 && s.pending && s.pending.type === 'play' && s.pending.seat === 0, 35000, 'T58 冻结出牌请求');
+      const setup = await cdp.eval(() => {
+        const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+        me.skills = ['wusheng'];
+        me.equips = me.equips || {};
+        const eq = g.makeCard('qilin', 'heart', 5, 990101);
+        me.equips.weapon = eq;
+        const opts = g.shaOptions(me);
+        window.__qaRespAns = [];
+        SGS_UI.request({ type: 'response', player: me, need: 'sha', options: opts, reason: 'QA 被【杀】响应' }, (ans) => window.__qaRespAns.push(ans));
+        SGS_UI.render(g);
+        const slot = document.querySelector('#me-equips .equip-slot[data-slot="weapon"]');
+        return { eq: eq.id, ready: !!(slot && slot.classList.contains('is-ready')), options: opts.filter((o) => o.cardId === eq.id).length };
+      });
+      assert(setup.options >= 1, 'shaOptions 未为装备区红色牌生成武圣选项');
+      assert(setup.ready, '响应阶段可用的装备格缺少 is-ready');
+      await cdp.click('#me-equips .equip-slot[data-slot="weapon"]');
+      await sleep(240);
+      const picked = await cdp.eval(() => ({
+        picked: Array.prototype.map.call(document.querySelectorAll('#me-equips .equip-slot.is-picked'), (e) => e.dataset.slot),
+        bar: (document.querySelector('#action-bar') || {}).innerText || '',
+        tooltip: !!document.querySelector('.sgs-tooltip.is-on'),
+      }));
+      assert(picked.picked.indexOf('weapon') >= 0, '装备格响应未显示 is-picked');
+      assert(/已选：麒麟弓/.test(picked.bar), '操作条未显示已选装备牌：' + picked.bar);
+      assert(!picked.tooltip, '从装备格选择响应后仍自动弹说明');
+      await shot('qa_equip_wusheng_resp.png', row);
+      await cdp.click('[data-act="resp-confirm"]');
+      await sleep(220);
+      const ans = await cdp.eval(() => (window.__qaRespAns || []).slice());
+      assertEq(ans.length, 1, '响应答案回调次数');
+      assert(ans[0].cardId === setup.eq && ans[0].as === 'sha' && ans[0].skill === 'wusheng', '响应答案错误：' + JSON.stringify(ans[0]));
+
+      // 同牌两方案（引擎当前每种牌只生成一个技能标签，这里直接构造同 cardId 两方案验证 UI 与手牌一致）
+      const multi = await cdp.eval(() => {
+        const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+        me.equips = me.equips || {};
+        me.equips.weapon = g.makeCard('qilin', 'heart', 5, 990101);
+        const opts = [
+          { cardId: 990101, as: 'sha', skill: 'wusheng' },
+          { cardId: 990101, as: 'sha', skill: 'j_wusheng' },
+        ];
+        window.__qaRespAns2 = [];
+        SGS_UI.request({ type: 'response', player: me, need: 'sha', options: opts, reason: 'QA 多方案响应' }, (a) => window.__qaRespAns2.push(a));
+        SGS_UI.render(g);
+        return { variants: opts.length };
+      });
+      assertEq(multi.variants, 2, '多方案构造数量');
+      await cdp.click('#me-equips .equip-slot[data-slot="weapon"]');
+      await sleep(240);
+      const optBtns = await cdp.eval(() => Array.prototype.map.call(document.querySelectorAll('#action-bar .bar-option'), (b) => b.textContent.trim()));
+      assertEq(optBtns.length, 2, '多方案未渲染两个打出选项：' + JSON.stringify(optBtns));
+      await cdp.click('#action-bar .bar-option', 1);
+      await sleep(180);
+      await cdp.click('[data-act="resp-confirm"]');
+      await sleep(220);
+      const ans2 = await cdp.eval(() => (window.__qaRespAns2 || []).slice());
+      assert(ans2[0] && ans2[0].skill === 'j_wusheng', '多方案切换未生效：' + JSON.stringify(ans2));
+      return { actual: '装备红牌响应武圣杀=' + JSON.stringify(ans[0]) + '；同牌两方案切换=' + JSON.stringify(ans2[0]) + '；截图 qa_equip_wusheng_resp.png' };
+    });
+
+    /* ---------- T59 甘宁从装备格发起奇袭 ---------- */
+    await runCase('T59', '甘宁从装备格发起【奇袭】【过河拆桥】', [
+      '冻结 8p 局，人类技能设为甘宁【奇袭】，装备黑色武器（青龙偃月刀♠5）',
+      'buildPlayActions 生成真实奇袭动作并注入 play 请求',
+      '真实点击装备格 → 选目标 → 确认，读取回调答案',
+    ], '装备格 is-ready；点击后 sel.action as=guohe/skill=qixi 且 is-picked；答案 kind=card、as=guohe、skill=qixi、subcards 含装备 id；截图 qa_equip_qixi_play.png', 'P1', async (row) => {
+      await startFrozenDemo8p();
+      await waitState((s) => s.screenActive.game && s.seats === 7 && s.pending && s.pending.type === 'play' && s.pending.seat === 0, 35000, 'T59 冻结出牌请求');
+      const setup = await cdp.eval(() => {
+        const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+        me.skills = ['qixi'];
+        me.equips = me.equips || {};
+        const eq = g.makeCard('qinglong', 'spade', 5, 990102);
+        me.equips.weapon = eq;
+        const acts = g.buildPlayActions(me).filter((a) => a.kind === 'card' && a.skill === 'qixi' && (a.subcards || []).indexOf(eq.id) >= 0);
+        window.__qaQixiAns = [];
+        SGS_UI.request({ type: 'play', player: me, actions: acts, reason: 'QA 装备格奇袭' }, (ans) => window.__qaQixiAns.push(ans));
+        SGS_UI.render(g);
+        const slot = document.querySelector('#me-equips .equip-slot[data-slot="weapon"]');
+        let target = null;
+        for (const seat of (acts[0] && acts[0].targetCandidates) || []) {
+          const el = document.querySelector('#seats .seat[data-seat="' + seat + '"]');
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (hit && el.contains(hit)) { target = seat; break; }
+        }
+        return { acts: acts.length, target: target, ready: !!(slot && slot.classList.contains('is-ready')), eq: eq.id };
+      });
+      assertEq(setup.acts, 1, '奇袭动作数量');
+      assert(setup.ready, '奇袭可用装备格缺少 is-ready');
+      assert(setup.target != null, '找不到可点击的过河拆桥目标');
+      await cdp.click('#me-equips .equip-slot[data-slot="weapon"]');
+      await sleep(240);
+      const picked = await cdp.eval(() => {
+        const st = SGS_UI._state();
+        return {
+          sel: st.sel.action ? { kind: st.sel.action.kind, as: st.sel.action.as, skill: st.sel.action.skill } : null,
+          picked: Array.prototype.map.call(document.querySelectorAll('#me-equips .equip-slot.is-picked'), (e) => e.dataset.slot),
+          tooltip: !!document.querySelector('.sgs-tooltip.is-on'),
+        };
+      });
+      assert(picked.sel && picked.sel.as === 'guohe' && picked.sel.skill === 'qixi', '装备格未发起奇袭：' + JSON.stringify(picked.sel));
+      assert(picked.picked.indexOf('weapon') >= 0, '奇袭装备格未显示 is-picked');
+      assert(!picked.tooltip, '从装备格发起奇袭后仍自动弹说明');
+      await shot('qa_equip_qixi_play.png', row);
+      await cdp.click('#seats .seat[data-seat="' + setup.target + '"]');
+      await sleep(180);
+      await cdp.click('[data-act="play-confirm"]');
+      await sleep(220);
+      const ans = await cdp.eval(() => (window.__qaQixiAns || []).slice());
+      assertEq(ans.length, 1, '奇袭答案回调次数');
+      assert(ans[0].kind === 'card' && ans[0].as === 'guohe' && ans[0].skill === 'qixi', '答案不是奇袭过河拆桥：' + JSON.stringify(ans[0]));
+      assert((ans[0].subcards || []).indexOf(setup.eq) >= 0, '奇袭答案 subcards 未含装备牌：' + JSON.stringify(ans[0].subcards));
+      return { actual: '装备格点击→奇袭过河拆桥→目标 ' + setup.target + '；答案=' + JSON.stringify(ans[0]) + '；截图 qa_equip_qixi_play.png' };
+    });
+
+    /* ---------- T60 chooseCards 弹窗可选装备牌 ---------- */
+    await runCase('T60', 'chooseCards 弹窗可选装备牌（离间/流离/悲歌同路径）', [
+      '冻结 8p 局，给人类装备麒麟弓，牌池=该装备+2 张手牌',
+      '依次注入离间/流离/悲歌三种 reason 的 chooseCards',
+      '真实点击弹窗中的装备牌并确认，校验回调答案',
+    ], '三种 chooseCards 弹窗都列出装备牌（麒麟弓）且可选中；确认后答案含装备牌 id；截图 qa_choosecards_equip.png', 'P1', async (row) => {
+      await startFrozenDemo8p();
+      await waitState((s) => s.screenActive.game && s.seats === 7 && s.pending && s.pending.type === 'play' && s.pending.seat === 0, 35000, 'T60 冻结出牌请求');
+      const setup = await cdp.eval(() => {
+        const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+        me.equips = me.equips || {};
+        const eq = g.makeCard('qilin', 'heart', 5, 990101);
+        me.equips.weapon = eq;
+        SGS_UI.render(g);
+        return { eq: eq.id };
+      });
+      const reasons = ['【离间】：弃置一张牌（手牌或装备区）', '流离：弃置一张牌', '悲歌：弃置一张牌'];
+      const answers = [];
+      for (const reason of reasons) {
+        await cdp.eval((reason, eqId) => {
+          const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+          const pool = [me.equips.weapon].concat(me.hand.slice(0, 2)).filter(Boolean);
+          window.__qaCCAns = [];
+          SGS_UI.request({ type: 'chooseCards', player: me, cards: pool, min: 1, max: 1, reason: reason }, (ans) => window.__qaCCAns.push(ans));
+        }, reason, setup.eq);
+        await sleep(340);
+        const modal = await cdp.eval(() => ({
+          open: !!document.querySelector('#modal-root .modal'),
+          cards: Array.prototype.map.call(document.querySelectorAll('#modal-root .pick-card'), (b) => ({ id: Number(b.dataset.cid), name: (b.querySelector('.pc-name') || {}).textContent || '' })),
+        }));
+        assert(modal.open, reason + ' 未打开选牌弹窗');
+        const eqCard = modal.cards.find((c) => c.id === setup.eq);
+        assert(!!eqCard, reason + ' 弹窗未列出装备牌：' + JSON.stringify(modal.cards));
+        assertEq(eqCard.name, '麒麟弓', reason + ' 装备牌名');
+        await cdp.click('#modal-root .pick-card[data-cid="' + setup.eq + '"]');
+        await sleep(140);
+        const picked = await cdp.eval(() => document.querySelectorAll('#modal-root .pick-card.is-picked').length);
+        assertEq(picked, 1, reason + ' 装备牌选中数');
+        await cdp.click('#modal-root [data-m="confirm"]');
+        await sleep(240);
+        const ans = await cdp.eval(() => (window.__qaCCAns || []).slice());
+        assert(ans[0] && ans[0].indexOf(setup.eq) >= 0, reason + ' 答案未含装备牌：' + JSON.stringify(ans));
+        answers.push(reason + '→' + JSON.stringify(ans[0]));
+      }
+      await shot('qa_choosecards_equip.png', row);
+      return { actual: '三类 chooseCards 均可选装备牌：' + answers.join('；') + '；截图 qa_choosecards_equip.png' };
+    });
+
+    /* ---------- T61 说明浮层行为 ---------- */
+    await runCase('T61', '说明浮层：启动技能/点装备不自动弹，ⓘ 与长按仍显示，pointerdown 先关闭', [
+      '冻结 8p 局，人类技能设为【制衡】并装备麒麟弓，注入制衡 play 请求',
+      '真实点击技能行：断言启动技能且无浮层、装备格中心未被遮挡',
+      '点装备格参与制衡：断言选中且无浮层',
+      '点 ⓘ：显示说明；同位置 mousePressed：旧浮层先关闭；长按技能行：显示说明且不误切换',
+    ], '启动技能/点装备格后无 .sgs-tooltip.is-on；装备格中心 elementFromPoint 命中自身；点 ⓘ 显示；pointerdown 关闭；长按仍显示且 sel 不变；截图 qa_tip_zhiheng.png', 'P2', async (row) => {
+      await startFrozenDemo8p();
+      await waitState((s) => s.screenActive.game && s.seats === 7 && s.pending && s.pending.type === 'play' && s.pending.seat === 0, 35000, 'T61 冻结出牌请求');
+      const setup = await cdp.eval(() => {
+        const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+        me.skills = ['zhiheng'];
+        me.equips = me.equips || {};
+        me.equips.weapon = g.makeCard('qilin', 'heart', 5, 990101);
+        const acts = g.buildPlayActions(me).filter((a) => a.kind === 'skill' && a.skill === 'zhiheng');
+        SGS_UI.request({ type: 'play', player: me, actions: acts, reason: 'QA 制衡浮层' }, () => {});
+        SGS_UI.render(g);
+        return { acts: acts.length };
+      });
+      assertEq(setup.acts, 1, '制衡动作数量');
+      await cdp.click('#me-skills .skill-row[data-skill="zhiheng"]');
+      await sleep(300);
+      const afterSkill = await cdp.eval(() => {
+        const st = SGS_UI._state();
+        const slot = document.querySelector('#me-equips .equip-slot[data-slot="weapon"]');
+        const r = slot.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return {
+          sel: st.sel.action && st.sel.action.skill,
+          tooltip: !!document.querySelector('.sgs-tooltip.is-on'),
+          hitSelf: !!(hit && hit.closest && hit.closest('.equip-slot[data-slot="weapon"]')),
+        };
+      });
+      assertEq(afterSkill.sel, 'zhiheng', '点击技能行未启动制衡');
+      assert(!afterSkill.tooltip, '启动技能后仍自动弹说明');
+      assert(afterSkill.hitSelf, '装备格中心被其他元素遮挡');
+      await cdp.click('#me-equips .equip-slot[data-slot="weapon"]');
+      await sleep(260);
+      const afterEquip = await cdp.eval(() => ({
+        picked: Array.prototype.map.call(document.querySelectorAll('#me-equips .equip-slot.is-picked'), (e) => e.dataset.slot),
+        cards: SGS_UI._state().sel.cards.slice(),
+        tooltip: !!document.querySelector('.sgs-tooltip.is-on'),
+      }));
+      assert(afterEquip.picked.indexOf('weapon') >= 0 && afterEquip.cards.indexOf(990101) >= 0, '点装备格未参与制衡：' + JSON.stringify(afterEquip));
+      assert(!afterEquip.tooltip, '点装备格后仍自动弹说明');
+      await shot('qa_tip_zhiheng.png', row);
+
+      await cdp.click('#me-skills .skill-row[data-skill="zhiheng"] [data-info]');
+      await sleep(220);
+      const infoTip = await cdp.eval(() => ({ on: !!document.querySelector('.sgs-tooltip.is-on'), text: (document.querySelector('.sgs-tooltip') || {}).textContent || '' }));
+      assert(infoTip.on && /制衡/.test(infoTip.text), '点 ⓘ 未显示说明：' + JSON.stringify(infoTip));
+      const infoPt = await cdp.point('#me-skills .skill-row[data-skill="zhiheng"] [data-info]');
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: infoPt.x, y: infoPt.y });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: infoPt.x, y: infoPt.y, button: 'left', buttons: 1, clickCount: 1 });
+      await sleep(100);
+      const downTip = await cdp.eval(() => !!document.querySelector('.sgs-tooltip.is-on'));
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: infoPt.x, y: infoPt.y, button: 'left', buttons: 0, clickCount: 1 });
+      await sleep(200);
+      assert(!downTip, 'pointerdown 未先关闭旧浮层');
+      const upTip = await cdp.eval(() => !!document.querySelector('.sgs-tooltip.is-on'));
+      assert(upTip, '点 ⓘ 松开后未重新显示说明');
+
+      const rowPt = await cdp.point('#me-skills .skill-row[data-skill="zhiheng"]');
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rowPt.x, y: rowPt.y });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rowPt.x, y: rowPt.y, button: 'left', buttons: 1, clickCount: 1 });
+      await sleep(680);
+      const longTip = await cdp.eval(() => ({
+        on: !!document.querySelector('.sgs-tooltip.is-on'),
+        text: (document.querySelector('.sgs-tooltip') || {}).textContent || '',
+        sel: SGS_UI._state().sel.action && SGS_UI._state().sel.action.skill,
+      }));
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rowPt.x, y: rowPt.y, button: 'left', buttons: 0, clickCount: 1 });
+      await sleep(180);
+      assert(longTip.on && /制衡/.test(longTip.text), '长按技能行未显示说明：' + JSON.stringify(longTip));
+      assertEq(longTip.sel, 'zhiheng', '长按技能行误切换了当前选择');
+      return { actual: '启动技能/点装备无浮层且装备格可点；ⓘ 显示；pointerdown 先关闭；长按仍显示；截图 qa_tip_zhiheng.png' };
+    });
+
+    /* ---------- T62 读秒只显示一处（四类请求 × 三种视口） ---------- */
+    await runCase('T62', '读秒只显示一处：出牌/响应/选牌/弹窗 × 792×323 / 1280×800 / 1376×1032', [
+      '依次切到 792×323、1280×800、1376×1032，进入冻结 8p',
+      '分别注入出牌（无按钮外主操作）/响应/选牌/弹窗四类请求',
+      '统计可见读秒位置：只允许 1 处；出牌/响应/选牌在按钮内，弹窗在手牌角标',
+    ], '三种视口 × 四类请求，可见读秒文本恒为 1 处且位置符合“有主按钮→按钮，否则手牌角标”，顶栏/圆环无读秒；截图 qa_countdown_single_792x323.png / qa_countdown_single_1280x800.png', 'P2', async (row) => {
+      const VIEWS = [
+        { id: '792x323', width: 792, height: 323 },
+        { id: '1280x800', width: 1280, height: 800 },
+        { id: '1376x1032', width: 1376, height: 1032 },
+      ];
+      const CASES = [
+        { key: '出牌', en: 'play', type: 'play', reason: 'QA 出牌读秒', where: 'bar', seconds: '90s' },
+        { key: '响应', en: 'response', type: 'response', reason: 'QA 响应读秒', where: 'bar', seconds: '45s' },
+        { key: '选牌', en: 'pick', type: 'chooseCards', reason: 'QA 选牌读秒', where: 'bar', seconds: '60s' },
+        { key: '弹窗', en: 'modal', type: 'chooseTargets', reason: 'QA 弹窗读秒', where: 'hand', seconds: '60s' },
+      ];
+      const report = [];
+      for (const vp of VIEWS) {
+        await setQaViewport(vp.width, vp.height);
+        await startFrozenDemo8p();
+        await waitState((s) => s.screenActive.game && s.seats === 7 && s.pending && s.pending.type === 'play' && s.pending.seat === 0, 35000, 'T62 冻结出牌请求 ' + vp.id);
+        for (const c of CASES) {
+          await cdp.eval((spec) => {
+            const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+            const req = { type: spec.type, player: me, reason: spec.reason };
+            if (spec.type === 'play') req.actions = [];
+            if (spec.type === 'response') { req.need = 'sha'; req.options = []; }
+            if (spec.type === 'chooseCards') { req.cards = me.hand.slice(0, 2); req.min = 1; req.max = 1; }
+            if (spec.type === 'chooseTargets') { req.candidates = g.players.map((p, i) => i).filter((i) => i !== g.humanSeat); req.min = 1; req.max = 1; }
+            SGS_UI.request(req, () => {});
+          }, { type: c.type, reason: c.reason });
+          await sleep(700);
+          const spots = await countdownSpots();
+          report.push({ vp: vp.id, type: c.key, spots: spots });
+          assertEq(spots.length, 1, vp.id + '/' + c.key + ' 读秒应只显示 1 处：' + JSON.stringify(spots));
+          const whereOk = c.where === 'bar' ? spots[0].where.indexOf('bar') === 0 : spots[0].where === 'hand';
+          assert(whereOk, vp.id + '/' + c.key + ' 读秒位置错误（期望 ' + c.where + '）：' + JSON.stringify(spots));
+          assert(spots[0].text.indexOf(c.seconds) >= 0, vp.id + '/' + c.key + ' 读秒应为 ' + c.seconds + '：' + spots[0].text);
+          // 截图取证：792/1280 各拍出牌/响应/选牌；弹窗读秒在手牌角标，另拍 792 一张
+          if (vp.id === '792x323' || vp.id === '1280x800') {
+            if (c.key === '出牌' || c.key === '响应' || c.key === '选牌') {
+              await shot('qa_countdown_single_' + vp.id + '_' + c.en + '.png', row);
+            } else if (vp.id === '792x323') {
+              await shot('qa_countdown_single_' + vp.id + '_' + c.en + '.png', row);
+            }
+          }
+        }
+        await cdp.eval(() => SGS_UI.answerPending(null));
+        await sleep(180);
+      }
+      await setQaViewport(1600, 900);
+      return { actual: '12 组请求均只有 1 处可见读秒：' + report.map((x) => x.vp + '/' + x.type + '=' + x.spots[0].where).join('，') };
     });
 
     /* ---------- T30 控制台异常 ---------- */

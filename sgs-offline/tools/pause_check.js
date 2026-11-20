@@ -34,11 +34,24 @@ function check(name, cond, detail) {
   console.log((cond ? 'PASS ' : 'FAIL ') + name + ' :: ' + (detail || ''));
 }
 
+// 倒计时只显示一处：优先主操作按钮（.bar-btn.is-primary/.is-danger），
+// 没有主按钮时才在手牌区角标 / 顶栏 / 中央计时。四处都读，取第一个有值的。
+function readCountdown() {
+  const bar = document.querySelector('#action-bar .bar-btn.is-primary, #action-bar .bar-btn.is-danger');
+  const list = [bar, document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')];
+  for (const el of list) {
+    if (!el) continue;
+    const m = String(el.textContent || '').match(/(\d+)\s*s/);
+    if (m) return { n: Number(m[1]), text: String(el.textContent || '') };
+  }
+  return { n: null, text: '' };
+}
+
 async function countdown(page) {
   return page.evaluate(() => {
-    const ids = ['tb-count', 'hand-timer', 'orbit-timer'];
-    for (const id of ids) {
-      const el = document.getElementById(id);
+    const bar = document.querySelector('#action-bar .bar-btn.is-primary, #action-bar .bar-btn.is-danger');
+    const list = [bar, document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')];
+    for (const el of list) {
       if (!el) continue;
       const m = String(el.textContent || '').match(/(\d+)\s*s/);
       if (m) return Number(m[1]);
@@ -51,7 +64,8 @@ async function snapshot(page) {
   return page.evaluate(() => {
     const st = window.SGS_UI && window.SGS_UI._state ? window.SGS_UI._state() : null;
     const g = st && st.game;
-    const el = document.getElementById('tb-count');
+    const bar = document.querySelector('#action-bar .bar-btn.is-primary, #action-bar .bar-btn.is-danger');
+    const el = (bar && /\d+\s*s/.test(bar.textContent || '')) ? bar : document.getElementById('tb-count');
     const req = st && st.pending && st.pending.req ? st.pending.req : null;
     return {
       logs: g ? g.logs.length : -1,
@@ -107,9 +121,9 @@ async function resume(page) {
 async function runTiming(page, label, expectSecs) {
   // 先等读秒走低，确保「恢复不重置」可判别
   await page.waitForFunction((secs) => {
-    const ids = ['tb-count', 'hand-timer', 'orbit-timer'];
-    for (const id of ids) {
-      const el = document.getElementById(id);
+    const bar = document.querySelector('#action-bar .bar-btn.is-primary, #action-bar .bar-btn.is-danger');
+    const list = [bar, document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')];
+    for (const el of list) {
       if (!el) continue;
       const m = String(el.textContent || '').match(/(\d+)\s*s/);
       if (m) return Number(m[1]) <= secs;
@@ -180,7 +194,12 @@ async function openHumanGame(page) {
     const st = window.SGS_UI && window.SGS_UI._state ? window.SGS_UI._state() : null;
     return !!(st && st.pending && st.pending.req && st.pending.req.type === 'play');
   }, { timeout: 30000 });
-  await page.waitForFunction(() => { const el = document.getElementById('tb-count'); return el && /(\d+)\s*s/.test(el.textContent || ''); }, { timeout: 10000 });
+  await page.waitForFunction(() => {
+    const bar = document.querySelector('#action-bar .bar-btn.is-primary, #action-bar .bar-btn.is-danger');
+    if (bar && /\d+\s*s/.test(bar.textContent || '')) return true;
+    const el = document.getElementById('hand-timer') || document.getElementById('tb-count');
+    return !!(el && /\d+\s*s/.test(el.textContent || ''));
+  }, { timeout: 10000 });
 }
 
 async function injectPeachRequest(page) {
@@ -203,7 +222,12 @@ async function injectPeachRequest(page) {
     const req = st && st.pending && st.pending.req;
     return !!(req && req.type === 'response' && /桃/.test(req.reason || ''));
   }, { timeout: 10000 });
-  await page.waitForFunction(() => { const el = document.getElementById('tb-count'); return el && /(\d+)\s*s/.test(el.textContent || ''); }, { timeout: 10000 });
+  await page.waitForFunction(() => {
+    const bar = document.querySelector('#action-bar .bar-btn.is-primary, #action-bar .bar-btn.is-danger');
+    if (bar && /\d+\s*s/.test(bar.textContent || '')) return true;
+    const el = document.getElementById('hand-timer') || document.getElementById('tb-count');
+    return !!(el && /\d+\s*s/.test(el.textContent || ''));
+  }, { timeout: 10000 });
 }
 
 (async () => {

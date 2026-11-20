@@ -4594,7 +4594,7 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       detail.join('；') + '；问题=' + JSON.stringify(bad.slice(0, 5)));
   }
 
-  // T280 制衡可弃手牌/装备/判定区的牌
+  // T280 制衡只弃手牌/装备；提交判定区的牌被忽略
   {
     const bad = [];
     for (const skill of ['zhiheng', 'j_zhiheng']) {
@@ -4611,12 +4611,31 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       if (!act) { bad.push(skill + ' 无可用动作'); continue; }
       if (!act.anyCards) bad.push(skill + ' 未标记 anyCards');
       await g.executeAction(p, Object.assign({}, act, { cards: [h1.id, eq.id, jd.id] }));
-      if (p.equips.weapon) bad.push(skill + ' 装备未移除');
-      if ((p.judges || []).length) bad.push(skill + ' 判定牌未移除');
-      if (p.hand.some((c) => c.id === h1.id)) bad.push(skill + ' 手牌未移除');
       if (!p.used[skill]) bad.push(skill + ' 未标记已发动');
-      const discarded = (g.discardPile || []).filter((c) => c && [h1.id, eq.id, jd.id].includes(c.id)).length;
-      if (discarded !== 3) bad.push(skill + ' 弃牌堆=' + discarded);
+      if (p.hand.some((c) => c.id === h1.id)) bad.push(skill + ' 手牌未弃');
+      if (p.equips.weapon) bad.push(skill + ' 装备未弃');
+      if ((p.judges || []).length !== 1 || p.judges[0].id !== jd.id) bad.push(skill + ' 判定区被改动');
+      const discarded = (g.discardPile || []).filter((c) => c && [h1.id, eq.id].includes(c.id)).length;
+      if (discarded !== 2) bad.push(skill + ' 手牌/装备弃牌数=' + discarded + '（应2）');
+      if ((g.discardPile || []).some((c) => c && c.id === jd.id)) bad.push(skill + ' 判定牌被弃置');
+
+      // 只提交判定区的牌：整体被过滤，不发动、不摸牌、判定区不变
+      const gOnly = game([{ name: '孙权', skills: [skill] }, { name: '甲', skills: [] }]);
+      const pOnly = gOnly.players[0];
+      const oh = C('sha', 'diamond', 4), oeq = C('qinggang', 'club', 6), ojd = C('lebu', 'club', 3);
+      pOnly.hand = [oh]; pOnly.equips.weapon = oeq; pOnly.judges = [ojd];
+      gOnly.deck = [C('sha', 'club', 8), C('shan', 'club', 9)];
+      await gOnly.useSkillAction(pOnly, { skill, cards: [ojd.id], targets: [] });
+      if (pOnly.used[skill]) bad.push(skill + ' 仅判定牌仍标记已发动');
+      if (pOnly.hand.length !== 1 || pOnly.hand[0].id !== oh.id) bad.push(skill + ' 仅判定牌时手牌被改动');
+      if (!pOnly.equips.weapon || pOnly.equips.weapon.id !== oeq.id) bad.push(skill + ' 仅判定牌时装备被改动');
+      if ((pOnly.judges || []).length !== 1 || pOnly.judges[0].id !== ojd.id) bad.push(skill + ' 仅判定牌时判定区被改动');
+      if ((gOnly.discardPile || []).length) bad.push(skill + ' 仅判定牌时弃牌堆=' + gOnly.discardPile.length + '（应0）');
+
+      // 只有判定牌、没有手牌/装备时，不应给出制衡入口
+      const gNone = game([{ name: '孙权', skills: [skill] }, { name: '甲', skills: [] }]);
+      gNone.players[0].judges = [C('lebu', 'spade', 3)];
+      if ((gNone.buildPlayActions(gNone.players[0]) || []).some((a) => a.skill === skill)) bad.push(skill + ' 无手牌/装备仍给出入口');
     }
     // 界制衡：弃光手牌额外摸 1（日志 摸 3）
     const g2 = game([{ name: '孙权', skills: ['j_zhiheng'] }, { name: '甲', skills: [] }]);
@@ -4626,7 +4645,206 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     const a2 = (g2.buildPlayActions(p2) || []).find((a) => a.skill === 'j_zhiheng');
     await g2.executeAction(p2, Object.assign({}, a2, { cards: p2.hand.map((c) => c.id) }));
     if (!(g2.logs || []).some((l) => /制衡（界）.*摸 3 张/.test(l.text || ''))) bad.push('界制衡弃光手牌未额外摸 1');
-    t('T280', '制衡可弃手牌/装备/判定牌', bad.length === 0, bad.length ? JSON.stringify(bad) : '两种制衡均正确移除并弃置 3 张；界制衡弃光手牌摸 3');
+    t('T280', '制衡只弃手牌/装备，判定牌被拒绝', bad.length === 0,
+      bad.length ? JSON.stringify(bad) : '手牌+装备正常弃置；提交判定牌被忽略且不发动；界制衡弃光手牌摸 3');
+  }
+
+  // T281 反馈/寒冰剑/猛进/烈刃只取手牌+装备：目标只有判定区有牌时不得询问/取牌
+  {
+    const bad = [];
+    // 反馈、界反馈
+    for (const skill of ['fankui', 'j_fankui']) {
+      const g = game([{ name: '司马懿', skills: [skill], hp: 4 }, { name: '甲', hp: 4 }]);
+      const p = g.players[0], q = g.players[1];
+      const jd = C('lebu', 'spade', 3);
+      q.judges = [jd];
+      let asked = 0;
+      g.handler = async (pl, req) => {
+        if (req.type === 'chooseOption' && /反馈/.test(req.reason || '')) { asked++; return 'yes'; }
+        if (req.type === 'chooseCardFrom') {
+          const jc = (req.choices || []).find((x) => x.zone === 'judge');
+          return jc ? { zone: 'judge', cardId: jc.card.id } : null;
+        }
+        return null;
+      };
+      await g.damage({ source: q, target: p, amount: 1 });
+      if (asked) bad.push(skill + ' 判定区 only 仍询问反馈 ' + asked + ' 次');
+      if (!q.judges.some((c) => c.id === jd.id)) bad.push(skill + ' 取走了判定牌');
+      if (p.hand.length) bad.push(skill + ' 获得了 ' + p.hand.length + ' 张牌');
+    }
+    // 寒冰剑
+    {
+      const g = game([{ name: '甲' }, { name: '乙' }]);
+      const p = g.players[0], q = g.players[1];
+      const jd = C('lebu', 'spade', 3);
+      p.equips.weapon = C('hanbing', 'spade', 2);
+      q.judges = [jd];
+      let asked = 0;
+      g.handler = async (pl, req) => {
+        if (req.type === 'chooseOption' && /寒冰剑/.test(req.reason || '')) { asked++; return 'yes'; }
+        if (req.type === 'chooseCardFrom') {
+          const jc = (req.choices || []).find((x) => x.zone === 'judge');
+          return jc ? { zone: 'judge', cardId: jc.card.id } : null;
+        }
+        return null;
+      };
+      await g.resolveSlash(p, { id: 8101, name: 'sha', type: 'basic', suit: 'spade', rank: 7, color: 'black', cards: [] }, [q]);
+      if (asked) bad.push('寒冰剑 判定区 only 仍询问 ' + asked + ' 次');
+      if (q.hp !== 3) bad.push('寒冰剑 应正常造成伤害，乙hp=' + q.hp + '（应3）');
+      if (!q.judges.some((c) => c.id === jd.id)) bad.push('寒冰剑 取走了判定牌');
+    }
+    // 猛进：乙用手牌【闪】抵消后只剩判定牌
+    {
+      const g = game([{ name: '庞德', skills: ['mengjin'], hp: 4 }, { name: '乙', hp: 4 }]);
+      const p = g.players[0], q = g.players[1];
+      const jd = C('lebu', 'spade', 3);
+      q.hand = [C('shan', 'diamond', 8)];
+      q.judges = [jd];
+      let asked = 0;
+      g.handler = async (pl, req) => {
+        if (req.type === 'response' && req.need === 'shan') return { cardId: req.options[0].cardId };
+        if (req.type === 'chooseOption' && /猛进/.test(req.reason || '')) { asked++; return 'yes'; }
+        if (req.type === 'chooseCardFrom') {
+          const jc = (req.choices || []).find((x) => x.zone === 'judge');
+          return jc ? { zone: 'judge', cardId: jc.card.id } : null;
+        }
+        return null;
+      };
+      await g.resolveSlash(p, { id: 8102, name: 'sha', type: 'basic', suit: 'spade', rank: 7, color: 'black', cards: [] }, [q]);
+      if (asked) bad.push('猛进 抵消后只剩判定牌仍询问 ' + asked + ' 次');
+      if (!q.judges.some((c) => c.id === jd.id)) bad.push('猛进 弃走了判定牌');
+      if (q.hand.length) bad.push('猛进 后乙手牌=' + q.hand.length + '（应0，闪已打出）');
+    }
+    // 烈刃：拼点赢后不得从判定区取牌
+    {
+      const g = game([{ name: '祝融', skills: ['lieren'], hp: 4 }, { name: '乙', hp: 4 }]);
+      const p = g.players[0], q = g.players[1];
+      const jd = C('lebu', 'spade', 3);
+      p.hand = [C('tao', 'heart', 12)];
+      q.hand = [C('sha', 'spade', 3)];
+      q.judges = [jd];
+      g.handler = async (pl, req) => {
+        if (req.type === 'chooseCards') return [req.cards[0].id];
+        if (req.type === 'chooseCardFrom') {
+          const jc = (req.choices || []).find((x) => x.zone === 'judge');
+          return jc ? { zone: 'judge', cardId: jc.card.id } : null;
+        }
+        return null;
+      };
+      await g.resolveSlash(p, { id: 8103, name: 'sha', type: 'basic', suit: 'spade', rank: 9, color: 'black', cards: [] }, [q]);
+      if (!q.judges.some((c) => c.id === jd.id)) bad.push('烈刃 拼点赢后从判定区取走了牌');
+      if (p.hand.some((c) => c.id === jd.id)) bad.push('烈刃 判定牌进入了祝融手牌');
+      if (q.hp !== 3) bad.push('烈刃 乙hp=' + q.hp + '（应3）');
+    }
+    // 烈刃：目标只有判定牌（无手牌可拼点）时不应询问/取牌
+    {
+      const g = game([{ name: '祝融', skills: ['lieren'], hp: 4 }, { name: '乙', hp: 4 }]);
+      const p = g.players[0], q = g.players[1];
+      const jd = C('lebu', 'spade', 3);
+      p.hand = [C('tao', 'heart', 12)];
+      q.judges = [jd];
+      g.handler = async (pl, req) => (req.type === 'chooseCardFrom' ? { zone: 'judge' } : null);
+      await g.resolveSlash(p, { id: 8104, name: 'sha', type: 'basic', suit: 'spade', rank: 9, color: 'black', cards: [] }, [q]);
+      if (g._asks.some((r) => /烈刃/.test(r.reason || ''))) bad.push('烈刃 无手牌仍询问');
+      if (!q.judges.some((c) => c.id === jd.id)) bad.push('烈刃 无手牌仍取走判定牌');
+    }
+    t('T281', '反馈/寒冰剑/猛进/烈刃不取判定区', bad.length === 0,
+      bad.length ? JSON.stringify(bad) : '四类技能在目标只剩判定牌时均不询问、不取牌');
+  }
+
+  // T282 过河拆桥/顺手牵羊仍可取判定区的牌
+  {
+    const bad = [];
+    for (const gain of [false, true]) {
+      const g = game([{ name: '甲' }, { name: '陆逊', skills: ['lianying'], hp: 4 }]);
+      const p = g.players[0], q = g.players[1];
+      const jd = C('lebu', 'spade', 3);
+      q.judges = [jd];
+      g.deck = [C('tao', 'heart', 1), C('tao', 'heart', 2)];
+      g.handler = async (pl, req) => (req.type === 'chooseCardFrom' ? { zone: 'judge', cardId: jd.id } : null);
+      const legal = g.legalTargetsFor(p, gain ? 'shunshou' : 'guohe', null);
+      if (!legal.includes(q.seat)) bad.push((gain ? '顺手牵羊' : '过河拆桥') + ' 未把仅判定区有牌的角色列为合法目标');
+      const vc = {
+        id: 8200 + (gain ? 1 : 0), name: gain ? 'shunshou' : 'guohe', type: 'trick', subtype: null,
+        nature: 'normal', suit: 'spade', rank: 3, color: 'black', cards: [],
+      };
+      await g.resolveDismantle(p, vc, q, gain);
+      if (q.judges.some((c) => c.id === jd.id)) bad.push((gain ? '顺手牵羊' : '过河拆桥') + ' 未取走判定牌');
+      if (gain && !p.hand.some((c) => c.id === jd.id)) bad.push('顺手牵羊 未获得判定牌');
+      if (!gain && !(g.discardPile || []).some((c) => c.id === jd.id)) bad.push('过河拆桥 未弃置判定牌');
+      if (g.logs.some((l) => /连营/.test(l.text || ''))) bad.push((gain ? '顺手牵羊' : '过河拆桥') + ' 判定区移牌触发了连营');
+    }
+    t('T282', '过河拆桥/顺手牵羊可取判定牌', bad.length === 0,
+      bad.length ? JSON.stringify(bad) : '仅判定区有牌时仍为合法目标，且可取走判定牌、不触发连营');
+  }
+
+  // T283 聚众/除疠/刚烈（界）/挑衅只取手牌+装备：目标只有判定区有牌时不得取判定牌
+  {
+    const bad = [];
+    // 聚众（斗地主农民）：【闪】响应后弃一名角色一张牌，目标只有判定牌时不应询问
+    {
+      const g = game([{ name: '农民', skills: ['juzhong'] }, { name: '乙', hp: 4 }, { name: '队友', role: 'farmer' }], { mode: 'ddz' });
+      const holder = g.players[0], q = g.players[1], user = g.players[2];
+      holder.role = 'farmer'; holder.hand = [C('shan', 'heart', 2)];
+      q.judges = [C('lebu', 'spade', 3)];
+      let asked = 0;
+      g.handler = async (pl, req) => {
+        if (req.type === 'chooseOption' && /聚众/.test(req.reason || '')) return 'yes';
+        if (req.type === 'chooseTargets' && /聚众/.test(req.reason || '')) { asked++; return [1]; }
+        if (req.type === 'chooseCardFrom') {
+          const jc = (req.choices || []).find((x) => x.zone === 'judge');
+          return jc ? { zone: 'judge', cardId: jc.card.id } : null;
+        }
+        return null;
+      };
+      await g.juzhongAfterShan(user);
+      if (asked) bad.push('聚众 目标只剩判定牌仍询问选目标');
+      if (q.judges.length !== 1) bad.push('聚众 取走了判定牌');
+    }
+    // 除疠：目标只有判定牌时不应给出技能入口
+    {
+      const g = game([{ name: '华佗', skills: ['jijiu', 'j_chuli'], hp: 3 }, { name: '乙', hp: 4 }]);
+      const p = g.players[0], q = g.players[1];
+      p.hand = [C('sha', 'spade', 1)];
+      q.judges = [C('lebu', 'spade', 3)];
+      if ((g.buildPlayActions(p) || []).some((a) => a.skill === 'j_chuli')) bad.push('除疠 目标只剩判定牌仍给出入口');
+    }
+    // 刚烈（界）：黑色判定后「弃置其一张牌」，伤害来源只有判定牌时不得取走
+    {
+      const g = game([{ name: '夏侯惇', skills: ['j_ganglie'], hp: 4 }, { name: '甲', hp: 4 }]);
+      const p = g.players[0], q = g.players[1];
+      const jd = C('lebu', 'spade', 3);
+      q.judges = [jd];
+      g.deck = [C('tao', 'heart', 1), C('sha', 'spade', 2)]; // 判定为黑色
+      g.handler = async (pl, req) => {
+        if (req.type === 'chooseOption' && /刚烈/.test(req.reason || '')) return 'yes';
+        if (req.type === 'chooseCardFrom') {
+          const jc = (req.choices || []).find((x) => x.zone === 'judge');
+          return jc ? { zone: 'judge', cardId: jc.card.id } : null;
+        }
+        return null;
+      };
+      await g.damage({ source: q, target: p, amount: 1 });
+      if (q.judges.length !== 1) bad.push('刚烈（界）取走了判定牌');
+    }
+    // 挑衅：目标只有判定牌时不能弃置判定牌
+    {
+      const g = game([{ name: '姜维', skills: ['tiaoxin'], hp: 4 }, { name: '甲', hp: 4 }]);
+      const p = g.players[0], q = g.players[1];
+      const jd = C('lebu', 'spade', 3);
+      q.judges = [jd];
+      g.handler = async (pl, req) => {
+        if (req.type === 'chooseCardFrom') {
+          const jc = (req.choices || []).find((x) => x.zone === 'judge');
+          return jc ? { zone: 'judge', cardId: jc.card.id } : null;
+        }
+        return null;
+      };
+      await g.useSkillAction(p, { skill: 'tiaoxin', targets: [1] });
+      if (q.judges.length !== 1) bad.push('挑衅 取走了判定牌');
+    }
+    t('T283', '聚众/除疠/刚烈/挑衅不取判定区', bad.length === 0,
+      bad.length ? JSON.stringify(bad) : '目标只剩判定牌时聚众不询问、除疠无入口、界刚烈/挑衅不取判定牌');
   }
 
   // 汇总（SKIP 不计入失败，单独统计）

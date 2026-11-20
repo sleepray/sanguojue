@@ -651,6 +651,8 @@ img { display: block; }
 .bar-btn.is-primary:hover:not(:disabled) { filter: brightness(1.08); }
 .bar-btn.is-danger { color: #e6a29a; border-color: rgba(178,58,50,.5); }
 .bar-btn.is-danger:hover { background: rgba(178,58,50,.18); color: #ffb4a8; }
+/* 操作读秒降到 ≤10s：唯一显示的按钮读秒变红（与手牌角标告警同色） */
+.bar-btn.is-warn { color: #ff7a62; border-color: rgba(224,96,79,.7); box-shadow: 0 0 12px rgba(224,96,79,.28); }
 .bar-btn.is-big { padding: 8px 20px; font-size: 13px; }
 .bar-option { padding: 5px 10px; border-radius: 5px; font-size: 11px; border: 1px dashed var(--line); color: var(--gold-2); }
 .bar-option:hover { background: rgba(216,179,106,.1); }
@@ -712,6 +714,8 @@ img { display: block; }
   box-shadow: var(--shadow-lg);
 }
 .card-chooser.is-open { display: flex; animation: popIn .16s ease both; }
+/* 手牌区/玩家区有 overflow:hidden，弹层改用 fixed 定位，避免被裁切后点不到 */
+.card-chooser.is-floating { position: fixed; left: 0; top: 0; bottom: auto; transform: none; }
 .card-chooser .cc-head { padding: 2px 6px 5px; font-size: 10px; letter-spacing: .16em; color: var(--muted); border-bottom: 1px solid var(--line-soft); }
 .cc-opt {
   display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 5px;
@@ -752,6 +756,19 @@ img { display: block; }
 .equip-slot.is-empty .eq-label { font-size: 8px; color: #6d675a; letter-spacing: .1em; }
 .equip-slot.is-empty { border-style: dashed; }
 .equip-slot.is-filled { border-color: rgba(216,179,106,.3); }
+/* 装备区的牌可作为转化/响应素材时，用与可用手牌一致的提示色 */
+#screen-game #me-equips .equip-slot.is-ready {
+  border-color: rgba(111,191,160,.7);
+  box-shadow: 0 0 0 1px rgba(111,191,160,.35), 0 0 22px rgba(111,191,160,.22);
+}
+#screen-game #me-equips .equip-slot.is-ready::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  box-shadow: inset 0 0 24px rgba(111,191,160,.16); pointer-events: none;
+}
+#screen-game #me-equips .equip-slot.is-picked {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(216,179,106,.45), 0 8px 20px rgba(0,0,0,.6);
+}
 .judge-list { display: flex; gap: 5px; min-height: 34px; flex-wrap: wrap; }
 .judge-chip {
   position: relative; padding: 4px 8px 4px 6px; border-radius: 4px; display: flex; align-items: center; gap: 5px;
@@ -4041,3 +4058,47 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
     min-width: 56px;
   }
 }
+
+/* ============================================================
+   1.0.8 收尾4 · 取牌弹窗合并 + 手牌行分档（在现有 .modal/.hidden-card/.zone-icon 上改）
+   ============================================================ */
+.modal.is-pickzone { width: fit-content; min-width: 340px; max-width: min(780px, 94vw); }
+.pz-target { margin-bottom: 12px; font-size: 12px; color: #a8a08e; text-align: center; }
+.pz-target b { color: #f2dda6; }
+.pz-wrap { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 14px; }
+.pz-sep { width: 1px; align-self: stretch; min-height: 78px; background: var(--line-soft); }
+.pz-count { flex: 1 1 100%; text-align: center; font-size: 11px; color: var(--muted); letter-spacing: .06em; }
+.pz-hand { position: relative; flex: 0 1 auto; min-width: 0; padding: 8px 2px 4px; }
+.pz-hand.is-scroll { overflow-x: auto; overflow-y: hidden; }
+.pz-hand.is-scroll::-webkit-scrollbar { height: 3px; }
+.pz-hand.is-scroll::-webkit-scrollbar-thumb { background: rgba(216,179,106,.45); }
+.pz-track { position: relative; margin: 0 auto; }
+.pz-track > * { position: absolute; }
+.pz-hand .hidden-card { width: var(--pz-w, 64px); height: var(--pz-h, 90px); }
+.pz-hand .hidden-card.is-picked { z-index: 400 !important; }
+/* 叠放后位置编号要更清楚 */
+.pz-hand.is-tight .hc-pos { font-size: 10px; color: #ffe6b8; background: rgba(8,11,13,.72); border-radius: 3px; padding: 0 2px; }
+/* 装备/判定牌面：放大到与牌背同尺寸，下方标注区域 */
+.pz-zone { display: flex; align-items: flex-end; justify-content: center; gap: 8px; flex: 0 1 auto; }
+.pz-pick {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 0; border: 0; background: transparent; cursor: pointer;
+}
+.pz-pick .pz-face {
+  width: var(--pz-w, 64px); height: var(--pz-h, 90px);
+  border-radius: 6px; border: 1px solid rgba(216,179,106,.32); overflow: hidden;
+  transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+.pz-pick:hover .pz-face { transform: translateY(-4px); border-color: var(--gold-dim); }
+.pz-pick[hidden] { display: none; }
+.pz-pick.is-picked .pz-face {
+  transform: translateY(-6px); border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(216,179,106,.45), 0 0 24px rgba(216,179,106,.24);
+}
+.pz-label { font-size: 10px; color: var(--muted); letter-spacing: .06em; white-space: nowrap; }
+.pz-pick.is-picked .pz-label { color: var(--gold-2); }
+
+/* 4.2：手牌溢出一律横向滚动（平板此前没有滚动，20/34 张会被隐藏且点不到） */
+#screen-game .hand-wrap.is-scroll { overflow-x: auto; overflow-y: hidden; }
+#screen-game .hand-wrap.is-scroll::-webkit-scrollbar { height: 3px; }
+#screen-game .hand-wrap.is-scroll::-webkit-scrollbar-thumb { background: rgba(216,179,106,.45); }

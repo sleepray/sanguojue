@@ -709,12 +709,12 @@
             p.flags.paoNext = true;
             this.log(`${this.nameOf(p)} 发动【咆哮】，本回合下一张【杀】伤害+1`, 'skill');
           }
-          if (p.skills.includes('mengjin') && this.allCardsOf(target).length) {
+          if (p.skills.includes('mengjin') && this.ownCardsOf(target).length) {
             const r = await this.askOption(p, '是否发动【猛进】弃置目标一张牌？', ['yes', 'no'], ['发动', '放弃']);
             if (r === 'yes') {
               const equipBefore = Object.values(target.equips).filter(Boolean);
               const handBefore = target.hand.length;
-              const c = await this.pickCardFrom(target, p, { reason: '猛进：弃置一张牌' });
+              const c = await this.pickCardFrom(target, p, { zones: ['hand', 'equip'], reason: '猛进：弃置一张牌' });
               if (c) { this.toDiscard([c]); if (equipBefore.indexOf(c) < 0) this.afterLoseCards(target, [c], target.hand.length === handBefore - 1); }
             }
           }
@@ -756,13 +756,13 @@
         if (p.flags && p.flags.yijueTargets && p.flags.yijueTargets[target.seat] && vc.suit === 'heart') dmg += 1; // 义绝（黑）：红桃杀 +1
         if (p.equips.weapon && p.equips.weapon.name === 'gudingdao' && target.hand.length === 0) { dmg += 1; this.log('【古锭刀】目标无手牌，伤害 +1', 'info'); }
         // 寒冰剑
-        if (p.equips.weapon && p.equips.weapon.name === 'hanbing' && this.allCardsOf(target).length > 0) {
+        if (p.equips.weapon && p.equips.weapon.name === 'hanbing' && this.ownCardsOf(target).length > 0) {
           const r = await this.askOption(p, '是否发动【寒冰剑】防止伤害，改为弃置目标两张牌？', ['yes', 'no'], ['发动', '放弃']);
           if (r === 'yes') {
             for (let i = 0; i < 2; i++) {
               const equipBefore = Object.values(target.equips).filter(Boolean);
               const handBefore = target.hand.length;
-              const pick = await this.pickCardFrom(target, p, { reason: '寒冰剑：弃置一张牌' });
+              const pick = await this.pickCardFrom(target, p, { zones: ['hand', 'equip'], reason: '寒冰剑：弃置一张牌' });
               if (pick) { this.toDiscard([pick]); if (equipBefore.indexOf(pick) < 0) this.afterLoseCards(target, [pick], target.hand.length === handBefore - 1); }
             }
             continue;
@@ -780,12 +780,12 @@
           }
         }
         await this.damage({ source: p, target, amount: dmg, nature: vc.nature || 'normal', card: vc });
-        if (target.alive && p.alive && p.skills.includes('lieren') && this.allCardsOf(target).length) {
+        if (target.alive && p.alive && p.skills.includes('lieren') && this.ownCardsOf(target).length) {
           const win = await this.pindian(p, target, '烈刃');
           if (win) {
             const equipBefore = Object.values(target.equips).filter(Boolean);
             const handBefore = target.hand.length;
-            const c = await this.pickCardFrom(target, p, { reason: '烈刃：获得一张牌' });
+            const c = await this.pickCardFrom(target, p, { zones: ['hand', 'equip'], reason: '烈刃：获得一张牌' });
             if (c) {
               p.hand.push(c); this.afterCardGain(p, [c]); this.log(`${this.nameOf(p)} 发动【烈刃】获得一张牌`, 'skill');
               if (equipBefore.indexOf(c) < 0) this.afterLoseCards(target, [c], target.hand.length === handBefore - 1);
@@ -838,6 +838,7 @@
       if (await this.isNullified(vc, target, p)) return;
       const equipBefore = Object.values(target.equips).filter(Boolean);
       const handBefore = target.hand.length;
+      const judgeBefore = (target.judges || []).slice();
       const card = await this.pickCardFrom(target, p, { reason: gain ? '顺手牵羊：选择获得一张牌' : '过河拆桥：选择弃置一张牌' });
       if (!card) return;
       if (gain) {
@@ -849,7 +850,7 @@
         this.log(`${this.nameOf(p)} 弃置 ${this.nameOf(target)} 一张牌`, 'info');
       }
       // 装备已在 pickCardFrom 内触发失去钩子，避免枭姬双触发
-      if (equipBefore.indexOf(card) < 0) this.afterLoseCards(target, [card], target.hand.length === handBefore - 1);
+      if (equipBefore.indexOf(card) < 0) this.afterLoseCards(target, [card], target.hand.length === handBefore - 1, judgeBefore.indexOf(card) >= 0);
       this.emit();
     },
 
@@ -1211,8 +1212,9 @@
         if (q && q.alive) {
           const equipBefore = Object.values(q.equips).filter(Boolean);
           const handBefore = q.hand.length;
+          const judgeBefore = (q.judges || []).slice();
           const c = await this.pickCardFrom(q, p, { zones: ['hand', 'equip', 'judge'], reason: '涯角：弃置其一张牌' });
-          if (c) { this.toDiscard([c]); if (equipBefore.indexOf(c) < 0) await this.afterLoseCards(q, [c], q.hand.length === handBefore - 1); this.log(`${this.nameOf(p)} 发动【涯角】弃置 ${this.nameOf(q)} 的 ${this.cardText(c)}`, 'skill'); }
+          if (c) { this.toDiscard([c]); if (equipBefore.indexOf(c) < 0) await this.afterLoseCards(q, [c], q.hand.length === handBefore - 1, judgeBefore.indexOf(c) >= 0); this.log(`${this.nameOf(p)} 发动【涯角】弃置 ${this.nameOf(q)} 的 ${this.cardText(c)}`, 'skill'); }
         }
         this.deck.push(top);
       }

@@ -39,7 +39,7 @@ const HIGH_RES_IDS = ['1067x480', '1280x576', '1600x720'];
 const MOBILE_LANDSCAPE = OLD_MOBILE_IDS.concat(HIGH_RES_IDS);
 const FULL_MODES = ['8p', '3v3'];
 const MINI_MODES = ['1v1', '5p'];
-const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying'];
+const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar'];
 const MINI_SCENES = ['play5', 'target'];
 const SELECTOR_TEXT = '.seat-name,.seat-role,.seat-hand,.seat-hp,.seat-distance,.tb-item,.tb-btn,.bar-title,.bar-sub,.skill-btn,.equip-slot,.gc-name,.gc-skill,.gc-skill-descs,.gc-pack,.modal-title,.modal-reason,.modal-body,.modal-foot,.option-btn,.rp-name,.rp-info,.rp-role,.result-title,.result-sub,.log-line,.wugu-card,.judge-card,.judge-meta,.pindian-card,.rescue-banner,.hand-reveal,#skill-banner,.select-title,.select-meta,.menu-label';
 const SELECTOR_INTERACTIVE = 'button,.btn,.tb-btn,.skill-btn,.equip-slot,.hand-card,.seat,.gc-skill,.role-mark-btn';
@@ -233,7 +233,7 @@ async function main() {
     const modes = FULL_MODES.concat(MINI_MODES).filter(m => !ONLY_MODE || m === ONLY_MODE);
     for (const mode of modes) {
       const scenes = FULL_MODES.includes(mode)
-        ? (mode === '8p' ? FULL_SCENES.concat(['central4', 'seatmax_top', 'seatmax_side', 'seatmax_human', 'select']) : FULL_SCENES)
+        ? (mode === '8p' ? FULL_SCENES.concat(['central4', 'seatmax_top', 'seatmax_side', 'seatmax_human', 'seatmax_rail', 'select', 'select11', 'play20', 'play34']) : FULL_SCENES)
         : (mode === '1v1' ? MINI_SCENES.concat(['central4']) : MINI_SCENES);
       for (const scene of scenes) {
         if (onlyScene && !onlyScene.includes(scene)) continue;
@@ -368,10 +368,12 @@ async function main() {
  * 断言：卡片完整可见或可滚到、描述不硬切、文字 >= 12px、底部三按钮完整可点。
  * 独立于对局流程，直接以 ?screen=select 进入，不依赖 freeze/play 请求。
  */
-async function runSelectScene(page, vp, animOff) {
+async function runSelectScene(page, vp, animOff, opts) {
+  opts = opts || {};
   const issues = [];
   const push = (level, type, selector, measure) => issues.push({ level, type, selector, measure: measure || '', rect: null });
-  const url = BASE + '?screen=select&seed=20261119' + (animOff ? '&nofx=1' : '');
+  const seed = opts.seed || 20261119;
+  const url = BASE + '?screen=select&seed=' + seed + (animOff ? '&nofx=1' : '');
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
   await page.waitForSelector('#general-row .gcard', { timeout: 15000 });
   await sleep(400);
@@ -397,6 +399,23 @@ async function runSelectScene(page, vp, animOff) {
       if (!fullyIn && !canScroll) out.issues.push(['P1', '卡片被裁且不可滚', '.gcard#' + i,
         `card=${Math.round(b.top)}..${Math.round(b.bottom)} box=${Math.round(sr.top)}..${Math.round(sr.bottom)}`]);
     });
+    // 7.3 平板竖版：候选超过 5 张时要么一屏放下，要么可滚且带「还有 N 张」提示
+    out.role = (document.getElementById('select-role') || {}).textContent || '';
+    const tabletVertical = innerWidth >= 1100 && innerHeight >= 641;
+    out.tabletVertical = tabletVertical;
+    if (tabletVertical && cards.length > 5) {
+      const notIn = cards.filter((c) => {
+        const b = c.getBoundingClientRect();
+        return b.top < sr.top - 1 || b.bottom > sr.bottom + 1 || b.left < sr.left - 1 || b.right > sr.right + 1;
+      }).length;
+      out.cardsNotIn = notIn;
+      if (notIn > 0) {
+        const moreEl = document.getElementById('select-more');
+        const hintVisible = !!(moreEl && !moreEl.hidden && getComputedStyle(moreEl).display !== 'none' && getComputedStyle(moreEl).visibility !== 'hidden');
+        if (!canScroll) out.issues.push(['P1', '平板选将候选被裁且不可滚', '.gcard', `notIn=${notIn}/${cards.length} scroll=no`]);
+        else if (!hintVisible) out.issues.push(['P1', '平板选将候选需滚动但无提示', '#select-more', `notIn=${notIn}/${cards.length}`]);
+      }
+    }
     // 2) 描述不能被硬切：必须有 line-clamp，或内容本身放得下
     cards.forEach((c, i) => {
       const sk = c.querySelector('.gc-skills');
@@ -456,11 +475,20 @@ async function runSelectScene(page, vp, animOff) {
   });
 
   r.issues.forEach(([level, type, sel, measure]) => push(level, type, sel, measure));
-  return { issues, idle };
+  // 7.3 场景自检：种子必须落在主公身份，候选数量不能退化成普通 5 张
+  if (opts.lord && !/主公/.test(r.role || '')) push('P1', '选将场景不是主公', '#select-role', String(r.role || '').trim());
+  if (opts.expectMin && r.cards < opts.expectMin) push('P1', '主公候选数不足', '#general-row', 'cards=' + r.cards);
+  return { issues, idle, select: { cards: r.cards, role: String(r.role || '').trim(), more: r.more, cardsNotIn: r.cardsNotIn, tabletVertical: r.tabletVertical } };
 }
 
 async function runScene(page, vp, mode, scene, whitelist) {
   const animOff = A.anim === 'off' || A['no-anim'];
+  // 选将场景独立于对局流程，直接 ?screen=select；原先 select 场景没有接进 runScene（死代码）
+  if (scene === 'select' || scene === 'select11') {
+    return runSelectScene(page, vp, animOff, scene === 'select11'
+      ? { seed: 20261100, lord: true, expectMin: 7 }
+      : { seed: 20261119 });
+  }
   const url = BASE + '?demo=1&freeze=play&seed=20261116&speed=0&mode=' + mode + (animOff ? '&nofx=1' : '');
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
   await page.waitForFunction(() => {
@@ -518,7 +546,7 @@ async function runScene(page, vp, mode, scene, whitelist) {
       p.general.skills = (useGen.skills || []).slice();
       p.skills = (useGen.skills || []).slice();
     }
-    let n = scene === 'play1' ? 1 : scene === 'play10' ? 10 : scene === 'play15' ? 15 : 5;
+    let n = scene === 'play1' ? 1 : scene === 'play10' ? 10 : scene === 'play15' ? 15 : scene === 'play20' ? 20 : scene === 'play34' ? 34 : 5;
     setHand(n);
     p.equips = {
       weapon: C('qinggang', 'spade', 6), armor: C('bagua', 'spade', 2),
@@ -574,6 +602,8 @@ async function runScene(page, vp, mode, scene, whitelist) {
       };
       if (focus === 'side') swapGeneral(side, '颜良文丑');
       if (focus === 'human') swapGeneral(p, '张昭张纮');
+      // 7.4：所有座位都满 4 件，覆盖右下座位外挂栏末行与「结束出牌」的间距
+      if (focus === 'rail') g.players.forEach(function (q) { if (q) fullEquips(q); });
     }
     SGS_UI.render(g);
     if (scene === 'target') {
@@ -635,6 +665,43 @@ async function runScene(page, vp, mode, scene, whitelist) {
         const info = document.querySelector('[data-gi-info]');
         if (info) info.click();
       }
+    } else if (scene === 'liftbar') {
+      // 7.8：手牌上抬与桌面右下角操作按钮的关系。依次选最左、中间、最右、全部。
+      setHand(6);
+      SGS_UI.render(g);
+      const cardsNow = p.hand.map(function (c) { return c.id; });
+      SGS_UI.request({ type: 'chooseCards', player: p, cards: p.hand.slice(), min: 1, max: 6, reason: '布局检查：手牌上抬' }, () => {});
+      await new Promise(r2 => setTimeout(r2, 120));
+      const sc = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+      const R = function (e) { if (!e) return null; const x = e.getBoundingClientRect(); return { l: x.left, t: x.top, r: x.right, b: x.bottom, w: x.width, h: x.height }; };
+      const barBtns = () => Array.from(document.querySelectorAll('#action-bar .bar-btn')).filter(function (b) {
+        const x = b.getBoundingClientRect(); return x.width > 2 && x.height > 2;
+      });
+      const seats = Array.from(document.querySelectorAll('.seat')).map(function (st) {
+        return { seat: st.dataset.seat, box: R(st), rail: R(st.querySelector('.seat-equip-list')) };
+      });
+      const steps = [];
+      const pick = async function (label, idxs) {
+        const els = Array.from(document.querySelectorAll('#hand .hand-card'));
+        els.forEach(function (el) { el.click(); });
+        await new Promise(r2 => setTimeout(r2, 40));
+        const els2 = Array.from(document.querySelectorAll('#hand .hand-card'));
+        (idxs === 'all' ? els2 : idxs.map(function (i) { return els2[i]; })).forEach(function (el) { if (el) el.click(); });
+        await new Promise(r2 => setTimeout(r2, 90));
+        const sel = Array.from(document.querySelectorAll('#hand .hand-card.is-selected')).map(R);
+        const btns = barBtns().map(R);
+        const wrap = document.querySelector('.hand-wrap');
+        const wr = R(wrap);
+        const lift = wrap && wrap.classList.contains('is-hand-lift');
+        steps.push({ label: label, count: sel.length, sel: sel, btns: btns, scale: sc,
+          handTop: lift ? wr.t + 20 * sc : (wr ? wr.t : null), lift: !!lift,
+          seats: seats, progShown: !!document.querySelector('.action-progress') });
+      };
+      await pick('left', [0]);
+      await pick('mid', [Math.floor(cardsNow.length / 2)]);
+      await pick('right', [cardsNow.length - 1]);
+      await pick('all', 'all');
+      window.__liftRes = steps;
     } else if (scene === 'skilldesc') {
       const portrait = document.querySelector('#me-portrait');
       if (portrait) portrait.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
@@ -960,7 +1027,11 @@ function auditPage(opts) {
       const ar = rect(action);
       const top = Math.min.apply(null, handCards.map(e => rect(e).top));
       const gap = top - ar.bottom;
-      if (gap > 16) add('P1', '玩家区纵向空白>16px', pathOf(action), `${Math.round(gap)}px 状态条→手牌顶`);
+      // 7.8：手机横屏按钮组整体上移，按钮下沿与手牌区之间预留「上抬高度+4px」，
+      // 这段是给选中上抬手牌留的空间，不算无意义空白（预留量 = 15px×scale + 4px，另有 16px 常规容差）。
+      const sc = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+      const liftReserve = 15 * sc + 4 + 16;
+      if (gap > liftReserve) add('P1', '玩家区纵向空白>16px', pathOf(action), `${Math.round(gap)}px 状态条→手牌顶（预留上限 ${Math.round(liftReserve)}px）`);
     }
     const gapGroups = [
       ['.human-mid', '.action-bar,.hand-wrap'],
@@ -1198,11 +1269,89 @@ function auditPage(opts) {
     }
   }
   // 1f) 15 手牌：每张露出宽度≥36（792 等手机横屏）
+  // 7.8：手牌上抬 vs 操作按钮
+  if (opts.scene === 'liftbar') {
+    const res = window.__liftRes || [];
+    res.forEach(function (st) {
+      const overlap = function (a, b) { return a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5; };
+      const noshift = !!(document.getElementById('screen-game') || {}).classList && document.getElementById('screen-game').classList.contains('bar-noshift');
+      const hot = st.btns.map(function (b) {
+        return noshift
+          ? { l: b.l, t: b.t, r: b.r, b: b.b + 12 * st.scale, w: b.w, h: b.h }
+          : { l: b.l, t: b.t - 12 * st.scale, r: b.r, b: b.b, w: b.w, h: b.h };
+      });
+      st.sel.forEach(function (c, i) {
+        st.btns.forEach(function (b) {
+          if (overlap(c, b)) add('P1', '上抬手牌压住操作按钮(' + st.label + '#' + i + ')', 'hand-card.is-selected', 'bar-btn');
+        });
+        // 横向有交集时，牌顶与按钮下沿至少 4px
+        st.btns.forEach(function (b) {
+          if (c.l < b.r && c.r > b.l && c.t >= b.b) {
+            const gap = c.t - b.b;
+            if (gap < 4) add('P1', '上抬手牌贴近操作按钮(' + st.label + ')，间距<4px', 'hand-card.is-selected', 'gap=' + gap.toFixed(1) + ' bar-btn');
+          }
+        });
+      });
+      // 按钮（含向上 12px 透明热区）与右侧座位/外挂栏间距 ≥4px
+      hot.forEach(function (h) {
+        if (h.w < 2) return;
+        st.seats.forEach(function (sd) {
+          ['box', 'rail'].forEach(function (k) {
+            const t = sd[k];
+            if (!t || t.w < 2 || t.h < 2) return;
+            if (overlap(h, t)) add('P1', '按钮热区压住右侧座位/外挂栏(' + st.label + ')', 'bar-btn::before', 'seat ' + sd.seat + ' ' + k);
+            else {
+              const hx = h.l < t.r && h.r > t.l;
+              const vy = h.t < t.b && h.b > t.t;
+              if (hx) {
+                const gap = Math.min(Math.abs(t.t - h.b), Math.abs(h.t - t.b));
+                if (gap < 4 && vy === false) add('P1', '按钮热区贴近座位/外挂栏(' + st.label + ')，间距<4px', 'bar-btn::before', k + ' gap=' + gap.toFixed(1));
+              }
+            }
+          });
+        });
+      });
+    });
+  }
+
   if (opts.scene === 'play15' && opts.mobileLandscape) {
     const cards = Array.from(document.querySelectorAll('.hand-card')).filter(visible).map(e => ({ e, r: rect(e) })).sort((a, b) => a.r.left - b.r.left);
     for (let i = 0; i < cards.length; i++) {
       const exposed = i + 1 < cards.length ? cards[i + 1].r.left - cards[i].r.left : cards[i].r.width;
       if (exposed > 0 && exposed < 36) add('P1', '15手牌露出<36', pathOf(cards[i].e), `exposed=${Math.round(exposed)}px`);
+    }
+  }
+  // 1f-2) 4.2 多手牌：20/34 张时每张露出 ≥24×scale；溢出必须能横向滚动到，否则记 P2（平板待修）
+  if (opts.scene === 'play20' || opts.scene === 'play34') {
+    const wrap = document.querySelector('.hand-wrap');
+    if (!wrap) add('P1', '手牌容器缺失', '.hand-wrap', '');
+    else {
+      const wr = rect(wrap);
+      const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+      const minExposed = 24 * scale;
+      const cards = Array.from(document.querySelectorAll('.hand-card')).filter(visible).map(e => ({ e, r: rect(e) })).sort((a, b) => a.r.left - b.r.left);
+      for (let i = 0; i < cards.length; i++) {
+        const exposed = i + 1 < cards.length ? cards[i + 1].r.left - cards[i].r.left : cards[i].r.width;
+        if (exposed > 0 && exposed < minExposed - 0.5) add('P1', '多手牌露出不足', pathOf(cards[i].e), `exposed=${Math.round(exposed)}px <${Math.round(minExposed)} n=${cards.length}`);
+        if (cards[i].r.top < wr.top - 4 || cards[i].r.bottom > wr.bottom + 4) add('P1', '手牌纵向溢出容器', pathOf(cards[i].e), `card=${Math.round(cards[i].r.top)}..${Math.round(cards[i].r.bottom)} wrap=${Math.round(wr.top)}..${Math.round(wr.bottom)}`);
+      }
+      const ox = getComputedStyle(wrap).overflowX;
+      const overflow = wrap.scrollWidth > wrap.clientWidth + 1;
+      const scrollable = /auto|scroll/.test(ox);
+      if (overflow && !scrollable) {
+        // 平板竖版（≥1101 且 ≥641）手牌区没有横向滚动，layoutHand() 会把越界牌 visibility:hidden，
+        // 20 张丢 2 张、34 张丢 16 张且无法点到；修复需与 7.8 手牌上抬/按钮一起做，先记 P2 防回归。
+        add('P2', '手牌溢出但无横向滚动', pathOf(wrap), `sw=${wrap.scrollWidth} cw=${wrap.clientWidth} overflowX=${ox} n=${cards.length}`);
+      } else if (scrollable && overflow) {
+        const before = wrap.scrollLeft;
+        wrap.scrollLeft = wrap.scrollWidth;
+        const after = wrap.scrollLeft;
+        if (!(after > before)) add('P1', '手牌横向滚动无效', pathOf(wrap), `before=${before} after=${after}`);
+        wrap.scrollLeft = before;
+      }
+      const all = Array.from(document.querySelectorAll('.hand-card'));
+      const hiddenCards = all.filter(e => getComputedStyle(e).visibility === 'hidden').length;
+      if (hiddenCards > 0 && !scrollable) add('P2', '手牌多张被隐藏不可点', '.hand-card', `hidden=${hiddenCards}/${all.length}`);
     }
   }
   // 1g) 身份/判定/手牌数角标：不重叠、热区≥32（手机横屏）
@@ -1217,6 +1366,17 @@ function auditPage(opts) {
     for (let i = 0; i < badges.length; i++) for (let j = i + 1; j < badges.length; j++) {
       if (badges[i].closest('.seat') === badges[j].closest('.seat') && intersects(contentRect(badges[i]), contentRect(badges[j]))) add('P1', '身份/判定/手牌角标重叠', pathOf(badges[i]), pathOf(badges[j]));
     }
+    // 4.2 座位手牌数两位数：角标内文本不裁切（用 Range 测文本宽，避免 ::after 热区把 scrollWidth 撑大）
+    Array.from(document.querySelectorAll('.seat-hand')).filter(visible).forEach(el => {
+      const t = String(el.textContent || '').trim();
+      if (t.length < 2) return;
+      const r = rect(el);
+      let textW = 0;
+      try { const range = document.createRange(); range.selectNodeContents(el); textW = range.getBoundingClientRect().width; } catch (e) { /* ignore */ }
+      const inner = r.width - 2;
+      if (textW > 0 && textW > inner + 0.5) add('P1', '座位手牌两位数裁切', pathOf(el), `text=${textW.toFixed(1)} inner=${Math.round(inner)}`);
+      if (r.width < 22) add('P1', '座位手牌角标过窄', pathOf(el), Math.round(r.width) + 'px');
+    });
   }
   // 1h) 外挂装备栏：仅手机横屏/平板 v6；不越界，不压相邻座位/相邻栏/中央牌/动作栏/pick-bar，不盖名字/头像，牌名不截断
   if (!fullOverlayOpen && (opts.mobileLandscape || vw >= 1100)) {
@@ -1235,6 +1395,25 @@ function auditPage(opts) {
       });
       ['.played-cards', '.action-bar', '.pick-bar'].forEach(sel => {
         Array.from(document.querySelectorAll(sel)).filter(visible).forEach(e => { if (intersects(r, rect(e))) add('P1', '外挂栏压关键区域', pathOf(x.e), pathOf(e)); });
+      });
+      // 7.4：外挂栏与动作按钮（含 12px×scale 透明热区）上下相邻时至少留 4px；0–4px 贴边也记 P1。
+      // 兜底视口（bar-noshift）热区改为向下扩，这里按实际方向计算。
+      const scrEl = document.getElementById('screen-game');
+      const noShift = !!(scrEl && scrEl.classList.contains('bar-noshift'));
+      const uiScale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+      const hotExt = 12 * uiScale;
+      Array.from(document.querySelectorAll('.action-bar')).filter(visible).forEach(ab => {
+        const ar = rect(ab);
+        if (ar.width < 2 || ar.height < 2) return;
+        const hot = noShift ? { left: ar.left, right: ar.right, top: ar.top, bottom: ar.bottom + hotExt }
+          : { left: ar.left, right: ar.right, top: ar.top - hotExt, bottom: ar.bottom };
+        if (!(r.left < hot.right && r.right > hot.left)) return;
+        const overlapY = r.bottom > hot.top && r.top < hot.bottom;
+        if (overlapY) { add('P1', '外挂栏压按钮热区', pathOf(x.e), pathOf(ab)); return; }
+        let gap = null;
+        if (r.bottom <= hot.top) gap = hot.top - r.bottom;
+        else if (r.top >= hot.bottom) gap = r.top - hot.bottom;
+        if (gap != null && gap < 4) add('P1', '外挂栏贴动作按钮', pathOf(x.e), `gap=${gap.toFixed(1)}px <4 ${pathOf(ab)}`);
       });
       const typeOnly = x.seat && (x.seat.classList.contains('rail-short') || x.seat.classList.contains('rail-type-only'));
       x.e.querySelectorAll('.eq-name,.eq-label').forEach(t => {
