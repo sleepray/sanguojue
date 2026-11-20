@@ -3031,9 +3031,10 @@
     return '<div class="bar-prompt"><div class="bar-icon">应</div><div class="bar-text">' +
       '<div class="bar-title">' + esc(req.reason || '请响应') + '</div>' +
       '<div class="bar-sub">' + esc(selTip) + '</div></div></div>' +
+      // 按钮顺序统一：次要/放弃在左，主操作在右（与选牌条、弹窗、结算一致）
       '<div class="bar-btns">' + optionBtns +
-      '<button class="bar-btn is-primary" data-act="resp-confirm"' + (respSel ? '' : ' disabled') + '>打出</button>' +
-      '<button class="bar-btn is-danger" data-act="resp-pass">不响应</button></div>';
+      '<button class="bar-btn is-danger" data-act="resp-pass">不响应</button>' +
+      '<button class="bar-btn is-primary" data-act="resp-confirm"' + (respSel ? '' : ' disabled') + '>打出</button></div>';
   }
 
   function barHandPick(req) {

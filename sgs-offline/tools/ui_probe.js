@@ -757,6 +757,57 @@ async function probeHandLift(page) {
 }
 
 /* ---------------- 8. 说明浮层不挡装备区 + 读秒只显示一处（1.0.8 收尾4 / 任务 5、6） ---------------- */
+
+/* ---------------- 按钮顺序统一：次要/放弃在左，主操作在右 ---------------- */
+async function probeButtonOrder(page) {
+  const cases = [
+    { key: '响应条', setup: () => {
+        const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+        const mk = (n, su, r) => ({ name: n, suit: su, rank: r, id: 984000 + Math.floor(Math.random() * 999) });
+        me.hand = [mk('shan', 'heart', 2)];
+        SGS_UI.render(g);
+        SGS_UI.request({ type: 'response', player: me, need: 'shan', options: [{ cardId: me.hand[0].id, as: 'shan' }] }, function () {});
+      }, primary: '#action-bar [data-act="resp-confirm"]', secondary: '#action-bar [data-act="resp-pass"]' },
+    { key: '选牌条', setup: () => {
+        const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+        const mk = (n, su, r) => ({ name: n, suit: su, rank: r, id: 985000 + Math.floor(Math.random() * 999) });
+        me.hand = [mk('sha', 'spade', 7), mk('tao', 'club', 9)];
+        SGS_UI.render(g);
+        SGS_UI.request({ type: 'chooseCards', player: me, cards: me.hand.slice(), min: 1, max: 2, reason: '选择手牌' }, function () {});
+      }, primary: '#action-bar [data-act="pick-confirm"]', secondary: '#action-bar [data-act="pick-cancel"]' },
+    { key: '选目标浮条', setup: () => {
+        const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+        SGS_UI.request({ type: 'chooseTargets', player: me, candidates: g.players.filter((q) => q.seat !== me.seat).map((q) => q.seat), min: 1, max: 1, reason: '选择目标' }, function () {});
+      }, primary: '#pick-bar [data-pick="ok"]', secondary: '#pick-bar [data-pick="cancel"]' },
+    { key: '取牌弹窗', setup: () => {
+        const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
+        const foe = g.players.find((q) => q.seat !== g.humanSeat);
+        SGS_UI.request({ type: 'chooseCardFrom', player: me, target: foe, choices: [{ zone: 'hand', count: 3 }], reason: '顺手牵羊' }, function () {});
+      }, primary: '#modal-root [data-m="confirm"]', secondary: '#modal-root [data-m="cancel"]' },
+  ];
+  await open(page, '?nofx=1&demo=1&freeze=play&mode=8p&seed=91');
+  let first = true;
+  for (const c of cases) {
+    // 第一条直接用 freeze 出来的出牌态注入；之后先清掉上一条请求再注入
+    if (!first) {
+      await page.evaluate(() => { if (SGS_UI.answerPending) SGS_UI.answerPending(null); });
+      await sleep(150);
+    }
+    first = false;
+    await page.evaluate(c.setup);
+    await sleep(450);
+    const geo = await page.evaluate((spec) => {
+      const rect = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right) }; };
+      return { primary: rect(spec.primary), secondary: rect(spec.secondary) };
+    }, { primary: c.primary, secondary: c.secondary });
+    const ok = !!(geo.primary && geo.secondary && geo.primary.l > geo.secondary.l);
+    if (ok) pass('按钮顺序/' + c.key + ' 主操作在右', JSON.stringify(geo.primary) + ' > ' + JSON.stringify(geo.secondary));
+    else fail('按钮顺序/' + c.key + ' 主操作应在最右', JSON.stringify(geo));
+    await page.evaluate(() => { if (SGS_UI.answerPending) SGS_UI.answerPending(null); });
+    await sleep(120);
+  }
+}
+
 async function probeTipAndCountdown(page) {
   const VIEWS = [
     { id: '792x323', width: 792, height: 323 },
@@ -1093,6 +1144,7 @@ async function probeButtonsAndPick(page) {
     await probeScreenUnique(page);
     await probeHandLift(page);
     await probeTipAndCountdown(page);
+    await probeButtonOrder(page);
     await probeButtonsAndPick(page);
 
     const p = results.filter((r) => r.level === 'PASS').length;
