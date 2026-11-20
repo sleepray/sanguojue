@@ -424,10 +424,9 @@
         return lordCamp > aliveRebels ? 'enemy' : 'neutral'; // 主忠占优时暗中削弱
       }
       if (known === 'rebel') {
-        // 早装忠：8p 未清完反贼前持续压反；中立：主忠已占优时保存实力
-        // 5p 不主动压反（只救主/削忠臣）；8p 早装忠持续压反，中立只在反贼≥主忠时帮
-        if (this.game.mode === '5p') return 'neutral';
-        if (this.game.mode === '8p') return 'enemy'; // 8p 反贼未清空前，任何风格内奸都必须压反保主公
+        // 反贼未清空前必须压反保主公：主公一死内奸直接判负，5p 也不能装死
+        // （旧逻辑 5p 返回 neutral，导致内奸开局长期不攻击、只给主公桃）
+        if (this.game.mode === '5p' || this.game.mode === '8p') return 'enemy';
         if (aliveRebels > lordCamp) return 'enemy';
         return 'neutral';
       }
@@ -435,10 +434,9 @@
       if (known == null && aliveRebels === 0 && aliveCount > 2) return 'enemy';
       const inf = this.inferred(other.seat);
       if (inf === 'enemy') {
-        // 早装忠：8p 未清完反贼前持续压反；中立：主忠已占优时保存实力
-        // 5p 不主动压反（只救主/削忠臣）；8p 早装忠持续压反，中立只在反贼≥主忠时帮
-        if (this.game.mode === '5p') return 'neutral';
-        if (this.game.mode === '8p') return 'enemy'; // 8p 反贼未清空前，任何风格内奸都必须压反保主公
+        // 反贼未清空前必须压反保主公：主公一死内奸直接判负，5p 也不能装死
+        // （旧逻辑 5p 返回 neutral，导致内奸开局长期不攻击、只给主公桃）
+        if (this.game.mode === '5p' || this.game.mode === '8p') return 'enemy';
         if (aliveRebels > lordCamp) return 'enemy';
         return 'neutral';
       }

@@ -519,6 +519,9 @@
         const pr = played.r.cards.map((id) => q_find(played.q, id)).filter(Boolean);
         played.q.hand = played.q.hand.filter((c) => !pr.some((x) => x.id === c.id));
         this.toDiscard(pr);
+        // 打出【无懈可击】也是一次「失去手牌」：必须走失去牌钩子，
+        // 否则连营（失去最后手牌）、枭姬（失去装备）、屯田等都不会触发。
+        if (pr.length) this.afterLoseCards(played.q, pr, true);
         if (pr[0]) await this.yajiaoTrigger(played.q, pr[0]);
         negated = !negated;
         const wt = target ? `（目标：${this.nameOf(target)}）` : '';
@@ -632,11 +635,6 @@
               }
             }
           }
-        }
-        // 激昂：成为红色【杀】的目标后摸一张
-        if (!target.flags.noSkills && target.skills.includes('jiang') && vc.color === 'red' && ['sha', 'huosha', 'leisha'].includes(vc.name)) {
-          this.drawCards(target, 1, '激昂');
-          this.log(`${this.nameOf(target)} 因【激昂】摸一张牌`, 'skill');
         }
         // 防具
         const armor = target.equips.armor;
@@ -810,11 +808,6 @@
     async resolveDuel(p, vc, target) {
       if (!target || !target.alive) return;
       if (vc.id !== -2 && await this.isNullified(vc, target, p)) return;
-      // 激昂：成为【决斗】的目标后摸一张
-      if (target.skills.includes('jiang')) {
-        this.drawCards(target, 1, '激昂');
-        this.log(`${this.nameOf(target)} 因【激昂】摸一张牌`, 'skill');
-      }
       let first = target, second = p;
       let guard = 0;
       while (guard++ < 30) {
@@ -1139,8 +1132,18 @@
       this.removeAnyCard(p, c.id);
       this.toDiscard([c]);
       this.afterLoseCards(p, [c]);
-      if (res.as === 'sha' || ['sha', 'huosha', 'leisha'].includes(c.name)) p.slashCount = (p.slashCount || 0) + 1;
+      const asName = res.as || c.name;
+      if (asName === 'sha' || ['sha', 'huosha', 'leisha'].includes(c.name)) p.slashCount = (p.slashCount || 0) + 1;
       this.log(`${this.nameOf(p)} 打出 ${this.cardText(c)}${res.skill && D.sourceName(res.skill) ? '（' + D.sourceName(res.skill) + '）' : ''}`, 'respond');
+      // 激昂（标准孙策）：使用或「打出」一张【决斗】/红色【杀】时摸一张
+      if (!p.flags.noSkills && p.skills.includes('jiang')) {
+        const su = this.suitOf(p, c);
+        const red = (SUITS[su] || {}).color === 'red';
+        if (asName === 'juedou' || (['sha', 'huosha', 'leisha'].includes(asName) && red)) {
+          this.drawCards(p, 1, '激昂');
+          this.log(`${this.nameOf(p)} 因【激昂】摸一张牌`, 'skill');
+        }
+      }
       this.emit();
       return true;
     },

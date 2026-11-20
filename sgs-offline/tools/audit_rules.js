@@ -4847,6 +4847,59 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       bad.length ? JSON.stringify(bad) : '目标只剩判定牌时聚众不询问、除疠无入口、界刚烈/挑衅不取判定牌');
   }
 
+  // T284 陆逊【无懈可击】也是失去手牌，应触发【连营】
+  {
+    const g = game([{ name: '陆逊', skills: ['qianxun', 'lianying'] }, { name: '甲', skills: [] }]);
+    const lu = g.players[0];
+    const wuxie = C('wuxie', 'spade', 11);
+    lu.hand = [wuxie];
+    const lebu = C('lebu', 'spade', 6); lebu.type = 'delayed';
+    lu.judges = [lebu];
+    g.deck = [C('sha', 'spade', 7)];
+    let playedWuxie = false;
+    g.handler = async (p2, req) => {
+      if (req && req.type === 'response' && req.need === 'wuxie') {
+        const opt = (req.options || []).find((o) => o.cardId === wuxie.id);
+        if (opt) { playedWuxie = true; return { cardId: wuxie.id, as: 'wuxie' }; }
+      }
+      return null;
+    };
+    await g.phaseJudge(lu);
+    const drewByLianying = (lu.hand || []).length === 1;
+    const logHas = (g.logs || []).some((l) => /连营/.test(l.text || ''));
+    t('T284', '陆逊无懈后连营', playedWuxie && drewByLianying && logHas,
+      '官方：打出无懈即失去手牌，失去最后手牌触发连营摸一张。实际打出=' + playedWuxie +
+      '，手牌=' + (lu.hand || []).length + '（应1），战报含连营=' + logHas);
+  }
+
+  // T285 激昂（标准孙策）只在「自己使用/打出」红色【杀】或【决斗】时摸牌，成为目标不摸
+  {
+    const g = game([{ name: '孙权', skills: [] }, { name: '孙策', skills: ['jiang'] }]);
+    const sun = g.players[1];
+    sun.hand = [];
+    g.deck = [C('sha', 'spade', 7), C('sha', 'heart', 8)];
+    // 孙权对孙策使用红色【杀】：孙策不摸牌
+    const redSha = C('sha', 'heart', 9);
+    // 用引擎真实入口：孙权对孙策使用红色【杀】
+    await g.useVirtualCard(g.players[0], [redSha], 'sha', null, [sun.seat]);
+    const drawOnTarget = sun.hand.length;
+    // 孙策自己打出红色【杀】（响应南蛮）：应摸一张
+    const ownSha = C('sha', 'heart', 10);
+    sun.hand = [ownSha];
+    g.handler = async (pl, req) => {
+      if (req && req.type === 'response' && req.need === 'sha') {
+        const o = (req.options || []).find((x) => x.cardId === ownSha.id);
+        if (o) return { cardId: ownSha.id, as: 'sha' };
+      }
+      return null;
+    };
+    g.commitResponse(sun, { cardId: ownSha.id, as: 'sha' });
+    const drawOnPlay = sun.hand.length;
+    t('T285', '激昂只在自身使用/打出时触发', drawOnTarget === 0 && drawOnPlay >= 1,
+      '官方（山包）：使用或打出【决斗】/红色【杀】时摸牌，成为目标不摸。实际成为目标摸=' + drawOnTarget +
+      '（应0），自己打出后手牌=' + drawOnPlay + '（应≥1）');
+  }
+
   // 汇总（SKIP 不计入失败，单独统计）
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);
