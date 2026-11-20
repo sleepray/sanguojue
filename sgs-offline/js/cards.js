@@ -192,10 +192,13 @@
           res.push(q.seat);
         }
       } else if (asName === 'bingliang') {
-        const noBingliangDist = p.skills.includes('duanliang') || p.skills.includes('qicai') || p.skills.includes('j_qicai');
+        // 奇才：无距离限制；断粮：官方移动版「你可以对距离为2的角色使用【兵粮寸断】」
+        // → 基准距离 1 + 断粮放宽到 2，而不是无限距离
+        const noDist = p.skills.includes('qicai') || p.skills.includes('j_qicai');
+        const maxDist = noDist ? Infinity : (p.skills.includes('duanliang') ? 2 : 1);
         for (const q of others) {
           if (q.judges.some((c) => c.name === 'bingliang')) continue;
-          if (!noBingliangDist && this.distance(p, q) > 1) continue;
+          if (this.distance(p, q) > maxDist) continue;
           res.push(q.seat);
         }
       } else if (asName === 'huogong') {

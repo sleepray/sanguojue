@@ -5014,6 +5014,30 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       '官方：铁骑只作用于被指定的原目标。实际新目标被问闪=' + askedNew + '，hp=' + g.players[2].hp + '（应4）');
   }
 
+  // T294 界陆逊【谦逊】扣置手牌＝失去手牌，应触发【连营】
+  {
+    const g = game([{ name: '陆逊', skills: ['j_qianxun', 'lianying'] }, { name: '甲', skills: [] }]);
+    const p = g.players[0];
+    p.hand = [C('sha', 'spade', 7), C('shan', 'heart', 2)];
+    g.deck = [C('tao', 'club', 9)];
+    g.handler = async () => 'yes';
+    await g.qianxunExile(p);
+    t('T294', '谦逊扣置手牌触发连营', p.hand.length === 1 && p.marks.exile.length === 2,
+      '官方（界谦逊）：扣置于武将牌上属于失去手牌，连营摸 1。实际手牌=' + p.hand.length + '（应1），扣置=' + p.marks.exile.length + '（应2）');
+  }
+
+  // T295 断粮：只能对距离 2 以内使用【兵粮寸断】，不是无距离限制
+  {
+    const g = game([{ name: '徐晃', skills: ['duanliang'] }, { name: '甲', skills: [] }, { name: '乙', skills: [] }, { name: '丙', skills: [] }, { name: '丁', skills: [] }]);
+    const seats = g.legalTargetsFor(g.players[0], 'bingliang', 'duanliang', [C('sha', 'spade', 5)]);
+    const d3 = g.players.filter((q) => q.seat !== 0 && g.distance(g.players[0], q) >= 3).map((q) => q.seat);
+    const bad = seats.filter((x) => d3.indexOf(x) >= 0);
+    const d2 = g.players.filter((q) => g.distance(g.players[0], q) === 2).map((q) => q.seat);
+    const ok2 = d2.every((x) => seats.indexOf(x) >= 0);
+    t('T295', '断粮距离上限为2', bad.length === 0 && ok2,
+      '官方（移动版）：可对距离为2的角色使用兵粮寸断，不是无限制。实际距离3入选=' + JSON.stringify(bad) + '（应空），距离2全部入选=' + ok2);
+  }
+
   // 汇总（SKIP 不计入失败，单独统计）
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);

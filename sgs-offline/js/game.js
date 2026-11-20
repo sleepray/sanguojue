@@ -1444,8 +1444,12 @@
       const r = await this.askOption(p, '【谦逊】：是否将所有手牌移出游戏直到回合结束？', ['yes', 'no'], ['发动', '不发动']);
       if (r !== 'yes') return false;
       p.marks = p.marks || {};
-      p.marks.exile = (p.marks.exile || []).concat(p.hand);
+      const exiled = p.hand.slice();
+      p.marks.exile = (p.marks.exile || []).concat(exiled);
       p.hand = [];
+      // 官方（界）谦逊：把所有手牌扣置于武将牌上——这是「失去手牌」，
+      // 因此会触发连营（失去最后的手牌/没有手牌），X 为此次扣置的张数。
+      this.afterLoseCards(p, exiled, true);
       this.log(`${this.nameOf(p)} 发动【谦逊】，将手牌移出游戏直到回合结束`, 'skill');
       this.emit();
       return true;
@@ -1456,7 +1460,7 @@
         if (!q.marks || !Array.isArray(q.marks.exile) || !q.marks.exile.length) continue;
         const cards = q.marks.exile;
         q.marks.exile = [];
-        if (q.alive) { q.hand.push(...cards); this.log(`${this.nameOf(q)} 的【谦逊】手牌移回`, 'skill'); }
+        if (q.alive) { q.hand.push(...cards); this.afterCardGain(q, cards); this.log(`${this.nameOf(q)} 的【谦逊】手牌移回`, 'skill'); }
         else this.toDiscard(cards);
       }
       this.emit();
