@@ -1134,10 +1134,21 @@
     };
     if (global.document) {
       global.document.addEventListener('visibilitychange', function () {
-        // 只暂停；恢复必须由玩家点“继续游戏”，避免恢复瞬间快进
+        // 只暂停；牌局恢复必须由玩家点“继续游戏”，避免恢复瞬间快进
         if (global.document.hidden && global.SGS_APP_PAUSE) global.SGS_APP_PAUSE(true);
+        else if (!global.document.hidden && global.SGS_APP_FOREGROUND) global.SGS_APP_FOREGROUND();
       });
     }
+
+    // 回到前台：牌局仍暂停（遮罩在）就保持静音等玩家点继续；否则立刻恢复音频。
+    // 没有这个入口时，在菜单/选将/AI 回合被切到后台会一直保持挂起，回到对局后仍然静音。
+    global.SGS_APP_FOREGROUND = function () {
+      const ov = document.getElementById('resume-overlay');
+      const frozenByOverlay = !!(ov && ov.classList.contains('is-on'));
+      if (frozenByOverlay) return;
+      const A = global.SGS_AUDIO;
+      if (A && typeof A.resume === 'function') { try { A.resume(); } catch (e) { /* ignore */ } }
+    };
     const btnResume = q('btn-resume');
     if (btnResume) btnResume.addEventListener('click', function () {
       if (global.SGS_APP_PAUSE) global.SGS_APP_PAUSE(false);

@@ -170,7 +170,12 @@ class MainActivity : Activity() {
         backgroundPaused = false
         webView.resumeTimers()
         webView.onResume()
-        // 不在这里恢复引擎：等玩家点“继续游戏”，避免恢复瞬间快进
+        // 不在这里恢复引擎：等玩家点“继续游戏”，避免恢复瞬间快进；
+        // 但如果当前没有暂停遮罩（菜单/选将/AI 回合被切后台），必须把音频恢复回来
+        webView.evaluateJavascript(
+            "window.SGS_APP_FOREGROUND && SGS_APP_FOREGROUND();",
+            null
+        )
         goFullscreen()
     }
 
@@ -186,7 +191,17 @@ class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) pauseForBackground()
+        if (!hasFocus) {
+            pauseForBackground()
+        } else if (backgroundPaused && ::webView.isInitialized) {
+            // 只丢失焦点（下拉通知栏、系统弹窗、分屏拖动）时 Activity 不会走 onResume，
+            // 这里必须把 WebView 的计时器与渲染恢复回来，否则关掉通知栏后整个界面点击无响应。
+            backgroundPaused = false
+            webView.resumeTimers()
+            webView.onResume()
+            webView.evaluateJavascript("window.SGS_APP_FOREGROUND && SGS_APP_FOREGROUND();", null)
+            android.util.Log.i("SGS_LIFE", "focus regained: webview resumed")
+        }
     }
 
     private fun pauseForBackground() {
