@@ -4102,3 +4102,11 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 #screen-game .hand-wrap.is-scroll { overflow-x: auto; overflow-y: hidden; }
 #screen-game .hand-wrap.is-scroll::-webkit-scrollbar { height: 3px; }
 #screen-game .hand-wrap.is-scroll::-webkit-scrollbar-thumb { background: rgba(216,179,106,.45); }
+
+/* 收尾5 任务 8：叠放档把位置编号挪到露出的那一窄条（左上），平铺档保持右下角不变 */
+#modal-root .pz-hand.is-overlap .hidden-card .hc-pos {
+  right: auto; left: 3px; top: 2px; bottom: auto;
+  font-size: 10px; color: #ffe6b8;
+  background: rgba(8, 11, 13, .72); border-radius: 3px; padding: 0 2px;
+}
+#modal-root .pz-hand.is-overlap .hidden-card.is-picked .hc-pos { color: #fff6e2; }

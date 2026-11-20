@@ -31,6 +31,11 @@
   grid-column: 1;
   grid-row: 2;
   min-width: 0;
+  min-height: 0;
+  /* .menu-frame 的 align-items:center 会残留到 grid 上，左列不会拉伸；只靠 overflow-y:auto
+     时高度仍等于内容高度，永远滚不动（10.2 根因）。max-height:100% 以网格行高为上限：
+     内容放得下时保持原来的垂直居中，放不下时才被行高钳制并出现滚动。 */
+  max-height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
   padding-right: 4px;
@@ -133,7 +138,7 @@
   #screen-menu .b5-head .logo { font-size: 24px; }
   #screen-menu .b5-head .logo-mark { width: 26px; height: 26px; font-size: 16px; }
   #screen-menu .b5-head .logo-desc { display: none; }
-  #screen-menu .b5-group { margin-bottom: 5px; }
+  #screen-menu .b5-group { margin-bottom: 4px; }
   #screen-menu .b5-label { margin-bottom: 2px; font-size: 9px; }
   #screen-menu .b5-modes .seg-btn { height: 44px; min-height: 44px; font-size: 10px; }
   #screen-menu .b5-modes .seg-btn em { display: none; }
@@ -181,4 +186,23 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* ===== 1.0.8 收尾5 · 10.2：短横屏（381～520 高）主菜单左列必须能滚动 =====
+   1.0.8 收尾的 (orientation:landscape) and (min-width:998px) 规则把 .b5-menu 设为
+   height:auto + grid-template-rows:auto auto，两行都按内容撑高：左列没有可滚空间，
+   「单挑将池」多一行后整列超出 max-height 被 #screen-menu 裁掉（998×448 APK 截图）。
+   这里统一改为 height:auto + max-height + minmax(0,1fr) 行：内容放得下时按内容高度（不留白），
+   放不下时按 max-height 定高、左列可滚。max-height 按 --ui-scale 折算，
+   避免 zoom 把 100vh 一并放大后菜单自身又超出视口（1067×480 scale=1.07，实测会多出 16px）。
+   组间距 10→8px 是必要的压缩：915×412 非单挑模式严格钳制后只差 17px 放不下，
+   压缩后 5p/8p/2v2/3v3/ddz 都能一屏放下（字号与 44px 触控高度均未改动）。 */
+@media (orientation: landscape) and (min-height: 381px) and (max-height: 520px) {
+  #screen-menu .b5-menu {
+    height: auto !important;
+    max-height: calc(100vh - 12px) !important;
+    max-height: calc((100vh - 12px) / var(--ui-scale, 1)) !important;
+    grid-template-rows: auto minmax(0, 1fr) !important;
+  }
+  #screen-menu .b5-group { margin-bottom: 8px; }
 }

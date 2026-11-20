@@ -728,8 +728,8 @@
     }
 
     async mulliganPhase() {
-      // 手气卡选择暂时关闭
-      return;
+      // 产品默认关闭手气卡（opts.mulligan 未显式传 true 时直接跳过）；
+      // 保留真实流程，供 QA 显式打开后验证弹窗与重摸，而不是留一段不可达代码。
       if (!this.mulliganEnabled || this.humanSeat < 0) return;
       const p = this.players[this.humanSeat];
       if (!p) return;

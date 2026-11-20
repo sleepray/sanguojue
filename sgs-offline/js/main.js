@@ -25,6 +25,8 @@
   let trusteeship = false;
   let currentAI = null;
   let battleBgmOn = false;
+  // 手气卡默认关闭（玩家正常开局不弹）；仅 URL ?mulligan=1 显式开启，供 QA 验证真实流程
+  let mulliganOptIn = false;
   const SETTINGS_KEY = 'sgs.settings.v1';
 
   function q(id) { return document.getElementById(id); }
@@ -833,7 +835,8 @@
       cardPack: menu.mode === 'ddz' ? 'full' : menu.cardPack,
       packs: menu.packs.slice(),
       paceFactor: opts.demo ? 0.45 : paceCfg(menu.pace).pause,
-      mulligan: !opts.demo,
+      // 默认 false（玩家没有手气卡）；只有 URL ?mulligan=1 显式开启时，正常新开局才传入 true
+      mulligan: !opts.demo && mulliganOptIn,
       duelPool: menu.duelPool,
       seed: seed,
       humanSeat: 0,
@@ -933,6 +936,7 @@
         .filter(function (s) { return ALL_PACKS.indexOf(s) >= 0; });
       if (list.length) menu.packs = list;
     }
+    if (params.get('mulligan') === '1') mulliganOptIn = true;
     updateMenuUI();
 
     const seed = params.has('seed') ? Number(params.get('seed')) : undefined;
