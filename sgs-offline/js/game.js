@@ -748,7 +748,8 @@
 
     nameOf(p) {
       if (!p) return '无人';
-      return p.isHuman ? `你（${p.general ? p.general.name : ''}）` : `${p.general ? p.general.name : p.name}`;
+      const label = p.general ? (D.generalLabel ? D.generalLabel(p.general) : p.general.name) : '';
+      return p.isHuman ? `你（${label}）` : `${label || p.name}`;
     }
 
     async takeTurn() {
