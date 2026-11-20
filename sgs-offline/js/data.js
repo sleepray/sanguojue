@@ -248,7 +248,7 @@
     G(57, '蔡文姬', '群', 3, 'female', '山', ['beige', 'duanchang'], '异乡的孤女'),
   ];
 
-  const KINGDOM_COLOR = { 蜀: '#c0392b', 魏: '#2c5aa0', 吴: '#1e8449', 群: '#7d6b3f', 晋: '#6c4fa1' };
+  const KINGDOM_COLOR = { 蜀: '#c0392b', 魏: '#2c5aa0', 吴: '#1e8449', 群: '#7d6b3f', 晋: '#6c4fa1', 神: '#8e44ad' };
 
   // ---------------- 变体扩展包（30 名，默认关闭） ----------------
   // 素材：assets/extras/manifest.json（Bundles 原尺寸立绘 big 535x678 / seat 139x214）。
@@ -258,6 +258,16 @@
   // 注意：这些武将只在显式启用 extras 扩展包（packs 含 'extras' 或 new Game({extras:true})）时进入将池。
   const PO_VERSION = 'Po（原版变体，未确认中文名）';
   const versionTitle = (v) => (v === '界' ? '界' : v === 'OL/线上版' ? 'OL' : '变体');
+  // 官方命名：界/神/谋/族/SP 等前缀属于武将显示名（OL 武将页「界关羽」、移动版「谋周瑜」「神黄忠」）。
+  // 这里按变体版本 + 是否使用改版技能推断前缀，未确认的变体不加前缀，避免瞎标。
+  const prefixOf = (g) => {
+    if (!g) return '';
+    if (g.prefix != null) return g.prefix;
+    if (g.version === '界') return '界';
+    if (g.version === 'OL/线上版') return 'OL';
+    if (g.variant && Array.isArray(g.skills) && g.skills.some((k) => /^j_/.test(k))) return '界';
+    return '';
+  };
   const E = (id, name, kingdom, hp, gender, skills, baseGeneral, version) =>
     Object.assign(G(id, name, kingdom, hp, gender, 'extras', skills, versionTitle(version)), {
       baseGeneral, variant: true, version, versionTitle: versionTitle(version),
@@ -295,6 +305,22 @@
     E(446, '华雄', '群', 6, 'male', ['j_yaowu', 'shizhan'], null, PO_VERSION),
   ];
   GENERALS.push(...EXTRA_GENERALS);
+
+  // ---------------- 神话再临·神（5 血/3 血，势力「神」） ----------------
+  // 原包 static_id：20100 神关羽、20200 神吕蒙、20300 神周瑜、20400 神诸葛亮、20500 神曹操、20600 神吕布
+  const GOD_GENERALS = [
+    G(201, '关羽', '神', 5, 'male', '神', ['shen_wushen', 'shen_hun'], '鬼神再临'),
+    G(202, '吕蒙', '神', 4, 'male', '神', ['shen_shelie', 'shen_gongxin'], '圣光之国士'),
+    G(203, '周瑜', '神', 4, 'male', '神', ['shen_qinyin', 'shen_yeyan'], '赤壁的火神'),
+    G(204, '诸葛亮', '神', 3, 'male', '神', ['shen_qixing', 'shen_kuangfeng', 'shen_dawu'], '赤壁的妖术师'),
+    G(205, '曹操', '神', 3, 'male', '神', ['shen_guixin', 'shen_feiying'], '超世之英杰'),
+    G(206, '吕布', '神', 5, 'male', '神', ['shen_kuangbao', 'shen_wumou', 'shen_wuqian', 'shen_shenfen'], '修罗之道'),
+  ];
+  GOD_GENERALS.forEach((g) => { g.prefix = '神'; g.god = true; });
+  GENERALS.push(...GOD_GENERALS);
+
+  // SP 赵云（群）来自线上/SP 池，官方写作 SP·赵云，不要显示成 OL·赵云
+  { const sp = GENERALS.find((g) => g.id === 108); if (sp) sp.prefix = 'SP'; }
 
   // ---------------- New1V1 独立将池（晋） ----------------
   // 来源：list1.sgs 的 New1V1* 条目（a=3044..3051 / gid=7000..7007，g=6 晋）。
@@ -463,6 +489,25 @@
   SKILLS.juzhong = { name: '聚众', ddz: true, desc: '当农民的队友使用一张基本牌时，你可以弃置一张同名基础牌强化此牌效果：【杀】伤害+1；【闪】响应生效后弃置一名角色一张牌；【桃】生效后可以摸两张牌；【酒】的回复量+1或令使用的下一张【杀】的伤害额外+1。' };
   SKILLS.gongji = { name: '共济', ddz: true, limited: true, desc: '限定技，当你的队友受到伤害时，你可以弃置一张牌并转移此伤害至你。' };
 
+  // 神将技能元数据（具体实现在 js/gods-*.js）
+  Object.assign(SKILLS, {
+    shen_wushen: S('武神', { variant: '神', locked: true }),
+    shen_hun: S('武魂', { variant: '神', locked: true }),
+    shen_shelie: S('涉猎', { variant: '神' }),
+    shen_gongxin: S('攻心', { variant: '神', active: true }),
+    shen_qinyin: S('琴音', { variant: '神' }),
+    shen_yeyan: S('业炎', { variant: '神', active: true, limited: true }),
+    shen_qixing: S('七星', { variant: '神' }),
+    shen_kuangfeng: S('狂风', { variant: '神' }),
+    shen_dawu: S('大雾', { variant: '神' }),
+    shen_guixin: S('归心', { variant: '神' }),
+    shen_feiying: S('飞影', { variant: '神', locked: true }),
+    shen_kuangbao: S('狂暴', { variant: '神', locked: true }),
+    shen_wumou: S('无谋', { variant: '神', locked: true }),
+    shen_wuqian: S('无前', { variant: '神', active: true }),
+    shen_shenfen: S('神愤', { variant: '神', active: true }),
+  });
+
   // 统一来源名称：先技能表，再卡牌表（丈八蛇矛等装备转化），查不到返回空并告警。
   // 任何界面/战报都不能把内部 id 直接显示给玩家（CLAUDE.md 工作规则）。
   const sourceName = (id) => {
@@ -482,6 +527,7 @@ const PACKS = [
     { id: 'fire', name: '神话再临·火', generals: GENERALS.filter((g) => g.pack === '火') },
     { id: 'forest', name: '神话再临·林', generals: GENERALS.filter((g) => g.pack === '林') },
     { id: 'mountain', name: '神话再临·山', generals: GENERALS.filter((g) => g.pack === '山') },
+    { id: 'god', name: '神话再临·神', generals: GENERALS.filter((g) => g.pack === '神') },
   ];
 
   // 变体扩展包：默认关闭。启用方式（main/ui 均可调用）：
@@ -495,5 +541,12 @@ const PACKS = [
   };
   const isExtrasEnabled = (packs) => (packs || []).indexOf('extras') >= 0;
 
-  global.SGS_DATA = { SUITS, RANK_CN, CARDS, sourceName, DECK_STANDARD, DECK_MANEUVERING, DECK_1V1_BAN, DECK_DDZ, DDZ_MAX_MULTIPLE, DDZ_SCENES, GENERALS, SKILLS, KINGDOM_COLOR, PACKS, DUEL_POOL, GENERAL_GRADATION, EXTRA_GENERALS, EXTRAS_PACK, isExtrasEnabled, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES, NEW_DUEL_PACK };
+  // 武将显示名：官方把「界/神/谋/OL」等前缀算进名字（界关羽、神关羽），内部 id / name 保持不变
+  const generalLabel = (g) => {
+    if (!g) return '';
+    const pre = prefixOf(g);
+    return pre ? (pre + '·' + g.name) : g.name;
+  };
+
+  global.SGS_DATA = { SUITS, RANK_CN, CARDS, sourceName, generalLabel, prefixOf, DECK_STANDARD, DECK_MANEUVERING, DECK_1V1_BAN, DECK_DDZ, DDZ_MAX_MULTIPLE, DDZ_SCENES, GENERALS, SKILLS, KINGDOM_COLOR, PACKS, DUEL_POOL, GENERAL_GRADATION, EXTRA_GENERALS, GOD_GENERALS, EXTRAS_PACK, isExtrasEnabled, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES, NEW_DUEL_PACK };
 })(typeof window !== 'undefined' ? window : globalThis);
