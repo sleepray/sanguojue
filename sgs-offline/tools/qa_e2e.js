@@ -1301,7 +1301,8 @@ function pageState() {
       requiredModes.forEach((x) => assert(modeList.indexOf(x) >= 0, '缺少模式按钮：' + x));
       assert(m.modes >= 5, '模式按钮数不足 5：' + m.modes);
       assertEq(m.onModes, 1, '选中模式数');
-      assertEq(m.packs, 5, '武将包数');
+      // 1.0.9 起菜单多一个「神」包（默认关闭），默认仍选中标准/风/火/林/山 5 包
+      assertEq(m.packs, 6, '武将包数');
       assertEq(m.onPacks, 5, '默认选中武将包数');
       assertEq(m.decks, 2, '牌堆按钮数');
       assertEq(m.paces, 3, '节奏按钮数');

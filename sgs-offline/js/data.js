@@ -489,7 +489,7 @@
   SKILLS.juzhong = { name: '聚众', ddz: true, desc: '当农民的队友使用一张基本牌时，你可以弃置一张同名基础牌强化此牌效果：【杀】伤害+1；【闪】响应生效后弃置一名角色一张牌；【桃】生效后可以摸两张牌；【酒】的回复量+1或令使用的下一张【杀】的伤害额外+1。' };
   SKILLS.gongji = { name: '共济', ddz: true, limited: true, desc: '限定技，当你的队友受到伤害时，你可以弃置一张牌并转移此伤害至你。' };
 
-  // 神将技能元数据（具体实现在 js/gods-*.js）
+  // 神将技能元数据（具体实现在 js/gods-*.js）；desc 取 skilldesc.js 的官方文案
   Object.assign(SKILLS, {
     shen_wushen: S('武神', { variant: '神', locked: true }),
     shen_hun: S('武魂', { variant: '神', locked: true }),
@@ -506,6 +506,10 @@
     shen_wumou: S('无谋', { variant: '神', locked: true }),
     shen_wuqian: S('无前', { variant: '神', active: true }),
     shen_shenfen: S('神愤', { variant: '神', active: true }),
+  });
+  ['武神','武魂','涉猎','攻心','琴音','业炎','七星','狂风','大雾','归心','飞影','狂暴','无谋','无前','神愤'].forEach((nm) => {
+    const key = Object.keys(SKILLS).find((k) => SKILLS[k] && SKILLS[k].name === nm && !SKILLS[k].desc);
+    if (key) SKILLS[key].desc = (global.SGS_SKILL_DESC || {})[nm] || '';
   });
 
   // 统一来源名称：先技能表，再卡牌表（丈八蛇矛等装备转化），查不到返回空并告警。

@@ -172,9 +172,14 @@
   function seatImg(id) { return 'assets/seat/' + String(id).padStart(3, '0') + '.png'; }
   function bigImg(id) { return 'assets/big/' + String(id).padStart(3, '0') + '.png'; }
   function kingdomColor(k) { return (D.KINGDOM_COLOR || {})[k] || '#6b6250'; }
+  function labelOfGeneral(g) {
+    if (!g) return '';
+    try { if (D.generalLabel) return D.generalLabel(g); } catch (e) { /* ignore */ }
+    return g.name || '';
+  }
   function displayName(p) {
     if (!p) return '无人';
-    if (p.general) return p.general.name;
+    if (p.general) return labelOfGeneral(p.general);
     return p.isHuman ? '你' : (p.name || ('玩家' + (p.seat + 1)));
   }
   function rankCn(r) { return (D.RANK_CN || {})[r] || (r || ''); }
@@ -325,7 +330,7 @@
       { id: 'rebel', label: '反贼' },
       { id: 'renegade', label: '内奸' },
     ];
-    const body = '<div class="role-mark-target">' + esc(gen ? gen.name : displayName(p)) +
+    const body = '<div class="role-mark-target">' + esc(gen ? labelOfGeneral(gen) : displayName(p)) +
       ' · 身份未知 · 仅自己可见</div>' +
       '<div class="role-mark-options">' + opts.map(function (o) {
         return '<button class="role-mark-btn' + (cur === o.id ? ' is-on' : '') +
@@ -350,7 +355,7 @@
     if (!game || !game.players || !game.players[seat]) return;
     const p = game.players[seat];
     const gen = p.general;
-    const name = gen ? gen.name : displayName(p);
+    const name = gen ? labelOfGeneral(gen) : displayName(p);
     const kingdom = p.kingdom || (gen && gen.kingdom) || '—';
     const color = kingdomColor(kingdom);
     const title = gen && gen.title ? gen.title : '—';
@@ -1332,7 +1337,7 @@
       const gen = p.general;
       const names = [];
       if (p.isHuman) { names.push('你'); if (gen) names.push('你（' + gen.name + '）'); }
-      if (gen) names.push(gen.name);
+      if (gen) { names.push(gen.name); names.push(labelOfGeneral(gen)); }
       if (p.name) names.push(p.name);
       if (names.indexOf(n) >= 0) return p.seat;
     }
@@ -1669,7 +1674,7 @@
           : (cardInfoByName('无懈可击') || { name: '无懈可击', suit: '', rank: '', color: '', img: '' });
         const arrow = targetName ? (m[1] + ' → ' + targetName + '：') : (m[1] + '：');
         const caster = game && game.players ? game.players.find(function (p) {
-          return p && (p.name === m[1] || (p.general && p.general.name === m[1]));
+          return p && (p.name === m[1] || (p.general && (p.general.name === m[1] || labelOfGeneral(p.general) === m[1])));
         }) : null;
         // 无懈音频以战报为准：自用/对人用都走这里，避免 recent 路径漏播
         try { sfx('playCard', 'wuxie', caster ? caster.gender : undefined); } catch (e) { /* ignore */ }
@@ -2529,6 +2534,11 @@
       if (p.marks && p.marks.tian) badges.push('<span class="badge-mini is-tian">田×' + p.marks.tian + '</span>');
       if (p.marks && Array.isArray(p.marks.buqu) && p.marks.buqu.length) badges.push('<span class="badge-mini is-buqu">不屈×' + p.marks.buqu.length + '</span>');
       if (p.marks && p.marks.huashen && p.marks.huashen.options) badges.push('<span class="badge-mini">化身</span>');
+      if (p.marks && Array.isArray(p.marks.stars) && p.marks.stars.length) badges.push('<span class="badge-mini is-stars">星×' + p.marks.stars.length + '</span>');
+      if (p.marks && p.marks.baonu) badges.push('<span class="badge-mini is-baonu">暴怒×' + p.marks.baonu + '</span>');
+      if (p.marks && p.marks.mengyan) badges.push('<span class="badge-mini is-mengyan">梦魇×' + p.marks.mengyan + '</span>');
+      if (p.marks && p.marks.kuangfeng) badges.push('<span class="badge-mini is-kuangfeng">狂风</span>');
+      if (p.marks && p.marks.dawu) badges.push('<span class="badge-mini is-dawu">大雾</span>');
       if (!p.isHuman && !g.over && g.currentSeat === p.seat) badges.push('<span class="badge-mini is-thinking"><i></i>思考中</span>');
       setHTML(ref.badges, badges.join(''));
 
@@ -2552,7 +2562,7 @@
       ref.dist.style.opacity = (isCand || (targeting && p.alive)) ? '1' : '0';
       ref.order.textContent = isPicked ? String(pickedSeats.indexOf(p.seat) + 1) : '';
 
-      const tip = (gen ? gen.name + ' · ' + gen.kingdom + ' · 体力 ' + Math.max(0, p.hp) + '/' + p.maxHp : '未选将') +
+      const tip = (gen ? labelOfGeneral(gen) + ' · ' + gen.kingdom + ' · 体力 ' + Math.max(0, p.hp) + '/' + p.maxHp : '未选将') +
         (gen && gen.title ? '\n' + gen.title : '') +
         (p.secondGeneral ? '\n副将：' + p.secondGeneral.name : '') +
         (p.isHuman ? '' : '\n身份：' + roleLabelFor(g, p)) +
@@ -2577,7 +2587,8 @@
         ? '<img src="' + bigImg(gen.id) + '" alt="" onerror="this.onerror=null;this.src=\'' + seatImg(gen.id) + '\'">'
         : '';
     }
-    if (els.meName.textContent !== (gen ? gen.name : '—')) els.meName.textContent = gen ? gen.name : '—';
+    const meLabel = gen ? labelOfGeneral(gen) : '—';
+    if (els.meName.textContent !== meLabel) els.meName.textContent = meLabel;
     els.meTitle.textContent = gen ? ((gen.title || '') + (me.secondGeneral ? ' · 副将 ' + me.secondGeneral.name : '')) : '';
     els.meKingdom.textContent = gen ? gen.kingdom : '';
     els.meKingdom.style.background = kingdomColor(gen && gen.kingdom);
@@ -2700,6 +2711,11 @@
     if (me.marks && me.marks.tian) marks.push('田 × ' + me.marks.tian);
     if (me.marks && Array.isArray(me.marks.buqu) && me.marks.buqu.length) marks.push('不屈 × ' + me.marks.buqu.length);
     if (me.marks && me.marks.huashen && me.marks.huashen.options) marks.push('化身已展示');
+    if (me.marks && Array.isArray(me.marks.stars) && me.marks.stars.length) marks.push('星 × ' + me.marks.stars.length);
+    if (me.marks && me.marks.baonu) marks.push('暴怒 × ' + me.marks.baonu);
+    if (me.marks && me.marks.mengyan) marks.push('梦魇 × ' + me.marks.mengyan);
+    if (me.marks && me.marks.kuangfeng) marks.push('狂风');
+    if (me.marks && me.marks.dawu) marks.push('大雾');
     setHTML(els.meMarks, marks.map(function (t) { return '<span class="badge-mini">' + esc(t) + '</span>'; }).join(''));
   }
 
@@ -3916,7 +3932,7 @@
       '</span>' +
       '<span class="gc-main">' +
       '<span class="gc-head">' +
-      '<b class="gc-name">' + esc(gen.name) + '</b>' +
+      '<b class="gc-name">' + esc(labelOfGeneral(gen)) + '</b>' +
       '<em class="gc-gender">' + (gen.gender === 'female' ? '♀' : '♂') + '</em>' +
       '<span class="gc-hp">♥ <b>' + totalHp + '</b>/' + totalHp + '</span>' +
       '</span>' +
@@ -4051,7 +4067,7 @@
     if (els.btnGeneralConfirm) els.btnGeneralConfirm.disabled = selectIdx < 0 || swapLock;
     const g = req && req.candidates && req.candidates[selectIdx];
     if (els.selectPicked) {
-      els.selectPicked.innerHTML = g ? '已选：<b>' + esc(g.name) + '</b>' : '已选：—';
+      els.selectPicked.innerHTML = g ? '已选：<b>' + esc(labelOfGeneral(g)) + '</b>' : '已选：—';
     }
     refreshSwapButton();
   }
@@ -4164,7 +4180,7 @@
       '<div class="sel-detail' + (skills.length > 2 ? ' is-tall' : '') + '" role="dialog" aria-modal="true" aria-label="武将详情">' +
       '<div class="sd-head">' +
       '<span class="sd-k" style="--k:' + kingdomColor(gen.kingdom) + '">' + esc(gen.kingdom) + '</span>' +
-      '<span class="sd-name">' + esc(gen.name) + '</span>' +
+      '<span class="sd-name">' + esc(labelOfGeneral(gen)) + '</span>' +
       '<span class="sd-gender">' + (gen.gender === 'female' ? '♀' : '♂') + '</span>' +
       '<button class="sd-close" data-sd-close aria-label="关闭">×</button>' +
       '</div>' +
@@ -5033,7 +5049,7 @@
         (gen ? '<img src="' + bigImg(gen.id) + '" alt="" onerror="this.onerror=null;this.src=\'' + seatImg(gen.id) + '\'">' : '') +
         '<div class="rp-veil"></div>' +
         '<span class="rp-role">' + esc(duel ? ((p.seat === 0 ? '1 号位' : '2 号位')) : g.roleName(p.role)) + '</span>' +
-        '<span class="rp-name">' + esc(gen ? gen.name : displayName(p)) + '</span>' +
+        '<span class="rp-name">' + esc(gen ? labelOfGeneral(gen) : displayName(p)) + '</span>' +
         '<span class="rp-info">' + (p.alive ? '存活' : '阵亡') + ' · ' + (gen ? gen.kingdom : '') + ' · ' + Math.max(0, p.hp) + '/' + p.maxHp + '</span>' +
         '</div>';
     }).join('');

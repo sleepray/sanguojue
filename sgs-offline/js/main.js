@@ -9,8 +9,9 @@
   const UI = global.SGS_UI;
 
   const BASE_PACKS = ['标准', '风', '火', '林', '山'];
+  const GOD_PACK = '神';
   const EXTRA_PACK = 'extras';
-  const ALL_PACKS = BASE_PACKS.concat([EXTRA_PACK]);
+  const ALL_PACKS = BASE_PACKS.concat([EXTRA_PACK, GOD_PACK]);
   const menu = { mode: '8p', cardPack: 'full', packs: BASE_PACKS.slice(), pace: 'normal', aiLevel: 'normal', duelPool: 'classic' };
   // 整体节奏档位：AI 决策间隔、阶段停顿、托管速度一起缩放
   const PACE_PROFILES = {
@@ -160,7 +161,7 @@
     return {
       mode: snap && snap.mode,
       turn: Math.max(1, Number(snap && snap.turnCount) || 0),
-      general: me && me.general ? me.general.name : '—',
+      general: me && me.general ? (SGS_DATA.generalLabel ? SGS_DATA.generalLabel(me.general) : me.general.name) : '—',
       time: time || Date.now(),
       // 身份标记是玩家私有笔记：只进信封 meta，不写 players
       marks: (UI && typeof UI.getSeatMarks === 'function') ? UI.getSeatMarks() : {},
