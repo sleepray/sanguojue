@@ -637,6 +637,8 @@
   #screen-game .hand-wrap { height: calc(90px * var(--ui-scale, 1)); min-height: calc(90px * var(--ui-scale, 1)); }
   #screen-game .hand-card { --hand-w: calc(68px * var(--ui-scale, 1)); --hand-h: calc(90px * var(--ui-scale, 1)); }
   #screen-game .hand-wrap { transition: height .15s ease, margin-top .15s ease; }
+  #screen-game #human-panel.is-hand-lift,
+  #screen-game .human-mid.is-hand-lift { overflow: visible; }
   #screen-game .hand-wrap.is-hand-lift {
     height: calc(110px * var(--ui-scale, 1)); min-height: calc(110px * var(--ui-scale, 1));
     margin-top: calc(-20px * var(--ui-scale, 1)); z-index: 6;

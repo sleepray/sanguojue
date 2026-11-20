@@ -4518,6 +4518,117 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       '；样例=' + JSON.stringify(logs.slice(0, 4)));
   }
 
+  // T278 主公选将：候选构成（5p/8p）+ 非身份局候选数不变
+  {
+    const bad = [];
+    const stats = [];
+    for (const mode of ['5p', '8p']) {
+      for (let seed = 1000; seed < 1005; seed++) {
+        const g = new SGS.Game({ mode, seed, humanSeat: -1, onUpdate() {} });
+        g.setup();
+        const enabled = new Set(g.packs);
+        const lordGens = g.availableGenerals().filter((x) => enabled.has(x.pack) && g.hasLordSkill(x));
+        const lord = g.players.find((p) => p.role === 'lord');
+        if (!lord) { bad.push(mode + '/' + seed + ' 无主公'); continue; }
+        const fixed = lord.lordCandidatesFixed;
+        const cand = lord.candidates || [];
+        const fixedNames = cand.slice(0, fixed).map((x) => x.name);
+        const extra = cand.slice(fixed);
+        if (cand.length !== lordGens.length + 2) bad.push(mode + '/' + seed + ' 候选数=' + cand.length + ' 期望=' + (lordGens.length + 2));
+        if (fixed !== lordGens.length) bad.push(mode + '/' + seed + ' 固定段=' + fixed + ' 期望=' + lordGens.length);
+        if (lordGens.some((x) => fixedNames.indexOf(x.name) < 0)) bad.push(mode + '/' + seed + ' 固定段缺主公武将');
+        if (extra.length !== 2) bad.push(mode + '/' + seed + ' 随机段=' + extra.length);
+        if (extra.some((x) => g.hasLordSkill(x))) bad.push(mode + '/' + seed + ' 随机段含主公武将');
+        stats.push(mode + ':' + cand.length + '/' + fixed);
+      }
+    }
+    const counts = [];
+    for (const [mode, want] of [['1v1', 4], ['3v3', 3], ['2v2', 3], ['ddz', 3]]) {
+      const g = new SGS.Game({ mode, seed: 7, humanSeat: -1, onUpdate() {} });
+      g.setup();
+      const got = g.players.map((p) => (p.candidates || []).length);
+      if (got.some((n) => n !== want)) bad.push(mode + ' 候选数=' + JSON.stringify(got));
+      counts.push(mode + ':' + got.join('/'));
+    }
+    t('T278', '主公候选=全部主公武将+2随机；非身份局不变', bad.length === 0,
+      '5p/8p 样本=' + stats.slice(0, 4).join(',') + '…；非身份局=' + counts.join(',') + '；问题=' + JSON.stringify(bad.slice(0, 5)));
+  }
+
+  // T279 主公先选、他人候选排除主公已选、主公换批只换随机段
+  {
+    const bad = [];
+    const detail = [];
+    for (const mode of ['5p', '8p']) {
+      // 换批只对人类开放：单独构造一个人类主公的 setup
+      const gs = new SGS.Game({ mode, seed: 1099, humanSeat: -1, onUpdate() {} });
+      gs.setup();
+      const lordSwap = gs.players.find((p) => p.role === 'lord');
+      lordSwap.isHuman = true;
+      const fixed = lordSwap.lordCandidatesFixed;
+      const before = lordSwap.candidates.map((x) => x.name);
+      const st = gs.canSwapCandidates(lordSwap);
+      if (!st.ok) bad.push(mode + ' 主公换批不可用：' + st.reason);
+      else {
+        gs.swapCandidates(lordSwap);
+        const after = lordSwap.candidates.map((x) => x.name);
+        if (after.length !== before.length) bad.push(mode + ' 换批后数量=' + after.length);
+        if (JSON.stringify(after.slice(0, fixed)) !== JSON.stringify(before.slice(0, fixed))) bad.push(mode + ' 固定段被改动');
+        detail.push(mode + ' 固定=' + fixed + ' 换批前=' + before.slice(fixed).join('/') + ' 后=' + after.slice(fixed).join('/'));
+      }
+      // 选将顺序/排除：全 AI 局
+      const g = new SGS.Game({ mode, seed: 1100, humanSeat: -1, onUpdate() {} });
+      g.setup();
+      const order = [];
+      const orig = g.initGeneral.bind(g);
+      g.initGeneral = function (p, gen) { order.push(p.role); return orig(p, gen); };
+      const lord = g.players.find((p) => p.role === 'lord');
+      await g.draft();
+      if (!g.lordGeneral || !g.lordGeneral.name) bad.push(mode + ' lordGeneral 未设置');
+      if (order[0] !== 'lord') bad.push(mode + ' 首位选将=' + order[0]);
+      if (g.players.some((p) => !p.general)) bad.push(mode + ' 有人未选将');
+      const lordName = g.lordGeneral && g.lordGeneral.name;
+      const others = g.players.filter((p) => p !== lord);
+      if (others.some((p) => (p.candidates || []).some((x) => x.name === lordName))) bad.push(mode + ' 他人候选含主公已选');
+    }
+    t('T279', '主公先选/他人排除已选/换批只换随机段', bad.length === 0,
+      detail.join('；') + '；问题=' + JSON.stringify(bad.slice(0, 5)));
+  }
+
+  // T280 制衡可弃手牌/装备/判定区的牌
+  {
+    const bad = [];
+    for (const skill of ['zhiheng', 'j_zhiheng']) {
+      const g = game([{ name: '孙权', skills: [skill] }, { name: '甲', skills: [] }]);
+      const p = g.players[0];
+      const h1 = C('sha', 'spade', 7), h2 = C('shan', 'heart', 2);
+      const eq = C('qinggang', 'spade', 6), jd = C('lebu', 'spade', 3);
+      p.hand = [h1, h2];
+      p.equips.weapon = eq;
+      p.judges = [jd];
+      // 预置牌堆，避免摸牌时把刚弃的牌洗回手里影响断言
+      g.deck = [C('sha', 'club', 8), C('shan', 'club', 9), C('tao', 'club', 10)];
+      const act = (g.buildPlayActions(p) || []).find((a) => a.skill === skill);
+      if (!act) { bad.push(skill + ' 无可用动作'); continue; }
+      if (!act.anyCards) bad.push(skill + ' 未标记 anyCards');
+      await g.executeAction(p, Object.assign({}, act, { cards: [h1.id, eq.id, jd.id] }));
+      if (p.equips.weapon) bad.push(skill + ' 装备未移除');
+      if ((p.judges || []).length) bad.push(skill + ' 判定牌未移除');
+      if (p.hand.some((c) => c.id === h1.id)) bad.push(skill + ' 手牌未移除');
+      if (!p.used[skill]) bad.push(skill + ' 未标记已发动');
+      const discarded = (g.discardPile || []).filter((c) => c && [h1.id, eq.id, jd.id].includes(c.id)).length;
+      if (discarded !== 3) bad.push(skill + ' 弃牌堆=' + discarded);
+    }
+    // 界制衡：弃光手牌额外摸 1（日志 摸 3）
+    const g2 = game([{ name: '孙权', skills: ['j_zhiheng'] }, { name: '甲', skills: [] }]);
+    const p2 = g2.players[0];
+    p2.hand = [C('sha', 'spade', 7), C('shan', 'heart', 2)];
+    g2.deck = [C('sha', 'club', 8), C('shan', 'club', 9), C('tao', 'club', 10)];
+    const a2 = (g2.buildPlayActions(p2) || []).find((a) => a.skill === 'j_zhiheng');
+    await g2.executeAction(p2, Object.assign({}, a2, { cards: p2.hand.map((c) => c.id) }));
+    if (!(g2.logs || []).some((l) => /制衡（界）.*摸 3 张/.test(l.text || ''))) bad.push('界制衡弃光手牌未额外摸 1');
+    t('T280', '制衡可弃手牌/装备/判定牌', bad.length === 0, bad.length ? JSON.stringify(bad) : '两种制衡均正确移除并弃置 3 张；界制衡弃光手牌摸 3');
+  }
+
   // 汇总（SKIP 不计入失败，单独统计）
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);

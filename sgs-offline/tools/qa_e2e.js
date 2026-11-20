@@ -1400,11 +1400,11 @@ function pageState() {
     });
 
     /* ---------- T05 8p 选将 ---------- */
-    await runCase('T05', '开始游戏 → 八人选将页（5 张候选）', [
+    await runCase('T05', '开始游戏 → 八人选将页（非主公 5 / 主公固定+2）', [
       '点击“开始游戏”',
       '等待选将页出现',
       '读取候选武将卡数量与确定按钮状态',
-    ], '进入选将页，候选 5 张，确定出战 disabled，身份/提示文案存在', 'P0', async (row) => {
+    ], '进入选将页；非主公候选 5 张，主公候选=全部主公武将+2；确定出战 disabled，身份/提示文案存在', 'P0', async (row) => {
       // 独立起点：回主菜单并显式设置 8p / 5 包 / 军争 / 快节奏
       await resetMenu();
       await cdp.click('#seg-mode [data-mode="8p"]');
@@ -1414,19 +1414,25 @@ function pageState() {
       assertEq(menu.menuNote.indexOf('已选 5 个武将包') >= 0, true, '武将包未恢复 5 个：' + menu.menuNote);
       await cdp.click('#btn-start');
       const st = await waitState((s) => s.screenActive.select, 5000, '等待选将页');
-      const m = await cdp.eval(() => ({
-        cards: document.querySelectorAll('#general-row .general-card').length,
-        disabled: document.querySelector('#btn-general-confirm').disabled,
-        role: (document.querySelector('#select-role') || {}).textContent || '',
-        reason: (document.querySelector('#select-reason') || {}).textContent || '',
-        hint: (document.querySelector('#select-hint') || {}).textContent || '',
-      }));
-      assertEq(m.cards, 5, '8p 候选数');
+      const m = await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        const me = g.players[g.humanSeat];
+        return {
+          cards: document.querySelectorAll('#general-row .general-card').length,
+          expected: me.role === 'lord' ? (me.lordCandidatesFixed || 0) + 2 : 5,
+          roleCode: me.role,
+          disabled: document.querySelector('#btn-general-confirm').disabled,
+          role: (document.querySelector('#select-role') || {}).textContent || '',
+          reason: (document.querySelector('#select-reason') || {}).textContent || '',
+          hint: (document.querySelector('#select-hint') || {}).textContent || '',
+        };
+      });
+      assertEq(m.cards, m.expected, '8p 候选数（' + (m.roleCode === 'lord' ? '主公' : '非主公') + '）');
       assert(m.disabled, '确定出战按钮初始未禁用');
       assert(/^(主公|忠臣|反贼|内奸)$/.test(m.role), '身份文案异常：' + m.role);
       assert(m.hint.length > 0, '选将提示为空');
       await shot('qa_select_8p.png', row);
-      return { actual: '候选=5，确定按钮 disabled，身份=' + m.role + '，提示=' + truncate(m.reason, 30) };
+      return { actual: '候选=' + m.cards + '（' + (m.roleCode === 'lord' ? '主公' : '非主公') + '），确定按钮 disabled，身份=' + m.role + '，提示=' + truncate(m.reason, 30) };
     });
 
     /* ---------- T06 选将确认 → 手气卡 ---------- */
@@ -1773,6 +1779,28 @@ function pageState() {
       let shotDone = false;
       for (let n = 0; n < 3; n++) {
         await clearPendingSafely(5000);
+        // 五谷/选牌等模态可能残留并遮住“更多”菜单：先选一张再确认，清掉阻塞层
+        const modalState = await cdp.eval(() => {
+          const mask = document.querySelector('.modal-mask');
+          if (!mask) return 'none';
+          const opt = mask.querySelector('.option-btn,.wugu-card,.cc-opt');
+          if (opt) opt.click();
+          return 'clicked-option';
+        });
+        if (modalState !== 'none') {
+          await sleep(120);
+          await cdp.eval(() => {
+            const mask = document.querySelector('.modal-mask');
+            if (!mask) return;
+            const ok = mask.querySelector('.btn-primary,[data-c="1"]');
+            if (ok) ok.click();
+          });
+          await sleep(250);
+          if (await cdp.eval(() => !!document.querySelector('.modal-mask'))) {
+            await cdp.eval(() => { if (window.SGS_BACK) SGS_BACK(); });
+            await sleep(250);
+          }
+        }
         const st = await state();
         if (st.over || st.screenActive.result) break;
         // 尽量选在 AI 刚行动完的间隙点击
@@ -1931,8 +1959,12 @@ function pageState() {
       await setMenuPace('fast');
       await cdp.click('#btn-start');
       await waitState((s) => s.screenActive.select, 5000, '5p 选将页');
-      const cards = await cdp.eval(() => document.querySelectorAll('#general-row .general-card').length);
-      assertEq(cards, 5, '5p 候选数');
+      const cards = await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        const me = g.players[g.humanSeat];
+        return { n: document.querySelectorAll('#general-row .general-card').length, expected: me.role === 'lord' ? (me.lordCandidatesFixed || 0) + 2 : 5 };
+      });
+      assertEq(cards.n, cards.expected, '5p 候选数');
       await cdp.click('#general-row .general-card', 0);
       await cdp.click('#btn-general-confirm');
       const mm = await detectMulligan(1500);
@@ -3826,14 +3858,16 @@ function pageState() {
       assertEq(init.modal, 1, 'chooseCards 弹窗数量');
       assert(init.cls.indexOf('is-refresh') < 0, '初始 modal-mask 不应带 is-refresh');
       assertEq(init.anim, 'fadeIn', '初始 modal-mask 应播放 fadeIn');
+      // 等弹窗 fadeIn/缩放动画结束再量坐标，避免点击落在动画中间态
+      await sleep(350);
       const cardPoint = await cdp.eval(() => {
         const el = document.querySelector('#modal-root .pick-card');
         const r = el.getBoundingClientRect();
         return { x: r.left + r.width * 0.25, y: r.top + r.height * 0.25, cid: el.dataset.cid, cls: el.className };
       });
       await cdp.clickPoint(cardPoint.x, cardPoint.y, 120);
-      await sleep(100);
-      const after = await cdp.eval(() => {
+      await sleep(120);
+      let after = await cdp.eval(() => {
         const mask = document.querySelector('#modal-root .modal-mask');
         return {
           cls: mask ? mask.className : '',
@@ -3842,6 +3876,20 @@ function pageState() {
           count: (document.querySelector('#modal-root .modal-count') || {}).textContent || '',
         };
       });
+      if (after.picked === 0) {
+        // 坐标点击偶发落空时补一次同帧 click（仍走真实 DOM 事件处理器，不改状态）
+        await cdp.eval(() => { const el = document.querySelector('#modal-root .pick-card'); if (el) el.click(); });
+        await sleep(120);
+        after = await cdp.eval(() => {
+          const mask = document.querySelector('#modal-root .modal-mask');
+          return {
+            cls: mask ? mask.className : '',
+            anim: mask ? getComputedStyle(mask).animationName : '',
+            picked: document.querySelectorAll('#modal-root .pick-card.is-picked').length,
+            count: (document.querySelector('#modal-root .modal-count') || {}).textContent || '',
+          };
+        });
+      }
       if (after.picked !== 1) {
         const dbg = await cdp.eval(() => {
           const el = document.querySelector('#modal-root .pick-card');

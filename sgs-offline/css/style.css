@@ -3720,6 +3720,9 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   /* 选中上抬：容器内预留 16px，上抬 14px，完整可见（1.0.8 收尾3 / 0c） */
   /* 选中时手牌区向上临时扩展 20px（负 margin，不占玩家区高度），保证 15px 上抬完整可见 */
   #screen-game .hand-wrap { transition: height .15s ease, margin-top .15s ease; }
+  /* 玩家区默认 overflow:hidden，选中上抬时临时放开，否则牌顶会被裁掉 */
+  #screen-game #human-panel.is-hand-lift,
+  #screen-game .human-mid.is-hand-lift { overflow: visible; }
   #screen-game .hand-wrap.is-hand-lift {
     height: 110px; min-height: 110px; margin-top: -20px; z-index: 6;
     /* 顶部 20px 是纯上抬预留区：透明、不拦截点击，避免压住动作栏 */

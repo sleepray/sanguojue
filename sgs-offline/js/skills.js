@@ -165,10 +165,10 @@
         if (cands.length && p.hand.length) push({ kind: 'skill', skill: 'j_rende', label: '仁德（界）：交给一名其他角色任意张手牌（每名角色限一次）', needsCards: { min: 1, max: 99 }, targetCandidates: cands, minTargets: 1, maxTargets: 1 });
       }
       if (has(p, 'zhiheng') && once('zhiheng')) {
-        push({ kind: 'skill', skill: 'zhiheng', label: '制衡：弃任意张牌摸等量（限一次）', needsCards: { min: 1, max: 99 } });
+        push({ kind: 'skill', skill: 'zhiheng', label: '制衡：弃任意张牌摸等量（限一次）', needsCards: { min: 1, max: 99 }, anyCards: true });
       }
       if (has(p, 'j_zhiheng') && once('j_zhiheng')) {
-        push({ kind: 'skill', skill: 'j_zhiheng', label: '制衡（界）：弃任意张牌摸等量，弃光手牌额外摸 1（限一次）', needsCards: { min: 1, max: 99 } });
+        push({ kind: 'skill', skill: 'j_zhiheng', label: '制衡（界）：弃任意张牌摸等量，弃光手牌额外摸 1（限一次）', needsCards: { min: 1, max: 99 }, anyCards: true });
       }
       if (has(p, 'kurou')) {
         push({ kind: 'skill', skill: 'kurou', label: '苦肉：失去 1 点体力摸两张牌' });
@@ -321,7 +321,7 @@
 
     async useSkillAction(p, act) {
       const S = act.skill;
-      const cards = (act.cards || []).map((id) => p.hand.find((c) => c.id === id)).filter(Boolean);
+      const cards = (act.cards || []).map((id) => (act.anyCards ? this.findCard(p, id) : p.hand.find((c) => c.id === id))).filter(Boolean);
       const targets = (act.targets || []).map((s2) => this.players[s2]);
       switch (S) {
         case 'rende': {
@@ -356,24 +356,45 @@
         }
         case 'zhiheng': {
           if (!cards.length) return;
+          const moved = [], judgeMoved = [];
+          for (const c of cards) {
+            const h = p.hand.find((x) => x.id === c.id);
+            if (h) { p.hand = p.hand.filter((x) => x.id !== c.id); moved.push(h); continue; }
+            const slot = Object.keys(p.equips).find((k) => p.equips[k] && p.equips[k].id === c.id);
+            if (slot) { moved.push(p.equips[slot]); p.equips[slot] = null; continue; }
+            const j = (p.judges || []).find((x) => x.id === c.id);
+            if (j) { p.judges = p.judges.filter((x) => x !== j); judgeMoved.push(j); }
+          }
+          const all = moved.concat(judgeMoved);
+          if (!all.length) return;
           p.used.zhiheng = true;
-          p.hand = p.hand.filter((c) => !cards.some((x) => x.id === c.id));
-          this.toDiscard(cards);
-          await this.afterLoseCards(p, cards);
-          this.drawCards(p, cards.length, '制衡');
-          this.log(`${this.nameOf(p)} 发动【制衡】弃 ${cards.length} 张摸 ${cards.length} 张`, 'skill');
+          this.toDiscard(all);
+          await this.afterLoseCards(p, moved);
+          this.drawCards(p, all.length, '制衡');
+          this.log(`${this.nameOf(p)} 发动【制衡】弃 ${all.length} 张摸 ${all.length} 张`, 'skill');
           return;
         }
         case 'j_zhiheng': {
           if (!cards.length) return;
+          const handIds = new Set(p.hand.map((x) => x.id));
+          const allHand = cards.length === p.hand.length && cards.every((c) => handIds.has(c.id));
+          const moved = [], judgeMoved = [];
+          for (const c of cards) {
+            const h = p.hand.find((x) => x.id === c.id);
+            if (h) { p.hand = p.hand.filter((x) => x.id !== c.id); moved.push(h); continue; }
+            const slot = Object.keys(p.equips).find((k) => p.equips[k] && p.equips[k].id === c.id);
+            if (slot) { moved.push(p.equips[slot]); p.equips[slot] = null; continue; }
+            const j = (p.judges || []).find((x) => x.id === c.id);
+            if (j) { p.judges = p.judges.filter((x) => x !== j); judgeMoved.push(j); }
+          }
+          const all = moved.concat(judgeMoved);
+          if (!all.length) return;
           p.used.j_zhiheng = true;
-          const allHand = cards.length === p.hand.length;
-          p.hand = p.hand.filter((c) => !cards.some((x) => x.id === c.id));
-          this.toDiscard(cards);
-          await this.afterLoseCards(p, cards);
-          const n = cards.length + (allHand ? 1 : 0);
+          this.toDiscard(all);
+          await this.afterLoseCards(p, moved);
+          const n = all.length + (allHand ? 1 : 0);
           this.drawCards(p, n, '制衡');
-          this.log(`${this.nameOf(p)} 发动【制衡（界）】弃 ${cards.length} 张摸 ${n} 张${allHand ? '（弃光手牌额外摸 1）' : ''}`, 'skill');
+          this.log(`${this.nameOf(p)} 发动【制衡（界）】弃 ${all.length} 张摸 ${n} 张${allHand ? '（弃光手牌额外摸 1）' : ''}`, 'skill');
           return;
         }
         case 'kurou': {

@@ -704,6 +704,7 @@
     if (els.logNew) els.logNew.addEventListener('click', function () { els.logBody.scrollTop = els.logBody.scrollHeight; logNewCount = 0; showLogNew(0); });
     els.meSkills.addEventListener('click', onSkillClick);
     els.meEquips.addEventListener('click', onEquipClick);
+    if (els.meJudges) els.meJudges.addEventListener('click', onJudgeClick);
     els.generalRow.addEventListener('click', onGeneralClick);
     els.generalRow.addEventListener('pointerdown', onGeneralPointerDown);
     els.generalRow.addEventListener('pointermove', onGeneralPointerMove);
@@ -2506,7 +2507,7 @@
     }
 
     // 装备
-    const eqSig = SLOTS.map(function (s2) { return me.equips && me.equips[s2] ? me.equips[s2].id : '-'; }).join(',');
+    const eqSig = SLOTS.map(function (s2) { return me.equips && me.equips[s2] ? me.equips[s2].id : '-'; }).join(',') + '|' + ((sel.action && sel.action.anyCards && sel.cards) ? sel.cards.join(',') : '');
     if (eqSig !== last.equipSig) {
       last.equipSig = eqSig;
       els.meEquips.innerHTML = SLOTS.map(function (slot) {
@@ -2516,7 +2517,8 @@
           const su = suitOf(c);
           const tip = cardTip(c);
           const ready = !!playTmpl.zhangba && c.name === '丈八蛇矛' && me.alive;
-          return '<div class="equip-slot is-filled' + (ready ? ' is-ready' : '') + '" data-slot="' + slot + '" data-tip="' + esc(tip) + '">' +
+          const picked = !!(sel.action && sel.action.anyCards && sel.cards.indexOf(c.id) >= 0);
+          return '<div class="equip-slot is-filled' + (ready ? ' is-ready' : '') + (picked ? ' is-picked' : '') + '" data-slot="' + slot + '" data-tip="' + esc(tip) + '">' +
             '<i class="eq-type">' + SLOT_GLYPH[slot] + '</i>' +
             '<img class="eq-ico" src="' + cardImgOf(c) + '" alt="">' +
             '<span class="eq-name">' + esc(def.name) + '</span>' +
@@ -2528,7 +2530,7 @@
     }
 
     // 判定区
-    const jdSig = (me.judges || []).map(function (c) { return c.id; }).join(',');
+    const jdSig = (me.judges || []).map(function (c) { return c.id; }).join(',') + '|' + ((sel.action && sel.action.anyCards && sel.cards) ? sel.cards.join(',') : '');
     if (jdSig !== last.judgeSig) {
       last.judgeSig = jdSig;
       if (!(me.judges || []).length) {
@@ -2537,7 +2539,8 @@
         els.meJudges.innerHTML = me.judges.map(function (c) {
           const def = cardDef(c.name);
           const ch = JUDGE_SHORT[c.name] || def.name.slice(0, 1);
-          return '<div class="judge-chip" data-tip="' + esc(cardTip(c)) + '">' +
+          const picked = !!(sel.action && sel.action.anyCards && sel.cards.indexOf(c.id) >= 0);
+          return '<div class="judge-chip' + (picked ? ' is-picked' : '') + '" data-jid="' + c.id + '" data-tip="' + esc(cardTip(c)) + '">' +
             '<img class="jd-ico" src="' + cardImgOf(c) + '" alt="">' +
             '<span class="jd-ch">' + esc(ch) + '</span>' +
             '<span class="jd-name">' + esc(def.name) + '</span></div>';
@@ -2639,7 +2642,12 @@
     });
     // 手牌区按需向上扩展，给选中上抬留空间（1.0.8 收尾3 / 0c）
     const wrap = els.hand && els.hand.parentElement;
-    if (wrap) wrap.classList.toggle('is-hand-lift', !!els.hand.querySelector('.hand-card.is-selected'));
+    const lifting = !!els.hand.querySelector('.hand-card.is-selected');
+    if (wrap) wrap.classList.toggle('is-hand-lift', lifting);
+    const humanEl = document.getElementById('human-panel');
+    if (humanEl) humanEl.classList.toggle('is-hand-lift', lifting);
+    const midEl = wrap && wrap.parentElement;
+    if (midEl) midEl.classList.toggle('is-hand-lift', lifting);
   }
 
   let layoutRaf = 0;
@@ -3123,12 +3131,27 @@
     if (!slot) return;
     const me = game && game.players[humanSeat];
     const card = me && me.equips && me.equips[slot.dataset.slot];
+    // 制衡等“任意张牌”技能：装备区的牌也可点选
+    if (card && sel.action && sel.action.kind === 'skill' && sel.action.anyCards) {
+      toggleSkillCard(card.id);
+      return;
+    }
     const tip = slot.getAttribute('data-tip') || (card ? cardDef(card.name).name + '：' + cardDef(card.name).desc : '');
     if (card && card.name === '丈八蛇矛' && pending && pending.req && pending.req.type === 'play') {
       const t = (pending.req.actions || []).find(function (a) { return a.kind === 'skill' && a.skill === 'zhangba'; });
       if (t) selectPlayAction(t);
     }
     if (tip) showTip(tip, slot);
+  }
+
+  function onJudgeClick(e) {
+    const chip = e.target.closest ? e.target.closest('.judge-chip[data-jid]') : null;
+    if (!chip) return;
+    if (sel.action && sel.action.kind === 'skill' && sel.action.anyCards) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleSkillCard(Number(chip.dataset.jid));
+    }
   }
 
   function onSeatsClick(e) {
