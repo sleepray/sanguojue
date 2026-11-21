@@ -602,9 +602,14 @@
             const j = await this.judge(p, '铁骑');
             const suit = j.card.suit;
             const pool = [...target.hand, ...Object.values(target.equips).filter(Boolean)].filter((c) => this.suitOf(target, c) === suit);
+            // 官方：可以弃置一张同花色牌令此【杀】可被【闪】响应；不弃则本【杀】不能使用【闪】。
+            // 因此这里必须是「可选」询问（min:0），不能强制弃牌。
             let discarded = false;
             if (pool.length) {
-              const sel = await this.ask(target, { type: 'chooseCards', player: target, reason: `铁骑：弃置一张${D.SUITS[suit] ? D.SUITS[suit].name : ''}牌，否则不能使用【闪】`, cards: pool, min: 1, max: 1 });
+              const sel = await this.ask(target, {
+                type: 'chooseCards', player: target, cards: pool, min: 0, max: 1,
+                reason: `铁骑：可弃置一张${D.SUITS[suit] ? D.SUITS[suit].name : ''}牌令此【杀】可被【闪】响应；不弃置则不能使用【闪】`,
+              });
               const c = sel && sel.length ? this.findCard(target, sel[0].id) : null;
               if (c) {
                 this.removeAnyCard(target, c.id);

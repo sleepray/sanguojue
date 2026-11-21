@@ -812,9 +812,16 @@
         if (!p.alive) return;
         if (!p.judges.find((c) => c.id === jc.id)) continue;
         if (await this.isNullified(jc, p, null)) {
-          jc._resolved = true;
-          this.toDiscard(jc);
           this.log(`【无懈可击】抵消了 ${this.cardText(jc)}`, 'wuxie');
+          // 官方规则：闪电只有判定命中（黑桃2~9）才置入弃牌堆；被抵消后实体牌仍在判定区，
+          // 结算结束须置入下家判定区（继续流转），不能直接弃置。
+          if (jc.name === 'shandian') {
+            const moved = this.moveLightningToNext(p, jc);
+            if (moved) this.log(`【闪电】移动到 ${this.nameOf(moved)} 的判定区`, 'judge');
+          } else {
+            jc._resolved = true;
+            this.toDiscard(jc);
+          }
           this.emit();
           continue;
         }
@@ -844,6 +851,27 @@
       this.emit();
     }
 
+    // 闪电：使用/判定结算结束后，若实体牌仍在判定区，置入下家的判定区（下家有闪电则继续往下找）
+    moveLightningToNext(p, jc) {
+      let seat = this.nextAliveSeat(p.seat);
+      let guard = 0;
+      while (guard++ < this.players.length) {
+        const q = this.players[seat];
+        if (q.judges.some((c) => c.name === 'shandian')) seat = this.nextAliveSeat(seat);
+        else break;
+      }
+      const q = this.players[seat];
+      if (q && q.seat !== p.seat && !q.judges.some((c) => c.name === 'shandian')) {
+        p.judges = p.judges.filter((c) => c.id !== jc.id);
+        jc._resolved = true;
+        q.judges.push(jc);
+        jc._moved = q;
+        return q;
+      }
+      this.toDiscard(jc);
+      return null;
+    }
+
     async delayedTrickJudge(p, jc, successFn, isLightning) {
       const res = await this.judge(p, jc.name);
       jc._judgeCard = res.card;
@@ -852,25 +880,7 @@
       if (isLightning) {
         jc._bad = success;
         if (success) this.toDiscard(jc);
-        else {
-          // 移到下家判定区
-          let seat = this.nextAliveSeat(p.seat);
-          let guard = 0;
-          while (guard++ < this.players.length) {
-            const q = this.players[seat];
-            if (!q.judges.some((c) => c.name === 'shandian')) break;
-            seat = this.nextAliveSeat(seat);
-          }
-          const q = this.players[seat];
-          if (q && q.seat !== p.seat && !q.judges.some((c) => c.name === 'shandian')) {
-            p.judges = p.judges.filter((c) => c.id !== jc.id);
-            jc._resolved = true;
-            q.judges.push(jc);
-            jc._moved = q;
-          } else {
-            this.toDiscard(jc);
-          }
-        }
+        else this.moveLightningToNext(p, jc);
       } else {
         jc._bad = !success;
         this.toDiscard(jc);

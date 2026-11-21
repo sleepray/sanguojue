@@ -5038,6 +5038,85 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       '官方（移动版）：可对距离为2的角色使用兵粮寸断，不是无限制。实际距离3入选=' + JSON.stringify(bad) + '（应空），距离2全部入选=' + ok2);
   }
 
+  // T296 闪电被无懈抵消：不造成伤害，且闪电传给下家（不能直接弃置）
+  {
+    const g = game([{ name: '甲', skills: [] }, { name: '乙', skills: [] }, { name: '丙', skills: [] }]);
+    const a = g.players[0];
+    const sd = Object.assign(C('shandian', 'spade', 1), { type: 'delayed' });
+    a.judges = [sd];
+    g.players[1].hand = [C('wuxie', 'club', 3)];
+    g.deck = [C('sha', 'heart', 5)];
+    let played = false;
+    g.askWuxie = async (q, card, target, negated) => {
+      if (!played && q.seat === 1) { const c = q.hand.find((x) => x.name === 'wuxie'); played = true; return { cardId: c.id, cards: [c.id] }; }
+      return null;
+    };
+    await g.phaseJudge(a);
+    const moved = g.players[1].judges.some((c) => c.name === 'shandian');
+    t('T296', '无懈抵消闪电后传给下家', a.judges.length === 0 && moved && a.hp === 4,
+      '甲判定区=' + a.judges.length + '（应0），乙判定区含闪电=' + moved + '（应true），甲hp=' + a.hp + '（应4）');
+  }
+
+  // T297 无懈被反无懈：闪电判定生效，3 点雷电伤害，闪电弃置
+  {
+    const g = game([{ name: '甲', skills: [] }, { name: '乙', skills: [] }, { name: '丙', skills: [] }]);
+    const a = g.players[0];
+    const sd = Object.assign(C('shandian', 'spade', 8), { type: 'delayed' });
+    a.judges = [sd];
+    g.players[1].hand = [C('wuxie', 'club', 3)];
+    g.players[2].hand = [C('wuxie', 'diamond', 4)];
+    g.judge = async () => ({ card: C('sha', 'spade', 9) });
+    let n = 0;
+    g.askWuxie = async (q, card, target, negated) => {
+      if (n === 0 && q.seat === 1) { n++; return { cardId: q.hand[0].id, cards: [q.hand[0].id] }; }
+      if (n === 1 && q.seat === 2) { n++; return { cardId: q.hand[0].id, cards: [q.hand[0].id] }; }
+      return null;
+    };
+    await g.phaseJudge(a);
+    t('T297', '无懈被反无懈后闪电判定生效', a.hp === 1, '甲 hp=' + a.hp + '（4-3=1），判定区=' + a.judges.length);
+  }
+
+  // T298 界铁骑：可以拒绝弃同花色牌，不弃则不能使用【闪】
+  {
+    const g = game([{ name: '界马超', skills: ['mashu', 'j_tieji'] }, { name: '甲', skills: [] }]);
+    const ma = g.players[0], tgt = g.players[1];
+    const sha = C('sha', 'spade', 7);
+    const shan = C('shan', 'heart', 2);
+    const spade = C('sha', 'spade', 6);
+    ma.hand = [sha]; tgt.hand = [shan, spade];
+    g.judge = async () => ({ card: C('sha', 'spade', 9) });
+    let asked = false;
+    g.handler = async (seat, req) => {
+      if (req.type === 'chooseOption' && /铁骑/.test(req.reason || '')) return 'yes';
+      if (req.type === 'chooseCards' && /铁骑/.test(req.reason || '')) { asked = true; return []; } // 拒绝弃牌
+      if (req.type === 'response' && req.need === 'shan') return { cardId: shan.id, as: 'shan' };
+      return null;
+    };
+    await g.useVirtualCard(ma, [sha], 'sha', null, [tgt]);
+    t('T298', '界铁骑可拒绝弃同花色牌', asked && tgt.hand.some((c) => c.id === spade.id) && tgt.hp === 3,
+      '询问=' + asked + '（应true，说明给了选项），黑桃仍在手=' + tgt.hand.some((c) => c.id === spade.id) + '（应true），甲hp=' + tgt.hp + '（应3，未闪避）');
+  }
+
+  // T299 界铁骑：弃置同花色牌后可以使用【闪】
+  {
+    const g = game([{ name: '界马超', skills: ['mashu', 'j_tieji'] }, { name: '甲', skills: [] }]);
+    const ma = g.players[0], tgt = g.players[1];
+    const sha = C('sha', 'spade', 7);
+    const shan = C('shan', 'heart', 2);
+    const spade = C('sha', 'spade', 6);
+    ma.hand = [sha]; tgt.hand = [shan, spade];
+    g.judge = async () => ({ card: C('sha', 'spade', 9) });
+    g.handler = async (seat, req) => {
+      if (req.type === 'chooseOption' && /铁骑/.test(req.reason || '')) return 'yes';
+      if (req.type === 'chooseCards' && /铁骑/.test(req.reason || '')) return [spade.id];
+      if (req.type === 'response' && req.need === 'shan') return { cardId: shan.id, as: 'shan' };
+      return null;
+    };
+    await g.useVirtualCard(ma, [sha], 'sha', null, [tgt]);
+    t('T299', '界铁骑弃同花色牌后可闪', !tgt.hand.some((c) => c.id === spade.id) && tgt.hp === 4,
+      '黑桃已弃=' + !tgt.hand.some((c) => c.id === spade.id) + '（应true），甲hp=' + tgt.hp + '（应4，闪避成功）');
+  }
+
   // 汇总（SKIP 不计入失败，单独统计）
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);
