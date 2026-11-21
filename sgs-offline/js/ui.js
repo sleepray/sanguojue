@@ -384,9 +384,17 @@
     const judgeChips = (p.judges || []).length
       ? p.judges.map(function (c) { return '<span class="gi-chip">' + esc(cardDef(c.name).name) + '</span>'; }).join('')
       : '<span class="gi-chip is-empty">无</span>';
+    const buquCards = (p.marks && Array.isArray(p.marks.buqu)) ? p.marks.buqu : [];
+    const buquChips = buquCards.length
+      ? buquCards.map(function (c) {
+          const su = suitOf(c);
+          return '<span class="gi-chip"><b>不屈</b> ' + (su ? '<em style="color:' + (su.color === 'red' ? '#ff8270' : '#e9e1cf') + '">' + su.cn + rankCn(c.rank) + '</em>' : esc(rankCn(c.rank))) + '</span>';
+        }).join('')
+      : '<span class="gi-chip is-empty">无</span>';
     const liveHTML = '<div class="gi-live">' +
       (equipped.length ? '<div class="gi-live-row"><span class="gi-live-label">装备</span><div class="gi-live-chips">' + equipChips + '</div></div>' : '') +
       '<div class="gi-live-row"><span class="gi-live-label">判定</span><div class="gi-live-chips">' + judgeChips + '</div></div>' +
+      (buquCards.length ? '<div class="gi-live-row"><span class="gi-live-label">不屈</span><div class="gi-live-chips">' + buquChips + '</div></div>' : '') +
       '<div class="gi-live-row"><span class="gi-live-label">手牌</span><div class="gi-live-chips"><span class="gi-chip">' + (p.hand ? p.hand.length : 0) + ' 张</span>' +
       (p.chained ? '<span class="gi-chip is-warn">横置</span>' : '') + (p.flipped ? '<span class="gi-chip is-warn">翻面</span>' : '') +
       (p.drank ? '<span class="gi-chip is-warn">酒</span>' : '') + '</div></div></div>';
@@ -2542,7 +2550,10 @@
       if (p.chained) badges.push('<span class="badge-mini is-chain">横置</span>');
       if (p.flipped) badges.push('<span class="badge-mini is-flip">翻面</span>');
       if (p.marks && p.marks.tian) badges.push('<span class="badge-mini is-tian">田×' + p.marks.tian + '</span>');
-      if (p.marks && Array.isArray(p.marks.buqu) && p.marks.buqu.length) badges.push('<span class="badge-mini is-buqu">不屈×' + p.marks.buqu.length + '</span>');
+      if (p.marks && Array.isArray(p.marks.buqu) && p.marks.buqu.length) {
+        const buquTxt = p.marks.buqu.map(function (c) { return suitCnOf(c) + rankCn(c.rank); }).join(' ');
+        badges.push('<span class="badge-mini is-buqu" title="不屈牌：' + esc(buquTxt) + '" data-tip="不屈牌（' + p.marks.buqu.length + '）：' + esc(buquTxt) + '">不屈×' + p.marks.buqu.length + '</span>');
+      }
       if (p.marks && p.marks.huashen && p.marks.huashen.options) badges.push('<span class="badge-mini">化身</span>');
       if (p.marks && Array.isArray(p.marks.stars) && p.marks.stars.length) badges.push('<span class="badge-mini is-stars">星×' + p.marks.stars.length + '</span>');
       if (p.marks && p.marks.baonu) badges.push('<span class="badge-mini is-baonu">暴怒×' + p.marks.baonu + '</span>');
@@ -2719,7 +2730,10 @@
 
     const marks = [];
     if (me.marks && me.marks.tian) marks.push('田 × ' + me.marks.tian);
-    if (me.marks && Array.isArray(me.marks.buqu) && me.marks.buqu.length) marks.push('不屈 × ' + me.marks.buqu.length);
+    if (me.marks && Array.isArray(me.marks.buqu) && me.marks.buqu.length) {
+      marks.push('不屈 × ' + me.marks.buqu.length);
+      me.marks.buqu.forEach(function (c) { marks.push('不屈 ' + suitCnOf(c) + rankCn(c.rank)); });
+    }
     if (me.marks && me.marks.huashen && me.marks.huashen.options) marks.push('化身已展示');
     if (me.marks && Array.isArray(me.marks.stars) && me.marks.stars.length) marks.push('星 × ' + me.marks.stars.length);
     if (me.marks && me.marks.baonu) marks.push('暴怒 × ' + me.marks.baonu);
@@ -4988,6 +5002,9 @@
         if (ev.card !== 'wuxie') sfx('playCard', ev.card, ev.gender || (g.players[ev.seat] && g.players[ev.seat].gender));
         if (ev.card !== 'wuxie') lastTrick = { card: ev.card, seat: ev.seat, targets: (ev.targets || []).slice() };
         if (ev.card === 'tiesuo') chainFx(ev.targets);
+        // 借刀杀人：两段指向（人→持刀者→被杀者）已由 submitPlay 的 transientAim 绘制，
+        // 通用 flashArrows 会再画一遍「人→两个目标」，多出一条错误的「人→被杀者」箭头。
+        else if (ev.card === 'jiedao') { /* 已由两段指向覆盖，跳过通用箭头 */ }
         else flashArrows(ev.seat, ev.targets || []);
       } else if (ev.kind === 'damage') {
         // 受伤语音由 HP 变化分支播武将语音；这里不再叠通用掉血声，避免“错牌/嘈杂”
