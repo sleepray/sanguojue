@@ -107,7 +107,8 @@
     aliveOrder(startSeat, includeStart = false) {
       const n = this.players.length;
       const out = [];
-      for (let i = includeStart ? 0 : 1; i <= n; i++) {
+      // 走完整一圈即可；i<=n 会把起点重复一次（例如 2,3,4,0,1,2）
+      for (let i = includeStart ? 0 : 1; i < n; i++) {
         const p = this.players[(startSeat + i) % n];
         if (p && p.alive) out.push(p);
       }

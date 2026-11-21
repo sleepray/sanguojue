@@ -2318,8 +2318,9 @@
     if (!t || !game || !game.players) return [];
     let base = (t.targetCandidates || []).slice();
     if (t.secondStage === 'jiedao' && sel.targets.length >= 1 && typeof game.legalSecondTargetsFor === 'function') {
-      const second = game.legalSecondTargetsFor(game.players[humanSeat], 'jiedao', sel.targets[0]) || [];
-      if (second.length) base = second;
+      // 第二目标必须严格用合法集合；为空时不能回退到第一阶段的持刀者列表，
+      // 否则「持刀者自己」会被当成可选的被杀目标。
+      base = game.legalSecondTargetsFor(game.players[humanSeat], 'jiedao', sel.targets[0]) || [];
     } else if (t.ordered && sel.targets.length >= 1 && (t.as === 'lijian' || t.skill === 'lijian') && typeof game.legalSecondTargetsFor === 'function') {
       const second = game.legalSecondTargetsFor(game.players[humanSeat], 'lijian', sel.targets[0]) || [];
       if (second.length) base = second;

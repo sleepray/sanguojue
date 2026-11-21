@@ -5189,6 +5189,63 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     t('T305', '3v3 独立池不含神将', gods === 0, '混入神将数=' + gods);
   }
 
+  // T306 aliveOrder 不再重复起点
+  {
+    const g = game([{ name: 'P0', skills: [] }, { name: 'P1', skills: [] }, { name: 'P2', skills: [] }, { name: 'P3', skills: [] }, { name: 'P4', skills: [] }]);
+    const a = g.aliveOrder(2, true).map((p) => p.seat);
+    const b = g.aliveOrder(2, false).map((p) => p.seat);
+    t('T306', 'aliveOrder 不重复起点', JSON.stringify(a) === '[2,3,4,0,1]' && JSON.stringify(b) === '[3,4,0,1]',
+      'includeStart=' + JSON.stringify(a) + '（应[2,3,4,0,1]），exclude=' + JSON.stringify(b) + '（应[3,4,0,1]）');
+  }
+
+  // T307 五谷丰登：从使用者开始按座位顺序选，且人类选中的牌会被正确获得
+  {
+    const g = game([{ name: 'P0', skills: [] }, { name: 'P1', skills: [] }, { name: 'P2', skills: [] }, { name: 'P3', skills: [] }, { name: 'P4', skills: [] }]);
+    const order = [];
+    let pickerId = null;
+    g.deck = [C('sha', 'spade', 7), C('shan', 'heart', 2), C('tao', 'club', 9), C('wuzhong', 'diamond', 4), C('juedou', 'club', 5)];
+    g.askWuxie = async () => null;
+    g.handler = async (p, req) => {
+      if (req.type === 'pickFrom') {
+        order.push(p.seat);
+        const c = p.seat === 2 ? req.cards[1] : req.cards[0];
+        if (p.seat === 2) pickerId = c.id;
+        return c.id;
+      }
+      return null;
+    };
+    const vc = { name: 'wugu', type: 'trick', id: -2 };
+    await g.resolveWugu(g.players[2], vc, g.players.slice());
+    const p2 = g.players[2];
+    const gotSecond = p2.hand.length === 1 && p2.hand[0].id === pickerId;
+    t('T307', '五谷从使用者起顺序取牌且选中生效', JSON.stringify(order) === '[2,3,4,0,1]' && gotSecond,
+      '询问顺序=' + JSON.stringify(order) + '（应[2,3,4,0,1]），P2 选中第二张=' + gotSecond);
+  }
+
+  // T308 借刀杀人：被杀者不能是持武器者本人
+  {
+    const g = game([{ name: '甲', skills: [] }, { name: '乙', skills: [] }]);
+    const a = g.players[0], b = g.players[1];
+    b.equips.weapon = Object.assign(C('qinggang', 'spade', 6), { type: 'equip', subtype: 'weapon' });
+    const legal = g.legalSecondTargetsFor(a, 'jiedao', b.seat);
+    const vc = { name: 'jiedao', type: 'trick', id: -3 };
+    const hpBefore = b.hp;
+    await g.resolveCollateral(a, vc, [b, b]);
+    t('T308', '借刀不能令持刀者杀自己', legal.indexOf(b.seat) < 0 && b.hp === hpBefore && !b.alive === false,
+      '合法第二目标=' + JSON.stringify(legal) + '（不应含' + b.seat + '），乙hp=' + b.hp + '（应' + hpBefore + '不变）');
+  }
+
+  // T309 借刀：使用者空城无手牌时第二目标为空（界面不能回退成持刀者本人）
+  {
+    const g = game([{ name: '甲', skills: ['kongcheng'] }, { name: '乙', skills: [] }]);
+    const a = g.players[0], b = g.players[1];
+    a.hand = [];
+    b.equips.weapon = Object.assign(C('qinggang', 'spade', 6), { type: 'equip', subtype: 'weapon' });
+    const legal = g.legalSecondTargetsFor(a, 'jiedao', b.seat);
+    t('T309', '借刀第二目标为空时不回退到持刀者', legal.length === 0,
+      '合法第二目标=' + JSON.stringify(legal) + '（应空数组）');
+  }
+
   // 汇总（SKIP 不计入失败，单独统计）
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);

@@ -874,6 +874,11 @@
       const killer = targets[0], victim = targets[1];
       if (!killer || !killer.alive) return;
       if (await this.isNullified(vc, killer, p)) return;
+      // 被借刀者不能反过来「杀自己」：必须另有目标
+      if (victim && victim.seat === killer.seat) {
+        this.log(`【借刀杀人】：${this.nameOf(killer)} 不能对自己使用【杀】`, 'info');
+        return;
+      }
       if (!victim || !victim.alive) {
         if (killer.equips.weapon) { this.gainCardFromEquip(p, killer, 'weapon'); }
         return;
@@ -947,10 +952,13 @@
       this.log(`【五谷丰登】亮出：${reveal.map((c) => this.cardText(c)).join('、')}`, 'info');
       this.emit();
       const pool = reveal.slice();
-      this.groupWaiting = targets.filter((q) => q.alive).map((q) => q.seat);
+      // 官方：从使用【五谷丰登】的角色开始，按座位顺序依次选择
+      const order = this.aliveOrder(p.seat, true).filter((q) => targets.indexOf(q) >= 0);
+      const pickOrder = order.length ? order : targets;
+      this.groupWaiting = pickOrder.filter((q) => q.alive).map((q) => q.seat);
       this.emit();
       try {
-        for (const q of targets) {
+        for (const q of pickOrder) {
           if (!q.alive || !pool.length) { this.groupWaiting = this.groupWaiting.filter((x) => x !== q.seat); this.emit(); continue; }
           if (await this.isNullified(vc, q, p)) { this.groupWaiting = this.groupWaiting.filter((x) => x !== q.seat); this.emit(); continue; }
           const pickId = await this.ask(q, { type: 'pickFrom', player: q, cards: pool.slice(), reason: '五谷丰登：选择一张牌获得' });
