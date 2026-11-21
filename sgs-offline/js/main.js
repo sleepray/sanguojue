@@ -755,6 +755,10 @@
         b.classList.toggle('is-on', b.dataset.ai === menu.aiLevel);
       });
     }
+    // 1v1 / 3v3 使用独立将池，武将包勾选对它们无效：隐藏武将包行，避免误导
+    const rowPacks = q('row-packs');
+    const independentPool = menu.mode === '1v1' || menu.mode === '3v3';
+    if (rowPacks) rowPacks.classList.toggle('is-hidden', independentPool);
     const rowDuel = q('row-duel-pool');
     if (rowDuel) rowDuel.classList.toggle('is-hidden', menu.mode !== '1v1');
     const segDuel = q('seg-duel-pool');
@@ -776,8 +780,15 @@
     if (note) {
       const modeText = ddz ? '斗地主 1v2 · 每人 ' : (menu.mode === '1v1' ? '单挑 · 每人 ' : (n + ' 人' + (team ? (menu.mode === '2v2' ? ' 2v2' : ' 3v3') : '局') + '每人 '));
       const deckText = (menu.mode === '1v1' || ddz) ? (ddz ? '斗地主专属 108 张（固定）' : '军争剪裁 108 张（固定）') : (menu.cardPack === 'full' ? '标准+军争 160 张' : '标准 108 张');
-      note.textContent = '已选 ' + menu.packs.length + ' 个武将包 · ' + total + ' 名武将 · ' +
-        modeText + per + ' 张候选 · 牌堆 ' + deckText + ' · 节奏 ' + ({ slow: '慢', normal: '标准', fast: '快' }[menu.pace] || '标准') + ' · AI ' + ({ easy: '简单', normal: '普通', hard: '困难' }[menu.aiLevel] || '普通') + (menu.mode === '1v1' ? ' · 将池 ' + (menu.duelPool === 'classic' ? '经典' : (menu.duelPool === 'new1v1' ? '新1V1（46/50，基础技能近似）' : '全武将')) : '') + (extrasOn ? ' · 扩展已开启' : '');
+      const poolText = menu.mode === '1v1'
+        ? (' · 1v1 将池：' + (menu.duelPool === 'classic' ? '经典' : (menu.duelPool === 'new1v1' ? '新1V1（46/50，基础技能近似）' : '全武将')))
+        : (menu.mode === '3v3' ? ' · 3v3 将池：欢乐33' : '');
+      const head = independentPool
+        ? ('独立将池（不受武将包影响）')
+        : ('已选 ' + menu.packs.length + ' 个武将包 · ' + total + ' 名武将');
+      note.textContent = head + ' · ' + modeText + per + ' 张候选 · 牌堆 ' + deckText + ' · 节奏 ' +
+        ({ slow: '慢', normal: '标准', fast: '快' }[menu.pace] || '标准') + ' · AI ' +
+        ({ easy: '简单', normal: '普通', hard: '困难' }[menu.aiLevel] || '普通') + poolText + (extrasOn ? ' · 扩展已开启' : '');
     }
     const deckRow = q('row-deck');
     const deckBtns = document.querySelectorAll('#seg-deck [data-deck]');
