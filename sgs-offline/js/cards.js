@@ -427,7 +427,7 @@
           await this.resolveAOE(p, vc, targets, 'shan', 1);
           break;
         case 'taoyuan':
-          for (const q of targets) {
+          for (const q of this.orderedAliveTargets(p.seat, targets)) {
             if (!q.alive) continue;
             if (await this.isNullified(vc, q, p)) continue;
             if (q.hp < q.maxHp) await this.recover(q, 1, p, '桃园结义');
@@ -518,6 +518,8 @@
       while (depth++ < 10) {
         let played = null;
         for (const q of this.alivePlayers) {
+          // 自己使用的牌不询问自己是否无懈（反无懈时仍询问：别人无懈你的牌，你可以再反无懈）
+          if (source && q === source && !negated) continue;
           // 不按“手上是否有无懈”预先跳过：所有 AI 都走同一询问流程，
           // 避免通过“谁没有立刻被问/思考停顿”推断手牌。人类只在有可选项时弹窗。
           const r = await this.askWuxie(q, card, target, negated);
@@ -913,11 +915,18 @@
       this.emit();
     },
 
+    // 结算顺序：官方从使用者开始按行动顺序结算（五谷/桃园/南蛮/万箭等）
+    orderedAliveTargets(anchorSeat, targets) {
+      const set = new Set((targets || []).map((q) => q && q.seat));
+      return this.aliveOrder(anchorSeat, true).filter((q) => set.has(q.seat));
+    },
+
     async resolveAOE(p, vc, targets, need, dmg) {
-      this.groupWaiting = targets.filter((q) => q.alive).map((q) => q.seat);
+      const list = this.orderedAliveTargets(p.seat, targets);
+      this.groupWaiting = list.filter((q) => q.alive).map((q) => q.seat);
       this.emit();
       try {
-        for (const q of targets) {
+        for (const q of list) {
           if (!q.alive) { this.groupWaiting = this.groupWaiting.filter((x) => x !== q.seat); this.emit(); continue; }
           if (await this.isNullified(vc, q, p)) { this.groupWaiting = this.groupWaiting.filter((x) => x !== q.seat); this.emit(); continue; }
           const armor = q.equips.armor;

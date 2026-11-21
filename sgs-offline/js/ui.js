@@ -1676,8 +1676,14 @@
           ? { name: '无懈可击', suit: ws.cn, rank: rankCn(wc.rank), color: ws.color, img: 'assets/cards/wuxie.png' }
           : (cardInfoByName('无懈可击') || { name: '无懈可击', suit: '', rank: '', color: '', img: '' });
         const arrow = targetName ? (m[1] + ' → ' + targetName + '：') : (m[1] + '：');
+        // 战报里的名字可能是「你（卧龙诸葛亮）」/「卧龙诸葛亮」/玩家名，需统一解析出施法者，
+        // 否则 playCard 拿不到性别会落到男女混合音频，随机播成异性声音。
+        const casterName = String(m[1] || '').replace(/^你（(.+)）$/, '$1').trim();
         const caster = game && game.players ? game.players.find(function (p) {
-          return p && (p.name === m[1] || (p.general && (p.general.name === m[1] || labelOfGeneral(p.general) === m[1])));
+          if (!p) return false;
+          if (p.name === m[1] || p.name === casterName) return true;
+          if (!p.general) return false;
+          return p.general.name === casterName || labelOfGeneral(p.general) === casterName;
         }) : null;
         // 无懈音频以战报为准：自用/对人用都走这里，避免 recent 路径漏播
         try { sfx('playCard', 'wuxie', caster ? caster.gender : undefined); } catch (e) { /* ignore */ }
@@ -2322,8 +2328,8 @@
       // 否则「持刀者自己」会被当成可选的被杀目标。
       base = game.legalSecondTargetsFor(game.players[humanSeat], 'jiedao', sel.targets[0]) || [];
     } else if (t.ordered && sel.targets.length >= 1 && (t.as === 'lijian' || t.skill === 'lijian') && typeof game.legalSecondTargetsFor === 'function') {
-      const second = game.legalSecondTargetsFor(game.players[humanSeat], 'lijian', sel.targets[0]) || [];
-      if (second.length) base = second;
+      // 同为两段目标：严格使用第二段合法集合，不能回退到第一段候选
+      base = game.legalSecondTargetsFor(game.players[humanSeat], 'lijian', sel.targets[0]) || [];
     }
     return base.filter(function (s) { return game.players[s] && game.players[s].alive; });
   }

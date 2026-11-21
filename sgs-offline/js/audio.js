@@ -271,6 +271,8 @@
           if (gender === 'female') list = g.female;
           else if (gender === 'male') list = g.male;
           if (!list || !list.length) list = g.neutral;
+          // 性别未知时不能退到男女混合列表（会随机播出异性声音），优先男声再女声
+          if (!list || !list.length) list = g.male || g.female;
         }
         if (!list || !list.length) list = idx && idx.cards ? idx.cards[key] : null;
         var fallback = idx && idx.cardFallback ? idx.cardFallback

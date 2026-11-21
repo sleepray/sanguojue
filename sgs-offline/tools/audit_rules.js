@@ -4196,8 +4196,9 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     await g.isNullified(vc, g.players[0], g.players[1]);
     const asks = g._asks.filter((r) => r && r.need === 'wuxie');
     const seats = Array.from(new Set(asks.map((r) => r.player && r.player.seat))).sort();
-    t('T266', '无懈对所有 AI 走询问', seats.length === 3 && asks.every((r) => Array.isArray(r.options)),
-      '询问座位=' + JSON.stringify(seats) + '，询问次数=' + asks.length + '（三人均无无懈仍应各问一次）');
+    // 规则更新：自己的牌不询问自己（source=seat1），其余所有 AI 仍逐个询问，不按手牌预跳过
+    t('T266', '无懈对除施法者外的 AI 走询问', seats.length === 2 && seats.indexOf(1) < 0 && asks.every((r) => Array.isArray(r.options)),
+      '询问座位=' + JSON.stringify(seats) + '，询问次数=' + asks.length + '（除施法者外均无无懈仍应各问一次）');
   }
 
   // T267 风格可复现：同 seed+seat+role+level+mode；不同 seat 可不同；读档同座位不变
@@ -5244,6 +5245,39 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     const legal = g.legalSecondTargetsFor(a, 'jiedao', b.seat);
     t('T309', '借刀第二目标为空时不回退到持刀者', legal.length === 0,
       '合法第二目标=' + JSON.stringify(legal) + '（应空数组）');
+  }
+
+  // T310 无懈可击：自己使用的牌不询问自己；但别人无懈后可反无懈
+  {
+    const g = game([{ name: '甲', skills: [] }, { name: '乙', skills: [] }, { name: '丙', skills: [] }]);
+    const p0 = g.players[0];
+    const asked1 = [];
+    g.askWuxie = async (q) => { asked1.push(q.seat); return null; };
+    const r1 = await g.isNullified({ name: 'wuzhong', type: 'trick' }, p0, p0);
+    const noSelf = asked1.indexOf(0) < 0;
+    const asked2 = [];
+    let playedBy1 = false;
+    g.askWuxie = async (q, card, target, negated) => {
+      asked2.push({ seat: q.seat, negated: !!negated });
+      if (!playedBy1 && q.seat === 1) { playedBy1 = true; return { cardId: q.hand[0].id, cards: [q.hand[0].id] }; }
+      return null;
+    };
+    g.players[1].hand = [C('wuxie', 'club', 3)];
+    const r2 = await g.isNullified({ name: 'wuzhong', type: 'trick' }, p0, p0);
+    const counterAskedSelf = asked2.some((x) => x.seat === 0 && x.negated);
+    t('T310', '无懈不询问自己的牌、反无懈仍可响应', r1 === false && noSelf && r2 === true && counterAskedSelf,
+      '首轮询问=' + JSON.stringify(asked1) + '（不含0），反无懈阶段询问自己=' + counterAskedSelf + '，最终抵消=' + r2);
+  }
+
+  // T311 南蛮/万箭从使用者开始按座位顺序结算
+  {
+    const g = game([{ name: 'P0', skills: [] }, { name: 'P1', skills: [] }, { name: 'P2', skills: [] }, { name: 'P3', skills: [] }, { name: 'P4', skills: [] }]);
+    const order = [];
+    g.askForSha = async (q) => { order.push(q.seat); return null; };
+    g.damage = async () => {};
+    await g.resolveAOE(g.players[2], { name: 'nanman', type: 'trick', id: -4, color: 'black' }, g.alivePlayers.filter((q) => q.seat !== 2), 'sha', 1);
+    t('T311', '南蛮从使用者起顺序结算', JSON.stringify(order) === '[3,4,0,1]',
+      '询问顺序=' + JSON.stringify(order) + '（应[3,4,0,1]）');
   }
 
   // 汇总（SKIP 不计入失败，单独统计）
