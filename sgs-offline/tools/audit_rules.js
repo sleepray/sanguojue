@@ -1115,15 +1115,23 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       '结束阶段询问=' + asked + '，active ' + activeBefore + '→' + p.marks.huashen.active + '（应变化）');
   }
 
-  // T85 斗地主：任意角色阵亡即结束（地主死→农民胜；否则地主胜）
+  // T85 斗地主：地主死→农民胜；两名农民都死→地主胜；只死一名农民游戏继续
   {
-    const mk = () => game([{ name: '地主', role: 'landlord' }, { name: '农1', role: 'farmer' }, { name: '农2', role: 'farmer' }], { mode: 'ddz' });
-    const g1 = mk(); g1.checkWin = SGS.Game.prototype.checkWin.bind(g1);
+    const mk = () => {
+      const gg = game([{ name: '地主', role: 'landlord' }, { name: '农1', role: 'farmer' }, { name: '农2', role: 'farmer' }], { mode: 'ddz' });
+      gg.checkWin = SGS.Game.prototype.checkWin.bind(gg);
+      return gg;
+    };
+    const g1 = mk();
     await g1.kill(g1.players[1], null);
-    const g2 = mk(); g2.checkWin = SGS.Game.prototype.checkWin.bind(g2);
+    const oneFarmerAlive = g1.over === false;
+    await g1.kill(g1.players[2], null);
+    const bothFarmersDead = g1.over === true && g1.winner === 'landlord';
+    const g2 = mk();
     await g2.kill(g2.players[0], null);
-    t('T85', '斗地主任意阵亡结束', g1.over === true && g1.winner === 'landlord' && g2.over === true && g2.winner === 'farmer',
-      '农民阵亡→over=' + g1.over + ',winner=' + g1.winner + '（应true/landlord）；地主阵亡→over=' + g2.over + ',winner=' + g2.winner + '（应true/farmer）');
+    const lordDead = g2.over === true && g2.winner === 'farmer';
+    t('T85', '斗地主：死一名农民不结束', oneFarmerAlive && bothFarmersDead && lordDead,
+      '死1农民继续=' + oneFarmerAlive + '，死2农民地主胜=' + bothFarmersDead + '，地主死农民胜=' + lordDead);
   }
 
   // T86 1v1：独立将池（不受武将包勾选影响）；经典池仅含原版 59 池中可用者
@@ -5115,6 +5123,70 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     await g.useVirtualCard(ma, [sha], 'sha', null, [tgt]);
     t('T299', '界铁骑弃同花色牌后可闪', !tgt.hand.some((c) => c.id === spade.id) && tgt.hp === 4,
       '黑桃已弃=' + !tgt.hand.some((c) => c.id === spade.id) + '（应true），甲hp=' + tgt.hp + '（应4，闪避成功）');
+  }
+
+  // T300 1v1 经典池不得混入神将/变体同名将（按名字过滤的老问题）
+  {
+    let bad = [];
+    for (let seed = 1; seed <= 8; seed++) {
+      const g = new (require('../js/game.js') && SGS.Game)({ mode: '1v1', seed, humanSeat: -1, agents: [], paceFactor: 0, mulligan: false, packs: ['标准', '风', '火', '林', '山', '神'], extras: true, duelPool: 'classic', onUpdate() {} });
+      g.pause = async () => {};
+      g.setup();
+      g.players.forEach((q) => (q.candidates || []).forEach((c) => {
+        if (c.pack === '神' || c.variant) bad.push(c.name + '(' + c.pack + ')');
+      }));
+    }
+    t('T300', '1v1 经典池不含神将/变体', bad.length === 0, '混入=' + JSON.stringify(bad.slice(0, 6)));
+  }
+
+  // T301 克己：未出杀自动跳过弃牌；出过杀才正常弃牌
+  {
+    const mk = (skill, slashCount, hand) => {
+      const g = game([{ name: '吕蒙', skills: [skill] }, { name: '甲', skills: [] }]);
+      const p = g.players[0];
+      p.hp = 3; p.maxHp = 3; p.slashCount = slashCount;
+      p.hand = hand.map((i) => C('sha', 'club', 2 + i));
+      g.handler = async (seat, req) => (req.type === 'chooseCards' ? req.cards.slice(0, req.min || 0).map((c) => c.id) : null);
+      return { g, p };
+    };
+    const a = mk('keji', 0, [1, 2, 3, 4, 5]);
+    await a.g.phaseDiscard(a.p);
+    const skip = a.p.hand.length === 5;
+    const b = mk('keji', 1, [1, 2, 3, 4, 5]);
+    await b.g.phaseDiscard(b.p);
+    const discard = b.p.hand.length === 3;
+    t('T301', '克己满足条件自动跳过、不弹窗', skip && discard,
+      '未出杀手牌=' + a.p.hand.length + '（应5，自动跳过），出过杀手牌=' + b.p.hand.length + '（应3，正常弃牌）');
+  }
+
+  // T303 乐不思蜀被无懈抵消：弃置且不跳过出牌阶段
+  {
+    const g = game([{ name: '甲', skills: [] }, { name: '乙', skills: [] }]);
+    const a = g.players[0];
+    const lebu = Object.assign(C('lebu', 'spade', 6), { type: 'delayed' });
+    a.judges = [lebu];
+    g.players[1].hand = [C('wuxie', 'club', 3)];
+    g.deck = [C('sha', 'heart', 5)];
+    let played = false;
+    g.askWuxie = async (q, card, target, negated) => {
+      if (!played && q.seat === 1) { played = true; return { cardId: q.hand[0].id, cards: [q.hand[0].id] }; }
+      return null;
+    };
+    await g.phaseJudge(a);
+    t('T303', '乐被无懈后弃置且不跳过出牌', a.judges.length === 0 && !a.skip.play,
+      '判定区=' + a.judges.length + '（应0），跳过出牌=' + !!a.skip.play + '（应false）');
+  }
+
+  // T305 3v3 独立池不含神将
+  {
+    let gods = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const g = new SGS.Game({ mode: '3v3', seed, humanSeat: -1, packs: ['标准', '神'], extras: true, onUpdate() {} });
+      g.pause = async () => {};
+      g.setup();
+      g.players.forEach((q) => (q.candidates || []).forEach((c) => { if (c.pack === '神') gods++; }));
+    }
+    t('T305', '3v3 独立池不含神将', gods === 0, '混入神将数=' + gods);
   }
 
   // 汇总（SKIP 不计入失败，单独统计）

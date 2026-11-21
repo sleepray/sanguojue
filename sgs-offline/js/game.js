@@ -154,23 +154,25 @@
       // 武将池：每人 3 张候选（互不重复）
       const enabled = new Set(this.packs);
       let pool = this.shuffle(this.availableGenerals().filter((g) => enabled.has(g.pack)));
+      // 独立将池（1v1/3v3）不包含「神」与变体同名武将：
+      // 经典/新1V1/33 都按“基础武将”组池，否则同名的神·周瑜/界·周瑜会混进经典池。
+      const baseOnly = (g) => g.pack !== '神' && !g.variant;
       if (this.mode === '1v1') {
         if (this.duelPool === 'new1v1') {
           // New1V1 独立将池：7 名晋将 + 39 名项目可用基础将（46/50，技能近似）
-          const base = (GENERALS || []).filter((g) => (NEW_DUEL_BASE_NAMES || []).includes(g.name));
+          const base = (GENERALS || []).filter((g) => (NEW_DUEL_BASE_NAMES || []).includes(g.name) && baseOnly(g));
           pool = this.shuffle((NEW_DUEL_GENERALS || []).concat(base));
         } else {
-          // 原版 1v1 为独立将池（全部免费），不受武将包勾选影响；
-          // 变体扩展仍受 extras 门控（未开启时不会出现）
-          pool = this.shuffle(this.availableGenerals());
+          // 原版 1v1 为独立将池（全部免费），不受武将包勾选影响
+          pool = this.shuffle(this.availableGenerals().filter((g) => g.pack !== '神'));
           if (this.duelPool === 'classic') {
-            const classic = pool.filter((g) => DUEL_POOL.indexOf(g.name) >= 0);
+            const classic = pool.filter((g) => DUEL_POOL.indexOf(g.name) >= 0 && baseOnly(g));
             if (classic.length >= 8) pool = classic; // 2 人 × 4 候选
           }
         }
       } else if (this.mode === '3v3') {
-        // 原版欢乐33为独立将池，不受武将包勾选影响；变体扩展仍受 extras 门控
-        pool = this.shuffle(this.availableGenerals());
+        // 原版欢乐33为独立将池，不受武将包勾选影响（排除神将）
+        pool = this.shuffle(this.availableGenerals().filter((g) => g.pack !== '神'));
       }
       let per = Math.min(5, Math.max(1, Math.floor(pool.length / n)));
       if (this.mode === '1v1') per = Math.min(4, per);
@@ -1069,12 +1071,10 @@
       await this.pause(300);
       await this.skillPhaseHook(p, 'discard');
       if (p.skip.discard) { this.log(`${this.nameOf(p)} 跳过弃牌阶段`, 'turn'); return; }
+      // 克己：未于出牌阶段使用/打出过【杀】时自动跳过弃牌阶段（不再弹窗询问）
       if (p.skills.includes('keji') && p.slashCount === 0) {
-        const res = await this.ask(p, {
-          type: 'chooseOption', player: p, reason: '是否发动【克己】跳过弃牌阶段？',
-          options: [{ id: 'yes', label: '发动克己' }, { id: 'no', label: '正常弃牌' }],
-        });
-        if (res === 'yes') { this.log(`${this.nameOf(p)} 发动【克己】，跳过弃牌阶段`, 'skill'); return; }
+        this.log(`${this.nameOf(p)} 发动【克己】，跳过弃牌阶段`, 'skill');
+        return;
       }
       let limit = Math.max(0, p.hp);
       // 英姿（周瑜 Po）：手牌上限为体力上限
@@ -1915,10 +1915,13 @@
       const alive = this.alivePlayers;
       if (this.ddzMode) {
         const lord = this.players.find((p) => p.role === 'landlord');
-        // 原版斗地主：任意角色阵亡则结束；地主阵亡=农民胜，否则地主胜
-        if (this.players.some((p) => !p.alive)) {
-          const w = (lord && !lord.alive) ? 'farmer' : 'landlord';
-          this.endGame(w, (w === 'farmer' ? '农民获胜！' : '地主获胜！') + (this.ddzMultiplier ? ' · 倍率 ×' + this.ddzMultiplier : ''));
+        const farmers = alive.filter((p) => p.role !== 'landlord');
+        // 斗地主：地主阵亡=农民胜；两名农民全部阵亡=地主胜。
+        // 只死一名农民时游戏继续（由另一名农民继续对抗地主）。
+        if (lord && !lord.alive) {
+          this.endGame('farmer', '农民获胜！' + (this.ddzMultiplier ? ' · 倍率 ×' + this.ddzMultiplier : ''));
+        } else if (this.players.some((p) => p.role === 'landlord') && farmers.length === 0) {
+          this.endGame('landlord', '地主获胜！' + (this.ddzMultiplier ? ' · 倍率 ×' + this.ddzMultiplier : ''));
         }
         return;
       }
