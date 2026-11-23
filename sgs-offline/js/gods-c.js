@@ -59,16 +59,19 @@
     let gained = 0;
     for (const q of others) {
       if (!q.alive) continue;
+      // 官方：随机获得每名其他角色区域里的一张牌（不由神曹操挑选）
       const equipBefore = Object.values(q.equips || {}).filter(Boolean);
       const handBefore = q.hand.length;
       const judgeBefore = (q.judges || []).slice();
-      const picked = await game.pickCardFrom(q, p, { zones: ['hand', 'equip', 'judge'], reason: '归心：获得一张牌' });
+      const pool = [...q.hand, ...Object.values(q.equips || {}).filter(Boolean), ...(q.judges || [])];
+      if (!pool.length) continue;
+      const picked = pool[game.rand(pool.length)];
       if (!picked) continue;
+      // removeAnyCard 只覆盖手牌/装备区；判定区的牌要单独移出
+      if (judgeBefore.indexOf(picked) >= 0) q.judges = q.judges.filter((c) => c.id !== picked.id);
+      else game.removeAnyCard(q, picked.id);
       game.gainSpecific(p, picked);
-      // pickCardFrom 已对装备区/地契触发失去钩子；手牌与判定区在这里补齐
-      if (equipBefore.indexOf(picked) < 0) {
-        await game.afterLoseCards(q, [picked], q.hand.length === handBefore - 1, judgeBefore.indexOf(picked) >= 0);
-      }
+      await game.afterLoseCards(q, [picked], q.hand.length === handBefore - 1, judgeBefore.indexOf(picked) >= 0, equipBefore.indexOf(picked) >= 0);
       gained += 1;
     }
     p.flipped = !p.flipped;
@@ -257,10 +260,12 @@
     }
     if (game.over || !p.alive) return;
     // 2) 所有其他角色弃置装备区里的所有牌
+    let discardedAny = false;
     for (const q of others) {
       if (!q.alive || !q.equips) continue;
       const lost = Object.values(q.equips).filter(Boolean);
       if (!lost.length) continue;
+      discardedAny = true;
       for (const k of Object.keys(q.equips)) q.equips[k] = null;
       game.toDiscard(lost);
       await game.afterLoseCards(q, lost, false, false, true);
@@ -270,9 +275,16 @@
     // 3) 所有其他角色弃置四张手牌（不足则全弃）
     for (const q of others) {
       if (!q.alive || !q.hand.length) continue;
+      const before = q.hand.length;
       await discardHandForShenfen(game, q);
+      if (q.hand.length < before) discardedAny = true;
     }
-    // 4) 最后你翻面
+    // 4) 最后你翻面（官方「若如此做」：没有任何角色弃牌时不翻面）
+    if (!discardedAny) {
+      game.log('【神愤】：其他角色均无牌可弃，不翻面', 'info');
+      game.emit();
+      return;
+    }
     p.flipped = !p.flipped;
     game.log(`${game.nameOf(p)} 因【神愤】翻面${p.flipped ? '（背面朝上，将跳过下个回合）' : ''}`, 'skill');
     game.emit();

@@ -763,7 +763,8 @@
           await this.afterLoseCards(p, [c], true);
           this.log(`${this.nameOf(p)} 对 ${this.nameOf(targets[0])} 发动【反间】，展示 ${this.cardText(c)}（选择：${D.SUITS[suit] ? D.SUITS[suit].name : '?'}）`, 'skill');
           this.emit();
-          if (c.suit !== suit) await this.damage({ source: p, target: targets[0], amount: 1, reason: '反间' });
+          const effSuit = (typeof this.suitOf === 'function') ? this.suitOf(p, c) : c.suit;
+          if (effSuit !== suit) await this.damage({ source: p, target: targets[0], amount: 1, reason: '反间' });
           return;
         }
         case 'lijian': {
@@ -887,18 +888,17 @@
           const c = cards[0];
           const slot = c.subtype;
           if (!slot || c.type !== 'equip') { this.log('【直谏】只能置入装备牌', 'info'); return; }
-          const prev = targets[0].equips[slot];
-          p.hand = p.hand.filter((x) => x.id !== c.id);
-          if (prev) {
-            // 官方：目标装备栏已有牌时替换原装备
-            targets[0].equips[slot] = null;
-            this.toDiscard([prev]);
-            this.afterLoseCards(targets[0], [prev]);
+          // 官方：不可替换原装备（目标对应装备槽必须为空）
+          if (targets[0].equips[slot]) {
+            this.log(`【直谏】：${this.nameOf(targets[0])} 该装备栏已有装备，不可替换`, 'info');
+            this.emit();
+            return;
           }
+          p.hand = p.hand.filter((x) => x.id !== c.id);
           targets[0].equips[slot] = c;
           await this.afterLoseCards(p, [c]);
           this.drawCards(p, 1, '直谏');
-          this.log(`${this.nameOf(p)} 对 ${this.nameOf(targets[0])} 发动【直谏】${prev ? '（替换原装备）' : ''}`, 'skill');
+          this.log(`${this.nameOf(p)} 对 ${this.nameOf(targets[0])} 发动【直谏】`, 'skill');
           return;
         }
         case 'luanwu': {
@@ -968,6 +968,15 @@
           p.used.zhiba = true;
           const lord = this.lord;
           if (!lord || !lord.alive) return;
+          // 官方（BWIKI 孙策·经典）：若你已觉醒，你可以拒绝此拼点
+          if (lord.once && lord.once.hunzi) {
+            const refuse = await this.askOption(lord, '【制霸】：是否拒绝此拼点？', ['yes', 'no'], ['拒绝', '接受']);
+            if (refuse === 'yes') {
+              this.log(`${this.nameOf(lord)} 拒绝 ${this.nameOf(p)} 的【制霸】拼点`, 'skill');
+              this.emit();
+              return;
+            }
+          }
           const win = await this.pindian(p, lord, '制霸');
           const pi = this._pindianCards || [];
           if (!win) {
@@ -1539,17 +1548,23 @@
           if (t) { this.drawCards(t, Math.max(1, p.maxHp - p.hp), '放逐'); t.flipped = true; this.log(`${this.nameOf(t)} 被【放逐】摸牌并翻面`, 'skill'); }
         }
       }
+      // 新生（左慈）：官方「当你受到 1 点伤害后，你可以随机获得一张新的『化身』牌」
+      // → 每 1 点伤害各触发一次，且可以不发动（BWIKI 左慈·经典版本）。
       if (has(p, 'xinsheng') && p.marks.huashen) {
         const h = p.marks.huashen;
-        if (h.options.length < 4) {
+        const points = Math.max(1, Number(amount) || 1);
+        for (let i = 0; i < points; i++) {
+          if (!p.alive) break;
+          if (h.options.length >= 4) break;
+          const r = await this.askOption(p, '【新生】：是否随机获得一张新的「化身」牌？', ['yes', 'no'], ['发动', '放弃']);
+          if (r !== 'yes') break;
           const used = new Set(h.options.map((o) => o.general.id));
           const pool = this.availableGenerals().filter((g) => !used.has(g.id) && g.id !== p.general.id);
-          if (pool.length) {
-            const g = pool[this.rand(pool.length)];
-            h.options.push({ general: g, skill: null }); // 具体技能在展示时选择
-            this.log(`${this.nameOf(p)} 发动【新生】，获得新的化身：${g.name}`, 'skill');
-            this.emit();
-          }
+          if (!pool.length) break;
+          const g = pool[this.rand(pool.length)];
+          h.options.push({ general: g, skill: null }); // 具体技能在展示时选择
+          this.log(`${this.nameOf(p)} 发动【新生】，获得新的化身：${g.name}`, 'skill');
+          this.emit();
         }
       }
       if (has(p, 'tuntian')) { /* 失去牌时判定 */ }

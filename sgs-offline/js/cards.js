@@ -15,7 +15,7 @@
     { skill: 'longdan', as: 'sha', hand: true, test: (c) => c.name === 'shan' },
     { skill: 'qixi', as: 'guohe', hand: false, test: (c) => c.color === 'black' },
     { skill: 'guose', as: 'lebu', hand: false, test: (c) => c.suit === 'diamond' },
-    { skill: 'huoji', as: 'huogong', hand: true, test: (c) => c.color === 'red' && c.type !== 'delayed' },
+    { skill: 'huoji', as: 'huogong', hand: true, test: (c) => c.color === 'red' },
     { skill: 'lianhuan', as: 'tiesuo', hand: true, test: (c) => c.suit === 'club' },
     { skill: 'duanliang', as: 'bingliang', hand: false, test: (c) => c.color === 'black' && (c.type === 'basic' || c.type === 'equip') },
     { skill: 'jiuchi', as: 'jiu', hand: true, test: (c) => c.suit === 'spade' },
@@ -167,7 +167,9 @@
         const wsDiamond = !!(p.skills.includes('j_wusheng') && c1 && this.suitOf(p, c1) === 'diamond');
         for (const q of others) {
           if (q.skills.includes('kongcheng') && q.hand.length === 0) continue;
-          if ((p.flags && p.flags.tianyiWin) || zhaRed || wsDiamond || this.inAttackRange(p, q)) res.push(q.seat);
+          // 界烈弓①：你对你计算与其距离不大于【杀】点数的其他角色使用此【杀】无距离限制
+          const jLiegong = !!(p.skills.includes('j_liegong') && c1 && this.distance(p, q) <= (c1.rank || 0));
+          if ((p.flags && p.flags.tianyiWin) || zhaRed || wsDiamond || jLiegong || this.inAttackRange(p, q)) res.push(q.seat);
         }
       } else if (asName === 'juedou') {
         for (const q of others) {
@@ -202,7 +204,8 @@
           res.push(q.seat);
         }
       } else if (asName === 'huogong') {
-        for (const q of others) if (q.hand.length) res.push(q.seat);
+        // 官方规则集 3.0：使用目标「一名有手牌的角色」，包括自己
+        for (const q of [p].concat(others)) if (q.hand.length) res.push(q.seat);
       } else if (asName === 'jiedao') {
         for (const q of others) if (q.equips.weapon) res.push(q.seat);
       } else if (asName === 'tiesuo') {
@@ -725,10 +728,19 @@
           const r = await this.askOption(p, `【烈弓】：是否令 ${this.nameOf(target)} 不能使用【闪】？`, ['yes', 'no'], ['发动', '不发动']);
           if (r === 'yes') { noShan = true; this.log(`【烈弓】：${this.nameOf(target)} 不能使用【闪】`, 'skill'); }
         }
-        // 烈弓（黄忠 Po）：仅出牌阶段触发（与基础 liegong 的时机差异）
-        if (!p.flags.noSkills && p.skills.includes('j_liegong') && this.phase === 'play' && (target.hand.length >= p.hp || target.hand.length <= this.attackRange(p))) {
-          const r = await this.askOption(p, `【烈弓】：是否令 ${this.nameOf(target)} 不能使用【闪】？`, ['yes', 'no'], ['发动', '不发动']);
-          if (r === 'yes') { noShan = true; this.log(`【烈弓（出牌阶段）】：${this.nameOf(target)} 不能使用【闪】`, 'skill'); }
+        // 烈弓（界黄忠，OL 界限突破）：
+        // ① 对距离不大于【杀】点数的角色使用此【杀】无距离限制（在 legalTargetsFor 处理）
+        // ② 指定目标后，可执行符合条件的项：1.你手牌数不小于其→其不能【闪】；2.你体力值不大于其→此【杀】伤害+1
+        if (!p.flags.noSkills && p.skills.includes('j_liegong')) {
+          const c1 = p.hand.length >= target.hand.length;
+          const c2 = p.hp <= target.hp;
+          if (c1 || c2) {
+            const r = await this.askOption(p, `【烈弓】：是否对 ${this.nameOf(target)} 发动？${c1 ? '（其不能使用【闪】）' : ''}${c2 ? '（此【杀】伤害+1）' : ''}`, ['yes', 'no'], ['发动', '不发动']);
+            if (r === 'yes') {
+              if (c1) { noShan = true; this.log(`【烈弓】：${this.nameOf(target)} 不能使用【闪】`, 'skill'); }
+              if (c2) { target.flags = target.flags || {}; target.flags._liegongDmg = 1; this.log(`【烈弓】：此【杀】对 ${this.nameOf(target)} 伤害+1`, 'skill'); }
+            }
+          }
         }
         // 诈降：本回合红色【杀】不能被抵消
         if (p.skills.includes('j_zhaxiang') && p.flags && p.flags.zhaxiang && vc.color === 'red') {
@@ -796,7 +808,8 @@
           if (dodged) continue;
         }
         // 命中
-        let dmg = 1 + bonus + (vc._juzhongBonus || 0);
+        let dmg = 1 + bonus + (vc._juzhongBonus || 0) + (target.flags && target.flags._liegongDmg ? 1 : 0);
+        if (target.flags && target.flags._liegongDmg) target.flags._liegongDmg = 0;
         if (p.skills.includes('j_luoyi') && p.flags && p.flags.luoyiBonus) dmg += 1; // 裸衣（许褚 Po）
         if (p.flags && p.flags.yijueTargets && p.flags.yijueTargets[target.seat] && vc.suit === 'heart') dmg += 1; // 义绝（黑）：红桃杀 +1
         if (p.equips.weapon && p.equips.weapon.name === 'gudingdao' && target.hand.length === 0) { dmg += 1; this.log('【古锭刀】目标无手牌，伤害 +1', 'info'); }

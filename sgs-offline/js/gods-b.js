@@ -45,7 +45,7 @@
     const pick = await this.askOption(
       p,
       '【琴音】：是否令所有角色各回复 1 点体力，或令所有角色各失去 1 点体力？',
-      ['heal', 'lose'], ['所有角色各回复 1 点体力', '所有角色各失去 1 点体力'],
+      ['heal', 'lose', 'no'], ['所有角色各回复 1 点体力', '所有角色各失去 1 点体力', '不发动'],
     );
     // 超时 / AI 未给出有效选择（null、undefined、空串）一律视为不发动
     if (pick !== 'heal' && pick !== 'lose') return false;
@@ -166,9 +166,28 @@
     const needCost = alloc.some((n) => n >= 2);
     let cost = [];
     if (needCost) {
-      cost = this.shenYeyanCostCards(p);
-      if (cost.length < 4) {
+      // 官方：弃置四种花色的手牌各一张——由玩家自己选，不由引擎自动挑
+      const suitsInHand = new Set((p.hand || []).map((c) => this.suitOf(p, c)).filter(Boolean));
+      if (suitsInHand.size < 4) {
         this.log('业炎：花色不足，无法分配2点以上', 'info');
+        this.emit();
+        return;
+      }
+      for (let attempt = 0; attempt < 3 && !cost.length; attempt++) {
+        const pool = (p.hand || []).slice();
+        const sel = await this.ask(p, {
+          type: 'chooseCards', player: p, cards: pool, min: 4, max: 4,
+          reason: '业炎：弃置四种花色的手牌各一张（共 4 张）',
+        });
+        const picked = (Array.isArray(sel) ? sel : [])
+          .map((x) => this.findCard ? this.findCard(p, x && x.id != null ? x.id : x) : x)
+          .filter(Boolean);
+        const suits = new Set(picked.map((c) => this.suitOf(p, c)));
+        if (picked.length === 4 && suits.size === 4) cost = picked;
+        else if (attempt < 2) this.log('业炎：需要四种不同花色的手牌各一张，请重新选择', 'info');
+      }
+      if (cost.length < 4) {
+        this.log('业炎：未选出四种花色，取消发动', 'info');
         this.emit();
         return;
       }

@@ -161,8 +161,20 @@
       }
       let max = 0;
       for (const q of cands) max = Math.max(max, q.marks.mengyan);
-      // 并列时按座位序取第一名（官方未规定选择者，且引擎不允许再询问已阵亡角色）
-      const who = cands.find((q) => q.marks.mengyan === max);
+      // 官方：由神关羽（阵亡者）选择一名拥有最多「梦魇」的角色；并列时必须由神关羽一方选择
+      const tied = cands.filter((q) => q.marks.mengyan === max);
+      let who = tied[0];
+      if (tied.length > 1) {
+        let sel = null;
+        try {
+          sel = await this.askDead(dead, {
+            type: 'chooseTargets', player: dead, candidates: tied.map((q) => q.seat), min: 1, max: 1,
+            reason: '武魂：选择一名拥有最多「梦魇」的角色进行判定',
+          });
+        } catch (e) { sel = null; }
+        const picked = Array.isArray(sel) && sel.length ? this.players[sel[0]] : null;
+        if (picked && picked.alive) who = picked;
+      }
       this.log(`${this.nameOf(dead)} 发动【武魂】，令拥有最多「梦魇」标记（${max} 枚）的 ${this.nameOf(who)} 判定`, 'skill');
       this.emit();
       const j = await this.judge(who, '武魂');

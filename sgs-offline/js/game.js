@@ -419,6 +419,20 @@
 
     // ---------------- agent / 询问 ----------------
     agentOf(p) { return this.agents[p.seat] || this.agents[0]; }
+    // 死亡瞬间仍需由死者本人做出的选择（如武魂并列时由神关羽选择）。
+    // 与 ask() 的区别：不做 alive 检查，但仍然走该座位的 agent（人类走 UI）。
+    async askDead(p, req) {
+      if (!p) return null;
+      const agent = this.agentOf(p);
+      if (!agent || typeof agent.decide !== 'function') return null;
+      req.player = p;
+      this.pendingRequest = req;
+      this.emit();
+      let res;
+      try { res = await agent.decide(req); } finally { this.pendingRequest = null; }
+      this.emit();
+      return res;
+    }
     async ask(p, req) {
       // 已阵亡角色不得再被询问（死亡技能/响应一律不再向死者发请求）
       if (!p || !p.alive) return null;
@@ -1880,6 +1894,9 @@
       p.revealed = true;
       p.deathTurn = this.turnCount;
       this.log(`${this.nameOf(p)} 阵亡（身份：${this.roleName(p.role)}）`, 'death');
+      // 官方 FAQ：阵亡时若已满足游戏结束条件，死亡技能（如武魂）不能再发动
+      this.checkWin();
+      if (this.over) { this.emit(); return; }
       await this.skillTrigger('onDeath', p, { killer: source, dead: p });
       for (const q of this.alivePlayers) { if (q.seat !== p.seat && q.skills.includes('xingshang')) await this.skillXingshang(q, p); }
       this.recent.push({ kind: 'death', seat: p.seat });

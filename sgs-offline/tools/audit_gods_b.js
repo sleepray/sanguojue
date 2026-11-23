@@ -137,6 +137,7 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       if (req.type === 'chooseTargets' && /业炎/.test(req.reason)) return [1, 2];
       if (req.type === 'chooseOption' && /业炎/.test(req.reason)) { alloc += 1; return alloc === 1 ? '2' : '0'; }
       if (req.type === 'chooseOption' && /琴音/.test(req.reason)) return null; // 代价弃 4 张会触发琴音，这里不发动
+      if (req.type === 'chooseCards' && /业炎/.test(req.reason || '')) return req.cards.map((c) => c.id);
       return null;
     };
     const act = g.buildPlayActions(g.players[0]).find((a) => a.skill === 'shen_yeyan');
@@ -329,6 +330,31 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     await g.phaseEnd(p);
     t('Y18', '狂风：贴给自己时保留（From 判定避免同回合误清）', p.marks.kuangfeng === 1 && p.marks.kuangfengFrom === 3,
       '自己狂风=' + p.marks.kuangfeng + '（应1），From=' + p.marks.kuangfengFrom + '（应3）');
+  }
+
+  // ---------- T316 业炎：四种花色由玩家自选 ----------
+  {
+    const g = game([{ name: '神周瑜', skills: ['shen_qinyin', 'shen_yeyan'] }, { name: '甲' }]);
+    const p = g.players[0], tgt = g.players[1];
+    const cards = [C('sha', 'spade', 3), C('sha', 'heart', 4), C('sha', 'club', 5), C('sha', 'diamond', 6), C('sha', 'spade', 7)];
+    p.hand = cards.slice();
+    let costAsked = 0;
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseTargets') return [tgt.seat];
+      if (req.type === 'chooseOption' && /业炎/.test(req.reason || '')) return '2';
+      if (req.type === 'chooseCards' && /业炎/.test(req.reason || '')) {
+        costAsked++;
+        const want = new Set(['spade', 'heart', 'club', 'diamond']);
+        const picked = [];
+        for (const c of req.cards) { if (want.has(c.suit)) { want.delete(c.suit); picked.push(c.id); } }
+        return picked;
+      }
+      return null;
+    };
+    await g.shenYeyan(p, { targets: [tgt.seat] });
+    const paid = p.hand.length === 1;
+    t('Y19', '业炎四花色由玩家选择', costAsked === 1 && paid,
+      '选牌询问=' + costAsked + '（应1），付代价后手牌=' + p.hand.length + '（应1）');
   }
 
   const pass = results.filter((r) => r.pass).length;

@@ -50,6 +50,7 @@ function game(specs) {
     return r;
   };
   g.emit = () => {};
+  g.askDead = async (p, req) => { req.player = p; return g.handler(p, req); };
   return g;
 }
 let pass = 0, fail = 0;
@@ -237,13 +238,30 @@ const suitsOf = (p) => [...new Set(p.hand.map((c) => c.suit))].join(',');
       `未抛异常=${ok} 日志=${g.logs.filter((l) => /攻心/.test(l.text)).map((l) => l.text).join(' | ')}`);
   }
 
-  // ---------- T13 武魂 1v1：先结算武魂，再判胜负 ----------
+  // ---------- T13 武魂 1v1：已满足游戏结束条件时不能发动（官方 FAQ） ----------
   {
     const g = game([{ name: '神关羽', skills: ['shen_wushen', 'shen_hun'], hp: 1 }, { name: '甲' }]);
     g.deck = [C('sha', 'club', 5)];
     await g.damage({ source: g.players[1], target: g.players[0], amount: 1 });
-    t('武魂 1v1 中先结算再判胜负', !g.players[0].alive && !g.players[1].alive && g.logs.some((l) => /【武魂】/.test(l.text)),
-      `神关羽存活=${g.players[0].alive} 甲存活=${g.players[1].alive} over=${g.over}`);
+    t('武魂 已结束的对局不能发动', !g.players[0].alive && g.players[1].alive && g.over === true && !g.logs.some((l) => /【武魂】/.test(l.text)),
+      `神关羽存活=${g.players[0].alive} 甲存活=${g.players[1].alive} over=${g.over} 有武魂=${g.logs.some((l) => /【武魂】/.test(l.text))}`);
+  }
+
+  // ---------- T14 武魂：并列最多「梦魇」时由神关羽选择 ----------
+  {
+    const g = game([{ name: '神关羽', skills: ['shen_wushen', 'shen_hun'], hp: 5 }, { name: '甲' }, { name: '乙' }]);
+    const dead = g.players[0], a = g.players[1], b = g.players[2];
+    dead.alive = false;
+    a.marks.mengyan = 3; b.marks.mengyan = 3;
+    let chose = null;
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseTargets' && /武魂/.test(req.reason || '')) { chose = b.seat; return [b.seat]; }
+      return null;
+    };
+    g.deck = [C('tao', 'heart', 3)];
+    g.judge = async () => ({ card: C('tao', 'heart', 3) });
+    await g.shenHunResolve(dead);
+    t('武魂 并列由神关羽选择', chose === b.seat, `选择目标=${chose}（应${b.seat}，而非按座位取甲）`);
   }
 
   console.log(`\nSUMMARY pass=${pass} fail=${fail} total=${pass + fail}`);

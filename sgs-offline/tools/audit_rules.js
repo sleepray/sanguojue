@@ -1353,11 +1353,34 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     const A = { id: 994, name: 'A', hp: 4, kingdom: '蜀', gender: 'male', skills: ['rende'], pack: 'x' };
     const B = { id: 995, name: 'B', hp: 4, kingdom: '蜀', gender: 'male', skills: ['jijiang'], pack: 'x' };
     p.marks.huashen = { options: [{ general: A, skill: null }, { general: B, skill: null }], active: 0 };
+    g.handler = async (pl, req) => (req.type === 'chooseOption' && /新生/.test(req.reason || '') ? 'yes' : null);
     await g.skillAfterDamage(p, { source: null, amount: 1 });
     const h = p.marks.huashen;
     const newOpt = h.options[2];
     t('T99', '新生加入化身池', h.options.length === 3 && !!newOpt && newOpt.skill === null,
       '新生后化身池=' + h.options.length + '（应3），新牌未预授予技能=' + (!!newOpt && newOpt.skill === null));
+  }
+
+  // T99b 新生：每 1 点伤害各触发一次，且可以选择放弃
+  {
+    const g = game([{ name: '左慈', skills: ['huashen', 'xinsheng'], hp: 3, maxHp: 3 }]);
+    const p = g.players[0];
+    p.marks.huashen = { options: [], active: null };
+    let asked = 0;
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /新生/.test(req.reason || '')) { asked++; return 'yes'; }
+      return null;
+    };
+    await g.skillAfterDamage(p, { source: null, amount: 2 });
+    const got = p.marks.huashen.options.length;
+    const g2 = game([{ name: '左慈', skills: ['huashen', 'xinsheng'], hp: 3, maxHp: 3 }]);
+    const p2 = g2.players[0];
+    p2.marks.huashen = { options: [], active: null };
+    g2.handler = async (pl, req) => (req.type === 'chooseOption' && /新生/.test(req.reason || '') ? 'no' : null);
+    await g2.skillAfterDamage(p2, { source: null, amount: 1 });
+    const declined = p2.marks.huashen.options.length === 0;
+    t('T99b', '新生每点伤害触发且可放弃', asked === 2 && got === 2 && declined,
+      '询问次数=' + asked + '（应2），获得=' + got + '（应2），放弃后=' + p2.marks.huashen.options.length + '（应0）');
   }
 
   // T100 化身获得觉醒技后可触发（魂姿）
@@ -2904,24 +2927,30 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       `定义/文案=${defs}，全部被引用=${usedOk}，基础将泄漏=${baseLeak}（应false），7 将指向=${mapOk}`);
   }
 
-  // T189 烈弓（黄忠 Po）：仅出牌阶段触发；非出牌阶段不询问
+  // T189 烈弓（界黄忠，OL 现行）：①距离≤杀点数无距离限制；②手牌数/体力条件分别生效
   {
-    const mk = (phase) => {
-      const g = game([{ name: '黄忠', skills: ['j_liegong'], hp: 4 }, { name: '甲', hp: 4 }]);
-      g.players[1].hand = [C('sha', 'spade', 1), C('sha', 'spade', 2), C('sha', 'spade', 3), C('sha', 'spade', 4)];
-      g.phase = phase;
-      let n = 0;
-      g.handler = async (pl, req) => { if (req.type === 'chooseOption' && /烈弓/.test(req.reason || '')) { n++; return 'yes'; } return null; };
-      return { g, n: () => n };
+    const g = game([{ name: '黄忠', skills: ['j_liegong'], hp: 4, maxHp: 4 }, { name: '甲', hp: 4 }, { name: '乙', hp: 4 }, { name: '丙', hp: 4 }]);
+    const p = g.players[0], a = g.players[1], b = g.players[2];
+    // 无武器，攻击范围 1；乙距离为 2
+    const sha2 = C('sha', 'spade', 2), sha1 = C('sha', 'spade', 1);
+    p.hand = [sha2, sha1];
+    const legalSha2 = g.legalTargetsFor(p, 'sha', null, [sha2]);
+    const legalSha1 = g.legalTargetsFor(p, 'sha', null, [sha1]);
+    const distOk = legalSha2.indexOf(b.seat) >= 0 && legalSha1.indexOf(b.seat) < 0;
+    // ② 手牌数不小于其 + 体力值不大于其：不能闪 + 伤害+1
+    p.hand = [sha2, C('sha', 'club', 3), C('sha', 'club', 4)];
+    a.hand = [C('shan', 'heart', 2)];
+    p.hp = 4; a.hp = 4;
+    let shanAsked = false;
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /烈弓/.test(req.reason || '')) return 'yes';
+      if (req.type === 'response' && req.need === 'shan') { shanAsked = true; return { cardId: a.hand[0].id, as: 'shan' }; }
+      return null;
     };
-    const a = mk('play');
-    await a.g.resolveSlash(a.g.players[0], { id: 501, name: 'sha', type: 'basic', suit: 'spade', rank: 5, color: 'black', cards: [] }, [a.g.players[1]]);
-    const playOk = a.n() === 1 && a.g.players[1].hp === 3;
-    const b = mk('judge');
-    await b.g.resolveSlash(b.g.players[0], { id: 502, name: 'sha', type: 'basic', suit: 'spade', rank: 5, color: 'black', cards: [] }, [b.g.players[1]]);
-    const timingOk = b.n() === 0 && b.g.players[1].hp === 3;
-    t('T189', '烈弓（界）仅出牌阶段', playOk && timingOk,
-      `出牌阶段询问=${a.n()}/命中=${a.g.players[1].hp === 3}，判定阶段询问=${b.n()}（应0）`);
+    await g.resolveSlash(p, { id: 501, name: 'sha', type: 'basic', suit: 'spade', rank: 2, color: 'black', cards: [sha2] }, [a]);
+    const effectOk = !shanAsked && a.hp === 2;
+    t('T189', '界烈弓：距离与两项效果', distOk && effectOk,
+      `距离≤2可杀=${legalSha2.indexOf(b.seat) >= 0}，距离>1的杀不可杀=${legalSha1.indexOf(b.seat) < 0}；未问闪=${!shanAsked}，甲hp=${a.hp}（应2）`);
   }
 
   // T190 涯角：回合外使用牌，类型相同给牌；不同弃攻击范围内角色一张
@@ -5327,6 +5356,90 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     await g.resolveAOE(g.players[2], { name: 'nanman', type: 'trick', id: -4, color: 'black' }, g.alivePlayers.filter((q) => q.seat !== 2), 'sha', 1);
     t('T311', '南蛮从使用者起顺序结算', JSON.stringify(order) === '[3,4,0,1]',
       '询问顺序=' + JSON.stringify(order) + '（应[3,4,0,1]）');
+  }
+
+  // T313 火计：红色延时锦囊也可当【火攻】（官方规则集：一张红色手牌）
+  {
+    const g = game([{ name: '卧龙诸葛亮', skills: ['bazhen', 'huoji', 'kanpo'] }, { name: '甲', skills: [] }]);
+    const p = g.players[0];
+    const redLebu = g.makeCard('lebu', 'heart', 6, 9101);
+    p.hand = [redLebu];
+    const acts = g.buildPlayActions(p);
+    const ok = acts.some((a) => a && a.as === 'huogong' && (a.subcards || []).indexOf(redLebu.id) >= 0);
+    t('T313', '火计可用红色延时锦囊', ok, '红色【乐不思蜀】可当火攻=' + ok);
+  }
+
+  // T314 制霸：已觉醒的孙策可以拒绝拼点
+  {
+    const g = game([{ name: '甘宁', skills: ['zhiba'] }, { name: '孙策', skills: ['jiang', 'hunzi', 'zhiba'], role: 'lord' }]);
+    g.lordSeat = 1;
+    const user = g.players[0], lord = g.players[1];
+    lord.once.hunzi = true;
+    const c1 = g.makeCard('sha', 'spade', 3, 9201);
+    user.hand = [c1];
+    let pindianAsked = 0, refused = false;
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /制霸/.test(req.reason || '')) { refused = true; return 'yes'; }
+      if (req.type === 'chooseCards') { pindianAsked++; return req.cards && req.cards[0] ? [req.cards[0].id] : []; }
+      return null;
+    };
+    await g.useSkillAction(user, { kind: 'skill', skill: 'zhiba', cards: [c1.id], targets: [] });
+    t('T314', '制霸：觉醒后可拒绝拼点', refused && pindianAsked === 0,
+      '出现拒绝询问=' + refused + '，拼点选牌=' + pindianAsked + '（应0）');
+  }
+
+  // T315 琴音：可以选择不发动
+  {
+    const g = game([{ name: '神周瑜', skills: ['shen_qinyin', 'shen_yeyan'] }, { name: '甲', skills: [] }]);
+    const p = g.players[0];
+    p.hp = 3;
+    g.handler = async (pl, req) => (req.type === 'chooseOption' && /琴音/.test(req.reason || '') ? 'no' : null);
+    await g.afterLoseCards(p, [g.makeCard('sha', 'spade', 3, 9301), g.makeCard('sha', 'club', 4, 9302)], true);
+    t('T315', '琴音有不发动入口', p.hp === 3, '选择不发动后 hp=' + p.hp + '（应3）');
+  }
+
+  // T318 神将当主公：体力上限 +1
+  {
+    const g = game([{ name: '甲', skills: [], role: 'lord' }]);
+    const god = D.GENERALS.find((x) => x.id === 201);
+    g.initGeneral(g.players[0], god);
+    t('T318', '神将主公体力上限 +1', g.players[0].maxHp === god.hp + 1,
+      '神关羽主公 maxHp=' + g.players[0].maxHp + '（应' + (god.hp + 1) + '）');
+  }
+
+  // T320 火攻：可以对有手牌的自己使用（官方规则集：一名有手牌的角色）
+  {
+    const g = game([{ name: '卧龙诸葛亮', skills: ['huoji'], hp: 3 }, { name: '甲', skills: [] }]);
+    const p = g.players[0];
+    const hg = g.makeCard('huogong', 'club', 5, 9601);
+    p.hand = [hg];
+    const legal = g.legalTargetsFor(p, 'huogong', null, [hg]);
+    t('T320', '火攻可对自己使用', legal.indexOf(p.seat) >= 0, '合法目标=' + JSON.stringify(legal) + '（应含' + p.seat + '）');
+  }
+
+  // T321 直谏：目标同栏已有装备时不可替换
+  {
+    const mk = (occupied) => {
+      const g = game([{ name: '孙乾', skills: ['zhijian'] }, { name: '甲', skills: [] }]);
+      const p = g.players[0], q = g.players[1];
+      const eq = g.makeCard('bagua', 'spade', 2, 9701);
+      p.hand = [eq];
+      q.equips.armor = occupied ? g.makeCard('renwang', 'club', 2, 9702) : null;
+      g.handler = async (pl, req) => {
+        if (req.type === 'chooseTargets') return [q.seat];
+        if (req.type === 'chooseCards') return [eq.id];
+        return null;
+      };
+      return { g, p, q, eq };
+    };
+    const a = mk(true);
+    await a.g.useSkillAction(a.p, { kind: 'skill', skill: 'zhijian', cards: [a.eq.id], targets: [a.q.seat] });
+    const blocked = a.p.hand.some((c) => c.id === a.eq.id) && a.q.equips.armor.name === 'renwang';
+    const b = mk(false);
+    await b.g.useSkillAction(b.p, { kind: 'skill', skill: 'zhijian', cards: [b.eq.id], targets: [b.q.seat] });
+    const placed = !b.p.hand.some((c) => c.id === b.eq.id) && b.q.equips.armor && b.q.equips.armor.name === 'bagua';
+    t('T321', '直谏不可替换原装备', blocked && placed,
+      '已有装备时被阻止=' + blocked + '，空栏可置入=' + placed);
   }
 
   // 汇总（SKIP 不计入失败，单独统计）

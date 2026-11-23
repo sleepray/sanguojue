@@ -117,9 +117,12 @@ const GEN = (id) => JSON.parse(JSON.stringify(D.GENERALS.find((g) => g.id === id
     await g.afterDamage(null, cc, 1, null, 'normal');
     const got = cc.hand.length;
     const gotEquip = cc.hand.some((c) => c.name === 'bagua');
-    t('T4', '归心：每名其他角色各得一张并翻面',
-      got === 2 && gotEquip && a.hand.length === 1 && b.hand.length === 1 && b.equips.armor === null && cc.flipped === true,
-      `曹操得牌=${got}（应2：甲手牌1+乙防具1）含八卦阵=${gotEquip}，甲手牌=${a.hand.length}（应1），乙手牌=${b.hand.length}（应1，失去的是防具），乙防具=${b.equips.armor ? b.equips.armor.name : '无'}，曹操翻面=${cc.flipped}`);
+    // 官方：随机获得每名其他角色区域里的一张牌（不再由神曹操挑选具体牌）
+    const bLeft = b.hand.length + Object.values(b.equips).filter(Boolean).length;
+    const lostFromA = 2 - a.hand.length;
+    t('T4', '归心：每名其他角色随机各得一张并翻面',
+      got === 2 && lostFromA === 1 && bLeft === 1 && cc.flipped === true,
+      `曹操得牌=${got}（应2），甲失去=${lostFromA}（应1），乙剩余=${bLeft}（应1），曹操翻面=${cc.flipped}`);
 
     // 选“不发动”：不拿牌、不翻面
     const cc2 = g.players[0];
