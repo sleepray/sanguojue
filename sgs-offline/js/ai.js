@@ -1977,6 +1977,7 @@
       if (/裸衣/.test(reason)) return p.hand.some((c) => ['sha', 'huosha', 'leisha'].includes(c.name));
       if (/突袭/.test(reason)) return this.alive.some((q) => q.seat !== p.seat && this.isEnemy(q) && q.hand.length > 0);
       if (/克己/.test(reason)) return true;
+      if (/激昂/.test(reason)) return true;
       return true;
     }
 

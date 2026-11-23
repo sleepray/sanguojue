@@ -257,10 +257,8 @@
       await this.pause(120);
       // 涯角（赵云 Po）：回合外使用手牌时触发
       if (fromHand[0] && this.currentSeat !== p.seat) await this.yajiaoTrigger(p, fromHand[0]);
-      // 激昂
-      if (!p.flags.noSkills && p.skills.includes('jiang') && (asName === 'juedou' || (['sha','huosha','leisha'].includes(asName) && vc.color === 'red'))) {
-        this.drawCards(p, 1, '激昂');
-      }
+      // 激昂：使用【决斗】/红色【杀】指定目标后，可选摸一张
+      if (targets.length) await this.jiangTrigger(p, vc);
       // 集智
       if (!p.flags.noSkills && p.skills.includes('jizhi') && (def.type === 'trick') && def.type !== 'delayed') {
         this.drawCards(p, 1, '集智');
@@ -515,11 +513,15 @@
       if (await this.askZhaden(card, source)) return true;
       let negated = false;
       let depth = 0;
+      // 官方牌面（BWIKI）：一张锦囊牌对一个目标生效前，可以使用【无懈可击】抵消此锦囊牌。
+      // 多目标锦囊逐个目标结算，出牌人可以替队友那一份出无懈；单目标锦囊则跳过出牌人本人。
+      const multiTarget = ['nanman', 'wanjian', 'taoyuan', 'wugu', 'tiesuo'].includes(card.name);
       while (depth++ < 10) {
         let played = null;
         for (const q of this.alivePlayers) {
-          // 自己使用的牌不询问自己是否无懈（反无懈时仍询问：别人无懈你的牌，你可以再反无懈）
-          if (source && q === source && !negated) continue;
+          // 单目标锦囊不询问出牌人本人；多目标锦囊在结算「出牌人以外的目标」时照常询问。
+          // 反无懈阶段仍询问自己（别人无懈你的牌，你可以再反无懈）。
+          if (source && q === source && !negated && !(multiTarget && target && target.seat !== source.seat)) continue;
           // 不按“手上是否有无懈”预先跳过：所有 AI 都走同一询问流程，
           // 避免通过“谁没有立刻被问/思考停顿”推断手牌。人类只在有可选项时弹窗。
           const r = await this.askWuxie(q, card, target, negated);
@@ -573,6 +575,24 @@
     },
 
     // ================= 杀 =================
+    // 激昂（标准孙策）：当你使用【决斗】或红色【杀】指定目标后，或成为其目标后，你可以摸一张牌。
+    // 官方原文（BWIKI 孙策·经典版本）：https://wiki.biligame.com/sgs/孙策
+    // 「打出」不是「使用」，不触发。
+    async jiangTrigger(pl, vc) {
+      if (!pl || !pl.alive || pl.flags.noSkills || !pl.skills.includes('jiang')) return false;
+      const nm = vc && vc.name;
+      const red = vc && vc.color === 'red';
+      const isJuedou = nm === 'juedou';
+      const isRedSha = ['sha', 'huosha', 'leisha'].includes(nm) && red;
+      if (!isJuedou && !isRedSha) return false;
+      const r = await this.askOption(pl, '是否发动【激昂】摸一张牌？', ['yes', 'no'], ['发动', '放弃']);
+      if (r !== 'yes') return false;
+      this.drawCards(pl, 1, '激昂');
+      this.log(`${this.nameOf(pl)} 发动【激昂】摸一张牌`, 'skill');
+      this.emit();
+      return true;
+    },
+
     async resolveSlash(p, vc, targets) {
       // 酒（含聚众强化）对下一张【杀】的额外伤害，只在该【杀】结算时消耗
       const jiuExtra = p.jiuExtraDamage || 0;
@@ -594,6 +614,7 @@
       await this.jijiangReward(p);
       for (let target of targets) {
         if (!target.alive) continue;
+        await this.jiangTrigger(target, vc); // 成为【决斗】/红色【杀】的目标后
         // 铁骑（马超 Po）：令其本回合非锁定技失效并判定，未弃同花色牌则不能闪
         let noShan = false;
         if (!p.flags.noSkills && p.skills.includes('j_tieji')) {
@@ -750,6 +771,7 @@
                 p.hand = p.hand.filter((c) => c.id !== shaCard.id);
                 const vc2 = { id: shaCard.id, name: ['sha', 'huosha', 'leisha'].includes(shaCard.name) ? shaCard.name : 'sha', type: 'basic', nature: shaCard.nature || 'normal', suit: shaCard.suit, rank: shaCard.rank, color: shaCard.color, cards: [shaCard] };
                 this.table.push(vc2);
+                await this.jiangTrigger(p, vc2); // 青龙追加的【杀】也是「使用」
                 await this.resolveSlash(p, vc2, [target]);
                 this.table = this.table.filter((c) => c !== vc2);
                 this.toDiscard([shaCard]);
@@ -832,6 +854,7 @@
 
     async resolveDuel(p, vc, target) {
       if (!target || !target.alive) return;
+      await this.jiangTrigger(target, vc); // 成为【决斗】的目标后
       if (vc.id !== -2 && await this.isNullified(vc, target, p)) return;
       let first = target, second = p;
       let guard = 0;
@@ -1179,15 +1202,6 @@
       if (!p.flags.noSkills && p.skills.includes('jizhi') && asName === 'wuxie') {
         this.drawCards(p, 1, '集智');
         this.log(`${this.nameOf(p)} 因【集智】摸一张牌`, 'skill');
-      }
-      // 激昂（标准孙策）：使用或「打出」一张【决斗】/红色【杀】时摸一张
-      if (!p.flags.noSkills && p.skills.includes('jiang')) {
-        const su = this.suitOf(p, c);
-        const red = (SUITS[su] || {}).color === 'red';
-        if (asName === 'juedou' || (['sha', 'huosha', 'leisha'].includes(asName) && red)) {
-          this.drawCards(p, 1, '激昂');
-          this.log(`${this.nameOf(p)} 因【激昂】摸一张牌`, 'skill');
-        }
       }
       this.emit();
       return true;

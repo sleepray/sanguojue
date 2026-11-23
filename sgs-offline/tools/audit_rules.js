@@ -4881,32 +4881,65 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       '，手牌=' + (lu.hand || []).length + '（应1），战报含连营=' + logHas);
   }
 
-  // T285 激昂（标准孙策）只在「自己使用/打出」红色【杀】或【决斗】时摸牌，成为目标不摸
+  // T285 激昂（标准孙策，官方 BWIKI 经典版）
+  // 「当你使用【决斗】或红色【杀】指定目标后，或成为【决斗】或红色【杀】的目标后，你可以摸一张牌。」
+  {
+    const mk = (answer) => {
+      const gg = game([{ name: '孙权', skills: [] }, { name: '孙策', skills: ['jiang'] }]);
+      gg.players[1].hand = [];
+      gg.deck = [C('sha', 'spade', 7), C('sha', 'club', 8), C('tao', 'heart', 2), C('shan', 'diamond', 4), C('sha', 'heart', 5), C('sha', 'heart', 6)];
+      gg.handler = async (pl, req) => {
+        if (req.type === 'chooseOption' && /激昂/.test(req.reason || '')) return answer;
+        return null;
+      };
+      return gg;
+    };
+    // 1) 成为红色【杀】的目标：可选摸
+    const g1 = mk('yes');
+    await g1.useVirtualCard(g1.players[0], [C('sha', 'heart', 9)], 'sha', null, [g1.players[1]]);
+    const onTarget = g1.players[1].hand.length;
+    // 2) 选择不发动：不摸
+    const g2 = mk('no');
+    await g2.useVirtualCard(g2.players[0], [C('sha', 'heart', 9)], 'sha', null, [g2.players[1]]);
+    const onDecline = g2.players[1].hand.length;
+    // 3) 自己使用红色【杀】指定目标：可选摸
+    const g3 = mk('yes');
+    g3.players[1].hand = [C('sha', 'heart', 10)];
+    await g3.useVirtualCard(g3.players[1], [g3.players[1].hand[0]], 'sha', null, [g3.players[0]]);
+    const onUse = g3.players[1].hand.length;
+    // 4) 「打出」红色【杀】（响应南蛮）：不触发
+    const g4 = mk('yes');
+    const played = C('sha', 'heart', 11);
+    g4.players[1].hand = [played];
+    g4.commitResponse(g4.players[1], { cardId: played.id, as: 'sha' });
+    const onPlayOut = g4.players[1].hand.length;
+    t('T285', '激昂：使用/成为目标可摸、打出不摸',
+      onTarget === 1 && onDecline === 0 && onUse === 1 && onPlayOut === 0,
+      '成为目标摸=' + onTarget + '（应1），放弃=' + onDecline + '（应0），使用红杀摸=' + onUse + '（应1），打出=' + onPlayOut + '（应0）');
+  }
+
+  // T285b 激昂：青龙偃月刀追加的红色【杀】也属于「使用」
   {
     const g = game([{ name: '孙权', skills: [] }, { name: '孙策', skills: ['jiang'] }]);
-    const sun = g.players[1];
-    sun.hand = [];
-    g.deck = [C('sha', 'spade', 7), C('sha', 'heart', 8)];
-    // 孙权对孙策使用红色【杀】：孙策不摸牌
-    const redSha = C('sha', 'heart', 9);
-    // 用引擎真实入口：孙权对孙策使用红色【杀】
-    await g.useVirtualCard(g.players[0], [redSha], 'sha', null, [sun.seat]);
-    const drawOnTarget = sun.hand.length;
-    // 孙策自己打出红色【杀】（响应南蛮）：应摸一张
-    const ownSha = C('sha', 'heart', 10);
-    sun.hand = [ownSha];
+    const sun = g.players[1], quan = g.players[0];
+    const sha1 = C('sha', 'heart', 7), sha2 = C('sha', 'heart', 8);
+    sun.hand = [sha1, sha2];
+    sun.equips.weapon = Object.assign(C('qinglong', 'spade', 5), { type: 'equip', subtype: 'weapon', range: 3 });
+    quan.hand = [C('shan', 'diamond', 6)];
+    g.deck = [C('tao', 'heart', 2), C('tao', 'heart', 3), C('tao', 'heart', 4)];
+    const shan = quan.hand[0];
     g.handler = async (pl, req) => {
-      if (req && req.type === 'response' && req.need === 'sha') {
-        const o = (req.options || []).find((x) => x.cardId === ownSha.id);
-        if (o) return { cardId: ownSha.id, as: 'sha' };
-      }
+      if (req.type === 'chooseOption' && /青龙/.test(req.reason || '')) return 'yes';
+      if (req.type === 'chooseOption' && /激昂/.test(req.reason || '')) return 'yes';
+      if (req.type === 'response' && req.need === 'shan') return { cardId: shan.id, as: 'shan' };
       return null;
     };
-    g.commitResponse(sun, { cardId: ownSha.id, as: 'sha' });
-    const drawOnPlay = sun.hand.length;
-    t('T285', '激昂只在自身使用/打出时触发', drawOnTarget === 0 && drawOnPlay >= 1,
-      '官方（山包）：使用或打出【决斗】/红色【杀】时摸牌，成为目标不摸。实际成为目标摸=' + drawOnTarget +
-      '（应0），自己打出后手牌=' + drawOnPlay + '（应≥1）');
+    const before = sun.hand.length;
+    await g.useVirtualCard(sun, [sha1], 'sha', null, [quan]);
+    // 使用红杀 + 青龙追加红杀各触发一次激昂：净手牌 = 2（用掉 2 张杀、摸 2 张）
+    const drew = (sun.hand.length - (before - 2));
+    t('T285b', '激昂覆盖青龙追加红杀', drew === 2,
+      '激昂摸牌次数=' + drew + '（应2：首次使用 + 青龙追加）');
   }
 
   // T286 枭姬：手牌里打出装备牌不算「失去装备」
@@ -5267,6 +5300,22 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     const counterAskedSelf = asked2.some((x) => x.seat === 0 && x.negated);
     t('T310', '无懈不询问自己的牌、反无懈仍可响应', r1 === false && noSelf && r2 === true && counterAskedSelf,
       '首轮询问=' + JSON.stringify(asked1) + '（不含0），反无懈阶段询问自己=' + counterAskedSelf + '，最终抵消=' + r2);
+  }
+
+  // T312 无懈可击：多目标锦囊可替队友那一份出无懈；自己那一份不问自己
+  {
+    const g = game([{ name: '甲', skills: [] }, { name: '乙', skills: [] }, { name: '丙', skills: [] }]);
+    const p0 = g.players[0];
+    let asked = [];
+    g.askWuxie = async (q) => { asked.push(q.seat); return null; };
+    const vc = { name: 'wanjian', type: 'trick', id: -5, color: 'red' };
+    await g.isNullified(vc, g.players[1], p0); // 结算到队友（非使用者）的那一份
+    const askOnOther = asked.indexOf(0) >= 0;
+    asked = [];
+    await g.isNullified(vc, p0, p0); // 结算到自己那一份
+    const skipOnSelf = asked.indexOf(0) < 0;
+    t('T312', '无懈：多目标锦囊可替队友出、自己那份不问', askOnOther && skipOnSelf,
+      '结算队友时询问出牌人=' + askOnOther + '（应true），结算自己时跳过=' + skipOnSelf + '（应true）');
   }
 
   // T311 南蛮/万箭从使用者开始按座位顺序结算
