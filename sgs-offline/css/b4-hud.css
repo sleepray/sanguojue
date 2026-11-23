@@ -822,8 +822,20 @@
 /* 7.8 兜底：与右下座位/外挂栏冲突的视口（实测 1067×480、1280×576）不上移按钮，
    改为手牌区右侧留出按钮宽度，手牌不铺到按钮正下方。 */
 @media (orientation: landscape) and (max-height: 640px) and (max-width: 1400px) {
+  #screen-game.bar-noshift .seat .seat-equip-list { translate: 0 -14px; } /* 兜底态与按钮体留出 ≥8px */
   #screen-game.bar-noshift #action-bar { bottom: 4px; }
   #screen-game.bar-noshift .hand-wrap { margin-right: calc(var(--bar-reserve, 0) * 1px); }
+}
+
+/* 短横屏兜底：选中牌改为不上抬，牌顶停在按钮下沿之下（792 无留白、915 有留白均适用） */
+@media (orientation: landscape) and (max-height: 640px) and (max-width: 1400px) {
+  #screen-game.bar-noshift .hand-wrap.is-hand-lift {
+    margin-top: 0;
+    height: calc(98px * var(--ui-scale, 1)); min-height: calc(98px * var(--ui-scale, 1));
+  }
+  #screen-game.bar-noshift .hand-card.is-selected {
+    transform: translateX(var(--x, 0)) translateY(calc(10px * var(--ui-scale, 1))) rotate(0deg) scale(1.03);
+  }
 }
 
 /* 兜底视口：热区改为向下扩（下方已留空位、无手牌），避免向上扩时贴住右下外挂栏末行 */

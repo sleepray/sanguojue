@@ -50,6 +50,9 @@ CARD_MAP = {
  'FangTianHuaJi':'fangtian','QiLinGong':'qilin','BaGuaZhen':'bagua','RenWangDun':'renwang',
  'TengJia':'tengjia','ChiTu':'chitu','DaWan':'dawan','DiLu':'dilu','HuaLiu':'hualiu',
  'JueYing':'jueying','ZiXing':'zixing','ZhuaHuangFeiDian':'zhuahuang',
+ # 斗地主专属牌（2026-11-23 从 assets_res_picture_cards 补）
+ 'ZhaDan':'zhadan','JiWangKaiLai':'jiwangkailai','GongShouJianBei':'gongshoujianbei',
+ 'JinTuiZiRu':'jintuiziru','DiQi':'diqi',
 }
 
 def extract_cards():

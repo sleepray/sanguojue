@@ -682,17 +682,28 @@
           caller = p;
           mult = 1;
           this.log(`${this.nameOf(p)} 叫地主`, 'turn');
+          this.recent.push({ kind: 'ddzAuction', seat: p.seat, action: 'call', rob: false, mult });
+          this.emit();
         } else if (isRob && r === 'rob') {
           caller = p;
           mult *= 2;
           this.log(`${this.nameOf(p)} 抢地主，倍率 ×${mult}`, 'turn');
+          this.recent.push({ kind: 'ddzAuction', seat: p.seat, action: 'rob', rob: true, mult });
+          this.emit();
+        } else {
+          this.recent.push({ kind: 'ddzAuction', seat: p.seat, action: 'pass', rob: isRob, mult });
+          this.emit();
         }
+        if (this.recent.length > 200) this.recent.shift();
       }
       if (!caller) {
         // 三家都不叫：按手牌强度强制一人当地主，倍率保持 1
         caller = this.players.slice().sort((a, b) => this.ddzHandScore(b) - this.ddzHandScore(a))[0];
         this.log('三家不叫，按手牌强度指定地主', 'turn');
       }
+      this.recent.push({ kind: 'ddzLandlord', seat: caller.seat, mult, forced: !caller });
+      this.emit();
+      if (this.recent.length > 200) this.recent.shift();
       this.players.forEach((p) => { p.role = 'farmer'; });
       caller.role = 'landlord';
       // 斗地主农民技能：聚众、共济（地主没有）

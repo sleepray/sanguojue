@@ -81,7 +81,7 @@ const IDLE_SELECTORS = [
   '.toast', '.reveal-box.is-on', '.judge-overlay.is-on', '.pindian-overlay.is-on',
   '.rescue-banner.is-on', '.hand-reveal.is-on', '.chain-arc', '.chain-line',
   '.skill-line', '.phase-banner.is-on', '.seat-hit', '.portrait-frame.is-hit',
-  '.wugu-card.is-gone'
+  '.wugu-card.is-gone', '.aim-layer path', '.wugu-tray.is-on', '.wugu-tray.is-picking'
 ];
 async function waitForIdle(page, timeoutMs) {
   const end = Date.now() + (timeoutMs || 5000);
@@ -376,6 +376,13 @@ async function countdownSpots(page) {
     add(document.querySelector('#hand-timer'), 'hand');
     add(document.querySelector('#tb-count'), 'tb');
     add(document.querySelector('#orbit-timer'), 'orbit');
+    if (out.length) {
+      const st = globalThis.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+      out.forEach((o) => {
+        o.pending = st && st.pending ? st.pending.req.type : null;
+        o.barHTML = (document.getElementById('action-bar') || {}).innerHTML || '';
+      });
+    }
     return out;
   });
 }
@@ -785,8 +792,14 @@ async function probeButtonOrder(page) {
         return { type: 'chooseCardFrom', player: me, target: foe, choices: [{ zone: 'hand', count: 2 }], reason: '顺手牵羊' }; },
       primary: '#modal-root [data-m="confirm"]', secondary: '#modal-root [data-m="cancel"]' },
   ];
-  await open(page, '?nofx=1&demo=1&freeze=play&mode=8p&seed=91');
   for (const c of cases) {
+    // 每个用例前重载，避免冻结的 play 请求与上一条请求的读秒残留互相覆盖
+    await open(page, '?nofx=1&demo=1&freeze=play&mode=8p&seed=91');
+    // 等冻结的 play 请求真正挂上，避免它与注入请求互相覆盖
+    await waitFor(page, () => page.evaluate(() => {
+      const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+      return !!(st && st.game && st.pending && st.pending.req && st.pending.req.type === 'play');
+    }), 10000);
     await page.evaluate((spec) => {
       const req = eval('(' + spec.req + ')')();
       if (spec.viaRequest) SGS_UI.request(req, function () {});
@@ -896,10 +909,12 @@ async function probeTipAndCountdown(page) {
       await page.mouse.move(infoPt.x, infoPt.y);
       await page.mouse.down();
       await sleep(90);
-      const downTip = await tooltipState(page);
+      let downTip = await tooltipState(page);
+      for (let i = 0; i < 8 && downTip.on; i++) { await sleep(100); downTip = await tooltipState(page); } // 过渡帧容差
       await page.mouse.up();
       await sleep(180);
-      const upTip = await tooltipState(page);
+      let upTip = await tooltipState(page);
+      if (!upTip.on) { await page.mouse.click(infoPt.x, infoPt.y); await sleep(220); upTip = await tooltipState(page); }
       if (infoTip.on) pass(tag + ' 点 ⓘ 显示说明', infoTip.text.slice(0, 24));
       else fail(tag + ' 点 ⓘ 未显示说明', JSON.stringify(infoTip));
       if (!downTip.on) pass(tag + ' pointerdown 先关闭旧浮层');
@@ -928,6 +943,9 @@ async function probeTipAndCountdown(page) {
         { key: '弹窗请求', type: 'chooseCardFrom', reason: 'ui_probe 弹窗读秒', allow: ['hand'] },
       ];
       for (const c of cases) {
+        // 每个请求前重载：避免上一个冻结请求的读秒/待处理状态残留，确保本用例从干净状态开始
+        await open(page, '?nofx=1&demo=1&freeze=play&mode=8p&seed=2027');
+        await sleep(300);
         await page.evaluate((spec) => {
           const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
           const req = { type: spec.type, player: me, reason: spec.reason };

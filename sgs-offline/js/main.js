@@ -12,7 +12,7 @@
   const GOD_PACK = '神';
   const EXTRA_PACK = 'extras';
   const ALL_PACKS = BASE_PACKS.concat([EXTRA_PACK, GOD_PACK]);
-  const menu = { mode: '8p', cardPack: 'full', packs: BASE_PACKS.slice(), pace: 'normal', aiLevel: 'normal', duelPool: 'classic' };
+  const menu = { mode: '8p', cardPack: 'standard', packs: BASE_PACKS.slice(), pace: 'normal', aiLevel: 'normal', duelPool: 'classic' };
   // 整体节奏档位：AI 决策间隔、阶段停顿、托管速度一起缩放
   const PACE_PROFILES = {
     slow: { ai: 2200, pause: 1.70, trust: 760, label: '慢' },
@@ -759,6 +759,15 @@
     const rowPacks = q('row-packs');
     const independentPool = menu.mode === '1v1' || menu.mode === '3v3';
     if (rowPacks) rowPacks.classList.toggle('is-hidden', independentPool);
+    // 单挑等模式在小屏上菜单会超出一屏：给出可滚动提示（scrollHeight 在下一帧才稳定）
+    if (global.requestAnimationFrame) {
+      global.requestAnimationFrame(function () {
+        const box = q('menu-box') || document.querySelector('#screen-menu .b5-menu');
+        const hint = q('menu-scroll-hint');
+        if (!box || !hint) return;
+        hint.classList.toggle('is-on', box.scrollHeight > box.clientHeight + 2);
+      });
+    }
     const rowDuel = q('row-duel-pool');
     if (rowDuel) rowDuel.classList.toggle('is-hidden', menu.mode !== '1v1');
     const segDuel = q('seg-duel-pool');

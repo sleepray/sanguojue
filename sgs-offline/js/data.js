@@ -124,11 +124,11 @@
   // 类型依据 cha_spell.GameSpells.spell[].i：0基本/1锦囊/2技能/3武器/4防具
   // 花色点数依据 list5 RuleId 71 PlayCardPile 的实例（1♥2♦3♠4♣）
   const CARDS_DDZ = {
-    jiwangkailai: { noArt: true, name: '继往开来', pinyin: 'jiwangkailai', type: 'trick', ddz: true, desc: '出牌阶段，选择一项：1.对自己使用，弃置所有手牌，然后摸等量张牌；2.将所有手牌当一张普通锦囊牌使用（【炸弹】【继往开来】【进退自如】【攻守兼备】除外）。' },
-    gongshoujianbei: { noArt: true, name: '攻守兼备', pinyin: 'gongshoujianbei', type: 'trick', ddz: true, desc: '出牌阶段，选择一项：1.当【万箭齐发】，对所有其他角色使用，每人需打出一张【闪】，否则受到1点伤害；2.当【桃园结义】，对所有角色使用，每名角色回复1点体力。' },
-    jintuiziru: { noArt: true, name: '进退自如', pinyin: 'jintuiziru', type: 'trick', ddz: true, desc: '出牌阶段，选择一项：1.当【南蛮入侵】，对所有其他角色使用，每人需打出一张【杀】，否则受到1点伤害；2.当【五谷丰登】，对所有角色使用，从专属牌堆顶亮出三张牌，每人获得其中一张。' },
-    zhadan: { noArt: true, name: '炸弹', pinyin: 'zhadan', type: 'trick', ddz: true, responseOnly: true, desc: '（炸弹激活后）当敌方角色一张牌生效前，抵消此牌的效果且不能被【无懈可击】响应，然后本局游戏的底价改为当前底价加倍（不能超过加倍上限）。' },
-    diqi: { noArt: true, name: '地契', pinyin: 'diqi', type: 'equip', subtype: 'armor', ddz: true, desc: '游戏开始时，将此牌放入地主的防具栏。当你受到伤害时，你可以弃置此牌防止伤害。当此牌离开你的防具栏时，你销毁此牌。' },
+    jiwangkailai: { name: '继往开来', pinyin: 'jiwangkailai', type: 'trick', ddz: true, desc: '出牌阶段，选择一项：1.对自己使用，弃置所有手牌，然后摸等量张牌；2.将所有手牌当一张普通锦囊牌使用（【炸弹】【继往开来】【进退自如】【攻守兼备】除外）。' },
+    gongshoujianbei: { name: '攻守兼备', pinyin: 'gongshoujianbei', type: 'trick', ddz: true, desc: '出牌阶段，选择一项：1.当【万箭齐发】，对所有其他角色使用，每人需打出一张【闪】，否则受到1点伤害；2.当【桃园结义】，对所有角色使用，每名角色回复1点体力。' },
+    jintuiziru: { name: '进退自如', pinyin: 'jintuiziru', type: 'trick', ddz: true, desc: '出牌阶段，选择一项：1.当【南蛮入侵】，对所有其他角色使用，每人需打出一张【杀】，否则受到1点伤害；2.当【五谷丰登】，对所有角色使用，从专属牌堆顶亮出三张牌，每人获得其中一张。' },
+    zhadan: { name: '炸弹', pinyin: 'zhadan', type: 'trick', ddz: true, responseOnly: true, desc: '（炸弹激活后）当敌方角色一张牌生效前，抵消此牌的效果且不能被【无懈可击】响应，然后本局游戏的底价改为当前底价加倍（不能超过加倍上限）。' },
+    diqi: { name: '地契', pinyin: 'diqi', type: 'equip', subtype: 'armor', ddz: true, desc: '游戏开始时，将此牌放入地主的防具栏。当你受到伤害时，你可以弃置此牌防止伤害。当此牌离开你的防具栏时，你销毁此牌。' },
   };
   // 专用牌不进入 CARDS 的枚举（无卡图，避免被通用素材/图鉴校验当作普通牌）；
   // 引擎通过 CARDS[name] 直接查表仍然可用。

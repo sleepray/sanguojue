@@ -206,3 +206,12 @@
   }
   #screen-menu .b5-group { margin-bottom: 8px; }
 }
+
+#screen-menu .b5-scroll-hint {
+  position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%);
+  display: none; padding: 3px 10px; border-radius: 10px;
+  font-size: 10px; letter-spacing: .08em; color: #e6d7b4;
+  background: rgba(10, 14, 17, .82); border: 1px solid rgba(216,179,106,.28);
+  pointer-events: none; z-index: 30;
+}
+#screen-menu .b5-scroll-hint.is-on { display: block; }

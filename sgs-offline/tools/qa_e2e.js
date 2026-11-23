@@ -1927,10 +1927,19 @@ function pageState() {
       '点击“取消”回到对局',
       '再次点击“投降”并确认',
     ], '弹窗文案“确定投降？本局将判负。”；确认框持续到用户点击；取消后仍在对局；确认后进入结算', 'P0', async (row) => {
-      // 等到人类有待处理请求：此时引擎不会因 AI 行动而重渲染，确认框可稳定存在
-      let st = null;
+      // 确定性窗口：注入人类出牌请求（不依赖自然对局窗口；确认框与引擎无关）
+      await startFrozenDemo8p();
+      await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        const me = g.players[g.humanSeat];
+        SGS_UI.freeze({ type: 'play', player: me, actions: [{ kind: 'end', label: '结束出牌' }], reason: '出牌阶段' });
+      });
+      let st = await state();
+      if (!st.pending || (st.pending.type !== 'play' && st.pending.type !== 'response')) {
+        st = null;
+      }
       const t0 = Date.now();
-      while (Date.now() - t0 < 60000) {
+      while (!st && Date.now() - t0 < 60000) {
         st = await state();
         if (st.over || st.screenActive.result) break;
         if (st.pending) {
@@ -3558,6 +3567,16 @@ function pageState() {
       '等待 1.2s 与 2.35s 分别读取剩余行数',
     ], '仅保留 3 行、纵向不重叠、无底板/无 SKILL 副标题；约 2s 后逐行消失；截图 qa_skill_lines.png', 'P1', async (row) => {
       await startFrozenDemo8p();
+      // 先暂停引擎并等一拍，避免在途 AI 行动在注入后再补一条技能日志
+      await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        g.pause = function () { return new Promise(function () {}); };
+        g.logs = [];
+        SGS_UI.render(g);
+        const b = document.getElementById('skill-banner');
+        if (b) b.innerHTML = '';
+      });
+      await sleep(300);
       const snap = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         // 任务 6：保留真实武将技能，不再清空 p.skills 造成「武将/技能不一致」；
@@ -3571,8 +3590,9 @@ function pageState() {
         const rect = (el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height }; };
         const cs = getComputedStyle(banner);
         return {
-          count: lines.length,
-          rects: lines.map((el) => Object.assign({ text: el.textContent }, rect(el))),
+          // 只统计注入的「测试技能」行：冻结演示里真实对局仍可能产生新技能提示
+          count: lines.filter((el) => el.textContent.indexOf('测试技能') >= 0).length,
+          rects: lines.filter((el) => el.textContent.indexOf('测试技能') >= 0).map((el) => Object.assign({ text: el.textContent }, rect(el))),
           banner: rect(banner),
           bg: cs.backgroundColor,
           bgImage: cs.backgroundImage,
@@ -3595,11 +3615,12 @@ function pageState() {
       assert(snap.text.indexOf('SKILL') < 0, '技能提示仍出现 SKILL 文案');
       await shot('qa_skill_lines.png', row);
       await sleep(1200);
-      const mid = await cdp.eval(() => document.querySelectorAll('#skill-banner .skill-line').length);
-      assertEq(mid, 3, '1.2s 时技能行应仍在');
+      const cntTest = () => cdp.eval(() => [...document.querySelectorAll('#skill-banner .skill-line')].filter((e) => e.textContent.indexOf('测试技能') >= 0).length);
+      const mid = await cntTest();
+      assertEq(mid, 3, '1.2s 时注入的技能行应仍在');
       await sleep(1150);
-      const end = await cdp.eval(() => document.querySelectorAll('#skill-banner .skill-line').length);
-      assertEq(end, 0, '约 2.35s 后技能行应全部消失');
+      const end = await cntTest();
+      assertEq(end, 0, '约 2.35s 后注入的技能行应全部消失');
       return { actual: '5 条日志仅保留 3 行；无底板/边框/副标题；1.2s 仍在，2.35s 全部消失；截图 qa_skill_lines.png' };
     });
 

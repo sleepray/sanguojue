@@ -48,6 +48,7 @@
   const last = {
     handSig: '', skillSig: '', equipSig: '', judgeSig: '__init__',
     logLen: -1, logTail: null, recentLen: 0, tableSig: '', pickBarSig: '',
+    ddzAuctionGame: null, ddzAuctionLen: 0,
     sfxLogLen: 0, sfxLogTail: null, judgeSig: '', judgeAt: 0,
     judgeLogLen: 0, judgeLogTail: null,
     flowLogLen: 0, flowLogTail: null,
@@ -690,14 +691,24 @@
       const r = rail.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) return;
       if (!(r.left < bar.right && r.right > bar.left)) return;
-      if (r.bottom > hotTop - 4 && r.top < shiftedTop) conflict = true;
+      // 外挂栏与「按钮体 + 向上热区」任一相交都算冲突（play1/play5 的栏可能压到按钮体下沿）
+      // 外挂栏会随座位缩放/动画下移，留 28px 预判余量，避免首判通过后贴到按钮
+      if (r.bottom > hotTop - 28 && r.top < bar.bottom + 4) conflict = true;
     });
+    const hadNoShift = scr.classList.contains('bar-noshift');
     if (conflict) {
       scr.classList.add('bar-noshift');
-      scr.style.setProperty('--bar-reserve', String(Math.max(0, Math.round(global.innerWidth - bar.left + 4))));
+      // 792 这类极窄横屏没有横向空间可留：不缩手牌，改用更低的选中上抬（CSS 同断点）避免压住按钮
+      const reserve = global.innerWidth < 900 ? 0 : Math.max(0, Math.round(global.innerWidth - bar.left + 4));
+      scr.style.setProperty('--bar-reserve', String(reserve));
     } else {
       scr.classList.remove('bar-noshift');
       scr.style.removeProperty('--bar-reserve');
+    }
+    // 留白变化后必须重排手牌：JS 绝对定位不会因 margin-right 变化自动回排
+    if (!!conflict !== hadNoShift) {
+      if (global.requestAnimationFrame) global.requestAnimationFrame(function () { layoutHand(); scheduleLayout(); });
+      else { layoutHand(); scheduleLayout(); }
     }
   }
 
@@ -961,7 +972,7 @@
     if (els.played) { els.played.innerHTML = ''; els.played.classList.remove('is-cover'); }
     if (els.fx) els.fx.innerHTML = '';
     last.handSig = ''; last.skillSig = ''; last.equipSig = ''; last.judgeSig = '__init__';
-    last.logLen = -1; last.logTail = null; last.recentLen = 0;
+    last.logLen = -1; last.logTail = null; last.recentLen = 0; last.recentInit = true;
     last.sfxLogLen = 0; last.sfxLogTail = null;
     last.judgeLogLen = 0; last.judgeLogTail = null;
     last.flowLogLen = 0; last.flowLogTail = null;
@@ -981,6 +992,9 @@
   }
 
   function request(req, resolve) {
+    clearCountdown(); // 切换请求先清掉上一请求的读秒宿主，避免残留「结束出牌 60s」
+    // 弹窗/选牌类请求没有可点的操作条按钮：先恢复按钮原文，读秒只留手牌区角标
+    if (['chooseCardFrom', 'chooseOption', 'arrange', 'distribute', 'pickFrom'].includes(req.type)) resetBarCountdown();
     pending = { req: req, resolve: resolve };
     sel.action = null; sel.cards = []; sel.targets = [];
     respSel = null; respCardId = null; chooser = null;
@@ -1086,7 +1100,8 @@
       els.actionProgress.style.width = pct.toFixed(1) + '%';
       els.actionProgress.classList.toggle('is-warn', warn);
     }
-    const main = activeCountdownButton();
+    const modalReq = pending && pending.req && ['chooseCardFrom', 'chooseOption', 'arrange', 'distribute', 'pickFrom'].includes(pending.req.type);
+    const main = modalReq ? null : activeCountdownButton();
     // 换宿主按钮时先把上一个按钮的读秒后缀清掉，保证任何时刻只有一处读秒
     if (countdownHost && countdownHost !== main) {
       if (countdownHost.dataset.base) {
@@ -1274,6 +1289,7 @@
   const preloaded = {};
 
   function render(g) {
+    detectDdzAuction(g);
     if (!g) return;
     game = g;
     if (fatalError) { renderFatal(); return; }
@@ -1296,6 +1312,8 @@
     handLayoutTimer = setTimeout(function () { handLayoutTimer = 0; layoutHand(); }, 90);
     renderActionBar(g);
     updateBarGuard();
+    // 外挂栏可能在首帧后才完成布局/缩放：稍后再判一次，避免按钮与栏贴边漏判
+    if (global.setTimeout) { global.setTimeout(updateBarGuard, 80); global.setTimeout(updateBarGuard, 220); }
     renderCenter(g);
     renderLog(g);
     renderModal(g);
@@ -1304,13 +1322,10 @@
   }
 
   /* ---------- 阶段横幅 ---------- */
-  function showPhaseBanner(g) {
-    if (!els.phaseBanner || !g) return;
-    const name = PHASE_CN[g.phase];
-    if (!name) return;
-    const cur = g.players && g.players[g.currentSeat];
-    els.phaseBannerTitle.textContent = name;
-    els.phaseBannerSub.textContent = cur ? (cur.isHuman ? '你的回合' : displayName(cur)) : '';
+  function showBannerText(title, sub) {
+    if (!els.phaseBanner || !title) return;
+    els.phaseBannerTitle.textContent = title;
+    els.phaseBannerSub.textContent = sub || '';
     els.phaseBanner.classList.remove('is-on');
     if (els.phaseOrbit) els.phaseOrbit.classList.add('is-suppressed');
     void els.phaseBanner.offsetWidth;
@@ -1320,6 +1335,48 @@
       if (els.phaseBanner) els.phaseBanner.classList.remove('is-on');
       if (els.phaseOrbit) els.phaseOrbit.classList.remove('is-suppressed');
     }, 780);
+  }
+
+  function showPhaseBanner(g) {
+    if (!els.phaseBanner || !g) return;
+    const name = PHASE_CN[g.phase];
+    if (!name) return;
+    const cur = g.players && g.players[g.currentSeat];
+    showBannerText(name, cur ? (cur.isHuman ? '你的回合' : displayName(cur)) : '');
+  }
+
+  // 斗地主叫/抢地主：阶段大字 + 座位浮字/光圈（引擎只发 recent 事件）
+  function detectDdzAuction(g) {
+    if (!g || !g.ddzMode) return;
+    const list = g.recent || [];
+    if (last.ddzAuctionGame !== g) {
+      last.ddzAuctionGame = g;
+      last.ddzAuctionLen = g.started ? list.length : 0;
+    }
+    if (list.length < last.ddzAuctionLen) last.ddzAuctionLen = 0;
+    for (let i = last.ddzAuctionLen; i < list.length; i++) {
+      const ev = list[i];
+      if (!ev) continue;
+      if (ev.kind === 'ddzAuction') {
+        const nm = (g.players[ev.seat] && displayName(g.players[ev.seat])) || '';
+        if (ev.action === 'call') {
+          showBannerText('叫地主', nm);
+          if (ev.seat != null) { floatAt(ev.seat, '叫地主', 'is-info'); ringAt(ev.seat, 'gold'); }
+          playSfxKey('click');
+        } else if (ev.action === 'rob') {
+          showBannerText('抢地主', nm + (ev.mult > 1 ? ' · 倍率 ×' + ev.mult : ''));
+          if (ev.seat != null) { floatAt(ev.seat, '×' + ev.mult, 'is-info'); ringAt(ev.seat, 'gold'); }
+          playSfxKey('click');
+        } else {
+          showBannerText(ev.rob ? '不抢' : '不叫', nm);
+        }
+      } else if (ev.kind === 'ddzLandlord') {
+        const nm = (g.players[ev.seat] && displayName(g.players[ev.seat])) || '';
+        showBannerText(ev.forced ? '指定地主' : '地主', nm + ' · 倍率 ×' + ev.mult);
+        if (ev.seat != null) { floatAt(ev.seat, '地主', 'is-info'); ringAt(ev.seat, 'gold'); }
+      }
+    }
+    last.ddzAuctionLen = list.length;
   }
 
   function cardInfoOfText(text) {
@@ -2740,7 +2797,9 @@
     if (me.marks && me.marks.mengyan) marks.push('梦魇 × ' + me.marks.mengyan);
     if (me.marks && me.marks.kuangfeng) marks.push('狂风');
     if (me.marks && me.marks.dawu) marks.push('大雾');
-    setHTML(els.meMarks, marks.map(function (t) { return '<span class="badge-mini">' + esc(t) + '</span>'; }).join(''));
+    setHTML(els.meMarks, marks.length
+      ? '<span class="badge-mini is-mark-label">武将牌上</span>' + marks.map(function (t) { return '<span class="badge-mini">' + esc(t) + '</span>'; }).join('')
+      : '');
   }
 
   /* ---------- 手牌 ---------- */
@@ -2892,7 +2951,9 @@
     if (wrap.clientWidth < 60) return;
     if (wrap.scrollLeft > 0) handScroll = wrap.scrollLeft;
     const cw = cards[0].offsetWidth || 104;
-    const avail = Math.max(cw + 8, wrap.clientWidth - 24);
+    // 兜底留白用 margin-right 实现，clientWidth 已反映；不要再重复扣一次
+    const availW = Math.max(60, wrap.clientWidth);
+    const avail = Math.max(cw + 8, availW - 24);
     let gap = n > 1 ? Math.max(-cw, Math.min(2, (avail - cw * n) / (n - 1))) : 0;
     // v6：15 张时每张至少露出 36px，放不下则手牌区横向滚动
     const minStep = Math.min(cw, 36);
@@ -2904,7 +2965,7 @@
     if (!overflow) handScroll = 0;
     if (overflow) {
       // 手牌容器本身止于手牌区右边界，溢出牌由横向滚动承载，避免压住右侧技能列
-      els.hand.style.width = wrap.clientWidth + 'px';
+      els.hand.style.width = availW + 'px';
       els.hand.style.right = 'auto';
     } else {
       els.hand.style.width = '';
@@ -2922,7 +2983,7 @@
       el.style.zIndex = String(10 + i);
       const left = start + step * i - (overflow ? handScroll : 0);
       // 溢出时手牌区横向滚动（.hand-wrap.is-scroll），牌不能被隐藏，否则滚不到也点不到
-      el.style.visibility = (!overflow && (left + cw <= 0 || left >= wrap.clientWidth)) ? 'hidden' : '';
+      el.style.visibility = (!overflow && (left + cw <= 0 || left >= availW)) ? 'hidden' : '';
     });
     if (overflow && wrap.scrollLeft !== handScroll) wrap.scrollLeft = handScroll;
     updateHandClip();
@@ -4293,12 +4354,16 @@
     const zone = wrap.querySelector('.pz-zone');
     const sep = wrap.querySelector('.pz-sep');
     const scale = pickZoneScale();
+    const S = Math.max(1, Math.min(1.6, scale)); // 平板按 --ui-scale 放大牌背
     const MIN = 24 * scale;
+    const NEED = Math.ceil(MIN); // 露出宽度按整数像素校验，避免四舍五入后差 1px
     const GAP = 8;
     const n = cards.length;
     const sideCount = zone ? zone.children.length : 0;
     const sepW = sep ? ((sep.offsetWidth || 1) + 14) : 0;
     const capW = Math.min(780, global.innerWidth * 0.94) - 40;
+    const W1 = Math.round(64 * S), H1 = Math.round(90 * S);
+    const W2 = Math.round(42 * S), H2 = Math.round(60 * S);
     // 装备/判定牌面与牌背同尺寸：尺寸变量放在整行容器上，两侧一起变，
     // 这样可用宽度可以按目标尺寸直接算出，不会因为先量旧尺寸反复抖动。
     function sideW(w) { return sideCount ? sideCount * w + (sideCount - 1) * GAP + sepW + 14 : 0; }
@@ -4326,20 +4391,20 @@
     }
 
     // 1) 平铺
-    if (n * 64 + (n - 1) * GAP <= availFor(64)) { apply(64, 90, n, 64 + GAP, false); return; }
+    if (n * W1 + (n - 1) * GAP <= availFor(W1)) { apply(W1, H1, n, W1 + GAP, false); return; }
     // 2) 单行叠放（每张至少露出 MIN）
     if (n > 1) {
-      const step = (availFor(64) - 64) / (n - 1);
-      if (step >= MIN) { apply(64, 90, n, step, false); return; }
+      const step = Math.floor((availFor(W1) - W1) / (n - 1));
+      if (step >= NEED) { apply(W1, H1, n, step, false); return; }
     }
-    // 3) 两行叠放，牌背缩小一档 42×60
+    // 3) 两行叠放，牌背缩小一档
     const perRow = Math.ceil(n / 2);
     if (perRow > 1) {
-      const step = (availFor(42) - 42) / (perRow - 1);
-      if (step >= MIN) { apply(42, 60, perRow, step, false); return; }
+      const step = Math.floor((availFor(W2) - W2) / (perRow - 1));
+      if (step >= NEED) { apply(W2, H2, perRow, step, false); return; }
     }
     // 4) 两行仍放不下：横向滚动，两端渐隐，显示总张数
-    apply(42, 60, perRow, MIN, true);
+    apply(W2, H2, perRow, NEED, true);
   }
 
   function updatePickZoneCount(total, scrollTotal) {
@@ -4990,6 +5055,8 @@
 
     // recent 事件 → 闪红 / 阵亡提示
     const recent = g.recent || [];
+    // 页面重载/读档后的首帧：历史 recent 事件只用于渲染，不再重播铁索/瞄准等一次性特效
+    if (last.recentInit) { last.recentLen = recent.length; last.recentInit = false; }
     if (recent.length < last.recentLen) last.recentLen = 0;
     for (let i = last.recentLen; i < recent.length; i++) {
       const ev = recent[i];

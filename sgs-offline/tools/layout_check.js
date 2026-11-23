@@ -907,7 +907,7 @@ async function runScene(page, vp, mode, scene, whitelist) {
         await new Promise(r2 => setTimeout(r2, 40));
         const els2 = Array.from(document.querySelectorAll('#hand .hand-card'));
         (idxs === 'all' ? els2 : idxs.map(function (i) { return els2[i]; })).forEach(function (el) { if (el) el.click(); });
-        await new Promise(r2 => setTimeout(r2, 90));
+        await new Promise(r2 => setTimeout(r2, 500)); // 等座位/外挂栏/手牌过渡结束再量，避免半程几何
         const sel = Array.from(document.querySelectorAll('#hand .hand-card.is-selected')).map(R);
         const btns = barBtns().map(R);
         const wrap = document.querySelector('.hand-wrap');
@@ -995,7 +995,7 @@ const IDLE_SELECTORS = [
   '.toast', '.reveal-box.is-on', '.judge-overlay.is-on', '.pindian-overlay.is-on',
   '.rescue-banner.is-on', '.hand-reveal.is-on', '.chain-arc', '.chain-line',
   '.skill-line', '.phase-banner.is-on', '.seat-hit', '.portrait-frame.is-hit',
-  '.wugu-card.is-gone'
+  '.wugu-card.is-gone', '.aim-layer path', '.wugu-tray.is-on', '.wugu-tray.is-picking'
 ];
 async function waitForIdle(page, timeoutMs) {
   const end = Date.now() + (timeoutMs || 5000);

@@ -361,7 +361,7 @@ img { display: block; }
 }
 
 /* ---------- 座位 ---------- */
-.seats { position: absolute; inset: 0; }
+.seats { position: absolute; inset: 0; z-index: 2; }
 .seat {
   position: absolute; left: var(--x, 50%); top: var(--y, 50%);
   width: var(--seat-w); height: var(--seat-h);
@@ -450,6 +450,7 @@ img { display: block; }
 .badge-mini.is-flip { color: #e0b48a; border-color: rgba(200,140,90,.4); }
 .badge-mini.is-tian { color: #c7e0a0; border-color: rgba(160,200,110,.4); }
 .badge-mini.is-buqu { color: #e6a8a0; border-color: rgba(220,120,110,.4); }
+.badge-mini.is-mark-label { color: var(--muted); border-color: transparent; background: transparent; padding-left: 0; letter-spacing: .1em; }
 .seat-distance {
   position: absolute; left: 50%; top: auto; bottom: 58px; transform: translateX(-50%);
   padding: 2px 8px; border-radius: 4px; white-space: nowrap;
@@ -1483,7 +1484,7 @@ body.reduce-motion .fx-ring { animation: none !important; opacity: .5; }
 .eq-mini { width: 26px; height: 35px; }
 
 /* 铁索连环：原版锁链贴图（chain_arc / chain_strip） */
-.chain-layer { position: absolute; inset: 0; pointer-events: none; z-index: 9; overflow: visible; }
+.chain-layer { position: absolute; inset: 0; pointer-events: none; z-index: 1; overflow: visible; }
 .chain-arc { position: absolute; background: url('../assets/tiesuo/chain_arc.png') center/100% 100% no-repeat; transform: translate(-50%,-50%); mix-blend-mode: screen; filter: drop-shadow(0 0 8px rgba(255,170,60,.55)); animation: chainArc 1.8s ease-out both; }
 .chain-line { position: absolute; height: 26px; background: url('../assets/tiesuo/chain_strip.png') left center/auto 100% repeat-x; mix-blend-mode: screen; filter: drop-shadow(0 0 7px rgba(255,170,60,.55)); animation: chainLine 1.8s ease-out both; }
 @keyframes chainArc { 0% { opacity:0; transform:translate(-50%,-50%) scale(.72) rotate(-12deg);} 20% {opacity:1;} 75% {opacity:1;} 100% {opacity:0; transform:translate(-50%,-50%) scale(1.04) rotate(8deg);} }
@@ -4063,6 +4064,10 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
    1.0.8 收尾4 · 取牌弹窗合并 + 手牌行分档（在现有 .modal/.hidden-card/.zone-icon 上改）
    ============================================================ */
 .modal.is-pickzone { width: fit-content; min-width: 340px; max-width: min(780px, 94vw); }
+/* 平板取牌：牌面与侧栏保持同一行，避免装备牌被挤到第二行 */
+@media (orientation: landscape) and (min-width: 998px) {
+  #modal-root .modal.is-pickzone .pz-wrap { flex-wrap: nowrap; }
+}
 .pz-target { margin-bottom: 12px; font-size: 12px; color: #a8a08e; text-align: center; }
 .pz-target b { color: #f2dda6; }
 .pz-wrap { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 14px; }
