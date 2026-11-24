@@ -382,9 +382,9 @@ class BenchAI extends SGS.AI {
 // ---------------------------------------------------------------------------
 // 单局
 // ---------------------------------------------------------------------------
-async function runOne(mode, seed) {
-  const n = mode === '8p' ? 8 : 2;
-  const g = new SGS.Game({ mode, seed, cardPack: 'full', humanSeat: -1, onUpdate() {} });
+async function runOne(mode, seed, packs) {
+  const n = mode === '8p' ? 8 : (mode === '5p' ? 5 : 2);
+  const g = new SGS.Game({ mode, seed, cardPack: 'full', humanSeat: -1, onUpdate() {}, packs: packs || undefined });
   const b = {
     mode, seed, decisions: 0, byType: {}, actions: 0, noops: 0, ineffective: 0, stalls: 0,
     illegal: 0, illegalSamples: [], friendlyFire: 0, aoeWithFriends: 0,
@@ -494,8 +494,8 @@ function printReport(title, s) {
   const lines = [];
   lines.push('');
   lines.push(`== ${title}（${s.games} 局，seed ${s.seedBase} 起，aiLevel=${s.level}）==`);
-  if (s.mode === '8p') {
-    lines.push(`阵营胜率：主忠 ${s.winRate.lord}  反贼 ${s.winRate.rebel}  内奸 ${s.winRate.renegade}  平局/超时 ${s.winRate.draw}`);
+  if (s.mode === '8p' || s.mode === '5p') {
+    lines.push(`阵营胜率：主公 ${s.winRate.lord}  忠臣 ${s.winRate.loyalist}  反贼 ${s.winRate.rebel}  内奸 ${s.winRate.renegade}  平局/超时 ${s.winRate.draw}`);
   } else {
     const first = ((s.wins.lord + s.wins.loyalist) / (s.games || 1) * 100).toFixed(1);
     const second = ((s.wins.rebel / (s.games || 1)) * 100).toFixed(1);
@@ -535,6 +535,25 @@ function printReport(title, s) {
 // ---------------------------------------------------------------------------
 (async () => {
   const out = { level: LEVEL, generatedAt: new Date().toISOString(), modes: {} };
+
+  if (flags.mode) {
+    const mode = String(flags.mode);
+    const games = Number(flags.games || 400);
+    const god = String(flags.packs || '') === 'god';
+    const packs = god ? ['标准', '风', '火', '林', '山', '神'] : ['标准', '风', '火', '林', '山'];
+    const seedBase = Number(flags.seed || (mode === '8p' ? 1000 : 5000));
+    const results = [];
+    for (let i = 0; i < games; i++) {
+      const r = await runOne(mode, seedBase + i, packs);
+      results.push(r);
+      if (VERBOSE) console.log(`[${mode} ${i + 1}/${games}] seed=${r.seed} winner=${r.winner} turns=${r.turns}`);
+    }
+    const sm = summarize(mode, results, seedBase);
+    out.modes[mode + (god ? '_god' : '')] = sm;
+    printReport(`${mode} ${god ? '神包开' : '神包关'}`, sm);
+    console.log('JSON_MODE ' + JSON.stringify({ mode, god, wins: sm.wins, winRate: sm.winRate, games: sm.games, avgTurns: sm.avgTurns, avgDraw: sm.avgDraw }));
+    process.exit(0);
+  }
 
   if (N8P > 0) {
     const results = [];

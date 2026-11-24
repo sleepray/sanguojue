@@ -861,6 +861,8 @@
           const vc = { id: cards[0].id, name: 'wanjian', type: 'trick', suit: cards[0].suit, rank: cards[0].rank, color: cards[0].color, cards, skill: 'luanji' };
           this.log(`${this.nameOf(p)} 发动【乱击】`, 'skill');
           this.table.push(vc);
+          // 统一入口：乱击是「使用普通锦囊牌」，集智/无谋等必须触发
+          await this.fireHook('cardUsed', p, vc, this.alivePlayers.filter((q) => q.seat !== p.seat));
           await this.resolveAOE(p, vc, this.alivePlayers.filter((q) => q.seat !== p.seat), 'shan', 1);
           this.table = this.table.filter((c) => c !== vc);
           return;

@@ -2717,7 +2717,15 @@
       if (!skills.length) {
         setHTML(els.meSkills, '<span class="judge-empty">无</span>');
       } else {
-        const shown = skillsExpanded ? skills : (skills.length > 3 ? skills.slice(0, 2) : skills);
+        // 技能列按实际可用高度折叠：平板/桌面优先显示 4 行，短横屏 2 行；
+        // 只有确实放不下才出现「更多技能」，且计数与实际隐藏数一致。
+        let maxShow = 2;
+        const skillsBlock = els.meSkills.closest ? els.meSkills.closest('.me-skills-block') : null;
+        const blockH = skillsBlock ? skillsBlock.clientHeight : 0;
+        if (window.innerWidth >= 1200 || blockH >= 190) maxShow = 4;
+        else if (blockH >= 140) maxShow = 3;
+        if (skills.length <= maxShow) maxShow = skills.length;
+        const shown = skillsExpanded ? skills : skills.slice(0, maxShow);
         els.meSkills.innerHTML = shown.map(function (id) {
           const meta = (typeof SKILLS !== 'undefined' && SKILLS[id]) || {};
           const ready = !!playTmpl[id] && me.alive;
@@ -2728,8 +2736,8 @@
             '" data-skill="' + esc(id) + '" data-tip="' + esc(tip) + '" role="button" tabindex="0">' +
             '<span class="sk-name">' + esc(skillName(id)) + '</span>' +
             '<span class="sk-info" data-info="1" title="查看说明">ⓘ</span></div>';
-        }).join('') + (skills.length > 3 && !skillsExpanded
-          ? '<div class="skill-more" data-more-skills="1">更多技能（' + (skills.length - 3) + '）</div>'
+        }).join('') + (skills.length > shown.length && !skillsExpanded
+          ? '<div class="skill-more" data-more-skills="1">更多技能（' + (skills.length - shown.length) + '）</div>'
           : '');
       }
     }

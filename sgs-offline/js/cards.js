@@ -519,6 +519,14 @@
         const pr = played.r.cards.map((id) => q_find(played.q, id)).filter(Boolean);
         played.q.hand = played.q.hand.filter((c) => !pr.some((x) => x.id === c.id));
         this.toDiscard(pr);
+        // 先记「使用无懈」再触发失去牌/使用牌钩子：连营等后续战报必须排在使用之后，
+        // 否则回放出现「先连营、后无懈」的倒序。
+        negated = !negated;
+        const wt = target ? `（目标：${this.nameOf(target)}）` : '';
+        this.log(`${this.nameOf(played.q)} 使用【无懈可击】${negated ? '抵消' : '反抵消'}了 ${this.cardText(card)}${wt}`, 'wuxie');
+        this.recent.push({ kind: 'use', seat: played.q.seat, card: 'wuxie', targets: target ? [target.seat] : [], gender: played.q.gender });
+        if (this.recent.length > 200) this.recent.shift();
+        this.emit();
         // 打出【无懈可击】也是一次「失去手牌」：必须走失去牌钩子，
         // 否则连营（失去最后手牌）、枭姬（失去装备）、屯田等都不会触发。
         if (pr.length) this.afterLoseCards(played.q, pr, true);
@@ -530,12 +538,6 @@
           }, target ? [target] : []);
         }
         if (pr[0]) await this.yajiaoTrigger(played.q, pr[0]);
-        negated = !negated;
-        const wt = target ? `（目标：${this.nameOf(target)}）` : '';
-        this.log(`${this.nameOf(played.q)} 使用【无懈可击】${negated ? '抵消' : '反抵消'}了 ${this.cardText(card)}${wt}`, 'wuxie');
-        this.recent.push({ kind: 'use', seat: played.q.seat, card: 'wuxie', targets: target ? [target.seat] : [], gender: played.q.gender });
-        if (this.recent.length > 200) this.recent.shift();
-        this.emit();
         await this.pause(160);
       }
       return negated;
@@ -765,17 +767,23 @@
             }
           }
           // 青龙偃月刀
-          if (p.equips.weapon && p.equips.weapon.name === 'qinglong' && p.hand.some((c) => ['sha', 'huosha', 'leisha'].includes(c.name) || ((p.skills.includes('wusheng') || p.skills.includes('j_wusheng')) && c.color === 'red') || (p.skills.includes('shen_wushen') && this.suitOf(p, c) === 'heart'))) {
+          const qlSha = p.hand.find((c) => ['sha', 'huosha', 'leisha'].includes(c.name));
+          const qlWs = !qlSha && (p.skills.includes('wusheng') || p.skills.includes('j_wusheng')) ? p.hand.find((c) => c.color === 'red') : null;
+          const qlWushen = !qlSha && !qlWs && p.skills.includes('shen_wushen') ? p.hand.find((c) => this.suitOf(p, c) === 'heart') : null;
+          const qlLongdan = !qlSha && !qlWs && !qlWushen && (p.skills.includes('longdan') || p.skills.includes('j_longdan')) ? p.hand.find((c) => c.name === 'shan') : null;
+          if (p.equips.weapon && p.equips.weapon.name === 'qinglong' && (qlSha || qlWs || qlWushen || qlLongdan)) {
             const r = await this.askOption(p, '是否发动【青龙偃月刀】对同一目标再使用一张【杀】？', ['yes', 'no'], ['发动', '放弃']);
             if (r === 'yes') {
-              const shaCard = p.hand.find((c) => ['sha', 'huosha', 'leisha'].includes(c.name)) || p.hand.find((c) => c.color === 'red') || p.hand.find((c) => this.suitOf(p, c) === 'heart');
+              const shaCard = qlSha || qlWs || qlWushen || qlLongdan;
               if (shaCard) {
                 p.hand = p.hand.filter((c) => c.id !== shaCard.id);
-                const wushenSha = p.skills.includes('shen_wushen') && this.suitOf(p, shaCard) === 'heart';
-                const vc2 = { id: shaCard.id, name: ['sha', 'huosha', 'leisha'].includes(shaCard.name) ? shaCard.name : 'sha', type: 'basic', nature: shaCard.nature || 'normal', suit: shaCard.suit, rank: shaCard.rank, color: shaCard.color, cards: [shaCard], skill: wushenSha ? 'shen_wushen' : null };
+                const wushenSha = !!qlWushen;
+                const longdanSha = !!qlLongdan;
+                const vc2 = { id: shaCard.id, name: ['sha', 'huosha', 'leisha'].includes(shaCard.name) ? shaCard.name : 'sha', type: 'basic', nature: shaCard.nature || 'normal', suit: shaCard.suit, rank: shaCard.rank, color: shaCard.color, cards: [shaCard], skill: wushenSha ? 'shen_wushen' : (longdanSha ? (p.skills.includes('j_longdan') ? 'j_longdan' : 'longdan') : null) };
                 vc2._wushen = wushenSha;
                 await this.afterLoseCards(p, [shaCard], true);
                 this.table.push(vc2);
+                await this.fireHook('cardUsed', p, vc2, [target]);
                 await this.resolveSlash(p, vc2, [target]);
                 this.table = this.table.filter((c) => c !== vc2);
                 this.toDiscard([shaCard]);
@@ -790,9 +798,16 @@
               const r = await this.askOption(p, '是否发动【贯石斧】弃两张牌令此【杀】依然造成伤害？', ['yes', 'no'], ['发动', '放弃']);
               if (r === 'yes') {
                 const sel = await this.ask(p, { type: 'chooseCards', player: p, reason: '贯石斧：弃置两张牌', cards: pool, min: 2, max: 2 });
-                const moved = (sel || []).slice(0, 2).map((c) => this.removeAnyCard(p, c.id)).filter(Boolean);
+                const picked = (sel || []).slice(0, 2);
+                const fromHand = picked.filter((c) => p.hand.some((x) => x.id === c.id)).map((c) => c.id);
+                const fromEquip = picked.filter((c) => Object.values(p.equips || {}).some((x) => x && x.id === c.id)).map((c) => c.id);
+                const moved = picked.map((c) => this.removeAnyCard(p, c.id)).filter(Boolean);
                 this.toDiscard(moved);
-                this.afterLoseCards(p, moved);
+                // 混合批次必须按区域分组，否则连营会把整批当成装备区
+                const lostHand = moved.filter((c) => fromHand.includes(c.id));
+                const lostEquip = moved.filter((c) => fromEquip.includes(c.id));
+                if (lostHand.length) await this.afterLoseCards(p, lostHand, true, false, false);
+                if (lostEquip.length) await this.afterLoseCards(p, lostEquip, false, false, true);
                 dodged = false;
               }
             }
@@ -1122,6 +1137,7 @@
       const res = await this.ask(target, { type: 'response', player: target, need: 'shan', options: opts, reason: ctx.reason || '请使用一张【闪】', card: ctx.card, sourceSeat: ctx.source ? ctx.source.seat : null });
       if (!res || res.cardId == null) return false;
       const playedCard = this.findCard(target, res.cardId);
+      if (res.skill === 'guhuo') return await this.guhuoResponse(target, res, 'shan');
       const fromHand = !!(playedCard && target.hand.some((c) => c.id === playedCard.id));
       const ok = await this.commitResponse(target, res);
       if (ok) this.pushResponseCard(target, 'shan');
@@ -1141,6 +1157,7 @@
         else if (c.name === 'sha' && (p.skills.includes('longdan') || p.skills.includes('j_longdan'))) opts.push({ cardId: c.id, as: 'shan', skill: p.skills.includes('j_longdan') ? 'j_longdan' : 'longdan' });
         else if (c.color === 'black' && p.skills.includes('qingguo')) opts.push({ cardId: c.id, as: 'shan', skill: 'qingguo' });
         else if (this.ddzFierce && c.name === 'tao') opts.push({ cardId: c.id, as: 'shan', skill: null });
+        else if (p.skills.includes('guhuo')) opts.push({ cardId: c.id, as: 'shan', skill: 'guhuo' });
       }
       return opts;
     },
@@ -1171,6 +1188,10 @@
       if (!res || res.cardId == null) return null;
       // 先取实际打出的牌名/属性，再 commitResponse 移牌
       const played = this.findCard(p, res.cardId);
+      if (res.skill === 'guhuo') {
+        const ok = await this.guhuoResponse(p, res, 'sha');
+        return ok ? { cards: [res.cardId], skill: 'guhuo', name: 'sha', nature: 'normal', suit: played && played.suit, color: played && played.color } : null;
+      }
       const asName = res.as || (played && played.name) || 'sha';
       const nature = asName === 'huosha' ? 'fire' : (asName === 'leisha' ? 'thunder' : 'normal');
       const fromHand = !!(played && p.hand.some((c) => c.id === played.id));
@@ -1199,6 +1220,15 @@
         else if (c.name === 'shan' && (p.skills.includes('longdan') || p.skills.includes('j_longdan'))) opts.push({ cardId: c.id, as: 'sha', skill: p.skills.includes('j_longdan') ? 'j_longdan' : 'longdan' });
         else if (c.color === 'red' && (p.skills.includes('wusheng') || p.skills.includes('j_wusheng'))) opts.push({ cardId: c.id, as: 'sha', skill: p.skills.includes('j_wusheng') ? 'j_wusheng' : 'wusheng' });
         else if (this.ddzFierce && c.name === 'tao') opts.push({ cardId: c.id, as: 'sha', skill: null });
+        else if (p.skills.includes('guhuo')) opts.push({ cardId: c.id, as: 'sha', skill: 'guhuo' });
+      }
+      // 丈八蛇矛：响应【杀】时也可两张手牌当【杀】打出（每张手牌与相邻手牌组成一个方案）
+      if (p.equips.weapon && p.equips.weapon.name === 'zhangba' && p.hand.length >= 2) {
+        for (let i = 0; i < p.hand.length; i++) {
+          const a = p.hand[i], b = p.hand[(i + 1) % p.hand.length];
+          if (!a || !b || a.id === b.id) continue;
+          opts.push({ cardId: a.id, cardId2: b.id, as: 'sha', skill: 'zhangba', label: '丈八蛇矛：两张手牌当【杀】' });
+        }
       }
       return opts;
     },
@@ -1206,17 +1236,55 @@
     async commitResponse(p, res) {
       const c = this.findCard(p, res.cardId);
       if (!c) return false;
-      const fromHand = p.hand.some((x) => x.id === c.id);
-      const fromEquip = Object.keys(p.equips || {}).some((k) => p.equips[k] && p.equips[k].id === c.id);
-      this.removeAnyCard(p, c.id);
-      this.toDiscard([c]);
-      await this.afterLoseCards(p, [c], fromHand, false, fromEquip);
+      const c2 = res.cardId2 != null ? this.findCard(p, res.cardId2) : null;
+      const used = c2 && c2.id !== c.id ? [c, c2] : [c];
+      const fromHand = used.every((x) => p.hand.some((h) => h.id === x.id));
+      const fromEquip = used.some((x) => Object.keys(p.equips || {}).some((k) => p.equips[k] && p.equips[k].id === x.id));
+      for (const x of used) this.removeAnyCard(p, x.id);
+      this.toDiscard(used);
+      await this.afterLoseCards(p, used, fromHand, false, fromEquip);
       const asName = res.as || c.name;
       if (asName === 'sha' || ['sha', 'huosha', 'leisha'].includes(c.name)) p.slashCount = (p.slashCount || 0) + 1;
-      this.log(`${this.nameOf(p)} 打出 ${this.cardText(c)}${res.skill && D.sourceName(res.skill) ? '（' + D.sourceName(res.skill) + '）' : ''}`, 'respond');
+      this.log(`${this.nameOf(p)} 打出 ${used.map((x) => this.cardText(x)).join(' + ')}${res.skill && D.sourceName(res.skill) ? '（' + D.sourceName(res.skill) + '）' : ''}`, 'respond');
       // 统一入口：打出牌（响应杀/闪/桃/酒、借刀/决斗/南蛮等）
-      await this.fireHook('cardPlayed', p, { name: asName, card: c, skill: res.skill || null, virtual: !!res.skill, suit: c.suit, color: c.color });
+      await this.fireHook('cardPlayed', p, { name: asName, card: c, cards: used.slice(), skill: res.skill || null, virtual: !!res.skill, suit: c.suit, color: c.color });
       this.emit();
+      return true;
+    },
+
+    // 蛊惑响应：声明【闪】/【杀】，按官方质疑流程结算；返回是否生效
+    async guhuoResponse(p, res, need) {
+      const phys = this.findCard(p, res.cardId);
+      if (!phys) return false;
+      const dn = need;
+      const doubters = [];
+      for (const q of this.alivePlayers) {
+        if (q.seat === p.seat) continue;
+        const r = await this.askOption(q, `【蛊惑】：${this.nameOf(p)} 声明【${CARDS[dn] ? CARDS[dn].name : dn}】，是否质疑？`, ['yes', 'no'], ['质疑', '不质疑']);
+        if (r === 'yes') doubters.push(q);
+      }
+      p.hand = p.hand.filter((c) => c.id !== phys.id);
+      await this.afterLoseCards(p, [phys], true);
+      this.log(`${this.nameOf(p)} 发动【蛊惑】，声明【${CARDS[dn] ? CARDS[dn].name : dn}】${doubters.length ? '，质疑者：' + doubters.map((q) => this.nameOf(q)).join('、') : '，无人质疑'}`, 'skill');
+      this.emit();
+      let resolve = doubters.length === 0;
+      if (doubters.length) {
+        this.log(`展示：${this.cardText(phys)}`, 'info');
+        const real = phys.name === dn;
+        if (real) {
+          for (const q of doubters) await this.loseHp(q, 1, '蛊惑');
+          resolve = this.suitOf(p, phys) === 'heart';
+        } else {
+          for (const q of doubters) this.drawCards(q, 1, '蛊惑');
+          resolve = false;
+        }
+      }
+      if (!resolve) { this.toDiscard([phys]); return false; }
+      this.toDiscard([phys]);
+      this.log(`${this.nameOf(p)} 蛊惑声明的【${CARDS[dn] ? CARDS[dn].name : dn}】生效`, 'skill');
+      if (need === 'shan') this.pushResponseCard(p, 'shan');
+      else this.pushResponseCard(p, 'sha');
+      await this.fireHook('cardPlayed', p, { name: dn, card: phys, skill: 'guhuo', virtual: true, suit: phys.suit, color: phys.color });
       return true;
     },
 

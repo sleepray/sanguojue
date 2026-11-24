@@ -854,3 +854,14 @@
     align-content: start;
   }
 }
+
+/* 收尾3：短横屏下「还有 N 张」移到卡片区外，避免压住卡片技能文字 */
+@media (max-height: 520px) {
+  #screen-select .sel-cards { display: flex; flex-direction: column; }
+  #screen-select .sel-scroll { position: relative; inset: auto; flex: 1 1 auto; min-height: 0; }
+  #screen-select .sel-more {
+    position: static; left: auto; bottom: auto; transform: none;
+    align-self: center; order: 2; padding: 1px 8px;
+    background: none; pointer-events: none;
+  }
+}

@@ -452,6 +452,98 @@ const logHas = (g, re) => (g.logs || []).some((l) => re.test(l.text || ''));
     t('H4', '统一事件 phaseStart/phaseEnd 各 1 次', s0 === 1 && e0 === 1, `start=${s0} end=${e0}（各应1）`);
   }
 
+  // G3 贯石斧混合弃牌：手牌 + 装备分批触发连营
+  {
+    const g = game([{ name: '陆逊', skills: ['lianying'], hp: 3 }, { name: '甲', hp: 5 }]);
+    const p = g.players[0], q = g.players[1];
+    const last = C('tao', 'heart', 5);
+    p.hand = [last];
+    p.equips.weapon = Object.assign(C('guanshi', 'spade', 5), { type: 'equip', subtype: 'weapon', range: 3 });
+    const armor = Object.assign(C('bagua', 'club', 2), { type: 'equip', subtype: 'armor' });
+    p.equips.armor = armor;
+    const shan = C('shan', 'heart', 2);
+    q.hand = [shan];
+    g.deck = [C('tao', 'club', 2), C('tao', 'club', 3)];
+    g.handler = async (pl, req) => {
+      if (req.type === 'response' && req.need === 'shan') return { cardId: shan.id, as: 'shan' };
+      if (req.type === 'chooseOption' && /贯石斧/.test(req.reason || '')) return 'yes';
+      if (req.type === 'chooseCards') return [last.id, armor.id];
+      return null;
+    };
+    await g.useVirtualCard(p, [C('sha', 'spade', 7)], 'sha', null, [q]);
+    t('G3', '贯石斧混合弃牌：连营按手牌区域触发', p.hand.length === 1 && logHas(g, /连营/),
+      `手牌=${p.hand.length}（应1）连营=${logHas(g, /连营/)}`);
+  }
+
+  // G10 青龙追加：龙胆【闪】当【杀】可被追加
+  {
+    const g = game([{ name: '赵云', skills: ['longdan'], hp: 4 }, { name: '甲', hp: 5 }]);
+    const p = g.players[0], q = g.players[1];
+    const s1 = C('sha', 'spade', 7), shan = C('shan', 'heart', 8);
+    p.hand = [s1, shan];
+    p.equips.weapon = Object.assign(C('qinglong', 'spade', 5), { type: 'equip', subtype: 'weapon', range: 3 });
+    const qs = C('shan', 'heart', 2);
+    q.hand = [qs];
+    g.deck = [C('tao', 'club', 2)];
+    let longdan = 0;
+    const fn = (gg, pl, vc) => { if (vc && vc.skill === 'longdan') longdan += 1; };
+    SGS.Game.registerHook('cardUsed', fn);
+    try {
+      g.handler = async (pl2, req) => {
+        if (req.type === 'response' && req.need === 'shan') return { cardId: qs.id, as: 'shan' };
+        if (req.type === 'chooseOption' && /青龙/.test(req.reason || '')) return 'yes';
+        return null;
+      };
+      await g.useVirtualCard(p, [s1], 'sha', null, [q]);
+    } finally {
+      const l = SGS.Game.HOOKS.cardUsed; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1);
+    }
+    t('G10', '青龙追加：龙胆闪当杀', longdan === 1, `龙胆追加=${longdan}（应1）`);
+  }
+
+  // G12 乱击：作为使用普通锦囊触发集智
+  {
+    const g = game([{ name: '袁绍', skills: ['luanji', 'jizhi'], hp: 4 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0];
+    const a = C('sha', 'heart', 7), b = C('sha', 'heart', 8);
+    p.hand = [a, b];
+    g.handler = async () => null;
+    await g.useSkillAction(p, { kind: 'skill', skill: 'luanji', cards: [a.id, b.id], targets: [1] });
+    t('G12', '乱击：走 cardUsed 触发集智', logHas(g, /集智/), `集智=${logHas(g, /集智/)}`);
+  }
+
+  // G11 丈八：响应【杀】时两张手牌当【杀】打出
+  {
+    const g = game([{ name: '甲', skills: [], hp: 4 }, { name: '乙', skills: [], hp: 4 }]);
+    const p = g.players[0];
+    const a = C('tao', 'heart', 5), b = C('shan', 'club', 6);
+    p.hand = [a, b];
+    p.equips.weapon = Object.assign(C('zhangba', 'spade', 12), { type: 'equip', subtype: 'weapon', range: 3 });
+    g.handler = async (pl, req) => {
+      if (req.type === 'response' && req.need === 'sha') return (req.options || []).find((o) => o.skill === 'zhangba') || null;
+      return null;
+    };
+    const r = await g.askForSha(p, {});
+    t('G11', '丈八：响应杀可两张手牌当杀', !!r && p.hand.length === 0 && logHas(g, /丈八蛇矛/),
+      `返回=${!!r} 手牌=${p.hand.length} 日志=${(g.logs || []).map((l) => l.text).slice(-3).join('|')}`);
+  }
+
+  // G13 蛊惑：响应【闪】时任意手牌可声明为闪
+  {
+    const g = game([{ name: '于吉', skills: ['guhuo'], hp: 3 }, { name: '甲', hp: 4 }, { name: '乙', hp: 4 }]);
+    const p = g.players[0];
+    const c = C('tao', 'club', 5);
+    p.hand = [c];
+    g.handler = async (pl, req) => {
+      if (req.type === 'response' && req.need === 'shan') return (req.options || []).find((o) => o.skill === 'guhuo') || null;
+      if (req.type === 'chooseOption' && /蛊惑/.test(req.reason || '')) return 'no';
+      return null;
+    };
+    const ok = await g.askForShan(p, {});
+    t('G13', '蛊惑：响应闪可用任意手牌声明', ok === true && p.hand.length === 0 && logHas(g, /蛊惑/),
+      `生效=${ok} 手牌=${p.hand.length} 日志=${(g.logs || []).map((l) => l.text).slice(-4).join('|')}`);
+  }
+
   const fails = results.filter((r) => !r.pass);
   console.log(`\nSUMMARY pass=${results.length - fails.length} fail=${fails.length} total=${results.length}`);
   if (fails.length) console.log('FAILED: ' + fails.map((r) => r.id).join(','));

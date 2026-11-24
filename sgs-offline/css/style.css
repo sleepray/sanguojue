@@ -4115,3 +4115,15 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   background: rgba(8, 11, 13, .72); border-radius: 3px; padding: 0 2px;
 }
 #modal-root .pz-hand.is-overlap .hidden-card.is-picked .hc-pos { color: #fff6e2; }
+
+/* 收尾3：412×915 竖屏取牌/确认按钮不竖排换行 */
+@media (max-width: 520px) {
+  .pick-bar-inner { flex-wrap: nowrap; }
+  .pick-bar .btn { white-space: nowrap; min-width: 48px; }
+  .pick-bar-text { max-width: 104px; }
+}
+
+/* 收尾3：窄屏弹窗按钮减少左右内边距，避免两个汉字被拆成竖排 */
+@media (max-width: 520px) {
+  #modal-root .modal .modal-foot .btn { white-space: nowrap; padding-left: 10px; padding-right: 10px; }
+}
