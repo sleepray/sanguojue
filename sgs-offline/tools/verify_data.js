@@ -40,6 +40,23 @@ for (const g of D.GENERALS) {
 }
 ok(missSeat === 0, `座位立绘缺失 ${missSeat}`);
 console.log('INFO 大立绘缺失 ' + missBig + '（031/032/033，用座位图兜底）');
+// 任务 0：界面可见文本不得出现考据批注/出处
+const badText = /[〔〕]|原文|出处|BWIKI|https?:\/\//;
+let badHits = [];
+Object.keys(D.CARDS).forEach((k) => {
+  const c = D.CARDS[k] || {};
+  if (badText.test(c.desc || '') || badText.test(c.name || '')) badHits.push('卡牌 ' + (c.name || k));
+});
+Object.keys(D.SKILLS).forEach((id) => {
+  const sk = D.SKILLS[id] || {};
+  if (badText.test(sk.desc || '') || badText.test(sk.name || '')) badHits.push('技能 ' + (sk.name || id));
+});
+const SD = globalThis.SKILLDESC || {};
+Object.keys(SD).forEach((id) => {
+  const v = typeof SD[id] === 'string' ? SD[id] : (SD[id] && (SD[id].desc || '')) || '';
+  if (badText.test(v)) badHits.push('技能说明 ' + id);
+});
+ok(badHits.length === 0, '界面文本无考据批注 ' + (badHits.length ? badHits.slice(0, 8).join('、') : ''));
 const audioIdx = JSON.parse(fs.readFileSync(path.join(base, 'assets', 'audio_index.json'), 'utf8'));
 ok(audioIdx && Object.keys(audioIdx.generals || {}).length >= 50, `武将语音 ${Object.keys(audioIdx.generals || {}).length}/57`);
 console.log(fail ? ('\nFAILED ' + fail) : '\nALL PASS');

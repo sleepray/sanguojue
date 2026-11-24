@@ -1,0 +1,404 @@
+/* 触发时机 × 出牌/移牌路径回归（1.0.9 收尾2 任务 2）
+ * 每个用例都走真实入口（useVirtualCard / isNullified / commitResponse / resolveDismantle /
+ * resolveCollateral / useSkillAction / askForShan / phaseDiscard），不直接调用技能函数。
+ */
+'use strict';
+const path = require('path');
+const base = path.join(__dirname, '..', 'js');
+for (const f of ['skilldesc', 'data', 'game', 'cards', 'skills', 'gods-a', 'gods-b', 'gods-c']) require(path.join(base, f + '.js'));
+const SGS = globalThis.SGS, D = globalThis.SGS_DATA;
+
+let seq = 90000;
+const C = (name, suit, rank) => {
+  const def = D.CARDS[name] || { type: 'basic' };
+  return { id: seq++, name, suit, rank, type: def.type, subtype: def.subtype || null, range: def.range || 0, color: (suit === 'heart' || suit === 'diamond') ? 'red' : 'black', nature: def.nature || 'normal' };
+};
+function P(spec, seat) {
+  const maxHp = spec.maxHp == null ? 4 : spec.maxHp;
+  return {
+    seat, name: spec.name || ('P' + seat), role: spec.role || 'loyalist', isHuman: false,
+    general: { id: 900 + seat, name: spec.name || ('P' + seat), kingdom: spec.kingdom || '群', gender: spec.gender || 'male', hp: maxHp, skills: spec.skills || [], pack: 'x' },
+    kingdom: spec.kingdom || '群', gender: spec.gender || 'male',
+    hp: spec.hp == null ? maxHp : spec.hp, maxHp, alive: spec.alive !== false,
+    hand: [], equips: { weapon: null, armor: null, offhorse: null, defhorse: null }, judges: [],
+    flags: {}, used: {}, once: {}, chained: false, flipped: false, marks: {}, skip: {}, slashCount: 0,
+    skills: (spec.skills || []).slice(),
+  };
+}
+function game(specs, opt = {}) {
+  const g = new SGS.Game({ mode: opt.mode || '8p', seed: 42, humanSeat: -1, onUpdate() {} });
+  g.players = specs.map((s, i) => P(s, i));
+  g.currentSeat = opt.currentSeat == null ? 0 : opt.currentSeat;
+  g.turnCount = opt.turnCount == null ? 3 : opt.turnCount;
+  g.deck = []; g.discardPile = []; g.table = []; g.logs = [];
+  g.pause = async () => {};
+  g.emit = () => {};
+  g.checkWin = () => {};
+  g._asks = [];
+  g.handler = async () => null;
+  g.ask = async (p, req) => {
+    if (!p || !p.alive) return null;
+    req.player = p; g._asks.push(req); g.pendingRequest = req;
+    let r;
+    try { r = await g.handler(p, req); } finally { g.pendingRequest = null; }
+    if (req.type === 'chooseCards' && Array.isArray(r)) {
+      const pool = (req.cards || []).slice();
+      r = r.map((x) => (x && typeof x === 'object') ? x : (pool.find((c) => c.id === x) || null)).filter(Boolean);
+    }
+    return r;
+  };
+  g.judge = async () => ({ card: C('sha', 'spade', 7), color: 'black' });
+  return g;
+}
+const results = [];
+function t(id, name, cond, detail) {
+  results.push({ id, name, pass: !!cond });
+  console.log((cond ? 'PASS ' : 'FAIL ') + id + ' ' + name + ' :: ' + detail);
+}
+const logHas = (g, re) => (g.logs || []).some((l) => re.test(l.text || ''));
+
+(async () => {
+  // L1 连营：无懈可击打出最后一张手牌
+  {
+    const g = game([{ name: '陆逊', skills: ['lianying'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    const wx = C('wuxie', 'spade', 13);
+    p.hand = [wx];
+    g.deck = [C('sha', 'club', 3)];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'wuxie' ? { cardId: wx.id, as: 'wuxie' } : null);
+    await g.isNullified({ name: 'wanjian', type: 'trick', suit: 'heart', rank: 7, color: 'red', cards: [] }, p, q);
+    t('L1', '连营：无懈打出最后手牌', p.hand.length === 1 && logHas(g, /连营/),
+      `手牌=${p.hand.length}（应1=摸1）连营日志=${logHas(g, /连营/)}`);
+  }
+
+  // L2 连营：打出【闪】最后一张手牌
+  {
+    const g = game([{ name: '陆逊', skills: ['lianying'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0];
+    const shan = C('shan', 'heart', 2);
+    p.hand = [shan];
+    g.deck = [C('tao', 'club', 3)];
+    await g.commitResponse(p, { cardId: shan.id, as: 'shan' });
+    t('L2', '连营：打出闪最后手牌', p.hand.length === 1 && logHas(g, /连营/),
+      `手牌=${p.hand.length}（应1）连营=${logHas(g, /连营/)}`);
+  }
+
+  // L3 连营：被【过河拆桥】拆掉最后手牌
+  {
+    const g = game([{ name: '陆逊', skills: ['lianying'], hp: 3 }, { name: '甲', hp: 4 }], { currentSeat: 1 });
+    const p = g.players[0], q = g.players[1];
+    const c = C('tao', 'heart', 5);
+    p.hand = [c];
+    g.deck = [C('sha', 'club', 3)];
+    g.handler = async (pl, req) => (req.type === 'chooseCardFrom' ? { zone: 'hand', index: 0 } : null);
+    await g.resolveDismantle(q, { name: 'guohe', type: 'trick', suit: 'spade', rank: 3, color: 'black', cards: [] }, p, false);
+    t('L3', '连营：被过河拆桥拆掉最后手牌', p.hand.length === 1 && logHas(g, /连营/),
+      `手牌=${p.hand.length}（应1）连营=${logHas(g, /连营/)}`);
+  }
+
+  // L4 连营：被【顺手牵羊】拿走最后手牌
+  {
+    const g = game([{ name: '陆逊', skills: ['lianying'], hp: 3 }, { name: '甲', hp: 4 }], { currentSeat: 1 });
+    const p = g.players[0], q = g.players[1];
+    const c = C('tao', 'heart', 5);
+    p.hand = [c];
+    g.deck = [C('sha', 'club', 3)];
+    g.handler = async (pl, req) => (req.type === 'chooseCardFrom' ? { zone: 'hand', index: 0 } : null);
+    await g.resolveDismantle(q, { name: 'shunshou', type: 'trick', suit: 'spade', rank: 3, color: 'black', cards: [] }, p, true);
+    t('L4', '连营：被顺手拿走最后手牌', p.hand.length === 1 && logHas(g, /连营/),
+      `手牌=${p.hand.length}（应1）连营=${logHas(g, /连营/)}`);
+  }
+
+  // L5 连营：制衡最后一张手牌
+  {
+    const g = game([{ name: '陆逊', skills: ['lianying', 'zhiheng'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0];
+    const c = C('sha', 'spade', 7);
+    p.hand = [c];
+    g.deck = [C('tao', 'club', 2), C('tao', 'club', 3)];
+    g.handler = async (pl, req) => (req.type === 'chooseCards' ? [c] : null);
+    await g.useSkillAction(p, { kind: 'skill', skill: 'zhiheng', cards: [c.id] });
+    t('L5', '连营：制衡最后一张手牌', p.hand.length === 2 && logHas(g, /连营/),
+      `手牌=${p.hand.length}（制衡摸1+连营摸1=2）连营=${logHas(g, /连营/)}`);
+  }
+
+  // L6 连营：重铸铁索（最后一张）
+  {
+    const g = game([{ name: '陆逊', skills: ['lianying'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0];
+    const ts = C('tiesuo', 'spade', 11);
+    p.hand = [ts];
+    g.deck = [C('tao', 'club', 2), C('tao', 'club', 3)];
+    await g.useVirtualCard(p, [ts], 'tiesuo', null, []);
+    t('L6', '连营：重铸铁索失去最后手牌', p.hand.length === 2 && logHas(g, /连营/),
+      `手牌=${p.hand.length}（重铸1+连营1=2）连营=${logHas(g, /连营/)}`);
+  }
+
+  // X1 枭姬：装备被过河拆桥
+  {
+    const g = game([{ name: '孙尚香', skills: ['xiaoji'], hp: 3 }, { name: '甲', hp: 4 }], { currentSeat: 1 });
+    const p = g.players[0], q = g.players[1];
+    const eq = C('bagua', 'spade', 2);
+    p.equips.armor = eq; p.hand = [C('tao', 'club', 4)];
+    g.deck = [C('sha', 'club', 5), C('sha', 'club', 6)];
+    g.handler = async (pl, req) => (req.type === 'chooseCardFrom' ? { zone: 'equip', slot: 'armor' } : null);
+    await g.resolveDismantle(q, { name: 'guohe', type: 'trick', suit: 'heart', rank: 3, color: 'red', cards: [] }, p, false);
+    t('X1', '枭姬：装备被拆', p.hand.length === 3 && logHas(g, /枭姬/),
+      `手牌=${p.hand.length}（原1+摸2=3）枭姬=${logHas(g, /枭姬/)}`);
+  }
+
+  // X2 枭姬：装备被顺手
+  {
+    const g = game([{ name: '孙尚香', skills: ['xiaoji'], hp: 3 }, { name: '甲', hp: 4 }], { currentSeat: 1 });
+    const p = g.players[0], q = g.players[1];
+    p.equips.armor = C('bagua', 'spade', 2);
+    g.deck = [C('sha', 'club', 5), C('sha', 'club', 6)];
+    g.handler = async (pl, req) => (req.type === 'chooseCardFrom' ? { zone: 'equip', slot: 'armor' } : null);
+    await g.resolveDismantle(q, { name: 'shunshou', type: 'trick', suit: 'heart', rank: 3, color: 'red', cards: [] }, p, true);
+    t('X2', '枭姬：装备被顺走', p.hand.length === 2 && logHas(g, /枭姬/),
+      `手牌=${p.hand.length}（应2）枭姬=${logHas(g, /枭姬/)}`);
+  }
+
+  // B1 白银狮子：被拆回复 1
+  {
+    const g = game([{ name: 'A', skills: [], hp: 2, maxHp: 4 }, { name: '甲', hp: 4 }], { currentSeat: 1 });
+    const p = g.players[0], q = g.players[1];
+    p.equips.armor = C('baiyinshizi', 'club', 1);
+    g.handler = async (pl, req) => (req.type === 'chooseCardFrom' ? { zone: 'equip', slot: 'armor' } : null);
+    await g.resolveDismantle(q, { name: 'guohe', type: 'trick', suit: 'heart', rank: 3, color: 'red', cards: [] }, p, false);
+    t('B1', '白银狮子：失去装备回复1', p.hp === 3, `hp=${p.hp}（2→3）`);
+  }
+
+  // J1 集智：无懈可击（响应路径）
+  {
+    const g = game([{ name: '黄月英', skills: ['jizhi'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    const wx = C('wuxie', 'spade', 13);
+    p.hand = [wx];
+    g.deck = [C('tao', 'club', 2), C('tao', 'club', 3)];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'wuxie' ? { cardId: wx.id, as: 'wuxie' } : null);
+    await g.isNullified({ name: 'wanjian', type: 'trick', suit: 'heart', rank: 7, color: 'red', cards: [] }, p, q);
+    t('J1', '集智：无懈可击触发', p.hand.length === 1 && logHas(g, /集智/),
+      `手牌=${p.hand.length}（应1）集智=${logHas(g, /集智/)}`);
+  }
+
+  // J2 集智：转化锦囊（火计）触发
+  {
+    const g = game([{ name: '黄月英', skills: ['jizhi', 'huoji'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    const red = C('tao', 'heart', 5);
+    p.hand = [red];
+    g.deck = [C('sha', 'club', 2)];
+    g.handler = async (pl, req) => (req.type === 'chooseCards' ? [red] : null);
+    await g.useVirtualCard(p, [red], 'huogong', 'huoji', [q]);
+    t('J2', '集智：转化锦囊触发', logHas(g, /集智/), `集智=${logHas(g, /集智/)}（火计转化的火攻）`);
+  }
+
+  // W1 无谋：无懈可击触发并移去标记
+  {
+    const g = game([{ name: '神吕布', skills: ['shen_wumou'], hp: 4 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    p.marks.baonu = 1;
+    const wx = C('wuxie', 'spade', 13);
+    p.hand = [wx];
+    g.handler = async (pl, req) => {
+      if (req.type === 'response' && req.need === 'wuxie') return { cardId: wx.id, as: 'wuxie' };
+      if (req.type === 'chooseOption' && /无谋/.test(req.reason || '')) return 'mark';
+      return null;
+    };
+    await g.isNullified({ name: 'wanjian', type: 'trick', suit: 'heart', rank: 7, color: 'red', cards: [] }, p, q);
+    t('W1', '无谋：无懈可击触发', p.marks.baonu === 0 && logHas(g, /无谋/),
+      `marks=${p.marks.baonu}（应0）无谋=${logHas(g, /无谋/)}`);
+  }
+
+  // Q1 激昂：青龙追加红杀
+  {
+    const g = game([{ name: '孙策', skills: ['jiang'], hp: 4 }, { name: '甲', hp: 5 }]);
+    const p = g.players[0], q = g.players[1];
+    const s1 = C('sha', 'heart', 7), s2 = C('sha', 'heart', 8);
+    p.hand = [s1, s2];
+    p.equips.weapon = Object.assign(C('qinglong', 'spade', 5), { type: 'equip', subtype: 'weapon', range: 3 });
+    g.deck = [C('tao', 'club', 2), C('tao', 'club', 3), C('tao', 'club', 4)];
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /青龙/.test(req.reason || '')) return 'yes';
+      if (req.type === 'chooseOption' && /激昂/.test(req.reason || '')) return 'yes';
+      return null;
+    };
+    await g.useVirtualCard(p, [s1], 'sha', null, [q]);
+    const jc = (g.logs || []).filter((l) => /激昂/.test(l.text || '')).length;
+    t('Q1', '激昂：青龙追加红杀也触发', jc === 2, `激昂日志=${jc}（首次+追加，应2）`);
+  }
+
+  // Q2 激昂：成为转化【决斗】的目标
+  {
+    const g = game([{ name: '甲', skills: [], hp: 4 }, { name: '孙策', skills: ['jiang'], hp: 4 }]);
+    const p = g.players[0], sun = g.players[1];
+    sun.hand = [C('sha', 'club', 3), C('sha', 'club', 4)];
+    g.deck = [C('tao', 'club', 2)];
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /激昂/.test(req.reason || '')) return 'yes';
+      if (req.type === 'response' && req.need === 'sha') return { cardId: req.options[0].cardId, as: 'sha' };
+      return null;
+    };
+    await g.resolveDuel(p, { name: 'juedou', type: 'trick', suit: 'club', rank: 1, color: 'black', cards: [] }, sun);
+    t('Q2', '激昂：成为决斗目标触发', logHas(g, /激昂/), `激昂=${logHas(g, /激昂/)}`);
+  }
+
+  // T1 雷击：八卦阵判定红色视为使用闪
+  {
+    const g = game([{ name: '张角', skills: ['leiji'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0];
+    p.equips.armor = C('bagua', 'spade', 2);
+    p.hand = [C('sha', 'spade', 3)];
+    g.judge = async () => ({ card: C('shan', 'heart', 8), color: 'red' });
+    let leijiAsked = 0;
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /八卦/.test(req.reason || '')) return 'yes';
+      if (req.type === 'chooseOption' && /雷击/.test(req.reason || '')) { leijiAsked += 1; return 'yes'; }
+      if (req.type === 'chooseTargets' && /雷击/.test(req.reason || '')) return [1];
+      return null;
+    };
+    await g.askForShan(p, { reason: '测试闪' });
+    t('T1', '雷击：八卦阵视为使用闪', leijiAsked === 1, `雷击询问=${leijiAsked}（应1）`);
+  }
+
+  // T2 雷击：万箭响应打出闪
+  {
+    const g = game([{ name: '张角', skills: ['leiji'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0];
+    const shan = C('shan', 'heart', 2);
+    p.hand = [shan];
+    g.deck = [C('tao', 'club', 3)];
+    let leijiAsked = 0;
+    g.handler = async (pl, req) => {
+      if (req.type === 'response' && req.need === 'shan') return { cardId: shan.id, as: 'shan' };
+      if (req.type === 'chooseOption' && /雷击/.test(req.reason || '')) { leijiAsked += 1; return 'yes'; }
+      if (req.type === 'chooseTargets' && /雷击/.test(req.reason || '')) return [1];
+      return null;
+    };
+    await g.askForShan(p, { reason: '万箭齐发', card: { name: 'wanjian', type: 'trick' } });
+    t('T2', '雷击：响应万箭打出闪', leijiAsked === 1, `雷击询问=${leijiAsked}（应1）`);
+  }
+
+  // D1 屯田：回合外被拆
+  {
+    const g = game([{ name: '邓艾', skills: ['tuntian'], hp: 4 }, { name: '甲', hp: 4 }], { currentSeat: 1 });
+    const p = g.players[0], q = g.players[1];
+    const c = C('tao', 'heart', 5);
+    p.hand = [c];
+    g.handler = async (pl, req) => (req.type === 'chooseCardFrom' ? { zone: 'hand', index: 0 } : (req.type === 'chooseOption' && /屯田/.test(req.reason || '') ? 'yes' : null));
+    await g.resolveDismantle(q, { name: 'guohe', type: 'trick', suit: 'spade', rank: 3, color: 'black', cards: [] }, p, false);
+    t('D1', '屯田：回合外被拆触发', logHas(g, /屯田/), `屯田=${logHas(g, /屯田/)}`);
+  }
+
+  // L7 连营：青龙追加杀吃掉最后手牌
+  {
+    const g = game([{ name: '陆逊', skills: ['lianying'], hp: 3 }, { name: '甲', hp: 5 }]);
+    const p = g.players[0], q = g.players[1];
+    const s1 = C('sha', 'spade', 7), s2 = C('sha', 'spade', 8);
+    p.hand = [s1, s2];
+    p.equips.weapon = Object.assign(C('qinglong', 'spade', 5), { type: 'equip', subtype: 'weapon', range: 3 });
+    const shan = C('shan', 'heart', 2);
+    q.hand = [shan];
+    g.deck = [C('tao', 'club', 2)];
+    g.handler = async (pl, req) => {
+      if (req.type === 'response' && req.need === 'shan') return { cardId: shan.id, as: 'shan' };
+      if (req.type === 'chooseOption' && /青龙/.test(req.reason || '')) return 'yes';
+      return null;
+    };
+    await g.useVirtualCard(p, [s1], 'sha', null, [q]);
+    t('L7', '连营：青龙追加杀失去最后手牌', p.hand.length === 1 && logHas(g, /连营/),
+      `手牌=${p.hand.length}（应1：连营摸1）连营=${logHas(g, /连营/)} logs=` + (g.logs || []).map((l) => l.text).slice(-6).join('|'));
+  }
+
+  // Q3 激昂：借刀杀人强制出的红杀
+  {
+    const g = game([{ name: '甲', skills: [], hp: 4 }, { name: '孙策', skills: ['jiang'], hp: 4 }, { name: '乙', hp: 4 }]);
+    const p = g.players[0], sun = g.players[1], vic = g.players[2];
+    sun.equips.weapon = Object.assign(C('qinggang', 'spade', 6), { type: 'equip', subtype: 'weapon', range: 2 });
+    const redSha = C('sha', 'heart', 7);
+    sun.hand = [redSha];
+    g.deck = [C('tao', 'club', 2)];
+    g.handler = async (pl, req) => {
+      if (req.type === 'response' && req.need === 'sha') return { cardId: redSha.id, as: 'sha' };
+      if (req.type === 'chooseOption' && /激昂/.test(req.reason || '')) return 'yes';
+      return null;
+    };
+    await g.resolveCollateral(p, { name: 'jiedao', type: 'trick', suit: 'club', rank: 5, color: 'black', cards: [] }, [sun, vic]);
+    t('Q3', '激昂：借刀强制红杀', logHas(g, /激昂/), `激昂=${logHas(g, /激昂/)} asks=` + (g._asks||[]).map((r)=>r.type+':'+(r.need||'')+':'+(r.reason||'').slice(0,16)).join('|'));
+  }
+
+  // T3 雷击：护驾代出闪
+  {
+    const g = game([{ name: '曹操', skills: ['hujia'], hp: 4, role: 'lord', kingdom: '魏' }, { name: '张角', skills: ['leiji'], hp: 3, kingdom: '魏' }]);
+    const lord = g.players[0], zj = g.players[1];
+    const shan = C('shan', 'heart', 3);
+    zj.hand = [shan];
+    let leijiAsked = 0;
+    g.handler = async (pl, req) => {
+      if (req.type === 'response' && req.need === 'shan') return { cardId: shan.id, as: 'shan' };
+      if (req.type === 'chooseOption' && /雷击/.test(req.reason || '')) { leijiAsked += 1; return 'yes'; }
+      if (req.type === 'chooseTargets' && /雷击/.test(req.reason || '')) return [0];
+      return null;
+    };
+    await g.askForShan(lord, { reason: '测试护驾' });
+    t('T3', '雷击：护驾代出闪', leijiAsked === 1, `雷击询问=${leijiAsked}（应1）`);
+  }
+
+  // T4 雷击：龙胆把杀当闪打出
+  {
+    const g = game([{ name: '张角', skills: ['leiji', 'longdan'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0];
+    const sha = C('sha', 'spade', 9);
+    p.hand = [sha];
+    g.deck = [C('tao', 'club', 2)];
+    let leijiAsked = 0;
+    g.handler = async (pl, req) => {
+      if (req.type === 'response' && req.need === 'shan') return { cardId: sha.id, as: 'shan', skill: 'longdan' };
+      if (req.type === 'chooseOption' && /雷击/.test(req.reason || '')) { leijiAsked += 1; return 'yes'; }
+      if (req.type === 'chooseTargets' && /雷击/.test(req.reason || '')) return [1];
+      return null;
+    };
+    await g.askForShan(p, { reason: '测试龙胆' });
+    t('T4', '雷击：龙胆杀当闪', leijiAsked === 1, `雷击询问=${leijiAsked}（应1）`);
+  }
+
+  // X3 枭姬：制衡装备
+  {
+    const g = game([{ name: '孙尚香', skills: ['xiaoji', 'zhiheng'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0];
+    const eq = C('bagua', 'spade', 2);
+    p.equips.armor = eq;
+    g.deck = [C('sha', 'club', 5), C('sha', 'club', 6)];
+    await g.useSkillAction(p, { kind: 'skill', skill: 'zhiheng', cards: [eq.id], anyCards: true });
+    t('X3', '枭姬：制衡装备', p.hand.length === 3 && logHas(g, /枭姬/),
+      `手牌=${p.hand.length}（应3：制衡1+枭姬2）枭姬=${logHas(g, /枭姬/)}`);
+  }
+
+  // J3 集智：铁索连环（转化/目标使用）
+  {
+    const g = game([{ name: '黄月英', skills: ['jizhi'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    const ts = C('tiesuo', 'club', 10);
+    p.hand = [ts];
+    g.deck = [C('tao', 'club', 2)];
+    await g.useVirtualCard(p, [ts], 'tiesuo', null, [q]);
+    t('J3', '集智：铁索连环触发', p.hand.length === 1 && logHas(g, /集智/),
+      `手牌=${p.hand.length}（应1）集智=${logHas(g, /集智/)}`);
+  }
+
+  // D2 屯田：回合外被顺手
+  {
+    const g = game([{ name: '邓艾', skills: ['tuntian'], hp: 4 }, { name: '甲', hp: 4 }], { currentSeat: 1 });
+    const p = g.players[0], q = g.players[1];
+    p.hand = [C('tao', 'heart', 5)];
+    g.handler = async (pl, req) => (req.type === 'chooseCardFrom' ? { zone: 'hand', index: 0 } : (req.type === 'chooseOption' && /屯田/.test(req.reason || '') ? 'yes' : null));
+    await g.resolveDismantle(q, { name: 'shunshou', type: 'trick', suit: 'spade', rank: 3, color: 'black', cards: [] }, p, true);
+    t('D2', '屯田：回合外被顺手触发', logHas(g, /屯田/), `屯田=${logHas(g, /屯田/)}`);
+  }
+
+  const fails = results.filter((r) => !r.pass);
+  console.log(`\nSUMMARY pass=${results.length - fails.length} fail=${fails.length} total=${results.length}`);
+  if (fails.length) console.log('FAILED: ' + fails.map((r) => r.id).join(','));
+  process.exit(fails.length ? 1 : 0);
+})().catch((e) => { console.error('FATAL', e && e.stack || e); process.exit(2); });

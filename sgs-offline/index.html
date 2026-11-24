@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<!-- build 1.0.9-2026.11.23.1 -->
+<!-- build 1.0.9-2026.11.24.1 -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
@@ -71,6 +71,11 @@
             <button class="seg-btn" data-duel="all">全武将</button>
             <button class="seg-btn" data-duel="new1v1">新1V1</button>
           </div>
+        </div>
+
+        <div class="b5-group is-hidden" id="row-independent">
+          <div class="b5-label">将池</div>
+          <div class="b5-hint" id="independent-hint">3v3 使用欢乐33 独立将池，不受武将包影响</div>
         </div>
 
         <div class="b5-group" id="row-deck" data-row="deck">
@@ -460,9 +465,10 @@
     var c = current();
     var modeName = { '5p': '五人身份局', '8p': '八人身份局', '1v1': '单挑', '2v2': '2v2', '3v3': '3v3', ddz: '斗地主' }[c.mode] || '五人身份局';
     var packs = c.packs.length + (c.extras ? 1 : 0);
-    var deck = c.mode === '1v1' || c.mode === 'ddz' ? (c.mode === 'ddz' ? '160 张' : '108 张') : (c.deck === 'standard' ? '108 张' : '160 张');
+    var independent = c.mode === '1v1' || c.mode === '3v3';
+    var deck = c.mode === 'ddz' ? '108 张' : (c.mode === '1v1' ? '108 张' : (c.deck === 'standard' ? '108 张' : '160 张'));
     var st = $('#start-summary');
-    if (st) st.textContent = modeName + ' · ' + packs + ' 包 · ' + deck;
+    if (st) st.textContent = modeName + ' · ' + (independent ? '独立将池' : packs + ' 包') + ' · ' + deck;
     var adv = $('.b5-adv-text');
     if (adv) adv.textContent = '节奏 ' + ({ slow: '慢', normal: '标准', fast: '快' }[c.pace] || '标准') + ' · AI ' + ({ easy: '简单', normal: '普通', hard: '困难' }[c.ai] || '普通');
   }

@@ -68,11 +68,13 @@ const names = (p) => p.hand.map((c) => c.name).join(',');
   {
     const g = game([{ name: '神周瑜', skills: ['shen_qinyin'], hp: 4 }, { name: '甲', hp: 1 }]);
     const p = g.players[0], q = g.players[1];
-    p.hand = [C('sha', 'spade', 7), C('shan', 'heart', 2)];
-    let loseMode = true;
-    g.handler = async (who, req) => (req.type === 'chooseOption' && /琴音/.test(req.reason || '') ? 'lose' : null);
-    const moved = p.hand.splice(0, 2); g.toDiscard(moved);
-    await g.afterLoseCards(p, moved, true);
+    p.hand = [C('sha', 'spade', 7), C('shan', 'heart', 2), C('tao', 'club', 3), C('sha', 'diamond', 4), C('shan', 'club', 5), C('sha', 'heart', 6), C('shan', 'spade', 8)];
+    g.handler = async (who, req) => {
+      if (req.type === 'chooseCards' && /弃牌阶段/.test(req.reason || '')) { console.log('ASK-C', req.player && req.player.name, (req.cards||[]).length, req.min); return (req.cards || []).slice(0, 3); }
+      if (req.type === 'chooseOption' && /琴音/.test(req.reason || '')) return 'lose';
+      return null;
+    };
+    await g.phaseDiscard(p);
     t('D4', '琴音令角色失去体力（可致死）', q.hp === 0 || !q.alive, '甲 hp=' + q.hp + '（1→0）存活=' + q.alive);
   }
   // D5 七星：换星不触发连营/失去钩子
@@ -128,18 +130,18 @@ const names = (p) => p.hand.map((c) => c.name).join(',');
     const g = game([{ name: '神诸葛亮', skills: ['shen_qixing', 'shen_kuangfeng', 'shen_dawu'], hp: 3 }, { name: '甲', hp: 4 }, { name: '乙', hp: 4 }]);
     const p = g.players[0], a = g.players[1], b = g.players[2];
     g.turnCount = 3;
-    a.marks.kuangfeng = 1; a.marks.kuangfengFrom = 3;
-    b.marks.dawu = 1; b.marks.dawuFrom = 3;
+    a.marks.kuangfeng = 1; a.marks.kuangfengFromSeat = 0; a.marks.kuangfengFromTurn = 3;
+    b.marks.dawu = 1; b.marks.dawuFromSeat = 0; b.marks.dawuFromTurn = 3;
     g.handler = async () => null;
-    await g.phaseEnd(p); // 施放者回合：不应清理别人标记
+    await g.phaseEnd(p); // 施放者回合：刚授予，不应清理
     const kept = a.marks.kuangfeng === 1 && b.marks.dawu === 1;
     g.turnCount = 5;
-    await g.phaseEnd(a); // 甲的回合结束：甲的狂风到期
-    const aCleared = a.marks.kuangfeng == null && b.marks.dawu === 1;
-    await g.phaseEnd(b); // 乙的回合结束：乙的大雾到期
-    const bCleared = b.marks.dawu == null;
-    t('E1', '狂风/大雾在被标记者自己的回合末到期', kept && aCleared && bCleared,
-      '施放者回合保留=' + kept + '，甲到期=' + aCleared + '，乙到期=' + bCleared);
+    await g.phaseEnd(a); // 甲的回合结束：官方口径下仍不清
+    const stillKept = a.marks.kuangfeng === 1 && b.marks.dawu === 1;
+    await g.phaseStart(p); // 神诸葛亮下回合开始：统一清除
+    const aCleared = a.marks.kuangfeng == null && b.marks.dawu == null;
+    t('E1', '狂风/大雾持续到神诸葛亮下个回合开始', kept && stillKept && aCleared,
+      '施放者回合保留=' + kept + '，目标回合末仍保留=' + stillKept + '，神诸葛下回合清=' + aCleared);
   }
   // E2 飞影：与马匹距离叠加（有 -1 马时仍比普通目标远 1）
   {

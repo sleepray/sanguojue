@@ -264,6 +264,57 @@ const suitsOf = (p) => [...new Set(p.hand.map((c) => c.suit))].join(',');
     t('武魂 并列由神关羽选择', chose === b.seat, `选择目标=${chose}（应${b.seat}，而非按座位取甲）`);
   }
 
+  // ---------- 武神 II：红桃杀无次数限制 ----------
+  {
+    const g = game([{ name: '神关羽', skills: ['shen_wushen', 'shen_hun'], hp: 5 }, { name: '甲' }]);
+    const p = g.players[0];
+    p.hand = [C('sha', 'heart', 7)];
+    p.slashCount = 1; // 本回合已使用过一张杀
+    const acts = g.buildPlayActions(p);
+    const asSha = acts.filter((a) => a && a.as === 'sha' && (a.subcards || []).length === 1 && a.subcards[0] === p.hand[0].id);
+    t('武神 红桃杀不受次数限制', asSha.length === 1, `用杀次数=1 时仍可出红桃杀：动作数=${asSha.length}（应1）`);
+    // 普通黑杀仍受次数限制
+    p.hand = [C('sha', 'spade', 8)];
+    const acts2 = g.buildPlayActions(p);
+    t('武神 普通杀仍受次数限制', !acts2.some((a) => a && a.as === 'sha'), '黑杀动作数=' + acts2.filter((a) => a && a.as === 'sha').length + '（应0）');
+  }
+
+  // ---------- 武神 II：红桃杀造成伤害后摸一张 ----------
+  {
+    const g = game([{ name: '神关羽', skills: ['shen_wushen', 'shen_hun'], hp: 5 }, { name: '甲', hp: 2 }]);
+    const p = g.players[0], q = g.players[1];
+    p.hand = [C('sha', 'heart', 7)];
+    g.deck = [C('tao', 'club', 2), C('shan', 'club', 3)];
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /青龙/.test(req.reason || '')) return 'no';
+      return null;
+    };
+    const before = p.hand.length;
+    await g.useVirtualCard(p, [p.hand[0]], 'sha', 'shen_wushen', [q]);
+    t('武神 红桃杀伤害后摸牌', p.hand.length === 1 && q.hp === 1,
+      `手牌 ${before}→${p.hand.length}（用1摸1应1），目标 hp=${q.hp}（应1）`);
+  }
+
+  // ---------- 武神 II：红桃装备牌只能当杀，不能装备 ----------
+  {
+    const g = game([{ name: '神关羽', skills: ['shen_wushen', 'shen_hun'], hp: 5 }, { name: '甲' }]);
+    const p = g.players[0];
+    const bagua = C('bagua', 'heart', 2);
+    p.hand = [bagua];
+    const acts = g.buildPlayActions(p);
+    t('武神 红桃装备不能装备', !acts.some((a) => a && a.as === 'bagua') && acts.some((a) => a && a.as === 'sha'),
+      '含装备动作=' + acts.some((a) => a && a.as === 'bagua') + '，含当杀=' + acts.some((a) => a && a.as === 'sha'));
+  }
+
+  // ---------- 武魂 II：神关羽造成伤害也给受伤角色梦魇 ----------
+  {
+    const g = game([{ name: '神关羽', skills: ['shen_wushen', 'shen_hun'], hp: 5 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    await g.damage({ source: p, target: q, amount: 2, reason: '测试' });
+    t('武魂 造成伤害也给梦魇', (q.marks.mengyan || 0) === 2 && (p.marks.mengyan || 0) === 0,
+      `甲梦魇=${q.marks.mengyan}（应2），神关羽梦魇=${p.marks.mengyan || 0}（应0）`);
+  }
+
   console.log(`\nSUMMARY pass=${pass} fail=${fail} total=${pass + fail}`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('FATAL', e); process.exit(2); });

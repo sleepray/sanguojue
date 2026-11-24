@@ -1770,12 +1770,14 @@ function auditPage(opts) {
   // 后面跟小写字母（diamonds/healthy）不算。故意不加 /i，避免字符类被大小写折叠。
   const suitEn = /(?:^|[^a-zA-Z])(?:spade|heart|club|diamond)(?=$|[^a-zA-Z]|[JQKA0-9])/;
   const junk = /(?:^|[^a-zA-Z])(undefined|null|NaN)(?:$|[^a-zA-Z])/;
+  const annotation = /[〔〕]|原文|出处|BWIKI|https?:\/\//; // 任务 0：界面不得出现考据批注
   const skillIds = Object.keys((window.SGS_DATA && window.SGS_DATA.SKILLS) || {});
   internalEls.forEach(e => {
     const t = (e.innerText || '').trim();
     if (!t) return;
     if (suitEn.test(t)) add('P1', '内部花色英文', pathOf(e), t.slice(0, 60));
     if (junk.test(t)) add('P1', '内部占位文字', pathOf(e), t.slice(0, 60));
+    if (annotation.test(t)) add('P1', '考据批注外露', pathOf(e), t.slice(0, 60));
     // 技能内部 id：只在整段文本等于某个 id 或形如「技能 id」时判定，避免误伤正常中文
     const hit = skillIds.find(id => t === id || new RegExp('(?:^|[^a-zA-Z_])' + id + '(?:$|[^a-zA-Z_])').test(t));
     if (hit && /^[a-z_][a-z0-9_]*$/.test(hit)) add('P1', '技能内部 id', pathOf(e), hit + ' | ' + t.slice(0, 40));

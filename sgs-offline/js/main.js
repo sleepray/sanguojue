@@ -759,6 +759,12 @@
     const rowPacks = q('row-packs');
     const independentPool = menu.mode === '1v1' || menu.mode === '3v3';
     if (rowPacks) rowPacks.classList.toggle('is-hidden', independentPool);
+    const rowIndependent = q('row-independent');
+    if (rowIndependent) rowIndependent.classList.toggle('is-hidden', !independentPool);
+    const independentHint = q('independent-hint');
+    if (independentHint) independentHint.textContent = menu.mode === '1v1'
+      ? '1v1 使用独立将池（经典/新1V1/全武将），不受武将包影响'
+      : '3v3 使用欢乐33 独立将池，不受武将包影响';
     // 单挑等模式在小屏上菜单会超出一屏：给出可滚动提示（scrollHeight 在下一帧才稳定）
     if (global.requestAnimationFrame) {
       global.requestAnimationFrame(function () {

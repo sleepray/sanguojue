@@ -103,7 +103,7 @@
     },
 
     // 某张（组）牌作为 asName 使用时的动作模板
-    cardActionFor(p, cards, asName, skill) {
+    cardActionFor(p, cards, asName, skill, opts) {
       const def = CARDS[asName];
       if (!def) return null;
       if (asName === 'wuxie') return null; // 无懈只在响应时可用
@@ -111,7 +111,7 @@
       if (asName === 'diqi') return null;   // 地契由地主开局自动置入防具栏
       if (asName === 'tao' && this.ddzFierce) return null; // 鏖战：桃只能当杀/闪
       if (asName === 'shan') return null;
-      if (def.type === 'basic' && ['sha', 'huosha', 'leisha'].includes(asName) && !this.canUseSlash(p)) return null;
+      if (def.type === 'basic' && ['sha', 'huosha', 'leisha'].includes(asName) && !(opts && opts.ignoreSlashLimit) && !this.canUseSlash(p)) return null;
       if (asName === 'jiu' && (p.drank || 0) >= 1) return null;
       if (asName === 'tao' && p.hp >= p.maxHp) return null;
       const targets = this.legalTargetsFor(p, asName, skill, cards);
@@ -246,8 +246,6 @@
       if (!def) return;
       const fromHand = cards.filter((c) => p.hand.some((x) => x.id === c.id));
       const fromEquip = cards.filter((c) => Object.keys(p.equips || {}).some((k) => p.equips[k] && p.equips[k].id === c.id));
-      // 移出手牌/装备
-      for (const c of cards) this.removeAnyCard(p, c.id);
       const usedSuit = this.suitOf(p, cards[0]);
       const vc = {
         id: cards[0].id, name: asName, type: def.type, subtype: def.subtype || null,
@@ -255,35 +253,20 @@
         cards: cards.slice(), skill, nature: def.nature || 'normal', range: def.range || 0,
         virtual: cards.length > 1 || !!skill,
       };
+      // 武神：红桃【杀】造成伤害后摸一张（在伤害结算处使用）
+      vc._wushen = skill === 'shen_wushen' && ['sha', 'huosha', 'leisha'].includes(asName) && usedSuit === 'heart';
+      // 统一入口：使用牌（含转化/视为使用）。无谋等「使用时」技能在此扣费；
+      // 扣费致死则整张牌不结算，牌仍留在原区域。铁索重铸是置入弃牌堆，不是使用。
+      const isRecastUse = asName === 'tiesuo' && (!targets || !targets.length);
+      if (!isRecastUse) await this.fireHook('cardUsed', p, vc, targets);
+      if (!p.alive) return;
+      // 移出手牌/装备
+      for (const c of cards) this.removeAnyCard(p, c.id);
       this.log(`${this.nameOf(p)} 使用 ${this.cardText(vc)}${skill && D.sourceName(skill) ? '（' + D.sourceName(skill) + '）' : ''}${targets.length ? ' → ' + targets.map((q) => this.nameOf(q)).join('、') : ''}`, 'use');
       this.emit();
       await this.pause(120);
       // 涯角（赵云 Po）：回合外使用手牌时触发
       if (fromHand[0] && this.currentSeat !== p.seat) await this.yajiaoTrigger(p, fromHand[0]);
-      // 激昂：使用【决斗】/红色【杀】指定目标后，可选摸一张
-      if (targets.length) await this.jiangTrigger(p, vc);
-      // 集智
-      if (!p.flags.noSkills && p.skills.includes('jizhi') && (def.type === 'trick') && def.type !== 'delayed') {
-        this.drawCards(p, 1, '集智');
-        this.log(`${this.nameOf(p)} 发动【集智】摸一张牌`, 'skill');
-      }
-      // 集智（黄月英 Po）：非转化锦囊摸一张；若为基本牌，可弃置之令本回合手牌上限+1
-      if (!p.flags.noSkills && p.skills.includes('j_jizhi') && (def.type === 'trick') && def.type !== 'delayed' && !skill) {
-        const drawn = this.drawCards(p, 1, '集智');
-        this.log(`${this.nameOf(p)} 发动【集智】摸一张牌`, 'skill');
-        if (drawn && drawn[0] && drawn[0].type === 'basic' && p.hand.some((c) => c.id === drawn[0].id)) {
-          const r = await this.askOption(p, `【集智】：是否弃置刚摸到的 ${this.cardText(drawn[0])}，令本回合手牌上限 +1？`, ['yes', 'no'], ['弃置并+1', '保留']);
-          if (r === 'yes') {
-            const c = drawn[0];
-            p.hand = p.hand.filter((x) => x.id !== c.id);
-            this.toDiscard([c]);
-            await this.afterLoseCards(p, [c]);
-            p.flags = p.flags || {};
-            p.flags.jizhiLimit = (p.flags.jizhiLimit || 0) + 1;
-            this.log(`${this.nameOf(p)} 发动【集智】弃置 ${this.cardText(c)}，手牌上限 +1`, 'skill');
-          }
-        }
-      }
       // 装备
       if (def.type === 'equip') {
         this.recent.push({ kind: 'use', seat: p.seat, card: cards[0].name, targets: [], gender: p.gender });
@@ -313,10 +296,11 @@
       // 铁索重铸
       if (asName === 'tiesuo' && targets.length === 0) {
         this.toDiscard(cards);
-        this.drawCards(p, 1, '铁索重铸');
-        this.log(`${this.nameOf(p)} 重铸【铁索连环】摸一张牌`, 'info');
+        // 先结算失去牌（连营等看的是「失去后手牌为空」），再摸重铸的牌
         if (fromHand.length) await this.afterLoseCards(p, fromHand, true);
         if (fromEquip.length) await this.afterLoseCards(p, fromEquip, false, false, true);
+        this.drawCards(p, 1, '铁索重铸');
+        this.log(`${this.nameOf(p)} 重铸【铁索连环】摸一张牌`, 'info');
         this.emit();
         return;
       }
@@ -538,11 +522,12 @@
         // 打出【无懈可击】也是一次「失去手牌」：必须走失去牌钩子，
         // 否则连营（失去最后手牌）、枭姬（失去装备）、屯田等都不会触发。
         if (pr.length) this.afterLoseCards(played.q, pr, true);
-        // 集智：无懈可击是普通锦囊，使用它同样摸一张（这条路径不走 useVirtualCard）
-        // 只有真的把牌打出去（pr 非空）才触发，避免无懈链里重复询问同一张牌时多摸
-        if (pr.length && !played.q.flags.noSkills && played.q.skills.includes('jizhi')) {
-          this.drawCards(played.q, 1, '集智');
-          this.log(`${this.nameOf(played.q)} 因【集智】摸一张牌`, 'skill');
+        // 统一入口：无懈也是「使用普通锦囊牌」（集智/无谋等在此触发）
+        if (pr.length) {
+          await this.fireHook('cardUsed', played.q, {
+            name: 'wuxie', type: 'trick', suit: pr[0].suit, color: pr[0].color,
+            cards: pr.slice(), skill: played.r.skill || null, virtual: !!played.r.skill,
+          }, target ? [target] : []);
         }
         if (pr[0]) await this.yajiaoTrigger(played.q, pr[0]);
         negated = !negated;
@@ -581,14 +566,18 @@
     // 激昂（标准孙策）：当你使用【决斗】或红色【杀】指定目标后，或成为其目标后，你可以摸一张牌。
     // 官方原文（BWIKI 孙策·经典版本）：https://wiki.biligame.com/sgs/孙策
     // 「打出」不是「使用」，不触发。
-    async jiangTrigger(pl, vc) {
+    async jiangTrigger(pl, vc, side) {
       if (!pl || !pl.alive || pl.flags.noSkills || !pl.skills.includes('jiang')) return false;
       const nm = vc && vc.name;
       const red = vc && vc.color === 'red';
       const isJuedou = nm === 'juedou';
       const isRedSha = ['sha', 'huosha', 'leisha'].includes(nm) && red;
       if (!isJuedou && !isRedSha) return false;
-      const r = await this.askOption(pl, '是否发动【激昂】摸一张牌？', ['yes', 'no'], ['发动', '放弃']);
+      const cardCn = isJuedou ? '【决斗】' : '【杀】';
+      const reason = side === 'target'
+        ? `成为${cardCn}的目标，是否发动【激昂】摸一张牌？`
+        : `使用${cardCn}指定目标后，是否发动【激昂】摸一张牌？`;
+      const r = await this.askOption(pl, reason, ['yes', 'no'], ['发动', '放弃']);
       if (r !== 'yes') return false;
       this.drawCards(pl, 1, '激昂');
       this.log(`${this.nameOf(pl)} 发动【激昂】摸一张牌`, 'skill');
@@ -617,7 +606,8 @@
       await this.jijiangReward(p);
       for (let target of targets) {
         if (!target.alive) continue;
-        await this.jiangTrigger(target, vc); // 成为【决斗】/红色【杀】的目标后
+        // 统一入口：指定目标后 / 成为目标后（逐目标）
+        await this.fireHook('cardTargeted', p, vc, target);
         // 铁骑（马超 Po）：令其本回合非锁定技失效并判定，未弃同花色牌则不能闪
         let noShan = false;
         if (!p.flags.noSkills && p.skills.includes('j_tieji')) {
@@ -775,15 +765,17 @@
             }
           }
           // 青龙偃月刀
-          if (p.equips.weapon && p.equips.weapon.name === 'qinglong' && p.hand.some((c) => ['sha', 'huosha', 'leisha'].includes(c.name) || (p.skills.includes('wusheng') || p.skills.includes('j_wusheng')) && c.color === 'red')) {
+          if (p.equips.weapon && p.equips.weapon.name === 'qinglong' && p.hand.some((c) => ['sha', 'huosha', 'leisha'].includes(c.name) || ((p.skills.includes('wusheng') || p.skills.includes('j_wusheng')) && c.color === 'red') || (p.skills.includes('shen_wushen') && this.suitOf(p, c) === 'heart'))) {
             const r = await this.askOption(p, '是否发动【青龙偃月刀】对同一目标再使用一张【杀】？', ['yes', 'no'], ['发动', '放弃']);
             if (r === 'yes') {
-              const shaCard = p.hand.find((c) => ['sha', 'huosha', 'leisha'].includes(c.name)) || p.hand.find((c) => c.color === 'red');
+              const shaCard = p.hand.find((c) => ['sha', 'huosha', 'leisha'].includes(c.name)) || p.hand.find((c) => c.color === 'red') || p.hand.find((c) => this.suitOf(p, c) === 'heart');
               if (shaCard) {
                 p.hand = p.hand.filter((c) => c.id !== shaCard.id);
-                const vc2 = { id: shaCard.id, name: ['sha', 'huosha', 'leisha'].includes(shaCard.name) ? shaCard.name : 'sha', type: 'basic', nature: shaCard.nature || 'normal', suit: shaCard.suit, rank: shaCard.rank, color: shaCard.color, cards: [shaCard] };
+                const wushenSha = p.skills.includes('shen_wushen') && this.suitOf(p, shaCard) === 'heart';
+                const vc2 = { id: shaCard.id, name: ['sha', 'huosha', 'leisha'].includes(shaCard.name) ? shaCard.name : 'sha', type: 'basic', nature: shaCard.nature || 'normal', suit: shaCard.suit, rank: shaCard.rank, color: shaCard.color, cards: [shaCard], skill: wushenSha ? 'shen_wushen' : null };
+                vc2._wushen = wushenSha;
+                await this.afterLoseCards(p, [shaCard], true);
                 this.table.push(vc2);
-                await this.jiangTrigger(p, vc2); // 青龙追加的【杀】也是「使用」
                 await this.resolveSlash(p, vc2, [target]);
                 this.table = this.table.filter((c) => c !== vc2);
                 this.toDiscard([shaCard]);
@@ -837,7 +829,11 @@
             this.afterLoseCards(target, [c]);
           }
         }
-        await this.damage({ source: p, target, amount: dmg, nature: vc.nature || 'normal', card: vc });
+        const dealt = await this.damage({ source: p, target, amount: dmg, nature: vc.nature || 'normal', card: vc });
+        if (dealt > 0 && vc._wushen) {
+          this.drawCards(p, 1, '武神');
+          this.log(`${this.nameOf(p)} 发动【武神】，摸一张牌`, 'skill');
+        }
         if (target.alive && p.alive && p.skills.includes('lieren') && this.ownCardsOf(target).length) {
           const win = await this.pindian(p, target, '烈刃');
           if (win) {
@@ -867,7 +863,7 @@
 
     async resolveDuel(p, vc, target) {
       if (!target || !target.alive) return;
-      await this.jiangTrigger(target, vc); // 成为【决斗】的目标后
+      await this.fireHook('cardTargeted', p, vc, target); // 指定/成为目标后（统一入口）
       if (vc.id !== -2 && await this.isNullified(vc, target, p)) return;
       let first = target, second = p;
       let guard = 0;
@@ -929,7 +925,11 @@
         const r = await this.askForSha(killer, { reason: `【借刀杀人】：对 ${this.nameOf(victim)} 使用一张【杀】，否则将武器交给 ${this.nameOf(p)}`, forcedTarget: victim.seat, mustUse: false, opponent: victim.seat });
         if (r) {
           used = true;
-          const vc2 = { id: -6, name: r.name || 'sha', type: 'basic', nature: r.nature || 'normal', suit: 'none', rank: 0, color: 'none', cards: [] };
+          const forcedCard = r.cardId != null ? this.findCard(killer, r.cardId) : null;
+          const forcedSuit = forcedCard ? forcedCard.suit : (r.suit || 'none');
+          const forcedColor = forcedCard ? (forcedCard.color || ((forcedSuit === 'heart' || forcedSuit === 'diamond') ? 'red' : 'black')) : (r.color || 'none');
+          const vc2 = { id: -6, name: r.name || 'sha', type: 'basic', nature: r.nature || 'normal', suit: forcedSuit, rank: forcedCard ? forcedCard.rank : 0, color: forcedColor, cards: forcedCard ? [forcedCard] : [], skill: r.skill || null };
+          vc2._wushen = !!(forcedCard && killer.skills.includes('shen_wushen') && forcedSuit === 'heart');
           this.table.push(vc2);
           await this.resolveSlash(killer, vc2, [victim]);
           this.table = this.table.filter((c) => c !== vc2);
@@ -1094,7 +1094,8 @@
       if (!target.alive) return false;
       // 八卦阵 / 八阵
       const armor = target.equips.armor;
-      const hasBagua = (armor && armor.name === 'bagua') || (!armor && target.skills.includes('bazhen'));
+      const armorHidden = !!(target._armorStash || (target.flags && target.flags._armorHidden));
+      const hasBagua = (armor && armor.name === 'bagua') || (!armor && !armorHidden && target.skills.includes('bazhen'));
       if (hasBagua && !ctx.ignoreArmor) {
         const r = await this.askOption(target, '是否发动【八卦阵】进行判定，若为红色则视为使用【闪】？', ['yes', 'no'], ['发动八卦阵', '不发动']);
         if (r === 'yes') {
@@ -1103,7 +1104,7 @@
             this.log(`${armor && armor.name === 'bagua' ? '【八卦阵】' : '【八阵】'}判定为红色，视为 ${this.nameOf(target)} 使用【闪】`, 'skill');
             this.pushResponseCard(target, 'shan');
             await this.hujiaReward(target);
-            if (target.skills.includes('leiji')) await this.skillLeiji(target);
+            await this.fireHook('cardUsed', target, { name: 'shan', type: 'basic', virtual: true, suit: null, color: null, cards: [] }, []);
             return true;
           }
         }
@@ -1122,12 +1123,11 @@
       if (!res || res.cardId == null) return false;
       const playedCard = this.findCard(target, res.cardId);
       const fromHand = !!(playedCard && target.hand.some((c) => c.id === playedCard.id));
-      const ok = this.commitResponse(target, res);
+      const ok = await this.commitResponse(target, res);
       if (ok) this.pushResponseCard(target, 'shan');
       if (ok && fromHand) await this.yajiaoTrigger(target, playedCard);
       if (ok) await this.hujiaReward(target);
       if (ok && res.skill && /longdan/.test(res.skill)) await this.chongzhenGain(target, ctx.source);
-      if (ok && target.skills.includes('leiji')) await this.skillLeiji(target);
       // 聚众（农民）：队友实际打出【闪】生效后，可弃同名【闪】弃置一名角色一张牌
       if (ok && this.ddzMode && playedCard && playedCard.name === 'shan') await this.juzhongAfterShan(target);
       return ok;
@@ -1154,7 +1154,8 @@
           if (a.seat === p.seat || a.kingdom !== '蜀') continue;
           const ar = await this.ask(a, { type: 'response', player: a, need: 'sha', options: this.shaOptions(a), reason: `主公 ${this.nameOf(p)} 发动【激将】，是否替其打出【杀】？` });
           const pc = ar && ar.cardId != null ? this.findCard(a, ar.cardId) : null;
-          if (ar && ar.cardId != null && this.commitResponse(a, ar)) {
+          const jijiangOk = !!(ar && ar.cardId != null && await this.commitResponse(a, ar));
+          if (jijiangOk) {
             this.pushResponseCard(a, 'sha');
             this.log(`${this.nameOf(a)} 响应【激将】打出【杀】`, 'skill');
             await this.jijiangReward(a);
@@ -1173,13 +1174,13 @@
       const asName = res.as || (played && played.name) || 'sha';
       const nature = asName === 'huosha' ? 'fire' : (asName === 'leisha' ? 'thunder' : 'normal');
       const fromHand = !!(played && p.hand.some((c) => c.id === played.id));
-      const ok = this.commitResponse(p, res);
+      const ok = await this.commitResponse(p, res);
       if (ok) this.pushResponseCard(p, asName);
       if (ok) await this.jijiangReward(p);
       if (ok && fromHand) await this.yajiaoTrigger(p, played);
       if (ok) await this.hujiaReward(p);
       if (ok && res.skill && /longdan/.test(res.skill) && ctx.opponent != null) await this.chongzhenGain(p, this.players[ctx.opponent]);
-      return ok ? { cards: [res.cardId], skill: res.skill, name: asName, nature } : null;
+      return ok ? { cards: [res.cardId], skill: res.skill, name: asName, nature, suit: played && played.suit, color: played && played.color } : null;
     },
 
     shaOptions(p) {
@@ -1202,20 +1203,19 @@
       return opts;
     },
 
-    commitResponse(p, res) {
+    async commitResponse(p, res) {
       const c = this.findCard(p, res.cardId);
       if (!c) return false;
+      const fromHand = p.hand.some((x) => x.id === c.id);
+      const fromEquip = Object.keys(p.equips || {}).some((k) => p.equips[k] && p.equips[k].id === c.id);
       this.removeAnyCard(p, c.id);
       this.toDiscard([c]);
-      this.afterLoseCards(p, [c]);
+      await this.afterLoseCards(p, [c], fromHand, false, fromEquip);
       const asName = res.as || c.name;
       if (asName === 'sha' || ['sha', 'huosha', 'leisha'].includes(c.name)) p.slashCount = (p.slashCount || 0) + 1;
       this.log(`${this.nameOf(p)} 打出 ${this.cardText(c)}${res.skill && D.sourceName(res.skill) ? '（' + D.sourceName(res.skill) + '）' : ''}`, 'respond');
-      // 集智：无懈可击是普通锦囊，使用它同样触发（commitResponse 路径不走 useVirtualCard）
-      if (!p.flags.noSkills && p.skills.includes('jizhi') && asName === 'wuxie') {
-        this.drawCards(p, 1, '集智');
-        this.log(`${this.nameOf(p)} 因【集智】摸一张牌`, 'skill');
-      }
+      // 统一入口：打出牌（响应杀/闪/桃/酒、借刀/决斗/南蛮等）
+      await this.fireHook('cardPlayed', p, { name: asName, card: c, skill: res.skill || null, virtual: !!res.skill, suit: c.suit, color: c.color });
       this.emit();
       return true;
     },
@@ -1225,7 +1225,8 @@
       if (!opts.length) return null;
       const res = await this.ask(p, { type: 'response', player: p, need, options: opts, reason });
       if (!res || res.cardId == null) return null;
-      return this.commitResponse(p, res) ? res : null;
+      const ok = await this.commitResponse(p, res);
+      return ok ? res : null;
     },
 
     // ================= 响应：桃（濒死） =================
@@ -1250,7 +1251,7 @@
       if (!res || res.cardId == null) return null;
       const played = this.findCard(healer, res.cardId);
       const fromHand = !!(played && healer.hand.some((c) => c.id === played.id));
-      const ok = this.commitResponse(healer, res);
+      const ok = await this.commitResponse(healer, res);
       if (ok) this.pushResponseCard(healer, played ? played.name : 'tao');
       if (ok && fromHand) await this.yajiaoTrigger(healer, played);
       return ok ? { cardId: res.cardId, usedName: played ? played.name : null } : null;

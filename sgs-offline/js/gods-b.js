@@ -21,19 +21,22 @@
     if (!Array.isArray(p.marks.stars)) p.marks.stars = [];
     return p.marks.stars;
   }
-  // 被标记者自己的回合结束时清理「狂风 / 大雾」：记录获得时的 turnCount，
-  // 只有当本回合不是「获得标记的那个回合」时才清除（因此可以持续到其下回合结束，
-  // 也允许神诸葛亮在自己的结束阶段把标记贴给自己而不会立刻消失）。
-  proto.clearShenTurnMarks = function (p) {
+  // 狂风 / 大雾：官方持续到「神诸葛亮的下个回合开始」。
+  // 授予时记录来源座位与回合序号；到来源的下个回合开始时统一清除。
+  proto.clearShenMarksForOwner = function (p) {
     if (!p || !p.marks || this.over) return;
     const NAMES = { kuangfeng: '狂风', dawu: '大雾' };
-    for (const key of Object.keys(NAMES)) {
-      if (!p.marks[key]) continue;
-      const from = p.marks[key + 'From'];
-      if (from != null && from === this.turnCount) continue;
-      delete p.marks[key];
-      delete p.marks[key + 'From'];
-      this.log(`${this.nameOf(p)} 的「${NAMES[key]}」标记消失`, 'info');
+    for (const q of this.players) {
+      if (!q || !q.marks) continue;
+      for (const key of Object.keys(NAMES)) {
+        if (!q.marks[key]) continue;
+        if (q.marks[key + 'FromSeat'] !== p.seat) continue;
+        if ((q.marks[key + 'FromTurn'] || 0) >= this.turnCount) continue;
+        delete q.marks[key];
+        delete q.marks[key + 'FromSeat'];
+        delete q.marks[key + 'FromTurn'];
+        this.log(`${this.nameOf(q)} 的「${NAMES[key]}」标记消失`, 'info');
+      }
     }
   };
 
@@ -73,23 +76,14 @@
     return true;
   };
 
-  const origAfterLoseCards = proto.afterLoseCards;
-  proto.afterLoseCards = function (p, cards, fromHand, fromJudge, fromEquip) {
-    // 先让原有同步逻辑跑完（连营 / 枭姬 / 白银狮子 / afterLoseCardsHook 的顺序不变）
-    const ret = typeof origAfterLoseCards === 'function'
-      ? origAfterLoseCards.apply(this, arguments)
-      : undefined;
-    try {
-      const list = (cards || []).filter(Boolean);
-      // 琴音只在「一次弃置至少两张手牌」后触发；判定区移牌/装备区失去不算
-      if (p && p.alive && !this.over && !fromJudge && fromHand === true
-        && list.length >= 2 && hasSkill(p, 'shen_qinyin')) {
-        // 与引擎既有 afterLoseCardsHook 同款「不强制 await」；但把 Promise 返回给
-        // 调用方，凡是 await 了 afterLoseCards 的地方（如业炎付代价）都会等琴音结算完。
-        return this.shenQinyin(p).catch((e) => console.error(e));
-      }
-    } catch (e) { console.error(e); }
-    return ret;
+  // 琴音只在弃牌阶段结束时结算（由 game.js phaseDiscard 尾部调用），
+  // 其他任何失去手牌的路径（过拆/顺手/神愤/业炎代价等）都不触发。
+  proto.shenQinyinEnd = async function (p) {
+    if (!p || !p.alive || this.over || !p.flags) return false;
+    const n = p.flags.discardPhaseHandLost || 0;
+    p.flags.discardPhaseHandLost = 0;
+    if (n >= 2 && hasSkill(p, 'shen_qinyin')) return this.shenQinyin(p);
+    return false;
   };
 
   // =====================================================================
@@ -159,19 +153,23 @@
       alloc.push(n);
       remain -= n;
     }
-    const total = alloc.reduce((a, b) => a + b, 0);
+    let total = alloc.reduce((a, b) => a + b, 0);
     if (total <= 0) { this.log('【业炎】：未分配伤害，取消发动', 'info'); this.emit(); return; }
 
     // 代价校验：任一目标 ≥2 点 → 需要 4 张不同花色手牌；不足则整次中止、不消耗限定技
-    const needCost = alloc.some((n) => n >= 2);
+    let needCost = alloc.some((n) => n >= 2);
     let cost = [];
+    // 官方：付不出代价就不能那样分配，但仍可每名角色各 1 点（回退，而非整次取消）
+    const fallbackAlloc = () => {
+      for (let i = 0; i < alloc.length; i++) alloc[i] = Math.min(1, alloc[i] || 0);
+      needCost = false;
+      this.log('【业炎】：无法支付 4 花色 + 失去 3 点体力，改为每名目标至多 1 点', 'info');
+    };
     if (needCost) {
       // 官方：弃置四种花色的手牌各一张——由玩家自己选，不由引擎自动挑
       const suitsInHand = new Set((p.hand || []).map((c) => this.suitOf(p, c)).filter(Boolean));
       if (suitsInHand.size < 4) {
-        this.log('业炎：花色不足，无法分配2点以上', 'info');
-        this.emit();
-        return;
+        fallbackAlloc();
       }
       for (let attempt = 0; attempt < 3 && !cost.length; attempt++) {
         const pool = (p.hand || []).slice();
@@ -186,12 +184,9 @@
         if (picked.length === 4 && suits.size === 4) cost = picked;
         else if (attempt < 2) this.log('业炎：需要四种不同花色的手牌各一张，请重新选择', 'info');
       }
-      if (cost.length < 4) {
-        this.log('业炎：未选出四种花色，取消发动', 'info');
-        this.emit();
-        return;
-      }
+      if (cost.length < 4) fallbackAlloc();
     }
+    total = alloc.reduce((a, b) => a + b, 0);
 
     // 通过校验后才消耗限定技：used 供本回合动作过滤，once 供「每局一次」的永久判断
     p.used.shen_yeyan = true;
@@ -202,7 +197,7 @@
       const moved = this.removeFromHand(p, cost.map((c) => c.id));
       this.toDiscard(moved);
       this.log(`${this.nameOf(p)} 发动【业炎】：弃置 4 张不同花色的手牌（${moved.map((c) => this.cardText(c)).join('、')}）`, 'skill');
-      // 弃 4 张手牌会走失去钩子（可触发琴音等），等其结算完再失血
+      // 弃 4 张手牌走失去钩子（连营等仍触发；琴音只在弃牌阶段结束时结算）
       await this.afterLoseCards(p, moved, true);
       if (this.over) { this.emit(); return; }
       if (p.alive) await this.loseHp(p, 3, '业炎');
@@ -330,14 +325,30 @@
 
   const origPhaseDraw = proto.phaseDraw;
   proto.phaseDraw = async function (p) {
-    // 七星替换发生在本阶段摸牌之前；跳过摸牌阶段则不触发
-    if (p && p.alive && !this.over && !p.skip.draw && hasSkill(p, 'shen_qixing')) {
-      if (this.phase !== 'draw') { this.phase = 'draw'; this.emit(); }
+    const ret = (typeof origPhaseDraw === 'function') ? await origPhaseDraw.apply(this, arguments) : undefined;
+    // 七星：摸牌阶段「结束时」替换（先摸牌，再换星）；跳过摸牌阶段则 phaseDraw 不会被调用
+    if (p && p.alive && !this.over && hasSkill(p, 'shen_qixing')) {
       try { await this.shenQixingSwap(p); } catch (e) { console.error(e); }
     }
-    if (typeof origPhaseDraw !== 'function') return;
-    return origPhaseDraw.apply(this, arguments);
+    return ret;
   };
+
+  // 七星：游戏开始时（发完初始手牌后）的一次替换
+  const origMulliganPhase = proto.mulliganPhase;
+  if (typeof origMulliganPhase === 'function') {
+    proto.mulliganPhase = async function () {
+      const ret = await origMulliganPhase.apply(this, arguments);
+      for (const p of this.players) {
+        if (!p || !p.alive || !hasSkill(p, 'shen_qixing') || (p.flags && p.flags.qixingStartSwapped)) continue;
+        p.flags = p.flags || {};
+        p.flags.qixingStartSwapped = true;
+        if (Array.isArray(p.marks && p.marks.stars) && p.marks.stars.length) {
+          try { await this.shenQixingSwap(p); } catch (e) { console.error(e); }
+        }
+      }
+      return ret;
+    };
+  }
 
   // =====================================================================
   // 狂风 / 大雾（神诸葛亮）：结束阶段，消耗「星」给角色挂标记
@@ -347,7 +358,7 @@
     if (!stars.length) return;
     const r = await this.askOption(
       p,
-      `【狂风】：是否将一张「星」置入弃牌堆，令一名角色获得「狂风」标记（受到火焰伤害时此伤害 +1，直到其下回合结束）？（剩余「星」${stars.length} 张）`,
+      `【狂风】：是否将一张「星」置入弃牌堆，令一名角色获得「狂风」标记（受到火焰伤害时此伤害 +1，直到你的下个回合开始）？（剩余「星」${stars.length} 张）`,
       ['yes', 'no'], ['发动', '不发动'],
     );
     if (r !== 'yes') return;
@@ -362,7 +373,8 @@
     this.toDiscard([stars.shift()]);
     q.marks = q.marks || {};
     q.marks.kuangfeng = 1;
-    q.marks.kuangfengFrom = this.turnCount;
+    q.marks.kuangfengFromSeat = p.seat;
+      q.marks.kuangfengFromTurn = this.turnCount;
     this.log(`${this.nameOf(p)} 发动【狂风】：将一张「星」置入弃牌堆，令 ${this.nameOf(q)} 获得「狂风」标记（受到火焰伤害 +1，直到其下回合结束）`, 'skill');
     this.emit();
   };
@@ -381,7 +393,7 @@
     labels.push('不发动');
     const xr = await this.askOption(
       p,
-      `【大雾】：是否将 X 张「星」置入弃牌堆，令至多 X 名角色获得「大雾」标记（受到非雷电伤害时防止此伤害，直到其下回合结束）？（可用「星」${maxX} 张）`,
+      `【大雾】：是否将 X 张「星」置入弃牌堆，令至多 X 名角色获得「大雾」标记（受到非雷电伤害时防止此伤害，直到你的下个回合开始）？（可用「星」${maxX} 张）`,
       ids, labels,
     );
     const x = Math.max(0, Math.min(maxX, Math.floor(Number(xr)) || 0));
@@ -402,11 +414,21 @@
     for (const q of chosen) {
       q.marks = q.marks || {};
       q.marks.dawu = 1;
-      q.marks.dawuFrom = this.turnCount;
+      q.marks.dawuFromSeat = p.seat;
+      q.marks.dawuFromTurn = this.turnCount;
       names.push(this.nameOf(q));
     }
-    this.log(`${this.nameOf(p)} 发动【大雾】：将 ${cost.length} 张「星」置入弃牌堆，令 ${names.join('、')} 获得「大雾」标记（受到非雷电伤害时防止此伤害，直到其下回合结束）`, 'skill');
+    this.log(`${this.nameOf(p)} 发动【大雾】：将 ${cost.length} 张「星」置入弃牌堆，令 ${names.join('、')} 获得「大雾」标记（受到非雷电伤害时防止此伤害，直到你的下个回合开始）`, 'skill');
     this.emit();
+  };
+
+  const origPhaseStart = proto.phaseStart;
+  proto.phaseStart = async function (p) {
+    // 神诸葛亮自己的回合开始：清理上一轮授予的狂风/大雾
+    if (p && (hasSkill(p, 'shen_kuangfeng') || hasSkill(p, 'shen_dawu'))) {
+      try { this.clearShenMarksForOwner(p); } catch (e) { console.error(e); }
+    }
+    return (typeof origPhaseStart === 'function') ? origPhaseStart.apply(this, arguments) : undefined;
   };
 
   const origPhaseEnd = proto.phaseEnd;
@@ -419,10 +441,6 @@
         if (hasSkill(p, 'shen_kuangfeng')) await this.shenKuangfeng(p);
         if (p.alive && !this.over && hasSkill(p, 'shen_dawu')) await this.shenDawu(p);
       } catch (e) { console.error(e); }
-    }
-    // 回合末清理到期标记（在授予之后执行；本回合刚获得的标记因 From 相同而保留）
-    if (p) {
-      try { this.clearShenTurnMarks(p); } catch (e) { console.error(e); }
     }
     return ret;
   };

@@ -84,30 +84,31 @@
   async function payWumouCost(game, p) {
     p.marks = p.marks || {};
     const n = p.marks[MARKS] || 0;
+    // 官方「你选择一项」：即使有标记也可以选择失去体力保标记；没有标记时只能失血
+    let choice = 'hp';
     if (n > 0) {
-      p.marks[MARKS] = n - 1;
-      game.log(`${game.nameOf(p)} 触发【无谋】弃置 1 枚「暴怒」（剩余 ${p.marks[MARKS]}）`, 'skill');
+      choice = await game.askOption(p, '【无谋】：请选择一项（移去 1 枚「暴怒」标记 / 失去 1 点体力）', ['mark', 'hp'], ['移去 1 枚「暴怒」', '失去 1 点体力']);
+    }
+    if (choice === 'mark' && (p.marks[MARKS] || 0) > 0) {
+      p.marks[MARKS] -= 1;
+      game.log(`${game.nameOf(p)} 触发【无谋】移去 1 枚「暴怒」（剩余 ${p.marks[MARKS]}）`, 'skill');
       game.emit();
       return;
     }
-    game.log(`${game.nameOf(p)} 触发【无谋】，没有「暴怒」标记，失去 1 点体力`, 'skill');
+    game.log(`${game.nameOf(p)} 触发【无谋】，失去 1 点体力`, 'skill');
     game.emit();
     await game.loseHp(p, 1, '无谋');
   }
 
-  const origUseVirtualCard = proto.useVirtualCard;
-  proto.useVirtualCard = async function (p, cards, asName, skill, targets, act) {
-    const def = CARDS[asName];
-    // 延时锦囊（lebu/bingliang/shandian）不是「非延时锦囊牌」；
-    // 铁索重铸是置入弃牌堆而非使用，不触发无谋。
-    const isRecast = asName === 'tiesuo' && (!targets || !targets.length);
-    if (def && def.type === 'trick' && def.type !== 'delayed' && !isRecast && hasSkill(p, 'shen_wumou')) {
-      await payWumouCost(this, p);
-      // 失去体力致死（无桃）时本牌不再结算；牌仍在手牌里，不产生残留
-      if (!p.alive) return;
-    }
-    return origUseVirtualCard.apply(this, arguments);
-  };
+  // 统一入口：任何「使用普通锦囊牌」路径都会触发（含无懈可击、转化锦囊）
+  if (Game.registerHook) {
+    Game.registerHook('cardUsed', async (g, p, vc) => {
+      if (!p || !p.alive || !vc || !hasSkill(p, 'shen_wumou')) return;
+      const def = CARDS[vc.name];
+      const isRecast = vc.name === 'tiesuo' && (!vc.cards || !vc.cards.length);
+      if (def && def.type === 'trick' && def.type !== 'delayed' && !isRecast) await payWumouCost(g, p);
+    });
+  }
 
   // ================= 无前（主动）=================
   // 官方：出牌阶段，你可以弃置 2 枚「暴怒」并选择一名角色，直到回合结束，
@@ -147,10 +148,21 @@
     }
   }
 
-  const origTakeTurn = proto.takeTurn;
+  // 无前只持续到神吕布的「出牌阶段」结束（FAQ：第一个回合获得的无双下回合失效）
+  const origPhasePlay = proto.phasePlay;
+  proto.phasePlay = async function () {
+    try {
+      return await origPhasePlay.apply(this, arguments);
+    } finally {
+      cleanupTurnEffects(this);
+    }
+  };
+
+  // 兜底：任何提前结束/跳过的回合也在 takeTurn 收尾清理，避免临时无双泄漏
+  const origTakeTurnGuixin = proto.takeTurn;
   proto.takeTurn = async function () {
     try {
-      return await origTakeTurn.apply(this, arguments);
+      return await origTakeTurnGuixin.apply(this, arguments);
     } finally {
       cleanupTurnEffects(this);
     }
@@ -299,7 +311,7 @@
       push({
         kind: 'skill', skill: 'shen_wuqian',
         label: '无前：弃 2 枚「暴怒」，本回合拥有【无双】且一名角色的防具无效',
-        targetCandidates: livePlayers(this).map((q) => q.seat), minTargets: 1, maxTargets: 1,
+        targetCandidates: livePlayers(this).filter((q) => q.seat !== p.seat).map((q) => q.seat), minTargets: 1, maxTargets: 1,
       });
     }
     if (hasActiveSkill(p, 'shen_shenfen') && !(p.used && p.used.shen_shenfen) && marksOf(p) >= 6) {
@@ -318,6 +330,23 @@
     return origUseSkillAction.apply(this, arguments);
   };
 
+  const origDying = proto.dying;
+  proto.dying = async function (p, source) {
+    if (p && p.flags) p.flags._guixinDyingThisDamage = true;
+    return origDying.apply(this, arguments);
+  };
+
+  const origDamageGuixin = proto.damage;
+  proto.damage = async function (opts) {
+    const t = opts && opts.target;
+    if (t && t.flags) delete t.flags._guixinDyingThisDamage;
+    try {
+      return await origDamageGuixin.apply(this, arguments);
+    } finally {
+      if (t && t.flags) delete t.flags._guixinDyingThisDamage;
+    }
+  };
+
   // ================= 伤害后：狂暴 / 归心 =================
   const origAfterDamage = proto.afterDamage;
   proto.afterDamage = async function (source, target, amount, card, nature) {
@@ -327,8 +356,10 @@
     // 狂暴：每点伤害，来源与目标各获得 1 枚「暴怒」（来源可为目标已阵亡的伤害）
     if (source && source.alive && hasSkill(source, 'shen_kuangbao')) addBaonu(this, source, points);
     if (target && target.alive && hasSkill(target, 'shen_kuangbao')) addBaonu(this, target, points);
-    // 归心：官方「受到 1 点伤害后」，每点询问一次（与反馈/遗计的处理口径一致）
-    if (target && target.alive && hasActiveSkill(target, 'shen_guixin')) {
+    // 归心：官方「受到 1 点伤害后」，每点询问一次；本次伤害中进入濒死（即使被救回）不发动
+    const wentDying = !!(target && target.flags && target.flags._guixinDyingThisDamage);
+    if (target && target.flags) delete target.flags._guixinDyingThisDamage;
+    if (target && target.alive && !wentDying && hasActiveSkill(target, 'shen_guixin')) {
       for (let i = 0; i < points; i++) {
         if (!target.alive || this.over) break;
         const n = points > 1 ? `（${i + 1}/${points}）` : '';

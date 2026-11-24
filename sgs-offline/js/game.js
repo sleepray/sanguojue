@@ -1117,6 +1117,7 @@
       if (Array.isArray(p.flags.yanxiIds)) limit += p.hand.filter((c) => p.flags.yanxiIds.indexOf(c.id) >= 0).length;
       if (p.skills.includes('xueyi')) limit += 2 * this.alivePlayers.filter((q) => q.kingdom === '群' && q.seat !== p.seat).length;
       p.lastDiscarded = [];
+      p.flags.discardPhaseHandLost = 0;
       const over = p.hand.length - limit;
       if (over > 0) {
         const cards = await this.ask(p, {
@@ -1128,6 +1129,7 @@
         this.toDiscard(moved);
         p.lastDiscarded = moved.slice();
         this.log(`${this.nameOf(p)} 弃置了 ${moved.length} 张牌`, 'discard');
+        p.flags.discardPhaseHandLost = (p.flags.discardPhaseHandLost || 0) + moved.length;
         this.afterLoseCards(p, moved, true);
         // 固政
         const gz = this.alivePlayers.find((q) => q.seat !== p.seat && q.skills.includes('guzheng'));
@@ -1147,6 +1149,10 @@
         }
       }
       this.emit();
+      // 琴音：弃牌阶段结束时，若本阶段累计弃置≥2 张手牌
+      if (p.alive && !this.over && typeof this.shenQinyinEnd === 'function') {
+        await this.shenQinyinEnd(p);
+      }
     }
 
     async phaseEnd(p) {
@@ -2300,6 +2306,23 @@
   }
 
   global.SGS = global.SGS || {};
+  // ===== 统一触发入口（1.0.9 收尾2）=====
+  // 出牌/移牌路径只调用这些事件；技能通过 Game.registerHook 订阅，不再各路径零散调用。
+  Game.HOOKS = { cardUsed: [], cardPlayed: [], cardTargeted: [], damageDealt: [], damaged: [] };
+  Game.registerHook = function (event, fn) {
+    if (!Game.HOOKS[event]) Game.HOOKS[event] = [];
+    Game.HOOKS[event].push(fn);
+  };
+  Game.prototype.fireHook = async function (event, ...args) {
+    const list = Game.HOOKS[event] || [];
+    for (const fn of list) await fn(this, ...args);
+  };
+  // 同步上下文（如 commitResponse）用：按顺序调度，返回可 await 的 Promise
+  Game.prototype.fireHookLater = function (event, ...args) {
+    const list = Game.HOOKS[event] || [];
+    return list.reduce((p, fn) => p.then(() => fn(this, ...args)), Promise.resolve());
+  };
+
   global.SGS.Game = Game;
   global.SGS.MODES = MODES;
   global.SGS.sleep = sleep;

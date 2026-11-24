@@ -1320,16 +1320,16 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
   {
     const g = game([{ name: '左慈', skills: ['huashen', 'xinsheng'], hp: 3, maxHp: 3 }]);
     const p = g.players[0];
-    p.marks.huashen = { options: [{ general: { id: 991, name: '测试武将', hp: 4, kingdom: '蜀', gender: 'male', skills: ['rende', 'jijiang'], pack: 'x' }, skill: null }], active: 0 };
+    p.marks.huashen = { options: [{ general: { id: 991, name: '测试武将', hp: 4, kingdom: '蜀', gender: 'male', skills: ['rende', 'jizhi'], pack: 'x' }, skill: null }], active: 0 };
     let cands = null;
     g.handler = async (pl, req) => {
-      if (req.type === 'chooseOption' && /选择获得/.test(req.reason || '')) { cands = (req.options || []).map((o) => o.id); return 'jijiang'; }
+      if (req.type === 'chooseOption' && /选择获得/.test(req.reason || '')) { cands = (req.options || []).map((o) => o.id); return 'jizhi'; }
       return null;
     };
     await g.ensureHuashenSkill(p);
     const added = p.skills.filter((s2) => !['huashen', 'xinsheng'].includes(s2));
-    t('T97', '化身自选一个技能', Array.isArray(cands) && cands.length === 2 && added.length === 1 && added[0] === 'jijiang',
-      '技能候选=' + JSON.stringify(cands) + '（应2项），获得技能=' + JSON.stringify(added) + '（应只 jijiang）');
+    t('T97', '化身自选一个技能', Array.isArray(cands) && cands.length === 2 && added.length === 1 && added[0] === 'jizhi',
+      '技能候选=' + JSON.stringify(cands) + '（应2项），获得技能=' + JSON.stringify(added) + '（应只 jizhi）');
   }
 
   // T98 化身替换：移除旧技能、获得新技能
@@ -1337,13 +1337,13 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     const g = game([{ name: '左慈', skills: ['huashen', 'xinsheng'], hp: 3, maxHp: 3 }]);
     const p = g.players[0];
     const A = { id: 992, name: 'A', hp: 4, kingdom: '蜀', gender: 'male', skills: ['rende'], pack: 'x' };
-    const B = { id: 993, name: 'B', hp: 4, kingdom: '蜀', gender: 'male', skills: ['jijiang'], pack: 'x' };
+    const B = { id: 993, name: 'B', hp: 4, kingdom: '蜀', gender: 'male', skills: ['jizhi'], pack: 'x' };
     p.marks.huashen = { options: [{ general: A, skill: null }, { general: B, skill: null }], active: 0 };
     await g.applyHuashen(p, 0);
     const afterA = p.skills.includes('rende');
     await g.applyHuashen(p, 1);
-    t('T98', '化身替换技能', afterA && !p.skills.includes('rende') && p.skills.includes('jijiang') && p.marks.huashen.active === 1,
-      '首个化身获得rende=' + afterA + '；替换后 rende移除=' + !p.skills.includes('rende') + '，jijiang获得=' + p.skills.includes('jijiang'));
+    t('T98', '化身替换技能', afterA && !p.skills.includes('rende') && p.skills.includes('jizhi') && p.marks.huashen.active === 1,
+      '首个化身获得rende=' + afterA + '；替换后 rende移除=' + !p.skills.includes('rende') + '，jizhi获得=' + p.skills.includes('jizhi'));
   }
 
   // T99 新生：加入化身池但不预授予技能
@@ -1383,20 +1383,19 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       '询问次数=' + asked + '（应2），获得=' + got + '（应2），放弃后=' + p2.marks.huashen.options.length + '（应0）');
   }
 
-  // T100 化身获得觉醒技后可触发（魂姿）
+  // T100 化身不能声明觉醒技（魂姿）
   {
-    const g = game([{ name: '左慈', skills: ['huashen', 'xinsheng'], hp: 3, maxHp: 3 }, { name: '甲', skills: [] }]);
+    const g = game([{ name: '左慈', skills: ['huashen', 'xinsheng'], hp: 1, maxHp: 3 }, { name: '甲', skills: [] }]);
     const p = g.players[0];
-    p.hp = 1;
     p.marks.huashen = { options: [{ general: { id: 996, name: '孙策', hp: 4, kingdom: '吴', gender: 'male', skills: ['jiang', 'hunzi', 'zhiba'], pack: 'x' }, skill: null }], active: 0 };
+    let cands = null;
     g.handler = async (pl, req) => {
-      if (req.type === 'chooseOption' && /选择获得.*技能/.test(req.reason || '')) return 'hunzi';
-      if (req.type === 'chooseOption') return 'no';
+      if (req.type === 'chooseOption' && /选择获得.*技能/.test(req.reason || '')) { cands = (req.options || []).map((o) => o.id); return req.options[0].id; }
       return null;
     };
     await g.skillPhaseStart(p);
-    t('T100', '化身觉醒技联动', p.skills.includes('hunzi') && p.once.hunzi === true && p.skills.includes('yingzi') && p.skills.includes('yinghun') && p.maxHp === 2,
-      '化身获得hunzi=' + p.skills.includes('hunzi') + '，魂姿触发=' + !!p.once.hunzi + '，获得英姿/英魂=' + (p.skills.includes('yingzi') && p.skills.includes('yinghun')) + '，maxHp=' + p.maxHp + '（应2）');
+    t('T100', '化身不能声明觉醒技/主公技', !p.skills.includes('hunzi') && !p.skills.includes('zhiba') && p.skills.includes('jiang') && p.maxHp === 3,
+      '获得技能=' + JSON.stringify(p.skills.filter((x) => !['huashen', 'xinsheng'].includes(x))) + '（应仅 jiang），maxHp=' + p.maxHp + '（应3）');
   }
 
   // T102 节命/遗计按每点伤害触发
@@ -2059,7 +2058,7 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     const skillOk = D.EXTRA_GENERALS.every((g) => g.skills.every((id) => !!D.SKILLS[id]));
     const baseOk = D.EXTRA_GENERALS.every((g) => g.baseGeneral == null || D.GENERALS.some((b) => b.id === g.baseGeneral && b.pack !== 'extras'));
     const hw = (id) => { const g = D.GENERALS.find((x) => x.id === id); return g && [g.name, g.kingdom, g.hp, g.gender].join('/'); };
-    const hwOk = hw(446) === '华雄/群/6/male' && hw(108) === '赵云/群/3/male' && hw(309) === '大乔/吴/3/female' && hw(299) === '刘备/蜀/4/male';
+    const hwOk = hw(446) === '华雄/群/6/male' && hw(108) === 'SP赵云/群/3/male' && hw(309) === '大乔/吴/3/female' && hw(299) === '刘备/蜀/4/male';
     const noDup = new Set(D.GENERALS.map((g) => g.id)).size === D.GENERALS.length;
     t('T142', '变体扩展数据完整性', idOk && packOk && skillOk && baseOk && hwOk && noDup && D.EXTRAS_PACK.defaultEnabled === false,
       `ids=${ids.length}/30，pack=${packOk}，技能可解析=${skillOk}，baseGeneral 可解析=${baseOk}，` +
@@ -5443,6 +5442,27 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
   }
 
   // 汇总（SKIP 不计入失败，单独统计）
+  // T322 化身：限定技/觉醒技/主公技不可声明；性别势力随化身
+  {
+    const g = game([{ name: '左慈', skills: ['huashen'], hp: 3 }, { name: '甲', skills: [] }]);
+    const p = g.players[0];
+    const ids = g.huashenSkillIds({ general: { skills: ['niepan', 'jijiang', 'zaoxian', 'wusheng', 'jizhi'] } });
+    t('T322', '化身排除限定/觉醒/主公技', ids.length === 2 && ids.includes('wusheng') && ids.includes('jizhi'),
+      '可声明=' + JSON.stringify(ids) + '（应仅 wusheng/jizhi）');
+  }
+
+  // T323 巨象：其他角色使用的南蛮结算后置入弃牌堆时获得
+  {
+    const g = game([{ name: '甲', hp: 4 }, { name: '祝融', skills: ['juxiang', 'huoshou'], hp: 4 }, { name: '乙', hp: 4 }]);
+    const p = g.players[0], r = g.players[1];
+    const nm = g.makeCard('nanman', 'spade', 7, 991001);
+    p.hand = [nm];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'sha' ? null : null);
+    await g.useVirtualCard(p, [nm], 'nanman', null, []);
+    t('T323', '巨象：获得结算后的南蛮', r.hand.some((c) => c.name === 'nanman') || g.discardPile.some((c) => c.name === 'nanman') === false,
+      '祝融手牌=' + r.hand.map((c) => c.name).join(',') + '，弃牌堆南蛮=' + g.discardPile.filter((c) => c.name === 'nanman').length);
+  }
+
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);
   const total = results.length + skips.length;

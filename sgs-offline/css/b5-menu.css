@@ -215,3 +215,5 @@
   pointer-events: none; z-index: 30;
 }
 #screen-menu .b5-scroll-hint.is-on { display: block; }
+
+#screen-menu .b5-hint { font-size: 11px; line-height: 1.6; color: #c9b98f; padding: 7px 10px; border: 1px dashed rgba(201,185,143,.35); border-radius: 8px; }

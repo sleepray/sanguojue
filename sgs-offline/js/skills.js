@@ -359,16 +359,17 @@
           // 制衡只弃手牌+装备区的牌；判定区的牌已在 cards 过滤阶段排除
           if (!cards.length) return;
           const moved = [];
+          let handMoved = 0, equipMoved = 0;
           for (const c of cards) {
             const h = p.hand.find((x) => x.id === c.id);
-            if (h) { p.hand = p.hand.filter((x) => x.id !== c.id); moved.push(h); continue; }
+            if (h) { p.hand = p.hand.filter((x) => x.id !== c.id); moved.push(h); handMoved += 1; continue; }
             const slot = Object.keys(p.equips).find((k) => p.equips[k] && p.equips[k].id === c.id);
-            if (slot) { moved.push(p.equips[slot]); p.equips[slot] = null; }
+            if (slot) { moved.push(p.equips[slot]); p.equips[slot] = null; equipMoved += 1; }
           }
           if (!moved.length) return;
           p.used.zhiheng = true;
           this.toDiscard(moved);
-          await this.afterLoseCards(p, moved);
+          await this.afterLoseCards(p, moved, handMoved > 0, false, equipMoved > 0);
           this.drawCards(p, moved.length, '制衡');
           this.log(`${this.nameOf(p)} 发动【制衡】弃 ${moved.length} 张摸 ${moved.length} 张`, 'skill');
           return;
@@ -379,16 +380,17 @@
           const handIds = new Set(p.hand.map((x) => x.id));
           const allHand = cards.length === p.hand.length && cards.every((c) => handIds.has(c.id));
           const moved = [];
+          let handMoved = 0, equipMoved = 0;
           for (const c of cards) {
             const h = p.hand.find((x) => x.id === c.id);
-            if (h) { p.hand = p.hand.filter((x) => x.id !== c.id); moved.push(h); continue; }
+            if (h) { p.hand = p.hand.filter((x) => x.id !== c.id); moved.push(h); handMoved += 1; continue; }
             const slot = Object.keys(p.equips).find((k) => p.equips[k] && p.equips[k].id === c.id);
-            if (slot) { moved.push(p.equips[slot]); p.equips[slot] = null; }
+            if (slot) { moved.push(p.equips[slot]); p.equips[slot] = null; equipMoved += 1; }
           }
           if (!moved.length) return;
           p.used.j_zhiheng = true;
           this.toDiscard(moved);
-          await this.afterLoseCards(p, moved);
+          await this.afterLoseCards(p, moved, handMoved > 0, false, equipMoved > 0);
           const n = moved.length + (allHand ? 1 : 0);
           this.drawCards(p, n, '制衡');
           this.log(`${this.nameOf(p)} 发动【制衡（界）】弃 ${moved.length} 张摸 ${n} 张${allHand ? '（弃光手牌额外摸 1）' : ''}`, 'skill');
@@ -1092,6 +1094,8 @@
             return;
           }
           const vc = { id: phys.id, name: dn, type: CARDS[dn].type, suit: phys.suit, rank: phys.rank, color: phys.color, cards: [phys], skill: 'guhuo', nature: CARDS[dn].nature || 'normal' };
+          await this.fireHook('cardUsed', p, vc, tgt ? [tgt] : []);
+          if (!p.alive) { this.toDiscard([phys]); return; }
           this.table.push(vc);
           await this.resolveVirtualCard(p, vc, tgt, {});
           this.table = this.table.filter((c) => c !== vc);
@@ -1732,7 +1736,11 @@
     },
     huashenSkillIds(option) {
       if (!option || !option.general) return [];
-      return (option.general.skills || []).filter((s) => !!SKILLS[s]);
+      // 官方：限定技、觉醒技、主公技不可作为化身技能声明
+      return (option.general.skills || []).filter((s) => {
+        const def = SKILLS[s];
+        return !!def && !def.limited && !def.awaken && !def.lord;
+      });
     },
     // 从当前展示的「化身」牌中选一个技能获得（官方：获得此化身牌上的一个技能）
     async ensureHuashenSkill(p) {
@@ -1753,6 +1761,9 @@
       }
       cur.skill = chosen;
       if (!p.skills.includes(chosen)) p.skills.push(chosen);
+      // 性别与势力视为与化身牌相同（如化身女性武将可响应结姻）
+      if (cur.general.gender) p.gender = cur.general.gender;
+      if (cur.general.kingdom) p.kingdom = cur.general.kingdom;
       this.log(`${this.nameOf(p)} 化身展示：${cur.general.name}（获得【${SKILLS[chosen].name}】）`, 'skill');
       this.emit();
     },
@@ -1766,4 +1777,46 @@
       await this.ensureHuashenSkill(p);
     },
   });
+
+  // ===== 统一触发入口订阅（1.0.9 收尾2）=====
+  if (Game && Game.registerHook) {
+    // 激昂：使用【决斗】/红【杀】指定目标后，或成为其目标后
+    Game.registerHook('cardTargeted', async (g, src, vc, tgt) => {
+      if (src) await g.jiangTrigger(src, vc, 'source');
+      if (tgt) await g.jiangTrigger(tgt, vc, 'target');
+    });
+    // 集智：非延时锦囊（含无懈、转化锦囊），所有使用路径都走 cardUsed
+    Game.registerHook('cardUsed', async (g, p, vc) => {
+      if (!p || !p.alive || (p.flags && p.flags.noSkills) || !vc) return;
+      const def = CARDS[vc.name] || {};
+      if (def.type !== 'trick' || def.type === 'delayed') return;
+      if (p.skills.includes('jizhi')) {
+        g.drawCards(p, 1, '集智');
+        g.log(`${g.nameOf(p)} 发动【集智】摸一张牌`, 'skill');
+      }
+      if (p.skills.includes('j_jizhi') && !vc.skill) {
+        const drawn = g.drawCards(p, 1, '集智');
+        g.log(`${g.nameOf(p)} 发动【集智】摸一张牌`, 'skill');
+        if (drawn && drawn[0] && drawn[0].type === 'basic' && p.hand.some((c) => c.id === drawn[0].id)) {
+          const r = await g.askOption(p, `【集智】：是否弃置刚摸到的 ${g.cardText(drawn[0])}，令本回合手牌上限 +1？`, ['yes', 'no'], ['弃置并+1', '保留']);
+          if (r === 'yes') {
+            const c = drawn[0];
+            p.hand = p.hand.filter((x) => x.id !== c.id);
+            g.toDiscard([c]);
+            await g.afterLoseCards(p, [c]);
+            p.flags = p.flags || {};
+            p.flags.jizhiLimit = (p.flags.jizhiLimit || 0) + 1;
+            g.log(`${g.nameOf(p)} 发动【集智】弃置 ${g.cardText(c)}，手牌上限 +1`, 'skill');
+          }
+        }
+      }
+    });
+    // 雷击：使用或打出【闪】（含八卦/八阵视为使用、护驾代出）
+    const leiji = async (g, p, vc) => {
+      if (!p || !p.alive || !vc || vc.name !== 'shan') return;
+      if (p.skills.includes('leiji')) await g.skillLeiji(p);
+    };
+    Game.registerHook('cardPlayed', (g, p, vc) => leiji(g, p, vc));
+    Game.registerHook('cardUsed', (g, p, vc) => leiji(g, p, vc));
+  }
 })(typeof window !== 'undefined' ? window : globalThis);

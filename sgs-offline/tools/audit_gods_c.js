@@ -167,6 +167,7 @@ const GEN = (id) => JSON.parse(JSON.stringify(D.GENERALS.find((g) => g.id === id
   // ===== T5 无谋：非延时锦囊扣 1 标记；无标记失去 1 体力 =====
   {
     const g = game([{ name: '神吕布', skills: ['shen_wumou'], hp: 4, maxHp: 4 }, { name: '甲', skills: [] }]);
+    g.handler = async (p, req) => (req.type === 'chooseOption' && /无谋/.test(req.reason || '') ? 'mark' : null);
     const lv = g.players[0];
     lv.marks.baonu = 1;
     g.deck = [C('shan', 'heart', 2), C('tao', 'diamond', 3), C('sha', 'spade', 5)];
@@ -197,6 +198,7 @@ const GEN = (id) => JSON.parse(JSON.stringify(D.GENERALS.find((g) => g.id === id
 
     // 锁定技：义绝/铁骑的“非锁定技失效”不影响无谋
     const g2 = game([{ name: '神吕布', skills: ['shen_wumou'], hp: 4, maxHp: 4 }, { name: '甲', skills: [] }]);
+    g2.handler = async (p, req) => (req.type === 'chooseOption' && /无谋/.test(req.reason || '') ? 'mark' : null);
     const lv2 = g2.players[0];
     lv2.marks.baonu = 1; lv2.flags.noSkills = true;
     g2.deck = [C('shan', 'heart', 2)];
@@ -332,5 +334,34 @@ const GEN = (id) => JSON.parse(JSON.stringify(D.GENERALS.find((g) => g.id === id
   const fails = results.filter((r) => !r.pass);
   console.log(`\nSUMMARY pass=${pass} fail=${fails.length} total=${results.length}`);
   if (fails.length) console.log('FAILED: ' + fails.map((r) => r.id).join(','));
+  // ===== 无谋：无懈可击也触发（统一入口） =====
+  {
+    const g = game([{ name: '神吕布', skills: ['shen_wumou'], hp: 4, maxHp: 4 }, { name: '甲', skills: [] }]);
+    const lv = g.players[0], foe = g.players[1];
+    lv.marks.baonu = 1;
+    const wx = C('wuxie', 'spade', 13);
+    lv.hand = [wx];
+    g.handler = async (p, req) => {
+      if (req.type === 'response' && req.need === 'wuxie') return { cardId: wx.id, as: 'wuxie' };
+      if (req.type === 'chooseOption' && /无谋/.test(req.reason || '')) return 'mark';
+      return null;
+    };
+    const card = { name: 'wanjian', type: 'trick', suit: 'heart', rank: 7, color: 'red', cards: [], virtual: false };
+    await g.isNullified(card, lv, foe);
+    t('T7', '无谋：无懈可击也触发（统一使用入口）', lv.marks.baonu === 0 && lv.hp === 4 && lv.hand.length === 0,
+      `marks=${lv.marks.baonu}（应0）hp=${lv.hp}（应4）手牌=${lv.hand.length}（应0）`);
+  }
+
+  // ===== 无前：目标只能是其他角色 =====
+  {
+    const g = game([{ name: '神吕布', skills: ['shen_wuqian'], hp: 5, maxHp: 5 }, { name: '甲', skills: [] }]);
+    const lv = g.players[0];
+    lv.marks.baonu = 3;
+    const acts = g.buildPlayActions(lv).filter((a) => a && a.skill === 'shen_wuqian');
+    const cands = acts.length ? (acts[0].targetCandidates || []) : [];
+    t('T8', '无前：目标不含自己', acts.length === 1 && cands.indexOf(lv.seat) < 0 && cands.indexOf(1) >= 0,
+      `候选=${JSON.stringify(cands)}（不应含${lv.seat}，应含1）`);
+  }
+
   process.exit(fails.length ? 1 : 0);
 })().catch((e) => { console.error('HARNESS ERROR', e && e.stack || e); process.exit(2); });

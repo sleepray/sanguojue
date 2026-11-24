@@ -31,19 +31,26 @@
         .map((a) => a.subcards[0])
     );
     const extra = [];
+    const heartIds = new Set();
     for (const c of p.hand) {
-      if (this.suitOf(p, c) !== 'heart' || covered.has(c.id)) continue;
-      const a = this.cardActionFor(p, [c], 'sha', 'shen_wushen');
+      if (this.suitOf(p, c) !== 'heart') continue;
+      heartIds.add(c.id);
+      if (covered.has(c.id)) continue;
+      // 武神 II：红桃【杀】不计入每回合次数限制
+      const a = this.cardActionFor(p, [c], 'sha', 'shen_wushen', { ignoreSlashLimit: true });
       if (!a) continue;
       a.key = 'a' + (acts.length + extra.length);
       extra.push(a);
     }
+    // 红桃手牌「均视为【杀】」：不能再按原牌名装备/使用（FAQ：红桃【赤兔】只能当【杀】）
+    const filtered = acts.filter((a) => !(a && a.kind === 'card' && Array.isArray(a.subcards) && a.subcards.length === 1
+      && heartIds.has(a.subcards[0]) && a.as !== 'sha'));
     // 保持「结束出牌」恒为最后一个动作
     if (extra.length) {
-      const endIdx = acts.findIndex((a) => a && a.kind === 'end');
-      acts.splice(endIdx < 0 ? acts.length : endIdx, 0, ...extra);
+      const endIdx = filtered.findIndex((a) => a && a.kind === 'end');
+      filtered.splice(endIdx < 0 ? filtered.length : endIdx, 0, ...extra);
     }
-    return acts;
+    return filtered;
   };
 
   // 2) 距离：红桃【杀】（含红桃牌转化）无距离限制；普通【杀】仍按攻击范围
@@ -111,6 +118,10 @@
     const alreadyMarked = !!(ctx && ctx.marked && ctx.target === target && ctx.source === source);
     if (!this.over && !alreadyMarked && source && amount > 0 && has(target, 'shen_hun')) {
       addMengyan(this, source, amount);
+    }
+    // 武魂 II：神关羽造成伤害时，受伤角色也获得等量「梦魇」
+    if (!this.over && source && target && source !== target && amount > 0 && has(source, 'shen_hun')) {
+      addMengyan(this, target, amount);
     }
     return origAfterDamage.apply(this, arguments);
   };
@@ -293,16 +304,16 @@
     if (!t || !t.alive) return;
     p.used = p.used || {};
     p.used.shen_gongxin = true;
-    this.log(`${this.nameOf(p)} 发动【攻心】观看 ${this.nameOf(t)} 的手牌：${t.hand.map((c) => this.cardText(c)).join('、')}`, 'skill');
+    this.log(`${this.nameOf(p)} 发动【攻心】，观看 ${this.nameOf(t)} 的手牌`, 'skill');
     this.emit();
     if (!t.hand.length) {
-      this.log(`${this.nameOf(t)} 没有手牌，【攻心】无效果`, 'skill');
+      this.log('【攻心】结算完毕', 'info');
       this.emit();
       return;
     }
     const hearts = t.hand.filter((c) => this.suitOf(t, c) === 'heart');
     if (!hearts.length) {
-      this.log(`${this.nameOf(t)} 的手牌中没有红桃牌，【攻心】无效果`, 'skill');
+      this.log('【攻心】结算完毕', 'info');
       this.emit();
       return;
     }

@@ -68,18 +68,25 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
   // ---------- 琴音 ----------
   {
     const g = game([{ name: '周瑜', skills: ['shen_qinyin'], hp: 3, maxHp: 4 }, { name: '甲', skills: [], hp: 3, maxHp: 4 }]);
-    g.handler = async (p, req) => (req.type === 'chooseOption' && /琴音/.test(req.reason) ? 'heal' : null);
-    const cards = [C('sha', 'spade', 7), C('shan', 'heart', 2)];
-    g.players[0].hand = [];
-    await g.afterLoseCards(g.players[0], cards.slice(), true);
+    g.handler = async (p, req) => {
+      if (req.type === 'chooseCards' && /弃牌阶段/.test(req.reason || '')) return p.hand.slice(0, 2).map((c) => c.id);
+      if (req.type === 'chooseOption' && /琴音/.test(req.reason || '')) return 'heal';
+      return null;
+    };
+    g.players[0].hand = ['sha', 'shan', 'tao', 'sha', 'shan'].map((n, i) => C(n, i === 1 ? 'heart' : 'spade', 7 + i));
+    await g.phaseDiscard(g.players[0]);
     t('Y1', '琴音回复：一次弃 2 张手牌后所有角色各回复 1', g.players[0].hp === 4 && g.players[1].hp === 4,
       '官方：所有角色各回复 1 点。实际 hp=' + g.players[0].hp + '/' + g.players[1].hp + '（应 4/4）');
   }
   {
     const g = game([{ name: '周瑜', skills: ['shen_qinyin'], hp: 2, maxHp: 4 }, { name: '甲', skills: [], hp: 4, maxHp: 4 }]);
-    g.handler = async (p, req) => (req.type === 'chooseOption' && /琴音/.test(req.reason) ? 'lose' : null);
-    const cards = [C('sha', 'spade', 7), C('shan', 'heart', 2)];
-    await g.afterLoseCards(g.players[0], cards.slice(), true);
+    g.handler = async (p, req) => {
+      if (req.type === 'chooseCards' && /弃牌阶段/.test(req.reason || '')) return p.hand.slice(0, 2).map((c) => c.id);
+      if (req.type === 'chooseOption' && /琴音/.test(req.reason || '')) return 'lose';
+      return null;
+    };
+    g.players[0].hand = ['sha', 'shan', 'tao', 'sha', 'shan'].map((n, i) => C(n, i === 1 ? 'heart' : 'spade', 7 + i));
+    await g.phaseDiscard(g.players[0]);
     t('Y2', '琴音失去：所有角色各失去 1 点体力（非 damage）', g.players[0].hp === 1 && g.players[1].hp === 3 && g._damages.length === 0,
       '官方：失去体力不是伤害。实际 hp=' + g.players[0].hp + '/' + g.players[1].hp + '（应 1/3），damage 次数=' + g._damages.length + '（应 0）');
   }
@@ -122,11 +129,11 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     const act = g.buildPlayActions(g.players[0]).find((a) => a.skill === 'shen_yeyan');
     await g.executeAction(g.players[0], act);
     const logText = g.logs.map((l) => l.text).join('\n');
-    t('Y5', '业炎：花色不足时中止、不消耗限定技、不造成伤害',
-      /花色不足，无法分配2点以上/.test(logText) && !g.players[0].once.shen_yeyan && !g.players[0].used.shen_yeyan
-      && g.players[1].hp === 4 && g.players[0].hp === 4 && g.players[0].hand.length === 2 && g._damages.length === 0,
-      '日志含中止=' + /花色不足，无法分配2点以上/.test(logText) + '，once=' + !!g.players[0].once.shen_yeyan +
-      '，目标 hp=' + g.players[1].hp + '，手牌=' + names(g.players[0]) + '（应保留 2 张）');
+    t('Y5', '业炎：花色不足时回退为每名至多 1 点，不弃 4 张、不失去体力',
+      /改为每名目标至多 1 点/.test(logText) && !!g.players[0].once.shen_yeyan && !!g.players[0].used.shen_yeyan
+      && g.players[1].hp === 3 && g.players[0].hp === 4 && g.players[0].hand.length === 2 && g._damages.length === 1 && g._damages[0].amount === 1,
+      '日志含回退=' + /改为每名目标至多 1 点/.test(logText) + '，once=' + !!g.players[0].once.shen_yeyan +
+      '，目标 hp=' + g.players[1].hp + '（应3），手牌=' + names(g.players[0]) + '（应保留 2 张）');
   }
   {
     const g = game([{ name: '周瑜', skills: ['shen_yeyan', 'shen_qinyin'], hp: 4, maxHp: 4 }, { name: '甲', skills: [] }, { name: '乙', skills: [] }]);
@@ -221,15 +228,19 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     const q = g.players[1];
     t('Y10', '狂风+大雾：结束阶段各发动一次，共弃 2 张星并挂标记',
       q.marks.kuangfeng === 1 && q.marks.dawu === 1 && p.marks.stars.length === 2
-      && g.discardPile.length === 2 && q.marks.kuangfengFrom === 1 && q.marks.dawuFrom === 1,
+      && g.discardPile.length === 2 && q.marks.kuangfengFromSeat === 0 && q.marks.kuangfengFromTurn === 1
+      && q.marks.dawuFromSeat === 0 && q.marks.dawuFromTurn === 1,
       '狂风=' + q.marks.kuangfeng + '，大雾=' + q.marks.dawu + '，星=' + p.marks.stars.length +
       '（应2），弃牌堆=' + g.discardPile.length + '（应2）');
-    // 目标的下个回合结束：标记清除
+    // 官方：持续到神诸葛亮的下个回合开始；目标回合结束不清
     g.turnCount = 2;
     await g.phaseEnd(q);
-    t('Y11', '狂风/大雾：直到其下回合结束，回合末安全清除（marks 不置空）',
-      q.marks.kuangfeng === undefined && q.marks.dawu === undefined && typeof q.marks === 'object',
-      '回合末 kuangfeng=' + q.marks.kuangfeng + '，dawu=' + q.marks.dawu + '，marks=' + JSON.stringify(q.marks));
+    const kept = q.marks.kuangfeng === 1 && q.marks.dawu === 1;
+    g.turnCount = 3;
+    await g.phaseStart(p); // 神诸葛亮下回合开始：清除其上一轮授予的标记
+    t('Y11', '狂风/大雾：目标回合末保留，神诸葛亮下回合开始清除',
+      kept && q.marks.kuangfeng === undefined && q.marks.dawu === undefined && typeof q.marks === 'object',
+      '目标回合末保留=' + kept + '，之后 kuangfeng=' + q.marks.kuangfeng + '，dawu=' + q.marks.dawu);
   }
 
   // ---------- 狂风：火焰伤害 +1 ----------
@@ -328,8 +339,8 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       return null;
     };
     await g.phaseEnd(p);
-    t('Y18', '狂风：贴给自己时保留（From 判定避免同回合误清）', p.marks.kuangfeng === 1 && p.marks.kuangfengFrom === 3,
-      '自己狂风=' + p.marks.kuangfeng + '（应1），From=' + p.marks.kuangfengFrom + '（应3）');
+    t('Y18', '狂风：贴给自己时保留到神诸葛亮下回合开始', p.marks.kuangfeng === 1 && p.marks.kuangfengFromSeat === 0 && p.marks.kuangfengFromTurn === 3,
+      '自己狂风=' + p.marks.kuangfeng + '（应1），FromSeat=' + p.marks.kuangfengFromSeat + '，FromTurn=' + p.marks.kuangfengFromTurn + '（应0/3）');
   }
 
   // ---------- T316 业炎：四种花色由玩家自选 ----------

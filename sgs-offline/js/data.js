@@ -22,7 +22,7 @@
     leisha: { name: '雷杀', pinyin: 'leisha', type: 'basic', nature: 'thunder', desc: '选择攻击范围内一名其他角色，对其造成1点雷电伤害。' },
     shan: { name: '闪', pinyin: 'shan', type: 'basic', desc: '以你为目标的【杀】生效前，可以使用抵消之' },
     tao: { name: '桃', pinyin: 'tao', type: 'basic', desc: '对自己使用，回复1点体力。任意角色进入濒死阶段，你可以对其使用，令其回复1点体力。' },
-    jiu: { name: '酒', pinyin: 'jiu', type: 'basic', desc: '①出牌阶段限一次，对你使用，令你此回合内使用的下一张【杀】伤害+1。②当你处于濒死状态是〔原文如此，应为「时」〕，对你使用，令你回复1点体力。（无次数限制）' },
+    jiu: { name: '酒', pinyin: 'jiu', type: 'basic', desc: '①出牌阶段限一次，对你使用，令你此回合内使用的下一张【杀】伤害+1。②当你处于濒死状态时，对你使用，令你回复1点体力。（无次数限制）' },
 
     // 锦囊
     juedou: { name: '决斗', pinyin: 'juedou', type: 'trick', desc: '对一名其他角色使用，其与你需依次打出1张【杀】以响应此牌(其先决定是否打出），未响应的角色受到另一名角色造成的1点伤害.' },
@@ -274,7 +274,7 @@
     });
   const EXTRA_GENERALS = [
     E(61, '黄忠', '蜀', 4, 'male', ['j_liegong'], 26, '其它'),
-    E(108, '赵云', '群', 3, 'male', ['longdan', 'j_chongzhen'], 5, 'OL/线上版'),
+    E(108, 'SP赵云', '群', 3, 'male', ['longdan', 'j_chongzhen'], 5, 'OL/线上版'),
     E(299, '刘备', '蜀', 4, 'male', ['j_rende', 'j_jijiang'], 1, '界'),
     E(300, '关羽', '蜀', 4, 'male', ['j_wusheng', 'j_yijue'], 2, PO_VERSION),
     E(301, '张飞', '蜀', 4, 'male', ['j_paoxiao', 'j_tishen'], 3, PO_VERSION),
