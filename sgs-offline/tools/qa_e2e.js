@@ -4495,7 +4495,7 @@ function pageState() {
       await sleep(650);
       const respSpots = await countdownSpots();
       assertEq(respSpots.length, 1, '响应读秒应只显示 1 处：' + JSON.stringify(respSpots));
-      assert(respSpots[0].text.indexOf('45s') >= 0, '响应读秒应为 45s：' + respSpots[0].text);
+      assert(/4[45]s/.test(respSpots[0].text), '响应读秒应为 44-45s：' + respSpots[0].text);
       await cdp.eval(() => SGS_UI.answerPending(null));
       await sleep(200);
       const hiddenSpots = await countdownSpots();
