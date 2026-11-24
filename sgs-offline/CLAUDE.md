@@ -96,3 +96,6 @@
 - 统一入口除出牌事件外，还提供 `judge` / `dying` / `damageDealt` / `damaged` / `phaseStart` / `phaseEnd`；新增判定、濒死、伤害、阶段触发逻辑时优先订阅事件，不再复制路径调用。
 - 技能规则改动必须同步 `js/skilldesc.js` 详情文本，并在 `tools/verify_data.js` 增加关键句校验；只改引擎不改说明视为未完成。
 - 模拟器用完必须在同一轮关闭：`adb -s emulator-5554 emu kill`，等待后复查 `adb devices` 为空、`pgrep -fl qemu-system` 无进程；不得把模拟器残留到下一轮。
+- 双将（1.1.0）：身份局体力=两将之和−3（主公+1）；单挑/2v2/3v3 固定 4（双方≤3 为 3）；斗地主地主固定 4；势力和性别取主将；副将主公技不生效；同名技能保留主将版本。
+- 双将禁表放 `js/data.js` 的 `DUAL_BAN` / `DUAL_GOD_FORBIDDEN`，不要散落代码；神将只能做副将（仅身份局，子开关默认关），神曹操单禁。
+- 双将存档必须保留 `secondGeneral` 与 `dual/dualGod`；新增双将界面沿用现有 `.gcard` / `.sel-foot` / `.seat` 组件，不新建组件或样式文件。
