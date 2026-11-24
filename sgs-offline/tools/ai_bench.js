@@ -417,6 +417,15 @@ async function runOne(mode, seed, packs, dual) {
     winner: g.winner, winText: g.winText, over: g.over, turns: g.turnCount,
     stats: b,
     players: g.players.map((p) => `${p.general ? p.general.name : '?'}(${p.role})${p.alive ? '' : '×'}`),
+    pairs: g.players.filter((p) => p.secondGeneral).map((p) => {
+      const w = g.winner;
+      let won = false;
+      if (w === 'lord') won = p.role === 'lord' || p.role === 'loyalist';
+      else if (w === 'rebel' || w === 'renegade') won = p.role === w;
+      else if (w === 'team0' || w === 'team1') won = String(p.team) === w.slice(4);
+      else if (w === 'landlord' || w === 'farmer') won = p.role === w;
+      return { key: (p.general ? p.general.name : '?') + '+' + (p.secondGeneral.name || '?'), won };
+    }),
   };
 }
 
@@ -466,6 +475,13 @@ function summarize(mode, results, seedBase) {
     if (r.winner in wins) wins[r.winner]++; else wins.draw++;
   }
   const rate = (k) => (games ? (100 * wins[k] / games).toFixed(1) + '%' : '—');
+  const pairMap = new Map();
+  for (const r of results) for (const x of (r.pairs || [])) {
+    const row = pairMap.get(x.key) || { key: x.key, n: 0, w: 0 };
+    row.n++; if (x.won) row.w++;
+    pairMap.set(x.key, row);
+  }
+  const pairStats = Array.from(pairMap.values()).filter((x) => x.n >= 8).map((x) => ({ key: x.key, n: x.n, wr: +(100 * x.w / x.n).toFixed(1) })).sort((a, b) => b.wr - a.wr);
   return {
     mode, games, seedBase, level: LEVEL,
     wins, winRate: {
@@ -476,6 +492,9 @@ function summarize(mode, results, seedBase) {
       renegade: pct(wins.renegade, games),
       draw: pct(wins.draw, games),
     },
+    pairTop: pairStats.slice(0, 10),
+    pairBottom: pairStats.slice(-10).reverse(),
+    pairStats,
     avgTurns: games ? +(turns / games).toFixed(1) : 0,
     medianTurns: median(turnList),
     crashes, timeouts,
@@ -507,6 +526,9 @@ function printReport(title, s) {
     const first = ((s.wins.lord + s.wins.loyalist) / (s.games || 1) * 100).toFixed(1);
     const second = ((s.wins.rebel / (s.games || 1)) * 100).toFixed(1);
     lines.push(`阵营胜率：先手(1号位/忠臣) ${first}%  后手(2号位/反贼) ${second}%`);
+  }
+  if (s.pairStats && s.pairStats.length) {
+    lines.push('组合胜率（样本≥8，前/后 10）：' + s.pairTop.map((x) => x.key + ' ' + x.wr + '%/' + x.n).join('，') + ' ｜ ' + s.pairBottom.map((x) => x.key + ' ' + x.wr + '%/' + x.n).join('，'));
   }
   lines.push(`平均回合：${s.avgTurns}（中位 ${s.medianTurns}）   崩溃：${s.crashes}   超时：${s.timeouts}`);
   lines.push(`决策：共 ${s.totalDecisions} 次，每局平均 ${s.avgDecisions} 次；类型 ${JSON.stringify(s.decisionsByType)}`);

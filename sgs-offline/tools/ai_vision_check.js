@@ -17,6 +17,7 @@ const path = require('path');
 const base = path.join(__dirname, '..', 'js');
 for (const f of ['skilldesc', 'data', 'game', 'cards', 'skills', 'ai']) require(path.join(base, f + '.js'));
 const SGS = globalThis.SGS;
+const DUAL = process.argv.includes('--dual');
 
 const MODE_PLAYERS = { '8p': 8, '5p': 5, '1v1': 2, '2v2': 4, '3v3': 6, ddz: 3 };
 const MODES = ['8p', '5p', '3v3', 'ddz', '1v1'];
