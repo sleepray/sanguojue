@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+/* 双将（1.1.0）引擎回归：体力、技能合并、禁用、神将、存档 */
+'use strict';
+const path = require('path');
+const base = path.join(__dirname, '..', 'js');
+for (const f of ['skilldesc', 'data', 'game', 'cards', 'skills', 'gods-a', 'gods-b', 'gods-c', 'ai']) require(path.join(base, f + '.js'));
+const SGS = globalThis.SGS, D = globalThis.SGS_DATA;
+let pass = 0, fail = 0;
+const t = (name, cond, detail) => { if (cond) { pass++; console.log('PASS ' + name + ' :: ' + (detail || '')); } else { fail++; console.log('FAIL ' + name + ' :: ' + (detail || '')); } };
+const gen = (name) => D.GENERALS.find((g) => g.name === name);
+function mk(mode, opt = {}) {
+  const g = new SGS.Game({ mode, dual: true, dualGod: !!opt.dualGod, humanSeat: 0, seed: opt.seed || 7, packs: opt.packs || ['标准','风','火','林','山','神'], onUpdate() {} });
+  g.pause = async () => {};
+  g.setup();
+  return g;
+}
+function initPair(mode, aName, bName, opt = {}) {
+  const g = mk(mode, opt);
+  const p = g.players[0];
+  const a = gen(aName), b = gen(bName);
+  g.initGeneral(p, a, b);
+  return { g, p, a, b };
+}
+
+// D1 体力公式
+{
+  for (const [a, b, hp] of [['刘备','孙权',5],['刘备','甄姬',4],['甄姬','陆逊',3]]) {
+    const { p } = initPair('8p', a, b, { dualGod: true });
+    t('D1 8p 体力 ' + a + '+' + b, p.maxHp === hp, 'maxHp=' + p.maxHp + '（应' + hp + '）');
+  }
+  {
+    const g = mk('8p', { dualGod: true });
+    const p = g.players[0];
+    const godLv = D.GENERALS.find((x) => x.id === 206);
+    g.initGeneral(p, gen('关羽'), godLv);
+    t('D1 8p 体力 关羽+神吕布', p.maxHp === 6, 'maxHp=' + p.maxHp + '（应6）');
+  }
+  {
+    const g = mk('5p');
+    const p = g.players[0];
+    p.role = 'lord';
+    g.initGeneral(p, gen('刘备'), gen('甄姬'));
+    t('D1 主公 +1', p.maxHp === 5, 'maxHp=' + p.maxHp + '（应5）');
+  }
+}
+// D2 单挑/2v2/3v3 固定 4，3+3=3
+{
+  for (const [a,b,hp] of [['刘备','孙权',4],['刘备','甄姬',4],['甄姬','陆逊',3]]) {
+    const { p } = initPair('1v1', a, b);
+    t('D2 1v1 体力 ' + a + '+' + b, p.maxHp === hp, 'maxHp=' + p.maxHp + '（应' + hp + '）');
+  }
+}
+// D3 势力/性别随主将
+{
+  const { p } = initPair('8p', '甄姬', '刘备');
+  t('D3 势力/性别随主将', p.kingdom === '魏' && p.gender === 'female', p.kingdom + '/' + p.gender);
+}
+// D4 技能合并 + 同名去重 + 副将主公技不生效
+{
+  const { p } = initPair('8p', '刘备', '孙权');
+  t('D4 技能合并', p.skills.includes('rende') && p.skills.includes('zhiheng'), p.skills.join(','));
+  const { p: p2 } = initPair('8p', '甄姬', '界甄姬');
+  const luoshen = p2.skills.filter((id) => D.SKILLS[id] && D.SKILLS[id].name === '洛神');
+  t('D4 同名只留主将版本', luoshen.length === 1 && luoshen[0] === 'luoshen', luoshen.join(','));
+  const { p: p3 } = initPair('1v1', '孙策', '孙坚');
+  t('D4 单挑无主公技', !p3.skills.includes('zhiba'), p3.skills.join(','));
+  const { p: p4 } = initPair('8p', '刘备', '孙权');
+  t('D4 副将主公技标记', (p4.dualInactiveSkills || []).some((x) => x.name === '救援'), JSON.stringify(p4.dualInactiveSkills));
+}
+// D5 禁配 / 同人物 / 神将
+{
+  const g = mk('8p', { dualGod: true });
+  const jieLiu = D.GENERALS.find((x) => x.name === '刘备' && x.id !== gen('刘备').id);
+  t('D5 同人物不同版本禁配', !!jieLiu && g.dualForbidden(gen('刘备'), jieLiu), '刘备/界刘备');
+  t('D5 刘备+陆逊禁配', g.dualForbidden(gen('刘备'), gen('陆逊')), '刘备/陆逊');
+  t('D5 黄盖+孙权禁配', g.dualForbidden(gen('黄盖'), gen('孙权')), '黄盖/孙权');
+  t('D5 合法组合', !g.dualForbidden(gen('关羽'), gen('张飞')), '关羽/张飞');
+  const pool = g.dualFilterPool(D.GENERALS);
+  t('D5 单禁不出现在池', !pool.some((x) => ['董卓','周泰','左慈','界华雄'].includes(x.name)), '');
+  t('D5 神将默认排除', mk('8p').dualFilterPool(D.GENERALS).every((x) => x.pack !== '神'), '');
+  const godPool = mk('8p', { dualGod: true }).dualFilterPool(D.GENERALS);
+  t('D5 神将开关含神', godPool.some((x) => x.pack === '神'), '神数=' + godPool.filter((x) => x.pack === '神').length);
+  t('D5 神曹操单禁', !godPool.some((x) => x.name === '曹操' && x.pack === '神'), '');
+  const pool1 = mk('1v1').dualFilterPool(D.GENERALS);
+  t('D5 单挑禁于吉/吕蒙/神', !pool1.some((x) => ['于吉','吕蒙'].includes(x.name) || x.pack === '神'), '');
+}
+// D5b 候选数量：单挑/2v2/3v3 3 张，身份局其他角色 +1
+{
+  for (const mode of ['1v1', '2v2', '3v3']) {
+    const g = mk(mode);
+    t('D5b ' + mode + ' 候选 3 张', g.players.every((p) => p.candidates.length === 3), g.players.map((p) => p.candidates.length).join(','));
+  }
+  const g5 = mk('5p');
+  const lord5 = g5.players.find((p) => p.role === 'lord');
+  const other = g5.players.find((p) => p.role !== 'lord');
+  t('D5b 5p 非主公候选 +1', other.candidates.length >= 4, '非主公=' + other.candidates.length + ' 主公=' + lord5.candidates.length);
+}
+// D5c 快照恢复副将
+{
+  const { g, p } = initPair('8p', '刘备', '陆逊');
+  const snap = g.snapshot();
+  const g2 = new SGS.Game({ mode: '8p', dual: true, humanSeat: 0, seed: 1, onUpdate() {} });
+  g2.restore(JSON.parse(JSON.stringify(snap)));
+  const q = g2.players.find((x) => x.seat === p.seat);
+  t('D5c 读档保留副将', !!(q.secondGeneral && q.secondGeneral.name === '陆逊') && q.maxHp === p.maxHp,
+    JSON.stringify({ g2: q.secondGeneral && q.secondGeneral.name, hp: q.maxHp }));
+}
+// D5d 6 技能合并与界华雄单禁
+{
+  const g = mk('8p', { dualGod: true });
+  const p = g.players[0];
+  g.initGeneral(p, D.GENERALS.find((x) => x.id === 206), gen('黄月英'));
+  const names = p.skills.map((id) => D.SKILLS[id] && D.SKILLS[id].name);
+  t('D5d 双将 6 技能', p.skills.length >= 6, p.skills.length + ':' + names.join(','));
+  const pool = mk('8p').dualFilterPool(D.GENERALS);
+  t('D5d 界华雄单禁', !pool.some((x) => x.name === '华雄' && (D.generalLabel ? D.generalLabel(x) : '') === '界华雄'), '');
+}
+
+// D6 存档保留副将
+{
+  const { g, p } = initPair('8p', '刘备', '陆逊');
+  const snap = g.snapshot();
+  const raw = JSON.parse(JSON.stringify(snap));
+  const q = raw.players.find((x) => x.seat === p.seat);
+  t('D6 快照含副将', !!(q.secondGeneral && q.secondGeneral.name === '陆逊') && q.maxHp === p.maxHp, JSON.stringify({ g2: q.secondGeneral && q.secondGeneral.name, hp: q.maxHp }));
+}
+// D7 斗地主地主双将体力 4
+{
+  const g = new SGS.Game({ mode: 'ddz', humanSeat: 0, seed: 3, onUpdate() {} });
+  g.pause = async () => {};
+  g.setup();
+  const p = g.players[0];
+  p.role = 'landlord';
+  g.initGeneral(p, gen('刘备'), gen('孙权'));
+  t('D7 地主双将体力 4', p.maxHp === 4, 'maxHp=' + p.maxHp);
+}
+console.log('\nSUMMARY pass=' + pass + ' fail=' + fail + ' total=' + (pass + fail));
+process.exit(fail ? 1 : 0);

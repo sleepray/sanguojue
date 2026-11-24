@@ -35,6 +35,8 @@
     constructor(opts = {}) {
       this.mode = opts.mode || '8p';
       this.duelPool = opts.duelPool || 'classic';
+      this.dualMode = !!opts.dual && this.mode !== 'ddz';
+      this.dualGod = !!opts.dualGod;
       this.cardPack = opts.cardPack || 'full';
       this.paceFactor = opts.paceFactor == null ? 0 : Number(opts.paceFactor);
       this.mulliganEnabled = opts.mulligan !== false;
@@ -175,10 +177,16 @@
         // 原版欢乐33为独立将池，不受武将包勾选影响（排除神将）
         pool = this.shuffle(this.availableGenerals().filter((g) => g.pack !== '神'));
       }
+      pool = this.dualFilterPool(pool);
       let per = Math.min(5, Math.max(1, Math.floor(pool.length / n)));
       if (this.mode === '1v1') per = Math.min(4, per);
       if (def.team) per = 3;
       if (def.ddz) per = 3;
+      // 双将：单挑/2v2/3v3 固定 3 选 2；身份局其他角色候选 +1（主公候选本就有多张）
+      if (this.dualMode) {
+        if (this.mode === '5p' || this.mode === '8p') per = Math.min(5, per + 1);
+        else per = 3;
+      }
       this._draftPer = per;
       this._isIdentityDraft = this.mode === '5p' || this.mode === '8p';
       this._lordCandidatesFixed = 0;
@@ -248,6 +256,60 @@
       this.currentSeat = this.lordSeat;
     }
 
+    // ---------------- 双将公共 ----------------
+    dualBaseName(g) {
+      if (!g) return '';
+      return String(g.name || '').replace(/^(界|神|SP|谋)/, '');
+    }
+
+    dualForbidden(a, b) {
+      if (!a || !b) return false;
+      const A = this.dualBaseName(a), B = this.dualBaseName(b);
+      if (A === B) return true;
+      if (this.dualMode && (this.mode === '1v1' || this.mode === '2v2' || this.mode === '3v3')) {
+        const extra = (D.DUAL_BAN && D.DUAL_BAN.modeForbidden) || [];
+        if (extra.some(([x, y]) => (x === A && y === B) || (x === B && y === A))) return true;
+      }
+      const list = (D.DUAL_BAN && D.DUAL_BAN.forbidden) || [];
+      return list.some(([x, y]) => (x === A && y === B) || (x === B && y === A));
+    }
+
+    dualFilterPool(pool) {
+      if (!this.dualMode) return pool;
+      const ban = (D.DUAL_BAN && D.DUAL_BAN.singles) || [];
+      const modeBan = (this.mode === '1v1' || this.mode === '2v2' || this.mode === '3v3')
+        ? ((D.DUAL_BAN && D.DUAL_BAN.modeSingles) || []) : [];
+      const identity = this.mode === '5p' || this.mode === '8p';
+      const gods = (D.DUAL_GOD_FORBIDDEN || []);
+      return pool.filter((g) => {
+        if (!g) return false;
+        const label = D.generalLabel ? D.generalLabel(g) : g.name;
+        const names = [g.name, label, this.dualBaseName(g)];
+        if (names.some((n) => ban.indexOf(n) >= 0 || modeBan.indexOf(n) >= 0)) return false;
+        if (g.pack === '神') {
+          if (!identity || !this.dualGod) return false;
+          if (gods.indexOf(g.name) >= 0 || gods.indexOf('神' + g.name) >= 0 || gods.indexOf('神·' + g.name) >= 0) return false;
+        }
+        return true;
+      });
+    }
+
+    skName(id) { return (D.SKILLS && D.SKILLS[id] && D.SKILLS[id].name) || id; }
+
+    mergeSecondGeneral(p, g2) {
+      if (!p || !g2) return;
+      p.secondGeneral = g2;
+      const has = new Set((p.skills || []).map((id) => this.skName(id)));
+      const inactive = p.dualInactiveSkills || (p.dualInactiveSkills = []);
+      for (const id of (g2.skills || [])) {
+        const meta = D.SKILLS && D.SKILLS[id];
+        if (meta && meta.lord) { inactive.push({ id, name: this.skName(id), from: g2.name, reason: '副将主公技不生效' }); continue; }
+        if (has.has(this.skName(id))) continue; // 同名只保留主将版本
+        has.add(this.skName(id));
+        p.skills.push(id);
+      }
+    }
+
     // 武将是否带主公技（data.js SKILLS 中 lord:true，经 GENERAL.skills 关联）
     hasLordSkill(g) {
       if (!g || !Array.isArray(g.skills)) return false;
@@ -272,7 +334,7 @@
       } else if (this.mode === '3v3') {
         pool = this.availableGenerals();
       }
-      return pool;
+      return this.dualFilterPool(pool);
     }
 
     // 换一批的只读校验：返回 { ok, reason, per, pool }；pool 是本次可抽取的池。
@@ -345,9 +407,10 @@
       if (!this._isIdentityDraft || !lord || !lord.general) return;
       const per = this._draftPer || 0;
       const used = new Set([lord.general.id]);
+      if (lord.secondGeneral) used.add(lord.secondGeneral.id);
       for (const p of this.players) {
         if (p === lord) continue;
-        p.candidates = (p.candidates || []).filter((g) => g.id !== lord.general.id);
+        p.candidates = (p.candidates || []).filter((g) => g.id !== lord.general.id && (!lord.secondGeneral || g.id !== lord.secondGeneral.id));
         for (const g of p.candidates) used.add(g.id);
       }
       for (const p of this.players) {
@@ -370,23 +433,61 @@
       const lord = identity ? this.players.find((p) => p.role === 'lord') : null;
       const order = identity && lord ? [lord].concat(this.players.filter((p) => p !== lord)) : this.players;
       for (const p of order) {
-        const agent = this.agentOf(p);
-        let choice = 0;
+        let choice = 0, choice2 = -1;
+        const dual = this.dualMode;
+        const godsAllowed = dual && this.dualGod && (this.mode === '5p' || this.mode === '8p');
+        const pairValid = (i, j) => {
+          const a = p.candidates[i], b = p.candidates[j];
+          if (!a || !b || i === j) return false;
+          if (this.dualForbidden(a, b)) return false;
+          if (godsAllowed && a.pack === '神') return false; // 神将只能做副将
+          return true;
+        };
         if (p.isHuman) {
           const res = await this.ask(p, {
             type: 'chooseGeneral',
             player: p,
             candidates: p.candidates,
-            reason: p.role === 'lord' ? '你是主公，请选择武将' : '请选择武将',
+            dual: dual,
+            dualGod: godsAllowed,
+            reason: p.role === 'lord' ? (dual ? '你是主公，请选择两张武将（第一张为主将）' : '你是主公，请选择武将') : (dual ? '请选择两张武将（第一张为主将）' : '请选择武将'),
           });
           choice = res && res.index != null ? Number(res.index) : 0;
+          if (dual) {
+            choice2 = res && res.index2 != null ? Number(res.index2) : -1;
+            if (choice2 < 0) {
+              // UI 未给第二张时，引擎兜底选第一张合法配将
+              for (let j = 0; j < p.candidates.length; j++) if (pairValid(choice, j)) { choice2 = j; break; }
+            }
+          }
+        } else if (dual) {
+          // AI：枚举合法组合，主将分数 + 副将分数，略加技能数协同
+          const pairs = [];
+          for (let i = 0; i < p.candidates.length; i++) {
+            for (let j = 0; j < p.candidates.length; j++) {
+              if (!pairValid(i, j)) continue;
+              const a = p.candidates[i], b = p.candidates[j];
+              const s = this.aiGeneralScore(p, a) + this.aiGeneralScore(p, b) + (b.skills || []).length * 0.4;
+              pairs.push({ i, j, s });
+            }
+          }
+          pairs.sort((a, b) => b.s - a.s);
+          if (pairs.length) { choice = pairs[0].i; choice2 = pairs[0].j; }
+          else { choice = 0; choice2 = p.candidates.length > 1 ? 1 : -1; }
         } else {
           // AI 偏好：主公/忠臣偏防御辅助，反贼偏输出
           const scored = p.candidates.map((g, i) => ({ i, s: this.aiGeneralScore(p, g) })).sort((a, b) => b.s - a.s);
           choice = scored[0].i;
         }
         const g = p.candidates[Math.max(0, Math.min(choice, p.candidates.length - 1))];
-        this.initGeneral(p, g);
+        let g2 = null;
+        if (dual) {
+          if (choice2 < 0 || choice2 >= p.candidates.length || choice2 === choice || this.dualForbidden(g, p.candidates[choice2])) {
+            choice2 = p.candidates.findIndex((x, i) => i !== choice && pairValid(choice, i));
+          }
+          if (choice2 >= 0) g2 = p.candidates[choice2];
+        }
+        this.initGeneral(p, g, g2);
         if (identity && p === lord) this.syncOtherCandidatesAfterLord(p);
       }
       this.emit();
@@ -402,14 +503,31 @@
       return s + this.rand(3);
     }
 
-    initGeneral(p, g) {
+    initGeneral(p, g, g2) {
       p.general = g;
+      p.secondGeneral = g2 || null;
+      p.dualInactiveSkills = [];
       p.kingdom = g.kingdom;
       p.gender = g.gender;
-      p.maxHp = g.hp + (p.role === 'lord' ? 1 : 0) + (this.ddzMode && p.role === 'landlord' ? 2 : 0);
+      let hp = g.hp;
+      if (g2) {
+        if (this.ddzMode && p.role === 'landlord') hp = 4; // 官方：地主体力上限恒为 4
+        else if (this.mode === '5p' || this.mode === '8p') hp = Math.max(1, g.hp + g2.hp - 3);
+        else hp = (g.hp <= 3 && g2.hp <= 3) ? 3 : 4; // 1v1 / 2v2 / 3v3 民间双将
+      }
+      p.maxHp = hp + (p.role === 'lord' ? 1 : 0);
       p.hp = p.maxHp;
       p.skills = g.skills.slice();
       p.marks = p.marks || {};
+      if (g2) this.mergeSecondGeneral(p, g2);
+      // 单挑 / 2v2 / 3v3 没有主公技：双将下也不保留
+      if (this.dualMode && (this.mode === '1v1' || this.mode === '2v2' || this.mode === '3v3')) {
+        p.skills = p.skills.filter((id) => {
+          const meta = D.SKILLS && D.SKILLS[id];
+          if (meta && meta.lord) { p.dualInactiveSkills.push({ id, name: this.skName(id), from: (p.general && p.general.name) || '', reason: '该模式无主公技' }); return false; }
+          return true;
+        });
+      }
       if (p.skills.includes('j_xijue')) p.marks.jue = 4; // 袭爵：游戏开始时获得 4 枚“爵”
       if (p.role === 'lord') {
         p.revealed = true;
@@ -604,6 +722,7 @@
       });
       return {
         v: 1, mode: this.mode, humanSeat: this.humanSeat, seed: this.seed,
+        dual: !!this.dualMode, dualGod: !!this.dualGod,
         rngState: (this.rng && typeof this.rng.getState === 'function') ? this.rng.getState() : null,
         cardPack: this.cardPack, packs: (this.packs || []).slice(), duelPool: this.duelPool,
         extras: !!this.extrasEnabled,
@@ -741,8 +860,7 @@
       let idx = res && res.index != null ? Number(res.index) : 0;
       if (!Number.isFinite(idx) || idx < 0 || idx >= pool.length) idx = 0;
       const g2 = pool[idx];
-      lord.secondGeneral = g2;
-      for (const s2 of (g2.skills || [])) if (!lord.skills.includes(s2)) lord.skills.push(s2);
+      this.mergeSecondGeneral(lord, g2);
       const names = (g2.skills || []).map((s2) => D.sourceName(s2)).filter(Boolean).join('、');
       this.log(`${this.nameOf(lord)} 地主双将：第二武将 ${g2.name}，获得技能 ${names}（体力仍为 4）`, 'skill');
       this.emit();

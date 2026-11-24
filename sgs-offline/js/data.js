@@ -552,5 +552,32 @@ const PACKS = [
     return pre ? (pre + '·' + g.name) : g.name;
   };
 
-  global.SGS_DATA = { SUITS, RANK_CN, CARDS, sourceName, generalLabel, prefixOf, DECK_STANDARD, DECK_MANEUVERING, DECK_1V1_BAN, DECK_DDZ, DDZ_MAX_MULTIPLE, DDZ_SCENES, GENERALS, SKILLS, KINGDOM_COLOR, PACKS, DUEL_POOL, GENERAL_GRADATION, EXTRA_GENERALS, GOD_GENERALS, EXTRAS_PACK, isExtrasEnabled, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES, NEW_DUEL_PACK };
+  // ---------------- 双将（1.1.0）--------------
+  // 身份局民间方案 A；单挑/2v2/3v3 用民间双将单挑；斗地主为官方地主双将。
+  const DUAL_BAN = {
+    // 单禁武将（双将池中不出现）
+    singles: ['董卓', '周泰', '左慈', '界华雄'],
+    // 单挑 / 2v2 / 3v3 追加单禁
+    modeSingles: ['于吉', '吕蒙'],
+    // 禁配（标准与界版本都算；按基础名比较）
+    forbidden: [
+      ['刘备', '陆逊'], ['于吉', '陆逊'],
+      ['黄盖', '孙权'], ['黄盖', '孙策'], ['黄盖', '袁绍'], ['黄盖', '颜良文丑'],
+      ['孙权', '孙尚香'],
+      ['甄姬', '张角'], ['甄姬', '司马懿'],
+      ['诸葛亮', '甄姬'],
+      ['郭嘉', '夏侯惇'],
+      ['黄月英', '卧龙诸葛亮'], ['黄月英', '庞统'],
+      ['黄忠', '太史慈'],
+      ['吕布', '张飞'], ['黄忠', '张飞'],
+      ['于吉', '小乔'], ['于吉', '神关羽']
+    ],
+    // 单挑 / 2v2 / 3v3 追加禁配
+    modeForbidden: [
+      ['黄月英', '卧龙诸葛亮'], ['刘备', '陆逊']
+    ]
+  };
+  const DUAL_GOD_FORBIDDEN = ['神曹操'];
+
+  global.SGS_DATA = { SUITS, RANK_CN, CARDS, sourceName, generalLabel, prefixOf, DECK_STANDARD, DECK_MANEUVERING, DECK_1V1_BAN, DECK_DDZ, DDZ_MAX_MULTIPLE, DDZ_SCENES, GENERALS, SKILLS, KINGDOM_COLOR, PACKS, DUEL_POOL, GENERAL_GRADATION, EXTRA_GENERALS, GOD_GENERALS, EXTRAS_PACK, isExtrasEnabled, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES, NEW_DUEL_PACK, DUAL_BAN, DUAL_GOD_FORBIDDEN };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1858,7 +1858,8 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     g.agents = Array.from({ length: 3 }, (_, i) => new SGS.AI(g, i, { speed: 0 }));
     await g.start();
     const lord = g.players.find((p) => p.role === 'landlord');
-    const ok = !!lord && !!lord.secondGeneral && lord.secondGeneral.id !== (lord.general && lord.general.id) && (lord.secondGeneral.skills || []).every((s2) => lord.skills.includes(s2));
+    const inactive = (lord && lord.dualInactiveSkills) || [];
+    const ok = !!lord && !!lord.secondGeneral && lord.secondGeneral.id !== (lord.general && lord.general.id) && (lord.secondGeneral.skills || []).every((s2) => lord.skills.includes(s2) || inactive.some((x) => x.id === s2));
     t('T129', 'AI地主自动双将', ok, '地主=' + (lord && lord.general.name) + '，第二将=' + (lord && lord.secondGeneral && lord.secondGeneral.name) + '，技能已合并=' + ok);
   }
 
@@ -1888,8 +1889,8 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     const { g, lord } = await ddzDualSetup('刘备');
     const acts = g.buildPlayActions(lord);
     const jijiangAct = acts.some((a) => a.skill === 'jijiang');
-    t('T132', '双将不触发主公技', (lord.skills || []).includes('jijiang') && !jijiangAct && lord.role === 'landlord',
-      '第二将刘备技能含jijiang=' + (lord.skills || []).includes('jijiang') + '，出牌动作含激将=' + jijiangAct + '（应false），role=' + lord.role);
+    t('T132', '双将不触发主公技', !(lord.skills || []).includes('jijiang') && !jijiangAct && lord.role === 'landlord',
+      '第二将刘备技能含jijiang=' + (lord.skills || []).includes('jijiang') + '（应false），出牌动作含激将=' + jijiangAct + '（应false），role=' + lord.role);
   }
 
 
