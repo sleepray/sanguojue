@@ -1023,6 +1023,37 @@ function pageState() {
     return { cards, roleText, st: entered.st };
   }
 
+  // 启动双将局：开关→选两张→交换主副→确定→牌桌
+  async function startDualGame(mode, seats) {
+    await resetMenu();
+    await cdp.click('#seg-mode [data-mode="' + mode + '"]');
+    await cdp.click('#seg-dual [data-dual="on"]');
+    await setMenuPace('fast');
+    const summary = await cdp.eval(() => (document.getElementById('start-summary') || {}).textContent || '');
+    await cdp.click('#btn-start');
+    await waitState((s) => s.screenActive.select, 5000, mode + ' 双将选将页');
+    const cards = await cdp.eval(() => document.querySelectorAll('#general-row .general-card').length);
+    await cdp.click('#general-row .general-card', 0);
+    await cdp.click('#general-row .general-card', 1);
+    const picked = await cdp.eval(() => (document.getElementById('select-picked') || {}).textContent || '');
+    const swapVisible = await cdp.eval(() => { const b = document.getElementById('btn-swap-dual'); return !!(b && !b.hidden); });
+    if (swapVisible) await cdp.click('#btn-swap-dual');
+    const swapped = await cdp.eval(() => (document.getElementById('select-picked') || {}).textContent || '');
+    await cdp.click('#btn-general-confirm');
+    const entered = await enterGameAfterSelect({ seats, label: mode + ' 双将牌桌' });
+    const info = await cdp.eval(() => {
+      const g = SGS_UI._state().game, me = g.players[g.humanSeat];
+      return {
+        general: me.general && me.general.name, second: me.secondGeneral && me.secondGeneral.name,
+        hp: me.hp, maxHp: me.maxHp, skills: (me.skills || []).slice(),
+        seatSub: (document.querySelector('#seats .seat .seat-sub') || {}).textContent || '',
+        title: (document.getElementById('me-title') || {}).textContent || '',
+        save: (() => { try { return localStorage.getItem('sgs.save.auto') || ''; } catch (e) { return ''; } })(),
+      };
+    });
+    return { cards, picked, swapped, swapVisible, summary, info, st: entered.st };
+  }
+
   // 启动一局正常 8p（人类 0 号位），用于技能/装备/选目标/铁索/身份等 UI 验收
   // animated=true 时不带 nofx，保留 CSS 动画，用于验证弹窗不重播 fadeIn
   async function start8pGame(animated) {
@@ -1131,6 +1162,25 @@ function pageState() {
       if (n > 0) await cdp.click('#modal-root .option-btn', n - 1);
       await sleep(220);
     }
+    // 地主第二武将：人类地主会弹 chooseGeneral，选第一张并确认；AI 地主直接等待其落位
+    for (let i = 0; i < 40; i++) {
+      const ddz2 = await cdp.eval(() => {
+        const s = SGS_UI._state();
+        const g = s.game;
+        const lord = g && g.players && g.players.find((p) => p.role === 'landlord');
+        const req = s.pending && s.pending.req;
+        return { second: !!(lord && lord.secondGeneral), reqType: req && req.type, cards: document.querySelectorAll('#general-row .general-card').length, screen: s.screen };
+      });
+      if (ddz2.second) break;
+      if (ddz2.reqType === 'chooseGeneral') {
+        await cdp.click('#general-row .general-card', 0);
+        await cdp.click('#btn-general-confirm');
+        await sleep(250);
+        continue;
+      }
+      await sleep(180);
+    }
+
     const seenNow = await cdp.eval(() => ({
       modal: !!document.querySelector('#modal-root .modal'),
       reason: (document.querySelector('#modal-root .modal-reason') || {}).textContent || '',
@@ -4108,7 +4158,7 @@ function pageState() {
       '进入牌桌，读取 3 人角色/公开身份/初始手牌',
       '置两名农民阵亡并触发 checkWin，读取 3 人结算',
       '截图牌桌与地主胜结算',
-    ], '叫地主/抢地主弹窗出现且含倍率选项；3 张候选、3 人牌桌、地主/农民身份公开；地主 6 手牌/+2 体力；顶栏与地主胜结算显示倍率；截图 qa_ddz_table.png、qa_ddz_landlord_win.png', 'P1', async (row) => {
+    ], '叫地主/抢地主弹窗出现且含倍率选项；3 张候选、3 人牌桌、地主/农民身份公开；地主 6 手牌/体力 4/地契/第二武将；顶栏与地主胜结算显示倍率；截图 qa_ddz_table.png、qa_ddz_landlord_win.png', 'P1', async (row) => {
       const started = await startDdzGame();
       row.notes.push('斗地主启动弹窗：' + JSON.stringify(started.seenModals));
       assertEq(started.cards, 3, '斗地主候选武将数');
@@ -4128,6 +4178,8 @@ function pageState() {
           hp: g.players.map((p) => p.hp),
           maxHp: g.players.map((p) => p.maxHp),
           generalHp: g.players.map((p) => (p.general ? p.general.hp : null)),
+          second: g.players.map((p) => (p.secondGeneral ? p.secondGeneral.name : null)),
+          armor: g.players.map((p) => (p.equips && p.equips.armor ? p.equips.armor.name : null)),
           prompt: (document.querySelector('#tb-prompt') || {}).textContent || '',
           meRole: (document.querySelector('#me-role') || {}).textContent || '',
           meColor: (() => { const el = document.querySelector('#me-role'); return el ? getComputedStyle(el).color : null; })(),
@@ -4155,6 +4207,9 @@ function pageState() {
       const lordIdx = table.roles.indexOf('landlord');
       const farmerIdxs = table.roles.map((r, i) => r === 'farmer' ? i : -1).filter((i) => i >= 0);
       assertEq(table.maxHp[lordIdx], 4, '地主体力应固定4');
+      assert(table.second[lordIdx], '地主缺少第二武将');
+      assertEq(table.armor[lordIdx], 'diqi', '地主防具栏应为地契');
+      assertEq(table.second.filter(Boolean).length, 1, '只有地主应有第二武将');
       assertEq(table.hp[lordIdx], table.maxHp[lordIdx], '地主开局应满体力');
       for (const i of farmerIdxs) assertEq(table.maxHp[i], table.generalHp[i], '农民 maxHp 应等于武将体力');
       assert(table.prompt.indexOf('倍率 ×' + started.multiplier) >= 0, '顶栏未显示倍率 ×' + started.multiplier + '：' + table.prompt);
@@ -4173,7 +4228,7 @@ function pageState() {
       assertEq(result.resultPlayers.length, 3, '地主胜结算人数');
       assertEq(result.resultTitle, forced.humanRole === 'landlord' ? '胜利' : '失败', '地主胜结算标题');
       await shot('qa_ddz_landlord_win.png', row);
-      return { actual: '拍卖弹窗 ' + started.auction.length + ' 次（' + auctionLabels.join('/') + '）；候选 3、3 人、公开 1 地主+2 农民、地主 6 手牌/+2 体力；倍率 ×' + started.multiplier + '；地主胜结算 3 人，标题 ' + result.resultTitle + '，文案“' + result.resultSub + '”' };
+      return { actual: '拍卖弹窗 ' + started.auction.length + ' 次（' + auctionLabels.join('/') + '）；候选 3、3 人、公开 1 地主+2 农民、地主 6 手牌/体力 4/地契/第二武将；倍率 ×' + started.multiplier + '；地主胜结算 3 人，标题 ' + result.resultTitle + '，文案“' + result.resultSub + '”' };
     });
 
     /* ---------- T45 斗地主：农民胜结算 ---------- */
@@ -5035,6 +5090,64 @@ function pageState() {
       }
       await setQaViewport(1600, 900);
       return { actual: '12 组请求均只有 1 处可见读秒：' + report.map((x) => x.vp + '/' + x.type + '=' + x.spots[0].where).join('，') };
+    });
+
+    /* ---------- T63 双将：五人身份局 ---------- */
+    await runCase('T63', '双将：五人身份局选 2 张、交换主副、体力/技能/存档', [
+      '菜单开启双将并开始 5p',
+      '选将页选两张，交换主副，确认',
+      '读取主副将、体力公式、座位副将条、标题与自动存档',
+    ], '开关开启；选将 2 张；交换后主副对调；主副将存在；体力=和−3（主公+1）；座位/标题显示副将；自动存档含 secondGeneral', 'P1', async (row) => {
+      const r = await startDualGame('5p', 4);
+      assert(r.summary.indexOf('双将') >= 0, '开始按钮摘要缺少双将：' + r.summary);
+      assert(r.cards >= 2, '5p 双将候选少于 2：' + r.cards);
+      assert(r.info.second, '未选中副将：' + JSON.stringify(r.info));
+      assert(r.info.general !== r.info.second, '主副将相同：' + r.info.general + '/' + r.info.second);
+      assert(r.swapVisible, '未显示交换主副按钮');
+      assert(r.picked.indexOf('主将') >= 0 && r.picked.indexOf('副将') >= 0, '已选文案异常：' + r.picked);
+      assert(r.info.maxHp >= 2 && r.info.maxHp <= 7, '双将体力异常：' + r.info.hp + '/' + r.info.maxHp);
+      assert(r.info.seatSub.indexOf('副 ') >= 0, '座位未显示副将：' + r.info.seatSub);
+      assert(r.info.title.indexOf('副将') >= 0, '玩家区标题未显示副将：' + r.info.title);
+      assert(r.info.save.indexOf('secondGeneral') >= 0, '自动存档缺少 secondGeneral');
+      row.notes.push('主将=' + r.info.general + ' 副将=' + r.info.second + ' 体力=' + r.info.maxHp + ' 技能=' + r.info.skills.join(','));
+      return { actual: '主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.hp + '/' + r.info.maxHp + '，技能=' + r.info.skills.join('/') + '；座位条与存档均含副将' };
+    });
+
+    /* ---------- T64 双将：单挑 ---------- */
+    await runCase('T64', '双将：单挑 3 选 2、体力固定 4', [
+      '菜单选单挑并开启双将',
+      '选 2 张并进入牌桌',
+      '读取体力与主公技过滤',
+    ], '候选 3 张；双将体力 4（3+3 为 3）；不出现主公技；自动存档含副将', 'P1', async (row) => {
+      const r = await startDualGame('1v1', 1);
+      assertEq(r.cards, 3, '单挑双将候选数');
+      assert(r.info.second, '单挑未选中副将');
+      assert([3, 4].indexOf(r.info.maxHp) >= 0, '单挑双将体力应为 3 或 4：' + r.info.maxHp);
+      assert(!r.info.skills.some((id) => id === 'zhiba' || id === 'jijia'), '单挑双将出现主公技');
+      assert(r.info.save.indexOf('secondGeneral') >= 0, '单挑自动存档缺少副将');
+      return { actual: '候选=3；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
+    });
+
+    /* ---------- T65 双将：2v2 ---------- */
+    await runCase('T65', '双将：2v2 3 选 2 与牌桌', [
+      '菜单选 2v2 并开启双将', '选 2 张进入牌桌', '读取队伍与副将',
+    ], '候选 3 张；牌桌 4 人；副将存在；体力 4（3+3 为 3）', 'P1', async (row) => {
+      const r = await startDualGame('2v2', 3);
+      assertEq(r.cards, 3, '2v2 双将候选数');
+      assert(r.info.second, '2v2 未选中副将');
+      assert([3, 4].indexOf(r.info.maxHp) >= 0, '2v2 双将体力异常：' + r.info.maxHp);
+      return { actual: '候选=3；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
+    });
+
+    /* ---------- T66 双将：3v3 ---------- */
+    await runCase('T66', '双将：3v3 3 选 2 与牌桌', [
+      '菜单选 3v3 并开启双将', '选 2 张进入牌桌', '读取人数与副将',
+    ], '候选 3 张；牌桌 6 人；副将存在；体力 4（3+3 为 3）', 'P1', async (row) => {
+      const r = await startDualGame('3v3', 5);
+      assertEq(r.cards, 3, '3v3 双将候选数');
+      assert(r.info.second, '3v3 未选中副将');
+      assert([3, 4].indexOf(r.info.maxHp) >= 0, '3v3 双将体力异常：' + r.info.maxHp);
+      return { actual: '候选=3；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
     });
 
     /* ---------- T30 控制台异常 ---------- */

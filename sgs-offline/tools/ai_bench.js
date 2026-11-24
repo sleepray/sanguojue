@@ -382,9 +382,9 @@ class BenchAI extends SGS.AI {
 // ---------------------------------------------------------------------------
 // 单局
 // ---------------------------------------------------------------------------
-async function runOne(mode, seed, packs) {
-  const n = mode === '8p' ? 8 : (mode === '5p' ? 5 : 2);
-  const g = new SGS.Game({ mode, seed, cardPack: 'full', humanSeat: -1, onUpdate() {}, packs: packs || undefined });
+async function runOne(mode, seed, packs, dual) {
+  const n = mode === '8p' ? 8 : (mode === '5p' ? 5 : (mode === 'ddz' ? 3 : 2));
+  const g = new SGS.Game({ mode, seed, cardPack: 'full', humanSeat: -1, onUpdate() {}, packs: packs || undefined, dual: !!dual });
   const b = {
     mode, seed, decisions: 0, byType: {}, actions: 0, noops: 0, ineffective: 0, stalls: 0,
     illegal: 0, illegalSamples: [], friendlyFire: 0, aoeWithFriends: 0,
@@ -433,7 +433,7 @@ const pct = (n, d) => (d ? (100 * n / d).toFixed(1) + '%' : '—');
 
 function summarize(mode, results, seedBase) {
   const games = results.length;
-  const wins = { lord: 0, rebel: 0, renegade: 0, loyalist: 0, draw: 0 };
+  const wins = { lord: 0, rebel: 0, renegade: 0, loyalist: 0, team0: 0, team1: 0, landlord: 0, farmer: 0, draw: 0 };
   let crashes = 0, timeouts = 0, turns = 0, ms = 0, maxMs = 0, decisions = 0, actions = 0;
   let noops = 0, ineffective = 0, stalls = 0, illegal = 0, friendlyFire = 0, aoeWithFriends = 0;
   let zeroScoreEnds = 0, missedPositive = 0, playEnds = 0, playDecisions = 0;
@@ -465,9 +465,12 @@ function summarize(mode, results, seedBase) {
     for (const s of b.illegalSamples) if (illegalSamples.length < 10) illegalSamples.push(s);
     if (r.winner in wins) wins[r.winner]++; else wins.draw++;
   }
+  const rate = (k) => (games ? (100 * wins[k] / games).toFixed(1) + '%' : '—');
   return {
     mode, games, seedBase, level: LEVEL,
     wins, winRate: {
+      lord: rate('lord'), loyalist: rate('loyalist'), rebel: rate('rebel'), renegade: rate('renegade'),
+      team0: rate('team0'), team1: rate('team1'), landlord: rate('landlord'), farmer: rate('farmer'), draw: rate('draw'),
       lord: pct(wins.lord, games),
       rebel: pct(wins.rebel, games),
       renegade: pct(wins.renegade, games),
@@ -494,7 +497,11 @@ function printReport(title, s) {
   const lines = [];
   lines.push('');
   lines.push(`== ${title}（${s.games} 局，seed ${s.seedBase} 起，aiLevel=${s.level}）==`);
-  if (s.mode === '8p' || s.mode === '5p') {
+  if (s.mode === 'ddz') {
+    lines.push(`地主 ${s.winRate.landlord}  农民 ${s.winRate.farmer}  平局/超时 ${s.winRate.draw}`);
+  } else if (s.mode === '2v2' || s.mode === '3v3') {
+    lines.push(`先手队(team0) ${s.winRate.team0}  后手队(team1) ${s.winRate.team1}  平局/超时 ${s.winRate.draw}`);
+  } else if (s.mode === '8p' || s.mode === '5p') {
     lines.push(`阵营胜率：主公 ${s.winRate.lord}  忠臣 ${s.winRate.loyalist}  反贼 ${s.winRate.rebel}  内奸 ${s.winRate.renegade}  平局/超时 ${s.winRate.draw}`);
   } else {
     const first = ((s.wins.lord + s.wins.loyalist) / (s.games || 1) * 100).toFixed(1);
@@ -544,7 +551,7 @@ function printReport(title, s) {
     const seedBase = Number(flags.seed || (mode === '8p' ? 1000 : 5000));
     const results = [];
     for (let i = 0; i < games; i++) {
-      const r = await runOne(mode, seedBase + i, packs);
+      const r = await runOne(mode, seedBase + i, packs, flags.dual === '1' || flags.dual === 'true');
       results.push(r);
       if (VERBOSE) console.log(`[${mode} ${i + 1}/${games}] seed=${r.seed} winner=${r.winner} turns=${r.turns}`);
     }

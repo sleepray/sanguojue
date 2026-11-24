@@ -4127,3 +4127,20 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 @media (max-width: 520px) {
   #modal-root .modal .modal-foot .btn { white-space: nowrap; padding-left: 10px; padding-right: 10px; }
 }
+
+/* 双将长按详情：副将缩略图与主/副技能标注 */
+.gi-art { position: relative; }
+.gi-dual-art { position: absolute; right: 4px; bottom: 4px; width: 44%; height: 42%; border: 1px solid rgba(216,179,106,.7); border-radius: 4px; overflow: hidden; background: #0b0d10; box-shadow: 0 2px 8px rgba(0,0,0,.6); }
+.gi-dual-art img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 12%; }
+.gi-dual-art span { position: absolute; left: 0; right: 0; bottom: 0; font-size: 9px; text-align: center; color: #f2e6c8; background: rgba(0,0,0,.62); }
+.gi-from { font-style: normal; font-size: 9px; color: var(--gold-2); border: 1px solid rgba(216,179,106,.4); border-radius: 3px; padding: 0 4px; margin-left: 4px; }
+.gi-skill.is-inactive { opacity: .5; }
+
+/* 双将：座位副将名条 / 玩家区技能主副标注 */
+.seat-sub { display: block; font-size: 9px; line-height: 1.1; color: #9fd0ff; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sk-from { font-style: normal; font-size: 9px; margin-left: 3px; color: var(--gold-2); border: 1px solid rgba(216,179,106,.35); border-radius: 3px; padding: 0 2px; }
+
+/* 1.1.0 双将新增菜单行：短横屏内容超出时菜单可滚动（保持现有布局，不新建组件） */
+@media (max-height: 520px) {
+  #screen-menu .b5-menu { overflow-y: auto; overscroll-behavior: contain; }
+}

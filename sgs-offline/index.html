@@ -73,6 +73,26 @@
           </div>
         </div>
 
+        <div class="b5-group" id="row-dual">
+          <div class="b5-label">双将</div>
+          <div class="seg seg-sm" id="seg-dual" role="group" aria-label="双将">
+            <button class="seg-btn is-on" data-dual="off">关闭</button>
+            <button class="seg-btn" data-dual="on">开启</button>
+          </div>
+          <div class="b5-extra-note"><b id="dual-title">双将（默认关闭）</b><em id="dual-status">身份局：双明将，选两张武将</em></div>
+        </div>
+        <div class="b5-group is-hidden" id="row-dual-god">
+          <div class="b5-label">双将神将</div>
+          <label class="b5-extra-chip" for="toggle-dual-god">
+            <input type="checkbox" id="toggle-dual-god">
+            <span>双将可用神将（只能做副将）</span>
+          </label>
+        </div>
+        <div class="b5-group is-hidden" id="row-dual-ddz">
+          <div class="b5-label">双将</div>
+          <div class="b5-hint">斗地主：地主固定双将（官方规则）</div>
+        </div>
+
         <div class="b5-group is-hidden" id="row-independent">
           <div class="b5-label">将池</div>
           <div class="b5-hint" id="independent-hint">3v3 使用欢乐33 独立将池，不受武将包影响</div>
@@ -150,7 +170,9 @@
     <footer class="sel-foot">
       <button id="btn-select-back" class="btn sel-btn-back" aria-label="返回主菜单">← 返回</button>
       <div class="sel-picked" id="select-picked">已选：—</div>
+      <div class="sel-dual-hp" id="select-dual-hp" hidden></div>
       <div class="sel-actions">
+        <button id="btn-swap-dual" class="btn sel-btn-swap" hidden>交换主副</button>
         <button id="btn-swap-candidates" class="btn sel-btn-swap" disabled>换一批</button>
         <button id="btn-general-confirm" class="btn btn-primary sel-btn-confirm" disabled>确定出战</button>
       </div>
@@ -458,6 +480,8 @@
       pace: ($('#seg-pace .is-on') || {}).dataset ? $('#seg-pace .is-on').dataset.pace : 'normal',
       ai: ($('#seg-ai .is-on') || {}).dataset ? $('#seg-ai .is-on').dataset.ai : 'normal',
       duel: ($('#seg-duel-pool .is-on') || {}).dataset ? $('#seg-duel-pool .is-on').dataset.duel : 'classic',
+      dual: ($('#seg-dual .is-on') || {}).dataset ? $('#seg-dual .is-on').dataset.dual === 'on' : false,
+      dualGod: !!($('#toggle-dual-god') && $('#toggle-dual-god').checked),
       extras: !!($('#toggle-extras') && $('#toggle-extras').checked)
     };
   }
@@ -468,7 +492,7 @@
     var independent = c.mode === '1v1' || c.mode === '3v3';
     var deck = c.mode === 'ddz' ? '108 张' : (c.mode === '1v1' ? '108 张' : (c.deck === 'standard' ? '108 张' : '160 张'));
     var st = $('#start-summary');
-    if (st) st.textContent = modeName + ' · ' + (independent ? '独立将池' : packs + ' 包') + ' · ' + deck;
+    if (st) st.textContent = modeName + ' · ' + (independent ? '独立将池' : packs + ' 包') + ' · ' + deck + (c.dual && c.mode !== 'ddz' ? ' · 双将' : '');
     var adv = $('.b5-adv-text');
     if (adv) adv.textContent = '节奏 ' + ({ slow: '慢', normal: '标准', fast: '快' }[c.pace] || '标准') + ' · AI ' + ({ easy: '简单', normal: '普通', hard: '困难' }[c.ai] || '普通');
   }
@@ -486,6 +510,8 @@
     var pb = $('#seg-pace [data-pace="' + c.pace + '"]'); if (pb && !pb.classList.contains('is-on')) pb.click();
     var ab = $('#seg-ai [data-ai="' + c.ai + '"]'); if (ab && !ab.classList.contains('is-on')) ab.click();
     var ub = $('#seg-duel-pool [data-duel="' + c.duel + '"]'); if (ub && !ub.classList.contains('is-on')) ub.click();
+    var db2 = $('#seg-dual [data-dual="' + (c.dual ? 'on' : 'off') + '"]'); if (db2 && !db2.classList.contains('is-on')) db2.click();
+    var dg = $('#toggle-dual-god'); if (dg && !!c.dualGod !== !!dg.checked) dg.click();
     return true;
   }
   function refreshSaves() {
@@ -510,12 +536,12 @@
   }
   if (document.readyState === 'complete') boot(); else window.addEventListener('load', boot);
   document.addEventListener('click', function (e) {
-    if (e.target.closest && e.target.closest('#seg-mode,#seg-deck,#seg-packs,#seg-pace,#seg-ai,#seg-duel-pool')) {
+    if (e.target.closest && e.target.closest('#seg-mode,#seg-deck,#seg-packs,#seg-pace,#seg-ai,#seg-duel-pool,#seg-dual')) {
       setTimeout(function () { save(); summary(); }, 0);
     }
   });
   document.addEventListener('change', function (e) {
-    if (e.target && e.target.id === 'toggle-extras') setTimeout(function () { save(); summary(); }, 0);
+    if (e.target && (e.target.id === 'toggle-extras' || e.target.id === 'toggle-dual-god')) setTimeout(function () { save(); summary(); }, 0);
   });
 })();
 </script>

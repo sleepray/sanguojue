@@ -105,6 +105,7 @@ function shot(name) {
       const seen = new Set(), out = [];
       for (const x of list) { if (!x || seen.has(x.id)) continue; seen.add(x.id); out.push(x); if (out.length >= 11) break; }
       req.candidates = out;
+      g.players[g.humanSeat].candidates = out;
       SGS_UI.render(g);
     }
     return true;

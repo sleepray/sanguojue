@@ -63,6 +63,7 @@
   let hooks = {};
   let selectIdx = -1;
   let selectSig = '';
+  let dualSel = [];
   const sel = { action: null, cards: [], targets: [] };
   let respSel = null;
   let respCardId = null;
@@ -356,21 +357,37 @@
     if (!game || !game.players || !game.players[seat]) return;
     const p = game.players[seat];
     const gen = p.general;
+    const gen2 = p.secondGeneral;
     const name = gen ? labelOfGeneral(gen) : displayName(p);
     const kingdom = p.kingdom || (gen && gen.kingdom) || '—';
     const color = kingdomColor(kingdom);
-    const title = gen && gen.title ? gen.title : '—';
+    const title = (gen && gen.title ? gen.title : '—') + (gen2 ? ' · 副将 ' + labelOfGeneral(gen2) : '');
     const role = roleLabelFor(game, p) || '？';
-    const hp = Math.max(0, p.hp) + ' / ' + p.maxHp;
+    let hpText = Math.max(0, p.hp) + ' / ' + p.maxHp;
+    if (gen2) {
+      const formula = (game.mode === '5p' || game.mode === '8p')
+        ? (gen.hp + '+' + gen2.hp + '−3' + (p.role === 'lord' ? '+1' : '') + '=' + p.maxHp)
+        : (gen.hp + '+' + gen2.hp + '→' + p.maxHp + '（双将固定 4，双方≤3 为 3）');
+      hpText += '（' + formula + '）';
+    }
+    const hp = hpText;
     const roleCls = roleClassOf(game, p);
     let skills = (p.skills && p.skills.length) ? p.skills.slice() : ((gen && gen.skills) ? gen.skills.slice() : []);
     skills = skills.filter(function (id, i) { return skills.indexOf(id) === i; });
+    const mainSkillIds = gen ? (gen.skills || []) : [];
+    const subSkillIds = gen2 ? (gen2.skills || []) : [];
     const skillHTML = skills.length ? skills.map(function (id) {
       const desc = skillDesc(id) || '暂无描述';
-      return '<div class="gi-skill"><b>' + esc(skillName(id)) + '</b><p>' + esc(desc) + '</p></div>';
-    }).join('') : '<div class="gi-empty">暂无技能</div>';
+      const fromMain = mainSkillIds.indexOf(id) >= 0;
+      const fromSub = !fromMain && subSkillIds.indexOf(id) >= 0;
+      const tag = gen2 ? '<em class="gi-from">' + (fromMain ? '主将' : (fromSub ? '副将' : '')) + '</em>' : '';
+      return '<div class="gi-skill"><b>' + esc(skillName(id)) + '</b>' + tag + '<p>' + esc(desc) + '</p></div>';
+    }).join('') + ((p.dualInactiveSkills || []).map(function (x) {
+      return '<div class="gi-skill is-inactive"><b>' + esc(x.name) + '</b><em class="gi-from">副将</em><p>' + esc(x.reason || '副将主公技不生效') + '</p></div>';
+    }).join('')) : '<div class="gi-empty">暂无技能</div>';
     const art = gen
-      ? '<img src="' + bigImg(gen.id) + '" alt="" onerror="this.onerror=null;this.src=\'' + seatImg(gen.id) + '\'">'
+      ? '<img src="' + bigImg(gen.id) + '" alt="" onerror="this.onerror=null;this.src=\'' + seatImg(gen.id) + '\'">' +
+        (gen2 ? '<div class="gi-dual-art"><img src="' + bigImg(gen2.id) + '" alt="" onerror="this.onerror=null;this.src=\'' + seatImg(gen2.id) + '\'"><span>副将</span></div>' : '')
       : '<div class="gi-empty" style="padding:22px;text-align:center">未选择武将</div>';
     // 当前装备 / 判定 / 手牌数 / 状态
     const equipped = SLOTS.filter(function (slot) { return p.equips && p.equips[slot]; });
@@ -549,6 +566,8 @@
     els.btnSelectBack = q('btn-select-back');
     els.btnSwapCandidates = q('btn-swap-candidates');
     els.btnGeneralConfirm = q('btn-general-confirm');
+    els.btnSwapDual = q('btn-swap-dual');
+    els.selectDualHp = q('select-dual-hp');
     els.tbDeck = q('tb-deck');
     els.tbDiscard = q('tb-discard');
     els.tbTurn = q('tb-turn');
@@ -794,6 +813,7 @@
     if (els.btnSwapCandidates) els.btnSwapCandidates.addEventListener('click', onSwapCandidates);
     if (els.selectDetailRoot) els.selectDetailRoot.addEventListener('click', onSelectDetailClick);
     els.btnGeneralConfirm.addEventListener('click', onGeneralConfirm);
+    if (els.btnSwapDual) els.btnSwapDual.addEventListener('click', onSwapDual);
     els.modalRoot.addEventListener('click', onModalClick);
     els.chooser.addEventListener('click', onChooserClick);
     els.btnLog.addEventListener('click', function () { setLog(!logOpen); });
@@ -2558,7 +2578,9 @@
         ref.hand.title = '手牌 ' + handCount;
       }
       setHTML(ref.hp, beadsHTML(Math.max(0, p.hp), p.maxHp, ''));
-      setHTML(ref.name, esc(displayName(p)) + '<span class="seat-hpnum">♥ ' + Math.max(0, p.hp) + '/' + p.maxHp + '</span>');
+      setHTML(ref.name, esc(displayName(p)) +
+        (p.secondGeneral ? '<span class="seat-sub">副 ' + esc(labelOfGeneral(p.secondGeneral)) + '</span>' : '') +
+        '<span class="seat-hpnum">♥ ' + Math.max(0, p.hp) + '/' + p.maxHp + '</span>');
       root.classList.toggle('is-hp-num', p.maxHp > 5);
       if (ref.kd.textContent !== (p.kingdom || (gen && gen.kingdom) || '')) {
         ref.kd.textContent = p.kingdom || (gen && gen.kingdom) || '';
@@ -2734,7 +2756,8 @@
           const tip = skillName(id) + (desc ? '：' + desc : '');
           return '<div class="skill-row skill-btn' + (active ? ' is-active' : ' is-passive') + (ready ? ' is-ready' : '') +
             '" data-skill="' + esc(id) + '" data-tip="' + esc(tip) + '" role="button" tabindex="0">' +
-            '<span class="sk-name">' + esc(skillName(id)) + '</span>' +
+            '<span class="sk-name">' + esc(skillName(id)) +
+              (me.secondGeneral ? '<em class="sk-from">' + ((me.general && (me.general.skills || []).includes(id)) ? '主' : '副') + '</em>' : '') + '</span>' +
             '<span class="sk-info" data-info="1" title="查看说明">ⓘ</span></div>';
         }).join('') + (skills.length > shown.length && !skillsExpanded
           ? '<div class="skill-more" data-more-skills="1">更多技能（' + (skills.length - shown.length) + '）</div>'
@@ -3998,6 +4021,7 @@
     if (sig !== selectSig) {
       selectSig = sig;
       selectIdx = -1;
+      dualSel = [];
       renderGeneralCards(req, me);
     }
     updateSelectUI();
@@ -4145,22 +4169,71 @@
     if (lpFired) { lpFired = false; return; }
     const card = e.target.closest ? e.target.closest('.gcard') : null;
     if (!card || !pending || pending.req.type !== 'chooseGeneral') return;
-    selectIdx = Number(card.dataset.index);
+    const idx = Number(card.dataset.index);
+    const req = pending.req;
+    if (req.dual) {
+      const cands = req.candidates || [];
+      const picked = dualSel.indexOf(idx);
+      if (picked >= 0) { dualSel.splice(picked, 1); selectIdx = dualSel.length ? dualSel[0] : -1; updateSelectUI(); return; }
+      if (dualSel.length >= 2) { toast('最多选择两名武将', true); return; }
+      const a = dualSel.length ? cands[dualSel[0]] : null;
+      const b = cands[idx];
+      if (!a && b && b.pack === '神') { toast('双将中神将只能做副将', true); return; }
+      if (a && (game.dualForbidden(a, b) || (a.name || '').replace(/^[界神SP谋]/, '') === (b.name || '').replace(/^[界神SP谋]/, ''))) { toast('这两名武将不能组成双将', true); return; }
+      dualSel.push(idx);
+      selectIdx = dualSel[0];
+      updateSelectUI();
+      return;
+    }
+    selectIdx = idx;
     updateSelectUI();
   }
 
   function updateSelectUI() {
     if (!els.generalRow) return;
     const req = pending && pending.req;
+    const dual = !!(req && req.dual);
+    const cands = (req && req.candidates) || [];
+    const first = dual && dualSel.length ? cands[dualSel[0]] : null;
     Array.prototype.forEach.call(els.generalRow.children, function (el) {
-      const on = Number(el.dataset.index) === selectIdx;
+      const i = Number(el.dataset.index);
+      const on = dual ? dualSel.indexOf(i) >= 0 : i === selectIdx;
       el.classList.toggle('is-picked', on);
+      el.classList.toggle('is-dual-main', dual && dualSel[0] === i);
+      el.classList.toggle('is-dual-sub', dual && dualSel[1] === i);
+      const g = cands[i];
+      let disabled = false;
+      if (dual && !on && first && g) {
+        disabled = !!(game.dualForbidden && game.dualForbidden(first, g)) ||
+          (first.name || '').replace(/^[界神SP谋]/, '') === (g.name || '').replace(/^[界神SP谋]/, '');
+      }
+      el.classList.toggle('is-dual-disabled', disabled);
+      el.setAttribute('aria-disabled', disabled ? 'true' : 'false');
       el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      const mark = el.querySelector('.gc-picked-mark');
+      if (mark) mark.textContent = dual && dualSel[0] === i ? '主将' : (dual && dualSel[1] === i ? '副将' : '已选择');
     });
-    if (els.btnGeneralConfirm) els.btnGeneralConfirm.disabled = selectIdx < 0 || swapLock;
-    const g = req && req.candidates && req.candidates[selectIdx];
+    if (els.btnGeneralConfirm) els.btnGeneralConfirm.disabled = dual ? dualSel.length !== 2 : (selectIdx < 0 || swapLock);
     if (els.selectPicked) {
-      els.selectPicked.innerHTML = g ? '已选：<b>' + esc(labelOfGeneral(g)) + '</b>' : '已选：—';
+      if (dual) {
+        const names = dualSel.map((i) => cands[i]).filter(Boolean).map((x) => esc(labelOfGeneral(x)));
+        els.selectPicked.innerHTML = names.length ? ('已选：<b>主将 ' + names[0] + '</b>' + (names[1] ? ' · <b>副将 ' + names[1] + '</b>' : '')) : '已选：—';
+      } else {
+        const g = cands[selectIdx];
+        els.selectPicked.innerHTML = g ? '已选：<b>' + esc(labelOfGeneral(g)) + '</b>' : '已选：—';
+      }
+    }
+    if (els.btnSwapDual) els.btnSwapDual.hidden = !(dual && dualSel.length === 2);
+    if (els.selectDualHp) {
+      if (dual && dualSel.length === 2) {
+        els.selectDualHp.hidden = false;
+        const a = cands[dualSel[0]], b = cands[dualSel[1]];
+        let hp;
+        const isLord = game.players && game.players[humanSeat] && game.players[humanSeat].role === 'lord';
+        if (game.mode === '5p' || game.mode === '8p') hp = Math.max(1, a.hp + b.hp - 3) + (isLord ? 1 : 0);
+        else hp = (a.hp <= 3 && b.hp <= 3) ? 3 : 4;
+        els.selectDualHp.textContent = '体力预览 ' + hp + '（' + a.hp + '+' + b.hp + (game.mode === '5p' || game.mode === '8p' ? '−3' : '') + (isLord ? '+1' : '') + '）';
+      } else { els.selectDualHp.hidden = true; }
     }
     refreshSwapButton();
   }
@@ -4307,9 +4380,25 @@
 
   function onGeneralConfirm() {
     if (!pending || pending.req.type !== 'chooseGeneral' || selectIdx < 0) return;
-    const idx = selectIdx;
+    const req = pending.req;
     closeSelectDetail();
-    resolveAnswer({ index: idx });
+    if (req.dual) {
+      if (dualSel.length !== 2) return;
+      resolveAnswer({ index: dualSel[0], index2: dualSel[1] });
+      return;
+    }
+    resolveAnswer({ index: selectIdx });
+  }
+
+  function onSwapDual() {
+    if (!pending || pending.req.type !== 'chooseGeneral' || dualSel.length !== 2) return;
+    const req = pending.req;
+    const cands = req.candidates || [];
+    const nextMain = cands[dualSel[1]];
+    if (nextMain && nextMain.pack === '神') { toast('神将只能做副将，不能交换为主将', true); return; }
+    dualSel = [dualSel[1], dualSel[0]];
+    selectIdx = dualSel[0];
+    updateSelectUI();
   }
 
   /* ============================================================

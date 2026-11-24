@@ -12,7 +12,7 @@
   const GOD_PACK = '神';
   const EXTRA_PACK = 'extras';
   const ALL_PACKS = BASE_PACKS.concat([EXTRA_PACK, GOD_PACK]);
-  const menu = { mode: '8p', cardPack: 'standard', packs: BASE_PACKS.slice(), pace: 'normal', aiLevel: 'normal', duelPool: 'classic' };
+  const menu = { mode: '8p', cardPack: 'standard', packs: BASE_PACKS.slice(), pace: 'normal', aiLevel: 'normal', duelPool: 'classic', dualModes: { '5p': false, '8p': false, '1v1': false, '2v2': false, '3v3': false }, dualGod: false };
   // 整体节奏档位：AI 决策间隔、阶段停顿、托管速度一起缩放
   const PACE_PROFILES = {
     slow: { ai: 2200, pause: 1.70, trust: 760, label: '慢' },
@@ -21,6 +21,8 @@
   };
   const PACE_MS = { slow: PACE_PROFILES.slow.ai, normal: PACE_PROFILES.normal.ai, fast: PACE_PROFILES.fast.ai };
   function paceCfg(p) { return PACE_PROFILES[p] || PACE_PROFILES.normal; }
+  function isDualMode(mode) { return !!menu.dualModes[mode || menu.mode]; }
+  function dualAllowedMode(mode) { return mode === '5p' || mode === '8p' || mode === '1v1' || mode === '2v2' || mode === '3v3'; }
   let session = 0;
   let lastStart = null;
   let trusteeship = false;
@@ -412,6 +414,8 @@
     let game = null;
     game = new SGS.Game({
       mode: menu.mode,
+      dual: snap.dual != null ? !!snap.dual : (isDualMode(menu.mode) && dualAllowedMode(menu.mode)),
+      dualGod: snap.dualGod != null ? !!snap.dualGod : !!menu.dualGod,
       cardPack: snap.cardPack || menu.cardPack,
       packs: (snap.packs || menu.packs).slice(),
       paceFactor: paceCfg(menu.pace).pause,
@@ -642,6 +646,25 @@
         updateMenuUI();
       });
     }
+    const segDual = q('seg-dual');
+    if (segDual) {
+      segDual.addEventListener('click', function (e) {
+        const btn = e.target.closest('[data-dual]');
+        if (!btn) return;
+        if (!dualAllowedMode(menu.mode)) return;
+        menu.dualModes[menu.mode] = btn.dataset.dual === 'on';
+        writeSettings({ dualModes: menu.dualModes });
+        updateMenuUI();
+      });
+    }
+    const dualGodToggle = q('toggle-dual-god');
+    if (dualGodToggle) {
+      dualGodToggle.addEventListener('change', function () {
+        menu.dualGod = !!dualGodToggle.checked;
+        writeSettings({ dualGod: menu.dualGod });
+        updateMenuUI();
+      });
+    }
     const segAI = q('seg-ai');
     if (segAI) {
       segAI.addEventListener('click', function (e) {
@@ -755,6 +778,34 @@
         b.classList.toggle('is-on', b.dataset.ai === menu.aiLevel);
       });
     }
+    // 双将开关：斗地主固定显示说明；只有身份局显示神将子开关
+    const dualMode = dualAllowedMode(menu.mode);
+    const dualOn = !!menu.dualModes[menu.mode];
+    const rowDual = q('row-dual');
+    if (rowDual) rowDual.classList.toggle('is-hidden', menu.mode === 'ddz');
+    const rowDualDdz = q('row-dual-ddz');
+    if (rowDualDdz) rowDualDdz.classList.toggle('is-hidden', menu.mode !== 'ddz');
+    const segDual = q('seg-dual');
+    if (segDual) {
+      Array.prototype.forEach.call(segDual.querySelectorAll('[data-dual]'), function (b) {
+        b.classList.toggle('is-on', b.dataset.dual === (dualOn ? 'on' : 'off'));
+        b.disabled = !dualMode;
+      });
+    }
+    const rowDualGod = q('row-dual-god');
+    const dualIdentity = menu.mode === '5p' || menu.mode === '8p';
+    if (rowDualGod) rowDualGod.classList.toggle('is-hidden', !(dualIdentity && dualOn));
+    const dualGodToggle = q('toggle-dual-god');
+    if (dualGodToggle) dualGodToggle.checked = !!menu.dualGod;
+    const dualTitle = q('dual-title');
+    if (dualTitle) dualTitle.textContent = dualOn ? '双将（已开启）' : '双将（默认关闭）';
+    const dualStatus = q('dual-status');
+    if (dualStatus) {
+      dualStatus.textContent = (menu.mode === '1v1' || menu.mode === '2v2' || menu.mode === '3v3')
+        ? '单挑/2v2/3v3：3 选 2，体力固定 4（3+3 为 3），禁用神将于吉吕蒙'
+        : (dualOn ? '身份局：双明将，主公/其他角色各选 2 张，可交换主副' : '身份局：双明将，默认关闭');
+    }
+
     // 1v1 / 3v3 使用独立将池，武将包勾选对它们无效：隐藏武将包行，避免误导
     const rowPacks = q('row-packs');
     const independentPool = menu.mode === '1v1' || menu.mode === '3v3';
@@ -768,7 +819,7 @@
     // 单挑等模式在小屏上菜单会超出一屏：给出可滚动提示（scrollHeight 在下一帧才稳定）
     if (global.requestAnimationFrame) {
       global.requestAnimationFrame(function () {
-        const box = q('menu-box') || document.querySelector('#screen-menu .b5-menu');
+        const box = document.querySelector('#screen-menu .b5-left') || q('menu-box');
         const hint = q('menu-scroll-hint');
         if (!box || !hint) return;
         hint.classList.toggle('is-on', box.scrollHeight > box.clientHeight + 2);
@@ -786,9 +837,9 @@
     const total = D.GENERALS.filter(function (g) { return menu.packs.indexOf(g.pack) >= 0; }).length;
     const ddz = menu.mode === 'ddz';
     const team = menu.mode === '2v2' || menu.mode === '3v3';
-    const per = ddz ? 3 : (menu.mode === '1v1'
+    const per = dualOn ? (dualIdentity ? (menu.mode === '5p' || menu.mode === '8p' ? 4 : 3) : 3) : (ddz ? 3 : (menu.mode === '1v1'
       ? Math.min(4, Math.max(1, Math.floor(total / n)))
-      : (team ? 3 : Math.min(5, Math.max(1, Math.floor(total / n)))));
+      : (team ? 3 : Math.min(5, Math.max(1, Math.floor(total / n))))));
     const logoSub = q('logo-sub');
     if (logoSub) logoSub.textContent = '身份局 · 标准与军争牌堆 · ' + total + ' 名武将';
     const note = q('menu-note');
@@ -803,7 +854,7 @@
         : ('已选 ' + menu.packs.length + ' 个武将包 · ' + total + ' 名武将');
       note.textContent = head + ' · ' + modeText + per + ' 张候选 · 牌堆 ' + deckText + ' · 节奏 ' +
         ({ slow: '慢', normal: '标准', fast: '快' }[menu.pace] || '标准') + ' · AI ' +
-        ({ easy: '简单', normal: '普通', hard: '困难' }[menu.aiLevel] || '普通') + poolText + (extrasOn ? ' · 扩展已开启' : '');
+        ({ easy: '简单', normal: '普通', hard: '困难' }[menu.aiLevel] || '普通') + poolText + (extrasOn ? ' · 扩展已开启' : '') + (dualOn && menu.mode !== 'ddz' ? ' · 双将' + (dualIdentity && menu.dualGod ? '（神将副将）' : '') : '');
     }
     const deckRow = q('row-deck');
     const deckBtns = document.querySelectorAll('#seg-deck [data-deck]');
@@ -859,6 +910,8 @@
     if (!opts.demo) clearAuto();
     const game = new SGS.Game({
       mode: menu.mode,
+      dual: isDualMode(menu.mode) && dualAllowedMode(menu.mode),
+      dualGod: !!menu.dualGod,
       cardPack: menu.mode === 'ddz' ? 'full' : menu.cardPack,
       packs: menu.packs.slice(),
       paceFactor: opts.demo ? 0.45 : paceCfg(menu.pace).pause,
@@ -1188,6 +1241,13 @@
     const settingsBtn = q('btn-settings');
     if (settingsBtn) settingsBtn.addEventListener('click', syncMuteSwitch);
     applyMute(!!readSettings().mute, false);
+    {
+      const st = readSettings();
+      if (st.dualModes && typeof st.dualModes === 'object') {
+        for (const m of ['5p', '8p', '1v1', '2v2', '3v3']) if (st.dualModes[m] != null) menu.dualModes[m] = !!st.dualModes[m];
+      }
+      if (st.dualGod != null) menu.dualGod = !!st.dualGod;
+    }
     bindMenu();
     updateMenuUI();
     refreshAllSaves();
