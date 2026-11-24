@@ -150,6 +150,9 @@ async function openGame(page, vp, mode) {
           q.equips.offhorse = g.makeCard('dilu', 'club', 5, 6602 + q.seat * 10);
           q.equips.defhorse = g.makeCard('jueying', 'spade', 5, 6603 + q.seat * 10);
         }
+        // 手牌固定为 桃/闪/杀，选中桃，用于「按钮与上抬手牌间距」证据
+        const me = g.players[g.humanSeat];
+        me.hand = [g.makeCard('tao', 'heart', 3, 6701), g.makeCard('shan', 'diamond', 4, 6702), g.makeCard('sha', 'spade', 7, 6703)];
         SGS_UI.render(g);
         window.dispatchEvent(new Event('resize'));
       });
@@ -157,8 +160,16 @@ async function openGame(page, vp, mode) {
       const info = await p.evaluate(() => {
         const bar = document.querySelector('#screen-game .hand-wrap');
         const r = bar ? bar.getBoundingClientRect() : { width: 0, height: 0 };
-        const cards = document.querySelectorAll('#screen-game .hand .card').length;
-        return { barW: Math.round(r.width), barH: Math.round(r.height), cards, h: innerHeight };
+        const cards = document.querySelectorAll('#screen-game .hand-card').length;
+        const selected = document.querySelector('#screen-game .hand-card.is-selected');
+        const end = document.querySelector('#screen-game [data-act="play-end"]') || document.querySelector('#screen-game .bar-btn.is-danger');
+        const sr = selected ? selected.getBoundingClientRect() : null;
+        const er = end ? end.getBoundingClientRect() : null;
+        return {
+          barW: Math.round(r.width), barH: Math.round(r.height), cards, h: innerHeight,
+          selected: !!selected,
+          gap: (sr && er) ? Math.round(sr.top - er.bottom) : null,
+        };
       });
       if (!info.barW || info.barW < 100) {
         const dbg = await p.evaluate(() => {
@@ -202,6 +213,43 @@ async function openGame(page, vp, mode) {
       }));
       if (chain2.arcs !== 2) throw new Error('抓帧时链特效已消失：' + JSON.stringify(chain2));
       rows.push({ ...(await shot(p, '9e_chain_997x448.jpg', 'game', { skipIdle: true })), detail: chain2 });
+      await p.close();
+    }
+
+    // 六名神将首帧（真实武将数据，1376×1032）
+    {
+      const p = await browser.newPage();
+      await p.setViewport({ width: 1376, height: 1032, deviceScaleFactor: 1 });
+      await openGame(p, [1376, 1032], '5p');
+      // 清掉 AI/响应请求与一次性动画，保证神将首帧是空闲桌面
+      for (let i = 0; i < 60; i++) {
+        const st = await p.evaluate(() => {
+          const s = SGS_UI._state();
+          return { pending: s.pending && s.pending.req ? s.pending.req.type : null, banner: !!document.querySelector('.phase-banner') };
+        });
+        if (st.pending && st.pending !== 'play') {
+          await p.evaluate(() => { try { SGS_UI.answerPending(null); } catch (e) {} });
+          await sleep(300);
+          continue;
+        }
+        if (!st.banner) break;
+        await sleep(300);
+      }
+      for (const id of [201, 202, 203, 204, 205, 206]) {
+        await p.evaluate((gid) => {
+          const g = SGS_UI._state().game;
+          g.pause = () => new Promise(() => {});
+          const gen = SGS_DATA.GENERALS.find((x) => x.id === gid);
+          const me = g.players[g.humanSeat];
+          me.general = Object.assign({}, gen);
+          me.name = (SGS_DATA.generalLabel ? SGS_DATA.generalLabel(gen) : gen.name);
+          me.skills = (gen.skills || []).slice();
+          me.hp = gen.hp; me.maxHp = gen.hp;
+          SGS_UI.render(g);
+        }, id);
+        await sleep(700);
+        rows.push(await shot(p, '9e_god_' + id + '_1376x1032.jpg', 'game'));
+      }
       await p.close();
     }
 

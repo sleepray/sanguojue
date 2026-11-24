@@ -827,6 +827,7 @@
       if (p.skills.includes('guanxing')) await this.skillGuanxing(p);
       if (p.skills.includes('luoshen') || p.skills.includes('j_luoshen')) await this.skillLuoshen(p, p.skills.includes('j_luoshen'));
       await this.skillTrigger('phaseStart', p);
+      await this.fireHook('phaseStart', p);
     }
 
     async phaseJudge(p) {
@@ -1160,6 +1161,7 @@
       this.emit();
       await this.pause(300);
       await this.skillTrigger('endPhase', p);
+      await this.fireHook('phaseEnd', p);
       if (p.alive && p.flags.fangquan != null && p.flags.fangquan >= 0) {
         const t = this.players[p.flags.fangquan];
         if (t && t.alive && p.hand.length) {
@@ -1252,6 +1254,7 @@
         const r = await this.askOption(who, `【颂威】：是否令主公 ${this.nameOf(songweiLord)} 摸一张牌？`, ['yes', 'no'], ['发动', '放弃']);
         if (r === 'yes') this.drawCards(songweiLord, 1, '颂威');
       }
+      await this.fireHook('judge', who, card, reason);
       // 天妒
       if (who.alive && !who.flags.noSkills && who.skills.includes('tiandu')) {
         const res = await this.ask(who, {
@@ -1527,6 +1530,8 @@
 
     async afterDamage(source, target, amount, card, nature) {
       if (this.over) return;
+      await this.fireHook('damageDealt', source, target, amount, card, nature);
+      await this.fireHook('damaged', target, source, amount, card, nature);
       // 受伤害角色自身的“受到伤害后”技能：仅在其存活（未因本次伤害阵亡）时触发。
       // 致命伤害的流程为：伤害 → 濒死求桃 → 未救回则 kill(alive=false) → 才轮到受伤后技能。
       if (target.alive) await this.afterDamageSelf(target, source, amount, card, nature);
@@ -1815,6 +1820,7 @@
 
     async dying(p, source) {
       if (!p.alive || p.hp > 0) return;
+      await this.fireHook('dying', p, source);
       // 涅槃（限定技）：只有实际发动才消耗，选择“不发动”不消耗
       if (p.skills.includes('niepan') && !p.once.niepan) {
         const r = await this.askOption(p, '是否发动【涅槃】？弃置所有牌，复原武将牌，摸三张牌，回复至 3 点体力', ['yes', 'no'], ['发动涅槃', '不发动']);

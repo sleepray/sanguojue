@@ -51,12 +51,31 @@ Object.keys(D.SKILLS).forEach((id) => {
   const sk = D.SKILLS[id] || {};
   if (badText.test(sk.desc || '') || badText.test(sk.name || '')) badHits.push('技能 ' + (sk.name || id));
 });
-const SD = globalThis.SKILLDESC || {};
+const SD = globalThis.SGS_SKILL_DESC || globalThis.SKILLDESC || {};
 Object.keys(SD).forEach((id) => {
   const v = typeof SD[id] === 'string' ? SD[id] : (SD[id] && (SD[id].desc || '')) || '';
   if (badText.test(v)) badHits.push('技能说明 ' + id);
 });
 ok(badHits.length === 0, '界面文本无考据批注 ' + (badHits.length ? badHits.slice(0, 8).join('、') : ''));
+// 收尾2：神将当前正文关键句必须与实现口径一致（防止只改代码不改说明）
+const godText = {
+  武神: ['次数限制', '摸一张牌'],
+  武魂: ['造成或受到', '梦魇'],
+  琴音: ['弃牌阶段结束时', '至少两张'],
+  业炎: ['至多三名', '四张花色各不相同'],
+  七星: ['摸牌阶段结束时', '替换等量'],
+  狂风: ['你的下个回合开始'],
+  大雾: ['你的下个回合开始', '非雷电'],
+  无谋: ['普通锦囊牌', '选择一项'],
+  无前: ['其他角色', '本阶段'],
+};
+let godBad = [];
+for (const [name, keys] of Object.entries(godText)) {
+  const txt = SD[name] || '';
+  for (const k of keys) if (txt.indexOf(k) < 0) godBad.push(name + ' 缺「' + k + '」');
+}
+ok(godBad.length === 0, '神将说明与现行口径一致' + (godBad.length ? '：' + godBad.join('、') : ''));
+
 const audioIdx = JSON.parse(fs.readFileSync(path.join(base, 'assets', 'audio_index.json'), 'utf8'));
 ok(audioIdx && Object.keys(audioIdx.generals || {}).length >= 50, `武将语音 ${Object.keys(audioIdx.generals || {}).length}/57`);
 console.log(fail ? ('\nFAILED ' + fail) : '\nALL PASS');

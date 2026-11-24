@@ -3657,6 +3657,7 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     };
     const vc = { id: 7003, name: 'guohe', type: 'trick', suit: 'spade', rank: 3, color: 'black', cards: [] };
     await g.resolveDismantle(p, vc, q, false);
+    for (let i = 0; i < 30 && !q.marks.tian; i++) await new Promise((r) => setTimeout(r, 20));
     t('T235', '过拆丢最后手牌触发屯田', q.marks.tian === 1 && g.logs.some((l) => /屯田/.test(l.text)), '田=' + (q.marks.tian || 0) + '（应1），屯田日志=' + g.logs.some((l) => /屯田/.test(l.text)));
   }
 

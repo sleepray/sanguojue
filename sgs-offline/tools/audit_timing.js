@@ -397,6 +397,61 @@ const logHas = (g, re) => (g.logs || []).some((l) => re.test(l.text || ''));
     t('D2', '屯田：回合外被顺手触发', logHas(g, /屯田/), `屯田=${logHas(g, /屯田/)}`);
   }
 
+  // H1 统一事件：judge 每次判定恰好 1 次
+  {
+    const g = game([{ name: 'A', hp: 4 }, { name: 'B', hp: 4 }]);
+    let n = 0;
+    const fn = () => { n += 1; };
+    SGS.Game.registerHook('judge', fn);
+    const stub = g.judge;
+    g.judge = Object.getPrototypeOf(g).judge;
+    try { await g.judge(g.players[0], '测试'); } finally {
+      g.judge = stub;
+      const list = SGS.Game.HOOKS.judge; const i = list.indexOf(fn); if (i >= 0) list.splice(i, 1);
+    }
+    t('H1', '统一事件 judge 恰好 1 次', n === 1, `触发=${n}（应1）`);
+  }
+
+  // H2 统一事件：damageDealt / damaged 各 1 次
+  {
+    const g = game([{ name: 'A', hp: 4 }, { name: 'B', hp: 4 }]);
+    let a = 0, b = 0;
+    const fa = () => { a += 1; }, fb = () => { b += 1; };
+    SGS.Game.registerHook('damageDealt', fa); SGS.Game.registerHook('damaged', fb);
+    try { await g.damage({ source: g.players[0], target: g.players[1], amount: 1 }); } finally {
+      for (const [ev, fn] of [['damageDealt', fa], ['damaged', fb]]) { const l = SGS.Game.HOOKS[ev]; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); }
+    }
+    t('H2', '统一事件 damageDealt/damaged 各 1 次', a === 1 && b === 1, `damageDealt=${a} damaged=${b}（各应1）`);
+  }
+
+  // H3 统一事件：dying 恰好 1 次
+  {
+    const g = game([{ name: 'A', hp: 0 }, { name: 'B', hp: 4 }]);
+    let n = 0;
+    const fn = () => { n += 1; };
+    SGS.Game.registerHook('dying', fn);
+    g.handler = async () => null;
+    try { await g.dying(g.players[0]); } catch (e) {}
+    const l = SGS.Game.HOOKS.dying; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1);
+    t('H3', '统一事件 dying 恰好 1 次', n === 1, `触发=${n}（应1）`);
+  }
+
+  // H4 统一事件：阶段开始 / 结束各 1 次
+  {
+    const g = game([{ name: 'A', hp: 4 }, { name: 'B', hp: 4 }]);
+    let s0 = 0, e0 = 0;
+    const fs = () => { s0 += 1; }, fe = () => { e0 += 1; };
+    SGS.Game.registerHook('phaseStart', fs); SGS.Game.registerHook('phaseEnd', fe);
+    try {
+      await g.phaseStart(g.players[0]);
+      g.phase = 'end';
+      await g.phaseEnd(g.players[0]);
+    } finally {
+      for (const [ev, fn] of [['phaseStart', fs], ['phaseEnd', fe]]) { const l = SGS.Game.HOOKS[ev]; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); }
+    }
+    t('H4', '统一事件 phaseStart/phaseEnd 各 1 次', s0 === 1 && e0 === 1, `start=${s0} end=${e0}（各应1）`);
+  }
+
   const fails = results.filter((r) => !r.pass);
   console.log(`\nSUMMARY pass=${results.length - fails.length} fail=${fails.length} total=${results.length}`);
   if (fails.length) console.log('FAILED: ' + fails.map((r) => r.id).join(','));

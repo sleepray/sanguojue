@@ -234,8 +234,9 @@ const suitsOf = (p) => [...new Set(p.hand.map((c) => c.suit))].join(',');
       p1.hand = [C('sha', 'club', 9)];
       await g.useSkillAction(p0, { kind: 'skill', skill: 'shen_gongxin', targets: [1] });
     } catch (e) { ok = false; console.log('  异常：' + (e && e.stack || e)); }
-    t('攻心 目标无手牌/无红桃时安全返回', ok && g.logs.some((l) => /没有手牌/.test(l.text)) && g.logs.some((l) => /没有红桃牌/.test(l.text)),
-      `未抛异常=${ok} 日志=${g.logs.filter((l) => /攻心/.test(l.text)).map((l) => l.text).join(' | ')}`);
+    const settled = g.logs.filter((l) => /【攻心】结算完毕/.test(l.text)).length;
+    t('攻心 目标无手牌/无红桃时安全返回（不泄露手牌）', ok && settled === 2 && !g.logs.some((l) => /手牌：/.test(l.text)),
+      `未抛异常=${ok} 结算=${settled}（应2） 日志=${g.logs.filter((l) => /攻心/.test(l.text)).map((l) => l.text).join(' | ')}`);
   }
 
   // ---------- T13 武魂 1v1：已满足游戏结束条件时不能发动（官方 FAQ） ----------
