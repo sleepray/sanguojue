@@ -545,6 +545,35 @@ const logHas = (g, re) => (g.logs || []).some((l) => re.test(l.text || ''));
   }
 
   const fails = results.filter((r) => !r.pass);
+  // L-D1 双将：副将技能连营与主将技能合并后，最后一张无懈仍触发
+  {
+    const g = game([{ name: '陆逊', skills: ['lianying', 'rende'], hp: 3 }, { name: '甲', hp: 4 }]);
+    g.dualMode = true;
+    const p = g.players[0], q = g.players[1];
+    p.secondGeneral = { id: 901, name: '刘备', kingdom: '蜀', hp: 4, skills: ['rende'] };
+    const wx = C('wuxie', 'spade', 13);
+    p.hand = [wx];
+    g.deck = [C('sha', 'club', 3)];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'wuxie' ? { cardId: wx.id, as: 'wuxie' } : null);
+    await g.isNullified({ name: 'wanjian', type: 'trick', suit: 'heart', rank: 7, color: 'red', cards: [] }, p, q);
+    t('L-D1', '双将：连营合并技能仍触发', p.hand.length === 1 && logHas(g, /连营/),
+      `手牌=${p.hand.length}（应1）连营=${logHas(g, /连营/)}`);
+  }
+
+  // L-D2 双将：副将卧龙的火计与主将集智合并，转化锦囊触发集智
+  {
+    const g = game([{ name: '黄月英', skills: ['jizhi', 'huoji'], hp: 3 }, { name: '甲', hp: 4 }]);
+    g.dualMode = true;
+    const p = g.players[0], q = g.players[1];
+    p.secondGeneral = { id: 902, name: '卧龙诸葛亮', kingdom: '蜀', hp: 3, skills: ['huoji', 'kanpo'] };
+    const red = C('tao', 'heart', 5);
+    p.hand = [red];
+    g.deck = [C('sha', 'club', 2)];
+    g.handler = async (pl, req) => (req.type === 'chooseCards' ? [red] : null);
+    await g.useVirtualCard(p, [red], 'huogong', 'huoji', [q]);
+    t('L-D2', '双将：集智+火计合并触发', logHas(g, /集智/), `集智=${logHas(g, /集智/)}`);
+  }
+
   console.log(`\nSUMMARY pass=${results.length - fails.length} fail=${fails.length} total=${results.length}`);
   if (fails.length) console.log('FAILED: ' + fails.map((r) => r.id).join(','));
   process.exit(fails.length ? 1 : 0);
