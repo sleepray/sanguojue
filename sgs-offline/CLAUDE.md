@@ -95,3 +95,4 @@
 - 神将/化身等有「版本差异」的技能，改代码前先抓当前正文并在文档写「出处链接 + 抓取日 + 差异」，不得凭记忆。
 - 统一入口除出牌事件外，还提供 `judge` / `dying` / `damageDealt` / `damaged` / `phaseStart` / `phaseEnd`；新增判定、濒死、伤害、阶段触发逻辑时优先订阅事件，不再复制路径调用。
 - 技能规则改动必须同步 `js/skilldesc.js` 详情文本，并在 `tools/verify_data.js` 增加关键句校验；只改引擎不改说明视为未完成。
+- 模拟器用完必须在同一轮关闭：`adb -s emulator-5554 emu kill`，等待后复查 `adb devices` 为空、`pgrep -fl qemu-system` 无进程；不得把模拟器残留到下一轮。
