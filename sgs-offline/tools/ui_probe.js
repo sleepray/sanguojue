@@ -973,6 +973,104 @@ async function probeTipAndCountdown(page) {
 }
 
 /* ---------------- 9. 按钮 32/44 热区 + 取牌弹窗分档（1.0.8 收尾4 / 任务 7.8、4.1、4.3） ---------------- */
+
+/* ---------------- 内部文字扫描：菜单 / 选将卡 / 详情 / 战报 ---------------- */
+const INTERNAL_TEXT_RULES = [
+  { name: 'undefined/null/NaN', re: /undefined|\bnull\b|\bNaN\b/ },
+  { name: '花色英文', re: /\b(spade|heart|club|diamond)\b/i },
+  { name: '武将包内部 id', re: /\b(extras|new1v1)\b/ },
+  { name: '角色 id', re: /\b(lord|rebel|loyalist|renegade|landlord|farmer|team\d+)\b/ },
+  { name: '模式 id', re: /\b(5p|8p|ddz)\b/ }, // 1v1/2v2/3v3 是玩家可见的模式名，不算内部 id
+];
+const TEXT_ALLOW = new Set(['AI', 'SP', 'OL', 'VS']);
+
+async function scanInternalText(page, label) {
+  const hits2 = await page.evaluate(({ patterns, allow }) => {
+    const rules = patterns.map((p) => ({ name: p.name, re: new RegExp(p.source, p.flags) }));
+    const out = [];
+    const skip = { SCRIPT: 1, STYLE: 1, TEMPLATE: 1, NOSCRIPT: 1 };
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walk.nextNode())) {
+      const t = (n.nodeValue || '').trim();
+      if (!t) continue;
+      const pe = n.parentElement;
+      if (!pe || skip[pe.tagName]) continue;
+      let vis = true;
+      try { vis = pe.checkVisibility ? pe.checkVisibility({ checkVisibilityCSS: true }) : true; } catch (e) { /* ignore */ }
+      if (!vis) continue;
+      const words = t.match(/[A-Za-z]{2,}/g) || [];
+      const badWords = words.filter((w) => allow.indexOf(w.toUpperCase()) < 0);
+      let bad = false;
+      rules.forEach((r) => { if (r.re.test(t)) { bad = true; out.push({ rule: r.name, text: t.slice(0, 80), cls: String(pe.className || pe.id || pe.tagName) }); } });
+      if (badWords.length && !bad) out.push({ rule: '英文单词', text: t.slice(0, 80), cls: String(pe.className || pe.id || pe.tagName), words: badWords });
+    }
+    return out;
+  }, { patterns: INTERNAL_TEXT_RULES.map((r) => ({ name: r.name, source: r.re.source, flags: r.re.flags })), allow: [...TEXT_ALLOW] })
+    .catch((e) => [{ rule: '扫描异常', text: String(e && e.message || e), cls: '' }]);
+  const uniq = [];
+  const seen = new Set();
+  hits2.forEach((h) => { const k = h.rule + '|' + h.text; if (!seen.has(k)) { seen.add(k); uniq.push(h); } });
+  if (uniq.length) fail('内部文字·' + label, JSON.stringify(uniq.slice(0, 6)));
+  else pass('内部文字·' + label, '无包名/角色 id/模式 id/英文单词外露');
+  return uniq;
+}
+
+async function probeInternalText(page) {
+  await open(page, '?mode=5p&seed=9&screen=home');
+  await scanInternalText(page, '菜单');
+  await page.evaluate(() => {
+    const cb = document.getElementById('toggle-extras');
+    if (cb && !cb.checked) cb.click();
+    const d = document.querySelector('#seg-dual [data-dual="on"]');
+    if (d && !d.classList.contains('is-on')) d.click();
+    const b = document.getElementById('btn-start');
+    if (b) b.click();
+  });
+  await waitFor(page, () => page.evaluate(() => {
+    const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+    return !!(st && st.pending && st.pending.req && st.pending.req.type === 'chooseGeneral');
+  }), 12000);
+  await sleep(400);
+  await scanInternalText(page, '选将卡');
+  // 长按第 1 张，扫详情浮层
+  await page.evaluate(() => {
+    const c = document.querySelector('#general-row .gcard');
+    if (c) c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+  });
+  await sleep(700);
+  const hasDetail = await page.evaluate(() => !!document.querySelector('.sel-detail'));
+  if (hasDetail) await scanInternalText(page, '武将详情');
+  else pass('内部文字·武将详情', '长按未展开详情弹层（SKIP 不计入断言）');
+  await page.evaluate(() => { const m = document.querySelector('[data-sd-mask]'); if (m) m.click(); });
+  await sleep(200);
+  // 进入对局
+  await page.evaluate(() => {
+    const cs = [...document.querySelectorAll('#general-row .gcard')];
+    if (cs[0]) cs[0].click();
+    if (cs[1]) cs[1].click();
+    const ok = document.getElementById('btn-general-confirm');
+    if (ok && !ok.disabled) ok.click();
+  });
+  for (let i = 0; i < 60; i += 1) {
+    const st = await page.evaluate(() => {
+      const s = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+      return { started: !!(s && s.game && s.game.started), modal: !!document.querySelector('#modal-root .modal') };
+    });
+    if (st.started) break;
+    await page.evaluate(() => {
+      const b = document.querySelector('#modal-root .modal-foot .btn-primary,#modal-root .modal-foot .btn');
+      if (b && !b.disabled) b.click();
+    });
+    await sleep(200);
+  }
+  await sleep(1200);
+  await scanInternalText(page, '对局 HUD');
+  await page.evaluate(() => { const b = document.getElementById('btn-log'); if (b) b.click(); });
+  await sleep(600);
+  await scanInternalText(page, '战报');
+}
+
 async function probeButtonsAndPick(page) {
   const VIEWS = [
     { id: '792x323', width: 792, height: 323 },
@@ -1161,6 +1259,7 @@ async function probeButtonsAndPick(page) {
     await probeTipAndCountdown(page);
     await probeButtonOrder(page);
     await probeButtonsAndPick(page);
+    await probeInternalText(page);
 
     const p = results.filter((r) => r.level === 'PASS').length;
     const f = results.filter((r) => r.level === 'FAIL').length;

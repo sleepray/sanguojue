@@ -38,6 +38,18 @@ const rawPackLines = uiSrc.split('\n').map((line, i) => [i + 1, line])
   .filter(([, line]) => /gen\.pack\b/.test(line) && !/packNameOf\s*\(/.test(line))
   .map(([n]) => 'ui.js:' + n);
 ok(rawPackLines.length === 0, '界面渲染 gen.pack 均经包名映射' + (rawPackLines.length ? '：' + rawPackLines.join('、') : ''));
+// 武将显示名 / 称号 / 版本标题：不得重复前缀，也不得出现内部标识
+const displayBad = [];
+const INTERNAL_WORD = /\b(extras|new1v1|lord|rebel|loyalist|renegade|landlord|farmer|team\d+|undefined|null|NaN)\b/;
+D.GENERALS.concat(D.NEW_DUEL_GENERALS || []).forEach((g) => {
+  const label = D.generalLabel(g);
+  const m = /^(SP|OL|界|神|谋)·(.+)$/.exec(label);
+  if (m && m[2].indexOf(m[1]) === 0) displayBad.push(g.id + ' 重复前缀:' + label);
+  if (INTERNAL_WORD.test(label)) displayBad.push(g.id + ' 名字含内部词:' + label);
+  const meta = [g.title, g.versionTitle].filter(Boolean).join(' ');
+  if (INTERNAL_WORD.test(meta)) displayBad.push(g.id + ' 称号/版本含内部词:' + meta);
+});
+ok(displayBad.length === 0, `武将显示名/称号/版本无内部标识（${D.GENERALS.length} 名）` + (displayBad.length ? '：' + displayBad.slice(0, 6).join('、') : ''));
 const skillIds = new Set();
 D.GENERALS.forEach((g) => g.skills.forEach((s) => skillIds.add(s)));
 let noDesc = 0, noImpl = 0;

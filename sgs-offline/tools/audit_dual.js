@@ -113,7 +113,8 @@ function initPair(mode, aName, bName, opt = {}) {
   const names = p.skills.map((id) => D.SKILLS[id] && D.SKILLS[id].name);
   t('D5d 双将 6 技能', p.skills.length >= 6, p.skills.length + ':' + names.join(','));
   const pool = mk('8p').dualFilterPool(D.GENERALS);
-  t('D5d 界华雄单禁', !pool.some((x) => x.name === '华雄' && (D.generalLabel ? D.generalLabel(x) : '') === '界华雄'), '');
+  const hua = pool.filter((x) => x.name === '华雄' && String(D.generalLabel(x)).replace(/·/g, '') === '界华雄');
+  t('D5d 界华雄单禁', hua.length === 0, hua.length ? '仍在池：' + D.generalLabel(hua[0]) : '池中无界华雄');
 }
 
 // D6 存档保留副将

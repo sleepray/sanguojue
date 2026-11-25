@@ -331,7 +331,10 @@
         if (!g) return false;
         const label = D.generalLabel ? D.generalLabel(g) : g.name;
         const names = [g.name, label, this.dualBaseName(g)];
-        if (names.some((n) => ban.indexOf(n) >= 0 || modeBan.indexOf(n) >= 0)) return false;
+        // 禁表历史写法不带「·」（如「界华雄」），显示名可能带「·」（界·华雄），两种都算命中
+        const norm = (n) => String(n || '').replace(/·/g, '');
+        if (names.some((n) => ban.indexOf(n) >= 0 || modeBan.indexOf(n) >= 0 ||
+          ban.indexOf(norm(n)) >= 0 || modeBan.indexOf(norm(n)) >= 0)) return false;
         if (g.pack === '神') {
           if (!identity || !this.dualGod) return false;
           if (gods.indexOf(g.name) >= 0 || gods.indexOf('神' + g.name) >= 0 || gods.indexOf('神·' + g.name) >= 0) return false;

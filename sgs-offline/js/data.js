@@ -262,11 +262,14 @@
   // 这里按变体版本 + 是否使用改版技能推断前缀，未确认的变体不加前缀，避免瞎标。
   const prefixOf = (g) => {
     if (!g) return '';
-    if (g.prefix != null) return g.prefix;
-    if (g.version === '界') return '界';
-    if (g.version === 'OL/线上版') return 'OL';
-    if (g.variant && Array.isArray(g.skills) && g.skills.some((k) => /^j_/.test(k))) return '界';
-    return '';
+    let pre = '';
+    if (g.prefix != null) pre = g.prefix;
+    else if (g.version === '界') pre = '界';
+    else if (g.version === 'OL/线上版') pre = 'OL';
+    else if (g.variant && Array.isArray(g.skills) && g.skills.some((k) => /^j_/.test(k))) pre = '界';
+    // 名字本身已带前缀时不再重复（如 name='SP赵云' + prefix='SP' 曾显示成「SP·SP赵云」）
+    if (pre && String(g.name || '').indexOf(pre) === 0) return '';
+    return pre;
   };
   const E = (id, name, kingdom, hp, gender, skills, baseGeneral, version) =>
     Object.assign(G(id, name, kingdom, hp, gender, 'extras', skills, versionTitle(version)), {
