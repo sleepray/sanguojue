@@ -539,7 +539,7 @@ const PACKS = [
   //   game.setExtras(true) 必须在 start()（setup 选将池）之前调用；EXTRAS_PACK.defaultEnabled === false。
   const EXTRAS_PACK = {
     id: 'extras',
-    name: '界限变体',
+    name: '变体扩展',
     defaultEnabled: false,
     generals: GENERALS.filter((g) => g.pack === 'extras'),
   };
@@ -554,7 +554,7 @@ const PACKS = [
     '林': '林',
     '山': '山',
     '神': '神',
-    extras: '界限变体',
+    extras: '变体扩展',
     new1v1: '新1V1将池',
   };
   const packDisplayName = (pack) => {

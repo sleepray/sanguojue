@@ -23,8 +23,8 @@ ok(D.GENERALS.every((g) => g.gradation === 0), '默认 0 阶（金龙关闭，g 
 const packs = {};
 D.GENERALS.forEach((g) => { packs[g.pack] = (packs[g.pack] || 0) + 1; });
 ok(packs['标准'] === 25 && packs['风'] === 8 && packs['火'] === 8 && packs['林'] === 8 && packs['山'] === 8 && packs['神'] === 6, `分包 ${JSON.stringify(packs)}`);
-// 包名显示映射：玩家可见文本不得回落到英文内部标识（extras 必须显示「界限变体」）
-ok(typeof D.packDisplayName === 'function' && D.packDisplayName('extras') === '界限变体', `extras 显示名 = ${D.packDisplayName ? D.packDisplayName('extras') : '(缺失)'}`);
+// 包名显示映射：玩家可见文本不得回落到英文内部标识（extras 必须显示「变体扩展」）
+ok(typeof D.packDisplayName === 'function' && D.packDisplayName('extras') === '变体扩展', `extras 显示名 = ${D.packDisplayName ? D.packDisplayName('extras') : '(缺失)'}`);
 const displayPacks = new Set();
 D.GENERALS.concat(D.NEW_DUEL_GENERALS || []).forEach((g) => displayPacks.add(g.pack));
 const badPacks = [];
