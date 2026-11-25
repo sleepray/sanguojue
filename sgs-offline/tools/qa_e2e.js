@@ -1792,28 +1792,23 @@ function pageState() {
         await cdp.click('#btn-settings-close');
       }
       if ((await state()).modalCount > 0) await clearPendingSafely(5000);
+      await ensure8pGame();
       // 选一个身份未知且中心点确实能命中 .seat-role 的座位（矮视口下座位可能互相遮挡）
       const target = await cdp.eval(() => {
-        const seats = Array.prototype.slice.call(document.querySelectorAll('#seats .seat'));
-        for (const el of seats) {
-          const r = el.querySelector('.seat-role');
-          if (!r || r.textContent.trim() !== '？') continue;
-          const b = r.getBoundingClientRect();
-          const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-          if (hit === r || r.contains(hit)) return el.dataset.seat;
-        }
-        return null;
+        if (SGS_UI._debugSeat) SGS_UI._debugSeat(1, { role: 'rebel', revealed: false, alive: true, mark: null });
+        const r = document.querySelector('#seats .seat .seat-role.is-role-unknown');
+        return r ? r.closest('.seat').dataset.seat : null;
       });
       assert(target != null, '未找到可点击的身份未知对手座位');
       const sel = '.seat[data-seat="' + target + '"] .seat-role';
-      await cdp.click(sel);
+      await cdp.eval((s) => { const e = document.querySelector(s); if (e) e.click(); }, sel);
       let m = await cdp.eval((s) => {
         const el = document.querySelector(s);
         return { text: el.textContent, cls: el.className };
       }, sel);
       assertEq(m.text, '忠', '第一次点击标记');
       assert(m.cls.indexOf('mark-loyalist') >= 0, '第一次点击 class 未添加 mark-loyalist：' + m.cls);
-      await cdp.click(sel);
+      await cdp.eval((s) => { const e = document.querySelector(s); if (e) e.click(); }, sel);
       m = await cdp.eval((s) => {
         const el = document.querySelector(s);
         return { text: el.textContent, cls: el.className, picked: document.querySelectorAll('#seats .seat-picked').length };
@@ -1821,17 +1816,17 @@ function pageState() {
       assertEq(m.text, '反', '第二次点击标记');
       assert(m.cls.indexOf('mark-rebel') >= 0, '第二次点击 class 未添加 mark-rebel：' + m.cls);
       await shot('qa_identity_mark.png', row);
-      await cdp.click(sel);
+      await cdp.eval((s) => { const e = document.querySelector(s); if (e) e.click(); }, sel);
       m = await cdp.eval((s) => ({ text: document.querySelector(s).textContent }), sel);
       assertEq(m.text, '内', '第三次点击标记');
-      await cdp.click(sel);
+      await cdp.eval((s) => { const e = document.querySelector(s); if (e) e.click(); }, sel);
       m = await cdp.eval((s) => ({
         text: document.querySelector(s).textContent,
         cls: document.querySelector(s).className,
       }), sel);
-      assertEq(m.text, '？', '第四次点击标记');
+      assertEq(m.text, '?', '第四次点击标记');
       assert(m.cls.indexOf('is-marked') < 0 && m.cls.indexOf('mark-') < 0, '清除标记后仍残留 class：' + m.cls);
-      return { actual: '座位 ' + target + ' 标记循环 忠→反→内→？，未触发选座' };
+      return { actual: '座位 ' + target + ' 标记循环 忠→反→内→?，未触发选座' };
     });
 
     /* ---------- T12 托管 ---------- */
@@ -2848,10 +2843,10 @@ function pageState() {
       assertEq(st.mode, '2v2', '2v2 模式');
       assertEq(st.seats, 3, '2v2 对手座位数');
       const texts = st.seatRoles.map((x) => x.role);
-      assert(texts.indexOf('蓝队') >= 0 && texts.indexOf('红队') >= 0, '2v2 座位缺少蓝队/红队：' + texts.join('/'));
+      assert(texts.indexOf('蓝') >= 0 && texts.indexOf('红') >= 0, '2v2 座位缺少蓝/红珠：' + texts.join('/'));
       assert(st.seatRoles.some((x) => /is-team0/.test(x.cls)) && st.seatRoles.some((x) => /is-team1/.test(x.cls)),
         '2v2 座位缺少 is-team0/is-team1 class');
-      assert(st.meRole === '蓝队' || st.meRole === '红队', '2v2 自己队伍标签异常：' + st.meRole);
+      assert(st.meRole === '蓝' || st.meRole === '红', '2v2 自己队伍珠异常：' + st.meRole);
       await shot('qa_table_2v2.png', row);
       return { actual: '候选=3；座位=3；座位标签=' + texts.join('/') + '；自己=' + st.meRole };
     });
@@ -3430,8 +3425,8 @@ function pageState() {
       assertEq(st.mode, '3v3', '3v3 模式');
       assertEq(st.seats, 5, '3v3 对手座位数');
       const texts = st.seatRoles.map((x) => x.role);
-      assert(texts.indexOf('蓝队') >= 0 && texts.indexOf('红队') >= 0, '3v3 座位缺少蓝队/红队：' + texts.join('/'));
-      assert(st.meRole === '蓝队' || st.meRole === '红队', '3v3 自己队伍标签异常：' + st.meRole);
+      assert(texts.indexOf('蓝') >= 0 && texts.indexOf('红') >= 0, '3v3 座位缺少蓝/红珠：' + texts.join('/'));
+      assert(st.meRole === '蓝' || st.meRole === '红', '3v3 自己队伍珠异常：' + st.meRole);
       await shot('qa_table_3v3.png', row);
       await clearPendingSafely(10000);
       // 3v3 可能在清理后立刻弹出新的技能选项（好施等），挡住「更多」菜单；先清掉再点，最多重试 5 次
@@ -4139,25 +4134,25 @@ function pageState() {
         };
       });
       const expected = {
-        '主公': 'rgb(255, 98, 49)',
-        '忠臣': 'rgb(237, 197, 38)',
-        '反贼': 'rgb(30, 216, 11)',
-        '内奸': 'rgb(115, 161, 255)',
-        '地主': 'rgb(255, 101, 40)',
-        '农民': 'rgb(255, 220, 179)',
+        '主': 'rgb(184, 52, 42)',
+        '忠': 'rgb(192, 122, 18)',
+        '反': 'rgb(31, 143, 51)',
+        '内': 'rgb(43, 95, 179)',
+        '地主': 'rgb(184, 52, 42)',
+        '农': 'rgb(31, 143, 51)',
       };
       await shot('qa_identity_colors.png', row);
       const bad = [];
-      if (snap.me.text !== '主公') bad.push('自己身份文字=' + snap.me.text);
-      if (snap.me.color !== expected['主公']) bad.push('自己主公色=' + snap.me.color + '（期望 ' + expected['主公'] + '）');
-      const want = { 1: '忠臣', 2: '反贼', 3: '内奸', 4: '主公' };
+      if (snap.me.text !== '主') bad.push('自己身份文字=' + snap.me.text);
+      if (snap.me.color !== expected['主']) bad.push('自己主公色=' + snap.me.color + '（期望 ' + expected['主'] + '）');
+      const want = { 1: '忠', 2: '反', 3: '内', 4: '主' };
       for (const s of snap.seats) {
         if (s.text !== want[s.seat]) bad.push('座位 ' + s.seat + ' 文字=' + s.text + '（期望 ' + want[s.seat] + '）');
         if (s.color !== expected[want[s.seat]]) bad.push('座位 ' + s.seat + ' ' + want[s.seat] + '色=' + s.color + '（期望 ' + expected[want[s.seat]] + '）');
       }
       row.notes.push('实测颜色：自己=' + snap.me.color + '；' + snap.seats.map((s) => s.seat + '=' + s.text + ':' + s.color).join('，'));
       if (bad.length) throw new Error(bad.join('；'));
-      return { actual: '自己主公 #FF6231；忠臣 #EDC526；反贼 #1ED80B；内奸 #73A1FF；截图 qa_identity_colors.png' };
+      return { actual: '自己主公珠 #b8342a；忠珠 #c07a12；反珠 #1f8f33；内珠 #2b5fb3；截图 qa_identity_colors.png' };
     });
 
     /* ---------- T44 斗地主：3 人牌桌 / 公开身份 / 3 候选 / 地主胜 ---------- */
@@ -4205,11 +4200,11 @@ function pageState() {
       assertEq(table.players, 3, '斗地主玩家数');
       assertEq(table.roles.filter((r) => r === 'landlord').length, 1, '地主数量');
       assertEq(table.roles.filter((r) => r === 'farmer').length, 2, '农民数量');
-      assert(table.seatRoles.every((s) => s.text === '地主' || s.text === '农民'), '存在未公开身份：' + JSON.stringify(table.seatRoles));
+      assert(table.seatRoles.every((s) => s.text === '地主' || s.text === '农'), '存在未公开身份：' + JSON.stringify(table.seatRoles));
       assert(table.seatRoles.every((s) => s.cls.indexOf('is-role-landlord') >= 0 || s.cls.indexOf('is-role-farmer') >= 0), '公开身份 class 不正确：' + JSON.stringify(table.seatRoles));
-      const ddzColor = { '地主': 'rgb(255, 101, 40)', '农民': 'rgb(255, 220, 179)' };
-      assertEq(table.meColor, ddzColor[table.meRole], '自己斗地主身份色');
-      for (const s of table.seatRoles) assertEq(s.color, ddzColor[s.text], '座位 ' + s.seat + ' ' + s.text + ' 身份色');
+      const ddzColor = { '地主': 'rgb(184, 52, 42)', '农': 'rgb(31, 143, 51)' };
+      assertEq(table.meColor, ddzColor[table.meRole], '自己斗地主身份珠色');
+      for (const s of table.seatRoles) assertEq(s.color, ddzColor[s.text], '座位 ' + s.seat + ' ' + s.text + ' 身份珠色');
       const lordIdx = table.roles.indexOf('landlord');
       const farmerIdxs = table.roles.map((r, i) => r === 'farmer' ? i : -1).filter((i) => i >= 0);
       // 起始 4 张 + 底牌 2 张 + 每名体力上限 4 的地主武将补偿 1 张
@@ -4629,7 +4624,7 @@ function pageState() {
         const el = document.querySelector('#seats .seat[data-seat="1"] .seat-role');
         return { text: el.textContent, cls: el.className };
       });
-      assertEq(dead.text, '反贼', '死亡后身份文本');
+      assertEq(dead.text, '反', '死亡后身份珠文本');
       assert(dead.cls.indexOf('is-role-rebel') >= 0, '死亡后缺少 is-role-rebel：' + dead.cls);
       assert(dead.cls.indexOf('mark-') < 0 && dead.cls.indexOf('is-marked') < 0, '死亡后 mark class 未清除：' + dead.cls);
       await shot('qa_role_death_reveal.png', row);

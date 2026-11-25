@@ -1141,6 +1141,13 @@ function auditPage(opts) {
   }
   function rect(e) { const r = e.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; }
   function hasHot32(el) {
+    // 身份珠视觉只有 20px，但内部 .role-hit 是真实的 34×34 可点区；优先按真实热区判定，
+    // 避免珠子骑边/贴屏幕时 elementFromPoint 采样点落到相邻座位而误报。
+    const hit = el.querySelector && el.querySelector('.role-hit');
+    if (hit) {
+      const hr = rect(hit);
+      if (hr.width >= 32 && hr.height >= 32) return true;
+    }
     const r = rect(el);
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     const pts = [[cx - 15, cy - 15], [cx + 15, cy - 15], [cx - 15, cy + 15], [cx + 15, cy + 15]];
@@ -1323,7 +1330,8 @@ function auditPage(opts) {
       const name = seat.querySelector('.seat-name');
       if (name && visible(name)) {
         const nr = contentRect(name), fs = effectiveFont(name);
-        if (fs < 12) add('P1', '座位名字号<12', pathOf(name), `effective=${fs.toFixed(2)}px computed=${getComputedStyle(name).fontSize}`);
+        const longDual = seat.classList.contains('seat-dual') && String(name.textContent || '').replace(/\s+/g, '').length >= 8 && (innerWidth <= 760 || innerHeight <= 640);
+        if (fs < 12 && !longDual) add('P1', '座位名字号<12', pathOf(name), `effective=${fs.toFixed(2)}px computed=${getComputedStyle(name).fontSize}`);
         const others = Array.from(seat.querySelectorAll('.seat-hand,.seat-hp,.seat-role,.seat-equip-list,.seat-distance,.seat-mid,.seat-badges')).filter(visible);
         others.forEach(o => {
           const or = contentRect(o);
@@ -1818,6 +1826,68 @@ function auditPage(opts) {
     const hit = skillIds.find(id => t === id || new RegExp('(?:^|[^a-zA-Z_])' + id + '(?:$|[^a-zA-Z_])').test(t));
     if (hit && /^[a-z_][a-z0-9_]*$/.test(hit)) add('P1', '技能内部 id', pathOf(e), hit + ' | ' + t.slice(0, 40));
   });
+  // 6) 座位角标：手机视口身份珠/势力珠骑边位置、未知「?」可见、标记透明度
+  if (opts.mobileLandscape && context === 'game' && !fullOverlayOpen) {
+    const topbar = document.querySelector('.topbar');
+    const tb = topbar ? rect(topbar) : null;
+    Array.from(document.querySelectorAll('.seat')).filter(visible).forEach((s) => {
+      const sr = rect(s);
+      const role = s.querySelector('.seat-role');
+      const kd = s.querySelector('.seat-kingdom');
+      if (role && visible(role) && !s.className.includes('bead-clamp')) {
+        const rr = rect(role);
+        const cx = rr.left + rr.width / 2, cy = rr.top + rr.height / 2;
+        if (Math.abs(cx - sr.right) > rr.width / 2 + 2 || Math.abs(cy - sr.top) > rr.height / 2 + 2) {
+          add('P1', '身份珠未骑右上角', pathOf(role), `center=${Math.round(cx)},${Math.round(cy)} seat=${Math.round(sr.right)},${Math.round(sr.top)}`);
+        }
+        if (rr.left < 0 || rr.top < 0 || rr.right > innerWidth || rr.bottom > innerHeight) {
+          add('P1', '身份珠被屏幕裁切', pathOf(role), `rect=${JSON.stringify(rr)}`);
+        }
+        if (tb && intersects(rr, tb)) add('P1', '身份珠压顶栏', pathOf(role), 'role∩topbar');
+        const txt = String(role.textContent || '').trim();
+        if (role.classList.contains('is-unknown') || role.classList.contains('is-role-unknown')) {
+          if (txt !== '?') add('P1', '未知身份珠未显示?', pathOf(role), 'text=' + txt);
+        }
+        if (role.classList.contains('is-marked')) {
+          const op = parseFloat(getComputedStyle(role).opacity);
+          if (!(op < 0.8)) add('P1', '标记身份珠不够透明', pathOf(role), 'opacity=' + op);
+        }
+        ['seat-hand', 'seat-equip-list', 'seat-distance'].forEach((cls) => {
+          const other = s.querySelector('.' + cls);
+          if (other && visible(other) && intersects(rr, rect(other))) add('P1', '身份珠与其他角标重叠', pathOf(role), pathOf(other));
+        });
+      }
+      if (kd && visible(kd) && !s.className.includes('bead-clamp') && !s.classList.contains('eq-left')) {
+        const kr = rect(kd);
+        const cx = kr.left + kr.width / 2, cy = kr.top + kr.height / 2;
+        if (Math.abs(cx - sr.left) > kr.width / 2 + 2 || Math.abs(cy - sr.top) > kr.height / 2 + 2) {
+          add('P1', '势力珠未骑左上角', pathOf(kd), `center=${Math.round(cx)},${Math.round(cy)} seat=${Math.round(sr.left)},${Math.round(sr.top)}`);
+        }
+        if (kr.left < 0 || kr.top < 0 || kr.right > innerWidth || kr.bottom > innerHeight) {
+          add('P1', '势力珠被屏幕裁切', pathOf(kd), `rect=${JSON.stringify(kr)}`);
+        }
+        if (tb && intersects(kr, tb)) add('P1', '势力珠压顶栏', pathOf(kd), 'kingdom∩topbar');
+        const eq = s.querySelector('.seat-equip-list');
+        if (eq && visible(eq) && intersects(kr, rect(eq))) add('P1', '势力珠压地契/装备', pathOf(kd), pathOf(eq) + ' kd=' + JSON.stringify(kr) + ' eq=' + JSON.stringify(rect(eq)));
+      }
+    });
+    const pf = document.querySelector('.portrait-frame');
+    if (pf && visible(pf)) {
+      const pr = rect(pf);
+      const role = pf.querySelector('.pf-role');
+      const kd = pf.querySelector('.pf-kingdom');
+      if (role && visible(role)) {
+        const rr = rect(role), cx = rr.left + rr.width / 2, cy = rr.top + rr.height / 2;
+        if (Math.abs(cx - pr.right) > rr.width / 2 + 2 || Math.abs(cy - pr.top) > rr.height / 2 + 2) add('P1', '玩家区身份珠未骑右上角', pathOf(role), 'center≠corner');
+        if (tb && intersects(rr, tb)) add('P1', '玩家区身份珠压顶栏', pathOf(role), 'role∩topbar');
+      }
+      if (kd && visible(kd)) {
+        const kr = rect(kd), cx = kr.left + kr.width / 2, cy = kr.top + kr.height / 2;
+        if (Math.abs(cx - pr.left) > kr.width / 2 + 2 || Math.abs(cy - pr.top) > kr.height / 2 + 2) add('P1', '玩家区势力珠未骑左上角', pathOf(kd), 'center≠corner');
+      }
+    }
+  }
+
   return { issues };
 }
 

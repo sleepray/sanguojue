@@ -2220,7 +2220,8 @@ body > .sgs-tooltip {
   .extras-copy b { font-size: 11px; }
 }
 /* 普通身份局座位：原版 TableSeatUI 风格。
-   整列势力条属于 TableSeatUINew(Disabled)/国战式展示，普通局改为左上小徽章+横向名。 */
+   原版普通局也有 37.6px 势力竖条；按用户决定本项目保留立绘铺满，改为左侧 5px 色边+左上势力珠，
+   不恢复竖条（登记为原版差异）。 */
 .seat .seat-art { left: 0; right: 0; top: 0; bottom: 0; }
 .seat .seat-kingdom {
   left: 4px; top: 4px; width: 20px; height: 20px; min-height: 0;
@@ -2659,9 +2660,7 @@ body > .sgs-tooltip {
     top: calc(100dvh - 58px - env(safe-area-inset-bottom, 0px)) !important;
   }
 }
-/* 手机端不显示默认未知身份“?”，避免牌外白框；主公/已揭示/标记仍显示 */
 @media (max-width: 1100px) {
-  #screen-game .seat-role.is-unknown { display: none; }
   #screen-game .me-hp { flex-wrap: nowrap; gap: 4px; }
   #screen-game .me-hp .hp-num { white-space: nowrap; font-size: 10px; }
 }
@@ -2687,15 +2686,6 @@ body > .sgs-tooltip {
 .role-mark-hint { margin-top: 10px; font-size: 10px; color: var(--muted); letter-spacing: .06em; }
 .modal-foot .btn[data-gi-info] { font-size: 12px; padding: 8px 12px; }
 
-/* 手机未知身份默认隐藏；标记/死亡/已揭示仍显示小角标 */
-@media (max-width: 1100px) {
-  #screen-game .seat-role.is-role-unknown:not(.is-marked) { display: none; }
-  #screen-game .seat-role.is-marked {
-    display: inline-flex; align-items: center; justify-content: center;
-    min-width: 18px; padding: 1px 4px; font-size: 8px; line-height: 1.2;
-    border-radius: 3px; opacity: .95;
-  }
-}
 
 /* APK/手机横屏选将：3/4 列列表卡（只作用于 998×448、844×390 等短横屏） */
 @media (orientation: landscape) and (max-height: 520px) and (max-width: 1400px) {
@@ -3826,7 +3816,6 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   #screen-game .seat .seat-equip-list .eq-name { display: none !important; }
   #screen-game .seat-eqs, #screen-game .seat-badges { display: none; }
   #screen-game .seat-mid { display: contents; }
-  #screen-game .seat-role { display: none; }
   #screen-game .seat-jds {
     position: absolute; right: 2px; top: 20px; left: auto; transform: none;
     display: flex; flex-direction: row; gap: 1px; z-index: 6;
@@ -4173,9 +4162,9 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 .seat-dual-tag.is-main { left: 4px; }
 .seat-dual-tag.is-sub { right: 4px; }
 .seat-name-dual { display: inline-flex; align-items: baseline; max-width: 100%; min-width: 0; vertical-align: bottom; }
-.seat-name-dual .seat-main-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.seat-name-dual i { font-style: normal; margin: 0 1px; color: var(--gold-dim); }
-.seat-name-dual .seat-sub-name { flex: 0 0 auto; color: #9fd0ff; }
+.seat-name-dual .seat-main-name { flex: 0 0 auto; max-width: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seat-name-dual i { font-style: normal; margin: 0 2px; color: #e8c98a; }
+.seat-name-dual .seat-sub-name { flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #9fd0ff; }
 @media (max-height: 520px) {
   .seat-dual-tag { top: 20px; height: 12px; min-width: 12px; padding: 0 2px; font-size: 8px; }
 }
@@ -4205,11 +4194,11 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   box-shadow: 0 0 6px rgba(216,179,106,.35);
   pointer-events: none;
 }
-.pf-name .pf-main-name { display: inline-block; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-.pf-name .pf-sub-name { display: inline-block; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9fd0ff; vertical-align: bottom; }
+#screen-game .pf-name .pf-main-name { display: inline-block; max-width: none; flex: 0 0 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+#screen-game .pf-name .pf-sub-name { display: inline-block; max-width: none; flex: 0 0 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9fd0ff; vertical-align: bottom; }
 .pf-name i { font-style: normal; margin: 0 2px; color: var(--gold-dim); }
-.pf-name.is-dual-name { letter-spacing: 0; }
-.pf-name.is-dual-name i { margin: 0; }
+#screen-game .pf-name.is-dual-name { letter-spacing: 0 !important; }
+#screen-game .pf-name.is-dual-name i { margin: 0 !important; color: rgba(232,201,138,.9) !important; }
 
 /* 双将：座位副将名条 / 玩家区技能主副标注 */
 .seat-sub { display: block; font-size: 9px; line-height: 1.1; color: #9fd0ff; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -4219,3 +4208,198 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 @media (max-height: 520px) {
   #screen-menu .b5-menu { overflow-y: auto; overscroll-behavior: contain; }
 }
+
+/* ============================================================
+   1.1.0 收尾1续 · 任务 6：座位角标（势力珠 / 身份珠骑边）
+   依据原版 TableSeatUINew：身份珠在右上、势力珠在左上，均骑在座位外沿；
+   玩家决定不恢复 37px 势力竖条，立绘铺满，只叠一条势力色边。
+   ============================================================ */
+#screen-game .seat { overflow: visible; }
+#screen-game .seat .seat-art { border-radius: 9px; overflow: hidden; }
+#screen-game .seat .seat-half { border-radius: 9px; }
+#screen-game .seat .seat-half.is-main { border-radius: 9px 0 0 9px; }
+#screen-game .seat .seat-half.is-sub { border-radius: 0 9px 9px 0; }
+#screen-game .seat .seat-veil,
+#screen-game .seat .seat-frame { border-radius: 9px; }
+/* 势力色边：叠在立绘左侧，不占立绘空间 */
+#screen-game .seat .seat-veil { box-shadow: inset 5px 0 0 var(--k, #6b6250); }
+/* 势力珠：左上角骑边，底色与色边同一 var(--k) */
+#screen-game .seat .seat-kingdom {
+  left: -13px; top: -13px; right: auto; bottom: auto;
+  width: 26px; height: 26px; min-width: 0; padding: 0;
+  display: grid; place-items: center; border-radius: 50%;
+  font-family: var(--font-kai); font-size: 13px; line-height: 1;
+  color: #fff; background: var(--k, #6b6250) !important;
+  border: 1.5px solid rgba(255, 255, 255, .55);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(0, 0, 0, .25);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .7);
+  z-index: 12;
+}
+/* 身份珠：右上角骑边，瓷白底 + 身份色字；中心距右边约 5px */
+#screen-game .seat .seat-role,
+#screen-game .pf-role {
+  position: absolute !important; left: auto !important; right: -17px !important; top: -17px !important;
+  width: 44px !important; height: 44px !important; min-width: 0 !important; max-width: none !important; padding: 0 !important;
+  display: grid !important; place-items: center !important; border-radius: 50% !important;
+  box-sizing: border-box !important;
+  font-family: var(--font-kai); font-size: 20px !important; line-height: 1 !important; letter-spacing: 0 !important;
+  color: var(--role-c, #7a4a2f) !important;
+  background: radial-gradient(circle at 34% 28%, #fffef9 0%, #f4eddd 54%, #d8cbb4 100%) !important;
+  border: 2px solid var(--role-c, #8a6a4f) !important;
+  box-shadow: 0 3px 9px rgba(0, 0, 0, .58), inset 0 0 0 1px rgba(255, 255, 255, .7);
+  text-shadow: none; backdrop-filter: none;
+  white-space: nowrap; z-index: 12;
+}
+/* 玩家区头像珠比座位小一档，避免伸进左侧座位/顶栏 */
+#screen-game .pf-role {
+  width: 32px !important; height: 32px !important;
+  right: -12px !important; top: -12px !important;
+  font-size: 15px !important;
+}
+#screen-game .seat .seat-role.is-role-lord,
+#screen-game .seat .seat-role.is-role-landlord,
+#screen-game .pf-role.is-role-lord,
+#screen-game .pf-role.is-role-landlord { --role-c: #b8342a; }
+#screen-game .seat .seat-role.is-role-loyalist,
+#screen-game .pf-role.is-role-loyalist { --role-c: #c07a12; }
+#screen-game .seat .seat-role.is-role-rebel,
+#screen-game .seat .seat-role.is-role-farmer,
+#screen-game .pf-role.is-role-rebel,
+#screen-game .pf-role.is-role-farmer { --role-c: #1f8f33; }
+#screen-game .seat .seat-role.is-role-renegade,
+#screen-game .pf-role.is-role-renegade { --role-c: #2b5fb3; }
+#screen-game .seat .seat-role.is-role-unknown,
+#screen-game .seat .seat-role.is-unknown,
+#screen-game .pf-role.is-role-unknown,
+#screen-game .pf-role.is-unknown { --role-c: #8a6a4f; opacity: .78; }
+#screen-game .seat .seat-role.is-team0,
+#screen-game .pf-role.is-team0 { --role-c: #2c5f9e; }
+#screen-game .seat .seat-role.is-team1,
+#screen-game .pf-role.is-team1 { --role-c: #9b3327; }
+#screen-game .seat .seat-role.is-marked,
+#screen-game .pf-role.is-marked {
+  border-style: dashed !important; opacity: .6;
+}
+/* 20px 珠子的透明热区扩到 32×32（仅热区，不改变视觉尺寸） */
+#screen-game .seat .seat-role::after {
+  content: '' !important; position: absolute !important;
+  left: -7px !important; right: -7px !important; top: -8px !important; bottom: -8px !important;
+  background: transparent !important; border: 0 !important; box-shadow: none !important;
+  filter: none !important; backdrop-filter: none !important; pointer-events: auto !important;
+  border-radius: 50% !important;
+}
+#screen-game .seat .seat-role .role-hit {
+  position: absolute; left: -8px; right: -8px; top: -8px; bottom: -8px;
+  display: block; background: transparent; border-radius: 0;
+  pointer-events: auto; z-index: 0;
+}
+#screen-game .seat .seat-role.is-vertical,
+#screen-game .pf-role.is-vertical {
+  writing-mode: vertical-rl; text-orientation: upright;
+  font-size: 14px; line-height: 1.02; letter-spacing: -1px;
+}
+/* 玩家区头像：同样骑边；头像框不裁切，圆角下放到立绘层 */
+#screen-game .portrait-frame { overflow: visible; }
+#screen-game .portrait-frame .pf-art { border-radius: 8px; overflow: hidden; }
+#screen-game .portrait-frame .pf-shade { border-radius: 8px; }
+#screen-game #me-art.has-general::after {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px;
+  background: var(--k, #6b6250); z-index: 2; pointer-events: none;
+}
+#screen-game .portrait-frame .pf-kingdom {
+  left: -12px; top: -12px; right: auto; bottom: auto;
+  width: 24px; height: 24px; padding: 0; display: grid; place-items: center;
+  font-size: 12px; background: var(--k, #6b6250) !important;
+  border: 1.5px solid rgba(255, 255, 255, .55);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, .55); z-index: 12;
+}
+#screen-game .portrait-frame .pf-role {
+  right: -12px; top: -12px;
+  width: 32px; height: 32px; font-size: 15px; border-width: 1.5px;
+}
+#screen-game .portrait-frame .pf-role.is-vertical { font-size: 10px; letter-spacing: -.5px; }
+/* 武将名统一放底栏（大屏此前在顶部） */
+#screen-game .seat-name {
+  left: 2px !important; right: 2px !important; top: auto !important; bottom: 0 !important;
+  width: auto !important; height: 18px !important;
+  display: flex; align-items: center;
+  padding: 0 4px 0 9px; font-size: 16px; line-height: 1;
+  background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(4,6,8,.82) 55%);
+}
+@media (max-height: 640px) {
+  #screen-game .seat .seat-veil { box-shadow: inset 3.5px 0 0 var(--k, #6b6250); }
+  #screen-game .seat .seat-kingdom {
+    left: -7.5px; top: -7.5px; width: 15px; height: 15px;
+    font-size: 9px; border-width: 1px;
+  }
+  #screen-game .seat .seat-role {
+    right: -7.5px !important; top: -7.5px !important; width: 20px !important; height: 20px !important;
+    font-size: 11px !important; border-width: 1px !important;
+  }
+  #screen-game .seat .seat-role.is-vertical { font-size: 8px !important; letter-spacing: -.5px !important; }
+  #screen-game .portrait-frame .pf-kingdom { left: -8px; top: -8px; width: 18px; height: 18px; font-size: 10px; }
+  #screen-game .portrait-frame .pf-role { right: -8px !important; top: -8px !important; width: 24px !important; height: 24px !important; font-size: 12px !important; }
+  #screen-game .seat-name { height: 14px !important; font-size: 12px; padding-left: 5px; }
+}
+@media (min-width: 1101px) and (max-width: 1440px) {
+  #screen-game .seat .seat-kingdom { left: -11px; top: -11px; width: 22px; height: 22px; font-size: 11px; }
+  #screen-game .seat .seat-role { right: -15px !important; top: -15px !important; width: 40px !important; height: 40px !important; font-size: 18px !important; }
+  #screen-game .seat .seat-role.is-vertical { font-size: 13px !important; }
+}
+/* 贴屏幕边/顶栏的座位：珠子向内收，不裁切、不压顶栏文字 */
+#screen-game .seat.bead-clamp-left .seat-kingdom { left: calc(var(--kd-d) * .55) !important; }
+#screen-game .seat.bead-clamp-right .seat-role { right: calc(var(--bead-d) * .55) !important; }
+#screen-game .seat.bead-clamp-top .seat-kingdom,
+#screen-game .seat.bead-clamp-top .seat-role { top: 0 !important; }
+/* 外挂装备栏从座位顶边下移，避开左上势力珠（栏在座位外侧，不占座位内部） */
+#screen-game .seat .seat-equip-list { top: 12px !important; }
+@media (max-height: 640px) {
+  #screen-game .seat .seat-equip-list { top: 8px !important; }
+}
+/* 用 ID 提高优先级，压过旧媒体查询里 top:2px 的外挂栏定位 */
+#screen-game #seats .seat .seat-equip-list { top: 14px !important; bottom: auto !important; }
+@media (max-height: 640px) {
+  #screen-game #seats .seat .seat-equip-list { top: 10px !important; bottom: auto !important; }
+}
+/* 左侧座位的外挂装备栏在座位左外侧，势力珠改为贴座位左边内沿，避免横向压栏 */
+#screen-game .seat.eq-left .seat-kingdom { left: calc(var(--kd-d) * .55) !important; }
+/* 玩家标记珠：虚线圈 + 明显降透明，必须和真实身份珠一眼区分（手机也一样） */
+#screen-game .seat .seat-role.is-marked,
+#screen-game .pf-role.is-marked {
+  opacity: .5 !important;
+  border-width: 2px !important;
+  border-style: dashed !important;
+}
+/* 中间档座位按实际宽度取珠径，1280 等窄座位不再用 40px 导致相邻座位珠相撞 */
+#screen-game .seat {
+  --bead-d: clamp(20px, calc(var(--seat-w, 174px) * .26), 44px);
+  --kd-d: clamp(15px, calc(var(--seat-w, 174px) * .15), 26px);
+}
+#screen-game .seat .seat-role {
+  width: var(--bead-d) !important; height: var(--bead-d) !important;
+  right: calc(5px - var(--bead-d) / 2) !important;
+  top: calc(5px - var(--bead-d) / 2) !important;
+  font-size: calc(var(--bead-d) * .45) !important;
+}
+#screen-game .seat .seat-role.is-vertical { font-size: calc(var(--bead-d) * .32) !important; }
+#screen-game .seat .seat-kingdom {
+  width: var(--kd-d) !important; height: var(--kd-d) !important;
+  left: calc(0px - var(--kd-d) / 2) !important;
+  top: calc(0px - var(--kd-d) / 2) !important;
+  font-size: calc(var(--kd-d) * .5) !important;
+}
+@media (max-height: 640px) {
+  #screen-game .seat { --bead-d: 20px; --kd-d: 15px; }
+  #screen-game .seat .seat-role { right: -7.5px !important; top: -7.5px !important; }
+  #screen-game .seat .seat-role.is-vertical { font-size: 8px !important; }
+  #screen-game .seat .seat-kingdom { left: -7.5px !important; top: -7.5px !important; }
+}
+/* 中等宽度座位间距更紧：珠子中心向内多收 3px，避免相邻座位珠互相压住 */
+@media (min-width: 1101px) and (max-width: 1400px) {
+  #screen-game .seat .seat-role { right: calc(8px - var(--bead-d) / 2) !important; top: calc(8px - var(--bead-d) / 2) !important; }
+  #screen-game .seat .seat-kingdom { left: calc(4px - var(--kd-d) / 2) !important; top: calc(4px - var(--kd-d) / 2) !important; }
+}
+/* 相邻座位极紧时，珠子压在邻座上的部分是座位层内部叠放；珠子降到座位层内，
+   邻座立绘会自然遮住伸出部分，避免珠子盖住邻座身份/血量等可读信息 */
+#screen-game .seat .seat-role,
+#screen-game .seat .seat-kingdom { z-index: 1 !important; }

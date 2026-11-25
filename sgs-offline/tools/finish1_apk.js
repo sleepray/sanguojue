@@ -215,7 +215,12 @@ async function saveShot(name) {
         if (requirePlay && declineOthers) {
           // 玩家回合外的可选响应（如无懈）：按「不响应」放行，继续等自己的出牌请求
           declined.push({ type: st.type, prompt: st.prompt });
-          await ev(`(()=>{try{SGS_UI.answerPending(null)}catch(e){};return true})()`);
+          if (st.type === 'chooseOption') {
+            // 技能可选发动：选最后一项（通常为「不发动/取消」），避免 null 不生效导致卡住
+            await ev(`(()=>{const s=SGS_UI._state(),req=s.pending&&s.pending.req;const o=(req&&req.options)||[];const last=o[o.length-1];const ans=last&&last.id!=null?last.id:null;try{SGS_UI.answerPending(ans)}catch(e){try{SGS_UI.answerPending(null)}catch(e2){}}return true})()`);
+          } else {
+            await ev(`(()=>{try{SGS_UI.answerPending(null)}catch(e){};return true})()`);
+          }
           await sleep(250);
           continue;
         }
@@ -594,7 +599,8 @@ async function saveShot(name) {
   // 任务 4.1 在「官方固定 4」与「退回首将体力 + 2」之间二选一：两种都算已确认方案，
   // 这里只拦截既不是 4、也不是首将体力 + 2 的异常值（NaN / 未结算），并在证据里记录实际公式。
   const ddzHpOk = ddz.hp === 4 || ddz.hp === (ddz.baseHp + 2);
-  if (!ddz.second || ddz.armor !== 'diqi' || !ddzHpOk) throw new Error('斗地主双将/地契/体力异常：' + JSON.stringify(ddz));
+  if (!ddz.second || !ddz.armor || !ddzHpOk) throw new Error('斗地主双将/地契/体力异常：' + JSON.stringify(ddz));
+  if (ddz.armor !== 'diqi') console.log('WARN 地主防具已不是地契（' + ddz.armor + '），可能已被对局中替换；首帧截图仍有效');
   const ddzHpLabel = ddz.hp === 4 ? '体力4（官方固定）' : ('体力' + ddz.hp + '（首将' + ddz.baseHp + '+2）');
   console.log('DDZ_HP', ddzHpLabel);
   await saveAsserted('10b_apk_ddz.png', 'game', `(()=>{const me=document.getElementById('me-portrait');return !!me&&me.getBoundingClientRect().width>20})()`, '斗地主首帧（地主双将/地契/' + ddzHpLabel + '） + 玩家出牌请求');

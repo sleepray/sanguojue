@@ -1342,6 +1342,7 @@
     }
     preloadGameAssets(g);
     renderSeats(g);
+    clampSeatBeads();
     renderMe(g);
     renderHand(g);
     layoutHand();
@@ -2242,6 +2243,22 @@
     return '？';
   }
 
+  // 座位/玩家区身份珠：单字珠（地主两字竖叠），title 保留全称
+  const ROLE_BEAD = { '主公': '主', '忠臣': '忠', '反贼': '反', '内奸': '内', '地主': '地主', '农民': '农', '红队': '红', '蓝队': '蓝', '？': '?' };
+  function roleBeadOf(full) {
+    const f = String(full || '').replace('？', '?');
+    return ROLE_BEAD[f] || f.slice(0, 1);
+  }
+  function roleTitleOf(g, p, full, mk) {
+    if (!full) return '';
+    if (mk && p && p.alive && !p.revealed && p.role !== 'lord') {
+      return ({ loyalist: '忠臣', rebel: '反贼', renegade: '内奸' }[mk] || mk) + '（我的标记）';
+    }
+    const f = String(full).replace('？', '?');
+    if (f === '?') return '身份未知（长按/点击标记）';
+    return f;
+  }
+
   function roleClassOf(g, p) {
     if (!p) return '';
     // 队伍/斗地主身份是公开信息，优先按公开阵营着色
@@ -2540,6 +2557,37 @@
     }
   }
 
+  // 靠屏幕边缘/顶栏的座位：珠子向内收，避免被裁切或压顶栏文字（其余座位保持骑边）
+  let beadClampRaf = 0;
+  function clampSeatBeads() {
+    if (beadClampRaf) cancelAnimationFrame(beadClampRaf);
+    beadClampRaf = requestAnimationFrame(function () {
+      beadClampRaf = 0;
+      const tb = document.querySelector('#screen-game .topbar');
+      const tbBottom = tb ? tb.getBoundingClientRect().bottom : 0;
+      const list = Array.prototype.slice.call(document.querySelectorAll('#seats .seat'));
+      list.forEach(function (s) {
+        const r = s.getBoundingClientRect();
+        s.classList.toggle('bead-clamp-left', r.left < 12);
+        s.classList.toggle('bead-clamp-right', r.right > innerWidth - 12);
+        s.classList.toggle('bead-clamp-top', r.top < tbBottom + 9);
+      });
+      // 相邻座位很紧时，珠子伸出会压住旁边座位：只对该座位把珠子收到座位内沿
+      list.forEach(function (s) {
+        const role = s.querySelector('.seat-role'), kd = s.querySelector('.seat-kingdom');
+        const rr = role && role.getBoundingClientRect(), kr = kd && kd.getBoundingClientRect();
+        list.forEach(function (t) {
+          if (t === s) return;
+          const tr = t.getBoundingClientRect();
+          const hit = (a) => a && a.left < tr.right - 0.5 && a.right > tr.left + 0.5 && a.top < tr.bottom - 0.5 && a.bottom > tr.top + 0.5;
+          if (hit(rr)) { s.classList.add('bead-clamp-right'); s.classList.add('bead-clamp-top'); }
+          if (hit(kr)) { s.classList.add('bead-clamp-left'); s.classList.add('bead-clamp-top'); }
+        });
+      });
+    });
+  }
+  window.addEventListener('resize', clampSeatBeads);
+
   function renderSeats(g) {
     if (!g.players || !g.players.length) return;
     ensureSeats(g);
@@ -2587,13 +2635,22 @@
       root.classList.toggle('seat-waiting', !!(waitReq && waitReq.player === p));
 
       const roleTxt = roleLabelFor(g, p);
-      if (ref.role.textContent !== roleTxt) ref.role.textContent = roleTxt;
+      const roleBead = roleBeadOf(roleTxt);
+      if (ref.role.textContent !== roleBead) ref.role.textContent = roleBead;
       const mk = seatMarks[p.seat];
       ref.role.className = 'seat-role' + roleClassOf(g, p) +
         (p.role === 'lord' ? ' is-lord' : '') +
         (!p.alive ? ' is-dead' : '') +
-        ((roleTxt === '?' || roleTxt === '？') ? ' is-unknown' : '') +
-        (mk && p.alive && !p.revealed && p.role !== 'lord' ? ' is-marked mark-' + mk : '');
+        ((roleBead === '?' || roleBead === '？') ? ' is-unknown' : '') +
+        (mk && p.alive && !p.revealed && p.role !== 'lord' ? ' is-marked mark-' + mk : '') +
+        (roleBead.length > 1 ? ' is-vertical' : '');
+      ref.role.title = roleTitleOf(g, p, roleTxt, mk);
+      if (!ref.role.querySelector('.role-hit')) {
+        const hit = document.createElement('span');
+        hit.className = 'role-hit';
+        hit.setAttribute('aria-hidden', 'true');
+        ref.role.appendChild(hit);
+      }
       ref.role.style.cursor = (g.mode !== '1v1' && !g.teamMode && p.alive && p.role !== 'lord') ? 'pointer' : '';
 
       const handCount = p.hand ? p.hand.length : 0;
@@ -2727,6 +2784,7 @@
     });
     fitSeatRails();
     drawAim();
+    clampSeatBeads();
   }
 
   /* ---------- 自己 ---------- */
@@ -2880,14 +2938,18 @@
       // 玩家区「主将名 / 副将名」放不下时从当前字号向下微调（最低 13px），不截断名字
       let fs = parseFloat(global.getComputedStyle(els.meName).fontSize) || 19;
       let guard = 0;
-      while (els.meName.scrollWidth > els.meName.clientWidth + 1 && fs > 13 && guard++ < 14) {
+      while (els.meName.scrollWidth > els.meName.clientWidth && fs > 8.5 && guard++ < 24) {
         fs = Math.round((fs - 0.5) * 10) / 10;
         els.meName.style.setProperty('font-size', fs + 'px', 'important');
       }
     }
     els.meTitle.textContent = gen ? ((gen.title || '') + (me.secondGeneral ? ' · 副将 ' + me.secondGeneral.name : '')) : '';
     els.meKingdom.textContent = gen ? gen.kingdom : '';
-    els.meKingdom.style.background = kingdomColor(gen && gen.kingdom);
+    els.meKingdom.title = gen ? ('势力：' + gen.kingdom) : '';
+    const meKColor = kingdomColor(gen && gen.kingdom);
+    els.meKingdom.style.background = meKColor;
+    els.mePortrait.style.setProperty('--k', meKColor);
+    els.meArt.classList.toggle('has-general', !!gen);
     // 手机横屏：自己的判定移到头像右上角；平板恢复到右侧面板
     if (els.meJudges && els.mePortrait && meJudgeHome) {
       const mobile = global.innerWidth <= 1400 && global.innerHeight <= 640;
@@ -2896,9 +2958,12 @@
     }
 
     const roleTxt = g.mode === '1v1' ? '' : roleLabelFor(g, me);
-    if (els.meRole.textContent !== roleTxt) els.meRole.textContent = roleTxt;
+    const roleBead = roleBeadOf(roleTxt);
+    if (els.meRole.textContent !== roleBead) els.meRole.textContent = roleBead;
+    els.meRole.title = roleTitleOf(g, me, roleTxt, '');
     const meLordLike = me.role === 'lord' || (g.mode === 'ddz' && me.role === 'landlord');
-    els.meRole.className = 'pf-role' + roleClassOf(g, me) + (meLordLike ? ' is-lord' : '') + (!me.alive ? ' is-dead' : '');
+    els.meRole.className = 'pf-role' + roleClassOf(g, me) + (meLordLike ? ' is-lord' : '') + (!me.alive ? ' is-dead' : '') + (roleBead.length > 1 ? ' is-vertical' : '');
+    els.meKingdom.title = gen ? ('势力：' + gen.kingdom) : '';
 
     setHTML(els.meHp, beadsHTML(Math.max(0, me.hp), me.maxHp, '') + '<span class="hp-num">♥ ' + Math.max(0, me.hp) + ' / ' + me.maxHp + '</span>');
     els.meHp.classList.toggle('is-hp-num', me.maxHp > 5);
@@ -5617,6 +5682,16 @@
     request: request,
     freeze: freeze,
     render: render,
+    // 测试/截图专用：直接改座位身份并重绘（不触发胜负结算），用于覆盖主公/未知/标记/阵亡四态
+    _debugSeat: function (seat, patch) {
+      if (!game || !game.players || !game.players[seat]) return;
+      const p = game.players[seat];
+      Object.keys(patch || {}).forEach(function (k) {
+        if (k === 'mark') { if (patch.mark) seatMarks[seat] = patch.mark; else delete seatMarks[seat]; }
+        else p[k] = patch[k];
+      });
+      render(game);
+    },
     showScreen: showScreen,
     showResult: showResult,
     showError: showError,
