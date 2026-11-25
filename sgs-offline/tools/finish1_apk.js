@@ -3,9 +3,15 @@
  *
  * 断言失败 → 抛错且不落盘，避免再出现「文件名与画面不符」。
  *  - menu_*   必须是主菜单，且 #btn-start 可见；menu_continue 还要求继续按钮可见
- *  - select_* 必须是选将页，.gcard>0、底栏单行；select_two 还要求已选两张
+ *  - select_* 必须是选将页，.gcard>0、底栏单行；select_two 还要求已选两张。
+ *             任务 0.1：不注入 candidates，只在真实候选里点合法组合；找不到就「换一批」，
+ *             多次仍找不到则回主菜单换种子重开。主公候选固定段必须 >0 且全部带主公技。
+ *             任务 4.2 后兼容 req.dualStep==='main'/'sub' 的两步选将（每步各截一张）。
+ *             主公两步选将取证：FORCE_LORD=1 / --force-lord（默认按自然身份，优先覆盖副将主公技详情）。
  *  - detail   必须存在 .general-info-mask + [data-gi-close]，双将还要求 .gi-dual-art
- *  - game_*   必须是对局页，座位数=玩家数，#me-portrait 可见
+ *  - game_*   必须是对局页，座位数=玩家数，#me-portrait 可见；任务 0.2 还要求先等到
+ *             玩家自己的 play 请求（顶栏文案「轮到你出牌」）或明确的玩家请求态，
+ *             并等手牌布局稳定，不能在 AI 准备阶段/动画中拍摄
  *
  * 输出：out/ui/b10b/10b_apk_*.png + index-apk.json（路径 / 时间 / MD5 / 断言）
  */
@@ -132,7 +138,19 @@ async function saveShot(name) {
     await sleep(2200);
   };
 
-  const IDLE = ['.phase-banner', '.flow-card', '.flow-float', '.flow-trail', '.fx-float', '.fx-ring', '.toast', '.aim-layer path', '.chain-arc', '.chain-line', '.wugu-tray.is-on', '.wugu-tray.is-picking'];
+  // 3.3 空闲断言：阶段大字 / 飞行牌 / 浮字 / 瞄准线 / 五谷 / toast / 全屏结算层 / 技能线。
+  // 手牌在 DOM 里是 .hand-card，代码中没有 `.hand .card.is-dealt` 这类发牌动画类，
+  // 所以「手牌未排好」改用 waitHandStable() 的几何稳定断言兜底，不写不存在的选择器。
+  const IDLE = [
+    '.phase-banner', '.phase-banner.is-on',
+    '.flow-card', '.flow-float', '.flow-trail',
+    '.fx-float', '.fx-ring',
+    '.toast', '.aim-layer path',
+    '.chain-arc', '.chain-line', '.skill-line',
+    '.wugu-tray.is-on', '.wugu-tray.is-picking',
+    '.reveal-box.is-on', '.judge-overlay.is-on', '.pindian-overlay.is-on',
+    '.rescue-banner.is-on', '.hand-reveal.is-on',
+  ];
   const idleCheck = async () => {
     const end = Date.now() + 10000;
     let bad = [];
@@ -151,9 +169,217 @@ async function saveShot(name) {
       await sleep(120);
     }
   };
+  const handSig = () => ev(`(()=>{const hs=[...document.querySelectorAll('#screen-game .hand-card')];const w=document.querySelector('#screen-game .hand-wrap');const wr=w?w.getBoundingClientRect():{width:0,height:0};return hs.length+'|'+Math.round(wr.width)+'x'+Math.round(wr.height)+'|'+hs.map(el=>{const r=el.getBoundingClientRect();return [Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)].join(',')}).join(';')})()`);
+  // 手牌布局稳定：连续两次采样（160ms）数量/位置/尺寸完全一致，避免「手牌未排好」时拍摄。
+  const waitHandStable = async (timeout = 4000) => {
+    const end = Date.now() + timeout;
+    let prev = '';
+    while (Date.now() < end) {
+      const cur = await handSig();
+      if (cur && cur === prev) return cur;
+      prev = cur;
+      await sleep(160);
+    }
+    throw new Error('手牌布局未稳定：' + prev);
+  };
+  // 0.2：对局首帧必须落在玩家自己的操作请求上（优先 play），顶栏文案必须是对应请求，
+  // 不能是「X 的准备阶段 · 思考中…」「等待开始…」。
+  const ACTION_TYPES = ['play', 'response', 'chooseCards', 'chooseTargets', 'chooseOption', 'chooseCardFrom', 'arrange', 'pickFrom', 'chooseHiddenCard', 'distribute'];
+  const WAIT_BAD_PROMPT = ['准备阶段', '判定阶段', '摸牌阶段', '弃牌阶段', '结束阶段', '思考中', '等待开始', '等待其他角色行动'];
+  const waitForPlayerAction = async (timeout = 45000, opts = {}) => {
+    const requirePlay = !!opts.requirePlay;
+    const declineOthers = !!opts.declineOthers;
+    const declined = [];
+    const end = Date.now() + timeout;
+    let last = null;
+    while (Date.now() < end) {
+      const st = await ev(`(()=>{const s=SGS_UI._state();const req=s.pending&&s.pending.req;const g=s.game;
+        const pr=document.getElementById('tb-prompt');
+        const prompt=pr?String(pr.textContent||'').trim():'';
+        const banner=document.getElementById('phase-banner');
+        let bannerOn=false;
+        if(banner){const c=getComputedStyle(banner);const r=banner.getBoundingClientRect();bannerOn=!(c.display==='none'||c.visibility==='hidden'||Number(c.opacity)<=0.01)&&r.width>1&&r.height>1;}
+        return{type:(req&&req.type)||null,human:!!(req&&req.player&&(req.player.isHuman||(g&&req.player.seat===g.humanSeat))),prompt,bannerOn,started:!!(g&&g.started),over:!!(g&&g.over),turn:g&&g.turnCount};})()`);
+      last = st;
+      if (!st || !st.started) { await sleep(200); continue; }
+      if (st.over) throw new Error('对局已结束，未等到玩家操作：' + JSON.stringify(st));
+      if (!st.human) { await sleep(200); continue; }
+      if (WAIT_BAD_PROMPT.some((t) => st.prompt.indexOf(t) >= 0)) { await sleep(200); continue; }
+      if (st.type === 'play') {
+        if (st.prompt.indexOf('轮到你出牌') < 0) { await sleep(200); continue; } // 顶栏可能晚一帧刷新
+        if (st.bannerOn) { await sleep(150); continue; }
+        return Object.assign({ declined: declined.slice() }, st);
+      }
+      if (ACTION_TYPES.indexOf(st.type) >= 0) {
+        if (!st.prompt) { await sleep(200); continue; }
+        if (requirePlay && declineOthers) {
+          // 玩家回合外的可选响应（如无懈）：按「不响应」放行，继续等自己的出牌请求
+          declined.push({ type: st.type, prompt: st.prompt });
+          await ev(`(()=>{try{SGS_UI.answerPending(null)}catch(e){};return true})()`);
+          await sleep(250);
+          continue;
+        }
+        if (requirePlay) { await sleep(200); continue; }
+        return Object.assign({ declined: declined.slice() }, st);
+      }
+      await sleep(200);
+    }
+    throw new Error('等待玩家操作超时（' + timeout + 'ms）：' + JSON.stringify(last));
+  };
+  // 0.1：只在真实候选里选；不写 req.candidates / me.candidates。
+  const selectReq = () => ev(`(()=>{const s=SGS_UI._state(),req=s.pending&&s.pending.req,g=s.game;if(!req)return null;const me=g&&g.players?g.players[g.humanSeat]:null;return{type:req.type,dual:!!req.dual,dualStep:req.dualStep||null,count:(req.candidates||[]).length,reason:req.reason||'',humanRole:me&&me.role};})()`);
+  const lordCandidateCheck = () => ev(`(()=>{const s=SGS_UI._state(),g=s.game;const lord=g.players.find(p=>p.role==='lord');if(!lord)return{skip:true,reason:'非身份局'};
+    const has=(x)=>typeof g.hasLordSkill==='function'?g.hasLordSkill(x):!!(x&&Array.isArray(x.skills)&&x.skills.some(id=>SGS_DATA.SKILLS[id]&&SGS_DATA.SKILLS[id].lord));
+    const fixed=lord.lordCandidatesFixed|0,cands=lord.candidates||[],bad=[];
+    for(let i=0;i<Math.min(fixed,cands.length);i++){if(!has(cands[i]))bad.push(i);}
+    return{skip:false,fixed,total:cands.length,bad,names:cands.slice(0,fixed).map(x=>x&&x.name)};})()`);
+  const assertLordCandidates = async (tag) => {
+    const r = await lordCandidateCheck();
+    if (!r || r.skip) { console.log('LORD_CANDIDATES_SKIP', tag, r && r.reason); return r; }
+    if (!(r.fixed > 0)) throw new Error(tag + ' 主公候选固定段为空：' + JSON.stringify(r));
+    if (r.bad.length) throw new Error(tag + ' 主公候选固定段混入无主公技武将：' + JSON.stringify(r));
+    console.log('LORD_CANDIDATES_OK', tag, 'fixed=' + r.fixed + '/' + r.total, JSON.stringify(r.names));
+    return r;
+  };
+  // 返回真实候选里的合法点选方案；只读，不写 candidates。
+  const legalSelection = () => ev(`(()=>{const s=SGS_UI._state(),g=s.game,req=s.pending&&s.pending.req;if(!req||req.type!=='chooseGeneral')return{err:'非选将请求'};
+    const cands=req.candidates||[];
+    const base=x=>String((x&&x.name)||'').replace(/^(界|神|SP|谋)[·.]?/,'');
+    const taken=(typeof g.takenPersons==='function')?g.takenPersons(g.players[g.humanSeat]):new Set();
+    const single=[];
+    for(let i=0;i<cands.length;i++){const a=cands[i];if(!a)continue;if(taken.has(base(a)))continue;single.push(i);}
+    const hasLord=x=>!!(x&&Array.isArray(x.skills)&&x.skills.some(id=>SGS_DATA.SKILLS[id]&&SGS_DATA.SKILLS[id].lord));
+    const pairs=[];
+    if(req.dual){
+      for(let i=0;i<cands.length;i++)for(let j=0;j<cands.length;j++){
+        if(i===j)continue;const a=cands[i],b=cands[j];if(!a||!b)continue;
+        if(taken.has(base(a)))continue;
+        if(a.pack==='神')continue;
+        if(b.pack==='神'&&!req.dualGod)continue;
+        if(base(a)===base(b))continue;
+        if(taken.has(base(b)))continue;
+        if(g.dualForbidden&&g.dualForbidden(a,b))continue;
+        pairs.push([i,j]);
+      }
+      // 非主公双将优先让副将带主公技：这样详情里能稳定覆盖「副将主公技不生效」标注。
+      pairs.sort((p,q)=>(hasLord(cands[q[1]])?1:0)-(hasLord(cands[p[1]])?1:0));
+    }
+    return{dual:!!req.dual,dualStep:req.dualStep||null,single,pairs:pairs.slice(0,24),count:cands.length,names:cands.map(x=>x&&x.name)};})()`);
+  const clickSwapCandidates = async () => {
+    const before = await ev(`(()=>{const r=SGS_UI._state().pending&&SGS_UI._state().pending.req;return ((r&&r.candidates)||[]).map(x=>x&&x.id).join(',')})()`);
+    const clicked = await ev(`(()=>{const b=document.getElementById('btn-swap-candidates');if(!b||b.disabled)return false;b.click();return true})()`);
+    if (!clicked) return false;
+    const changed = await waitFor(`(()=>{const r=SGS_UI._state().pending&&SGS_UI._state().pending.req;return ((r&&r.candidates)||[]).map(x=>x&&x.id).join(',')!==${JSON.stringify(before)}})()`, 6000);
+    await sleep(300);
+    return changed;
+  };
+  // 找一对合法双将（或单将）组合；找不到就换一批，最多 maxSwaps 次。返回 null 表示需要换种子重开。
+  const findSelectPlan = async (tag, maxSwaps = 8) => {
+    let swaps = 0;
+    for (let attempt = 0; attempt <= maxSwaps; attempt++) {
+      if (attempt > 0) {
+        if (!(await clickSwapCandidates())) return null;
+        swaps += 1;
+      }
+      const st = await legalSelection();
+      if (!st || st.err) throw new Error(tag + ' 读取真实候选失败：' + JSON.stringify(st));
+      if (!st.dual) {
+        if (st.single.length) return { mode: 'single', idx: [st.single[0]], names: [st.names[st.single[0]]], swaps, total: st.count };
+        console.log('WARN', tag, '单将候选全部被占，换一批');
+        continue;
+      }
+      if (st.pairs.length) {
+        const pair = st.pairs[0];
+        return { mode: 'pair', idx: [pair[0], pair[1]], names: [st.names[pair[0]], st.names[pair[1]]], swaps, total: st.count };
+      }
+      console.log('SWAP_TRY', tag, '第 ' + (attempt + 1) + ' 次：候选无合法双将组合', JSON.stringify({ count: st.count, dualStep: st.dualStep }));
+    }
+    return null;
+  };
+  const applySelectPlan = async (plan) => {
+    if (!plan) throw new Error('选将方案为空');
+    await ev(`(()=>{const cs=[...document.querySelectorAll('#general-row .gcard')];const want=${JSON.stringify(plan.idx)};want.forEach(i=>{if(cs[i])cs[i].click()});return true})()`);
+    await sleep(320);
+    if (plan.mode === 'pair') {
+      const got = await ev(`(()=>{const m=document.querySelector('#general-row .gcard.is-dual-main'),s=document.querySelector('#general-row .gcard.is-dual-sub');return m&&s?[Number(m.dataset.index),Number(s.dataset.index)]:null})()`);
+      if (!got || got[0] !== plan.idx[0] || got[1] !== plan.idx[1]) throw new Error('双将点选结果与计划不符：want=' + JSON.stringify(plan.idx) + ' got=' + JSON.stringify(got));
+    } else {
+      const n = await ev(`document.querySelectorAll('#general-row .gcard.is-picked').length`);
+      if (n !== 1) throw new Error('单将点选数量异常：' + n);
+    }
+  };
+  const confirmSelect = async (tag) => {
+    const st = await ev(`(()=>{const b=document.getElementById('btn-general-confirm');return b?{found:true,disabled:!!b.disabled}:{found:false}})()`);
+    if (!st || !st.found) throw new Error(tag + ' 缺少确认按钮');
+    if (st.disabled) throw new Error(tag + ' 确认按钮仍禁用（所选组合不合法或未选够）');
+    await ev(`(()=>{document.getElementById('btn-general-confirm').click();return true})()`);
+    await sleep(300);
+  };
+  const pickOneForStep = async (tag, step, depth = 0) => {
+    const info = await ev(`(()=>{const s=SGS_UI._state(),g=s.game,req=s.pending&&s.pending.req;if(!req)return null;
+      const cands=req.candidates||[];
+      const main=req.mainGeneral||req.main||req.mainPick||null;
+      const base=x=>String((x&&x.name)||'').replace(/^(界|神|SP|谋)[·.]?/,'');
+      const taken=(typeof g.takenPersons==='function')?g.takenPersons(g.players[g.humanSeat]):new Set();
+      const mainName=main?base(main):'';
+      const out=[];
+      for(let i=0;i<cands.length;i++){const c=cands[i];if(!c)continue;if(taken.has(base(c)))continue;
+        if(${JSON.stringify(step)}==='main'&&c.pack==='神')continue;
+        if(${JSON.stringify(step)}==='sub'&&mainName&&base(c)===mainName)continue;
+        out.push({i,name:c.name,pack:c.pack});}
+      return{step:req.dualStep||null,mainName,out};})()`);
+    if (!info || !info.out.length) {
+      if (depth > 0) return null;
+      const swapped = await clickSwapCandidates();
+      if (!swapped) return null;
+      return pickOneForStep(tag, step, depth + 1);
+    }
+    const pick = info.out[0];
+    await ev(`(()=>{const cs=[...document.querySelectorAll('#general-row .gcard')];if(cs[${pick.i}])cs[${pick.i}].click();return true})()`);
+    await sleep(260);
+    return pick;
+  };
+  // 兼容任务 4.2 的两步选将：有 dualStep 就按步点选，否则点两张。
+  const autoSelectCurrent = async (tag) => {
+    const req = await selectReq();
+    if (!req || req.type !== 'chooseGeneral') return false;
+    if (req.dualStep === 'main' || req.dualStep === 'sub') {
+      const one = await pickOneForStep(tag, req.dualStep);
+      if (!one) return false;
+      await confirmSelect(tag + ' ' + req.dualStep);
+      return true;
+    }
+    const plan = await findSelectPlan(tag, 4);
+    if (!plan) return false;
+    await applySelectPlan(plan);
+    await confirmSelect(tag);
+    return true;
+  };
+  const selectAllGenerals = async (tag, max = 3) => {
+    let n = 0;
+    for (; n < max; n++) {
+      const req = await selectReq();
+      if (!req || req.type !== 'chooseGeneral') return n;
+      if (!(await autoSelectCurrent(tag + '#' + (n + 1)))) return -1;
+      await sleep(300);
+    }
+    return n;
+  };
+  const waitGameStarted = async (tag, timeout = 30000) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      const st = await ev(`(()=>{const s=SGS_UI._state(),g=s.game;return{started:!!(g&&g.started),modal:!!document.querySelector('#modal-root .modal')}})()`);
+      if (st.started && !st.modal) return st;
+      if (st.modal) await ev(`(()=>{const b=document.querySelector('#modal-root .modal-foot .btn-primary,#modal-root .modal-foot .btn');if(b&&!b.disabled)b.click();return true})()`);
+      await sleep(250);
+    }
+    throw new Error(tag + ' 等待开局超时：' + JSON.stringify(await ev(`(()=>{const s=SGS_UI._state(),g=s.game;return{started:!!(g&&g.started),modal:!!document.querySelector('#modal-root .modal')}})()`)));
+  };
+  let lastAction = '';
   const saveAsserted = async (name, want, extraCheck, extraLabel) => {
     await idleCheck();
     await waitAnimations();
+    if (want === 'game') { await waitHandStable(); await idleCheck(); }
     const cur = await scene();
     if (cur !== 'screen-' + want) throw new Error(name + ' 场景不符：期望 ' + want + '，实际 ' + cur);
     if (extraCheck) {
@@ -165,9 +391,10 @@ async function saveShot(name) {
     const minBytes = want === 'menu' ? 150 * 1024 : (want === 'select' ? 300 * 1024 : 250 * 1024);
     const fsize = fs.statSync(path.join(OUT, name)).size;
     if (fsize < minBytes) { fs.unlinkSync(path.join(OUT, name)); throw new Error(name + ' 画面内容异常（PNG ' + fsize + 'B < ' + minBytes + 'B，疑似原生启动图/空白帧）'); }
-    rows.push({ file: 'out/ui/b10b/' + name, time: new Date().toISOString(), md5, bytes: fsize, scene: want, assertions: (extraLabel ? 'scene=' + want + '; idle; ' + extraLabel + '; png>=' + minBytes + 'B' : 'scene=' + want + '; idle; png>=' + minBytes + 'B') });
+    const asserts = ['scene=' + want, 'idle', want === 'game' ? 'handStable' : '', extraLabel || '', want === 'game' && lastAction ? 'action=' + lastAction : '', 'png>=' + minBytes + 'B'].filter(Boolean).join('; ');
+    rows.push({ file: 'out/ui/b10b/' + name, time: new Date().toISOString(), md5, bytes: fsize, scene: want, action: want === 'game' ? (lastAction || null) : null, assertions: asserts });
   };
-  const menu = async () => { await ev(`(()=>{try{SGS_UI.showScreen('menu')}catch(e){};return true})()`); await sleep(700); };
+  const menu = async () => { lastAction = ''; await ev(`(()=>{try{SGS_UI.showScreen('menu')}catch(e){};return true})()`); await sleep(700); };
 
   // 3) 主菜单（等页面脚本就绪，避免在启动图/空 WebView 上断言）
   const ready = await waitFor(`(()=>typeof SGS_UI!=='undefined'&&typeof SGS_DATA!=='undefined'&&document.readyState==='complete'&&!!SGS_UI._state)()`, 20000);
@@ -176,49 +403,113 @@ async function saveShot(name) {
   await waitFor(`(()=>{const m=document.getElementById('screen-menu');return !!(m&&m.classList.contains('is-active'))})()`, 8000);
   await saveAsserted('10b_apk_menu.png', 'menu', `(()=>{const m=document.getElementById('screen-menu');const b=document.getElementById('btn-start');return !!(m&&m.classList.contains('is-active')&&b&&b.getBoundingClientRect().width>40)})()`, '主菜单 + #btn-start 可见');
 
-  // 4) 5p 双将选将
-  await ev(`(()=>{const b=document.querySelector('#seg-mode [data-mode="5p"]');if(b&&!b.classList.contains('is-on'))b.click();const d=document.querySelector('#seg-dual [data-dual="on"]');if(d&&!d.classList.contains('is-on'))d.click();document.getElementById('btn-start').click();return true})()`);
-  if (!(await waitFor(`!!(SGS_UI._state().pending&&SGS_UI._state().pending.req&&SGS_UI._state().pending.req.dual)`, 12000))) throw new Error('未进入双将选将');
-  await sleep(400);
-  // 动态选一对合法且未被其他玩家选走的武将，避免随机主公占位/禁配导致只选中 1 张
-  const pickLong = `(()=>{const s=SGS_UI._state(),req=s.pending.req,g=s.game,me=g.players[g.humanSeat];
-    const person=x=>String((x&&x.name)||'').replace(/^(界|神|SP|谋)[·.]?/,'');
-    const taken=new Set();g.players.forEach(p=>{if(p===me)return;[p.general,p.secondGeneral].forEach(x=>{if(x)taken.add(person(x))})});
-    const pool=SGS_DATA.GENERALS.filter(x=>x.pack!=='神'&&!taken.has(person(x)));
-    const a=pool[0];
-    const b=pool.find(x=>x!==a&&person(x)!==person(a)&&!g.dualForbidden(a,x));
-    if(!a||!b)return null;
-    const list=[a,b].concat(pool.filter(x=>x!==a&&x!==b)).slice(0,9);
-    req.candidates=list;me.candidates=list;if(g.pendingRequest)g.pendingRequest.candidates=list;
-    SGS_UI.render(s.game);return [a.name,b.name]})()`;
-  const pickedPair = await ev(pickLong);
-  console.log('PICK_PAIR', JSON.stringify(pickedPair));
-  if (!pickedPair) throw new Error('找不到合法候选对');
-  await sleep(400);
+  // 4) 5p 双将选将（任务 0.1：真实候选，不注入；任务 0.2：首帧等玩家出牌请求）
+  const enter5pDualSelect = async () => {
+    await menu();
+    await ev(`(()=>{const b=document.querySelector('#seg-mode [data-mode="5p"]');if(b&&!b.classList.contains('is-on'))b.click();const d=document.querySelector('#seg-dual [data-dual="on"]');if(d&&!d.classList.contains('is-on'))d.click();document.getElementById('btn-start').click();return true})()`);
+    if (!(await waitFor(`!!(SGS_UI._state().pending&&SGS_UI._state().pending.req&&SGS_UI._state().pending.req.dual)`, 12000))) throw new Error('未进入双将选将');
+    await sleep(400);
+  };
   const footOneRow = `(()=>{const f=document.querySelector('#screen-select .sel-foot');if(!f)return false;const fb=f.getBoundingClientRect();const ks=[...f.children].filter(el=>{const c=getComputedStyle(el);return c.display!=='none'&&el.getBoundingClientRect().width>1&&c.position!=='absolute'});const ys=ks.map(el=>el.getBoundingClientRect());const top=Math.min(...ys.map(r=>r.top)),bot=Math.max(...ys.map(r=>r.bottom));const pk=document.getElementById('select-picked');return (bot-top)<=52&&ys.every(r=>r.left>=fb.left-1&&r.right<=fb.right+1)&&(!pk||pk.scrollWidth<=pk.clientWidth+1)})()`;
-  await saveAsserted('10b_apk_select.png', 'select', `(()=>{const c=document.querySelectorAll('#general-row .gcard').length;const f=document.querySelector('#screen-select .sel-foot');return c>0&&f&&getComputedStyle(f).display!=='none'})()&&${footOneRow}`, '选将卡>0 + 底栏单行');
-  await ev(`(()=>{const cs=[...document.querySelectorAll('#general-row .gcard')];cs[0].click();cs[1].click();return true})()`);
-  await sleep(350);
-  await saveAsserted('10b_apk_select_two.png', 'select', `(()=>{const n=document.querySelectorAll('#general-row .gcard.is-picked').length;return n===2})()&&${footOneRow}`, '已选 2 张 + 底栏单行');
-  const orderBefore = await ev(`(()=>{const m=document.querySelector('#general-row .gcard.is-dual-main'),s=document.querySelector('#general-row .gcard.is-dual-sub');return m&&s?[m.dataset.index,s.dataset.index]:null})()`);
-  await ev(`document.getElementById('btn-swap-dual').click()`);
-  await sleep(350);
-  const orderAfter = await ev(`(()=>{const m=document.querySelector('#general-row .gcard.is-dual-main'),s=document.querySelector('#general-row .gcard.is-dual-sub');return m&&s?[m.dataset.index,s.dataset.index]:null})()`);
-  console.log('SWAP', JSON.stringify(orderBefore), '->', JSON.stringify(orderAfter));
-  if (!orderBefore || !orderAfter || orderBefore[0] === orderAfter[0]) throw new Error('交换主副未生效');
-  await saveAsserted('10b_apk_swap.png', 'select', `(()=>{const m=document.querySelector('#general-row .gcard.is-dual-main'),s=document.querySelector('#general-row .gcard.is-dual-sub');return !!(m&&s&&m.dataset.index===${JSON.stringify(String(orderAfter[0]))}&&s.dataset.index===${JSON.stringify(String(orderAfter[1]))})})()&&${footOneRow}`, '主/副角标已互换 + 底栏单行');
-  await ev(`document.getElementById('btn-general-confirm').click()`);
-  for (let i = 0; i < 80; i++) {
-    const st = await ev(`(()=>{const s=SGS_UI._state();return{started:!!(s.game&&s.game.started),modal:!!document.querySelector('#modal-root .modal')}})()`);
-    if (st.started && !st.modal) break;
-    await ev(`(()=>{const b=document.querySelector('#modal-root .modal-foot .btn-primary,#modal-root .modal-foot .btn');if(b&&!b.disabled)b.click();return true})()`);
-    await sleep(250);
+  let selectFlow = null;
+  // 任务 5 要「主公两步选将」截图，但 4.2 的主公副将候选排除了主公技武将，
+  // 强制主公会导致 10b_apk_detail 无法出现「副将主公技不生效」标注（0.3/3.1 的取证点）。
+  // 因此强制主公改为可选：FORCE_LORD=1 / --force-lord 时最多重开 24 次拿主公；
+  // 默认按自然身份走（非主公时走真实候选双将，并优先选副将带主公技的组合以覆盖 0.3）。
+  const FORCE_LORD = /^(1|true|yes|on)$/i.test(String(process.env.FORCE_LORD || '')) || process.argv.indexOf('--force-lord') >= 0;
+  const MAX_SELECT_TRIES = FORCE_LORD ? 24 : 3;
+  for (let gameTry = 0; gameTry < MAX_SELECT_TRIES && !selectFlow; gameTry++) {
+    await enter5pDualSelect();
+    const req0 = await selectReq();
+    if (!req0) throw new Error('双将选将请求缺失');
+    console.log('SELECT_REQ', JSON.stringify(req0));
+    if (FORCE_LORD && req0.humanRole !== 'lord') {
+      console.log('WARN 5p 人类不是主公（' + req0.humanRole + '），换种子重开以取证主公两步选将（第 ' + (gameTry + 1) + ' 次）');
+      await ev(`(()=>{try{SGS_UI.showScreen('menu')}catch(e){};return true})()`);
+      await sleep(600);
+      continue;
+    }
+    // 0.1 断言：主公候选固定段（带主公技的卡）数量 >0，且这些卡全部带主公技。
+    await assertLordCandidates('10b_apk_select');
+    if (req0.dualStep === 'main' || req0.dualStep === 'sub') {
+      // 任务 4.2 之后：主公两步选将。每步「点选 → 截图（含主/副角标与已选文案）→ 确定」。
+      const step = req0.dualStep;
+      const stepMain = async () => {
+        const one = await pickOneForStep('10b_apk_select', 'main');
+        if (!one) throw new Error('两步选将找不到合法主将候选：' + JSON.stringify(req0));
+        console.log('STEP_PICK', 'main', one.name);
+        await saveAsserted('10b_apk_select.png', 'select',
+          `(()=>{const s=SGS_UI._state(),r=s.pending&&s.pending.req;const c=document.querySelectorAll('#general-row .gcard').length;const f=document.querySelector('#screen-select .sel-foot');const title=(document.getElementById('select-title')||{}).textContent||'';const m=document.querySelector('#general-row .gcard.is-dual-main');const picked=(document.getElementById('select-picked')||{}).textContent||'';return !!(r&&r.dualStep==='main'&&c>0&&title.indexOf('主将')>=0&&m&&picked.indexOf('主将')>=0&&f&&getComputedStyle(f).display!=='none')})()&&${footOneRow}`,
+          '双将第一步：已选主将（真实候选） + 主将角标 + 底栏单行');
+        await confirmSelect('10b_apk_select');
+        return one.name;
+      };
+      const stepSub = async (shotName) => {
+        const sub = await pickOneForStep(shotName, 'sub');
+        if (!sub) throw new Error('两步选将找不到合法副将候选');
+        console.log('STEP_PICK', 'sub', sub.name);
+        await saveAsserted(shotName, 'select',
+          `(()=>{const s=SGS_UI._state(),r=s.pending&&s.pending.req;const c=document.querySelectorAll('#general-row .gcard').length;const f=document.querySelector('#screen-select .sel-foot');const title=(document.getElementById('select-title')||{}).textContent||'';const m=document.querySelector('#general-row .gcard.is-dual-sub');const picked=(document.getElementById('select-picked')||{}).textContent||'';return !!(r&&r.dualStep==='sub'&&c>0&&title.indexOf('副将')>=0&&m&&picked.indexOf('副将')>=0&&f&&getComputedStyle(f).display!=='none')})()&&${footOneRow}`,
+          '双将第二步：已选副将（主将已选，真实候选） + 副将角标 + 底栏单行');
+        await confirmSelect(shotName);
+        return sub.name;
+      };
+      if (step === 'main') {
+        const mainName = await stepMain();
+        if (!(await waitFor(`(()=>{const s=SGS_UI._state(),r=s.pending&&s.pending.req,g=s.game;return !!((r&&r.dualStep==='sub')||(g&&g.started))})()`, 12000))) throw new Error('主公第一步确认后未进入第二步/对局');
+        const reqSub = await selectReq();
+        const picks = [mainName];
+        if (reqSub && reqSub.dualStep === 'sub') picks.push(await stepSub('10b_apk_select_two'));
+        selectFlow = { mode: 'two-step', picks };
+      } else {
+        // 兼容从第二步进入（例如重开/恢复）：只截副将这一步
+        const subName = await stepSub('10b_apk_select.png');
+        selectFlow = { mode: 'two-step', picks: [subName] };
+      }
+      console.log('SWAP_SKIP 两步选将没有「同时选两张」状态，交换主副按钮不可用');
+    } else {
+      // 现行（任务 4.2 之前）：一次选两张。先找真实候选里的合法组合，找不到就换一批；
+      // 连续多次仍无合法组合 → 回主菜单换种子重开（最多 3 次），绝不注入候选。
+      await saveAsserted('10b_apk_select.png', 'select',
+        `(()=>{const c=document.querySelectorAll('#general-row .gcard').length;const f=document.querySelector('#screen-select .sel-foot');return c>0&&f&&getComputedStyle(f).display!=='none'})()&&${footOneRow}`,
+        '双将选将（真实候选，未注入） + 选将卡>0 + 底栏单行');
+      const plan = await findSelectPlan('10b_apk_select');
+      if (!plan) {
+        console.log('WARN 真实候选无合法双将组合，换种子重开（第 ' + (gameTry + 1) + ' 次）');
+        await ev(`(()=>{try{SGS_UI.showScreen('menu')}catch(e){};return true})()`);
+        await sleep(600);
+        continue;
+      }
+      console.log('SELECT_PLAN', JSON.stringify(plan));
+      // 换批后固定段必须仍然全是主公技武将（候选未被注入/未被换掉固定段）
+      if (plan.swaps > 0) await assertLordCandidates('10b_apk_select(换批后)');
+      await applySelectPlan(plan);
+      await saveAsserted('10b_apk_select_two.png', 'select',
+        `(()=>{const m=document.querySelector('#general-row .gcard.is-dual-main'),s=document.querySelector('#general-row .gcard.is-dual-sub');const n=document.querySelectorAll('#general-row .gcard.is-picked').length;return !!(n===2&&m&&s&&m.dataset.index===${JSON.stringify(String(plan.idx[0]))}&&s.dataset.index===${JSON.stringify(String(plan.idx[1]))})})()&&${footOneRow}`,
+        '已选 2 张（真实候选：' + plan.names.join(' + ') + '；换批 ' + plan.swaps + ' 次） + 底栏单行');
+      const orderBefore = await ev(`(()=>{const m=document.querySelector('#general-row .gcard.is-dual-main'),s=document.querySelector('#general-row .gcard.is-dual-sub');return m&&s?[m.dataset.index,s.dataset.index]:null})()`);
+      await ev(`document.getElementById('btn-swap-dual').click()`);
+      await sleep(350);
+      const orderAfter = await ev(`(()=>{const m=document.querySelector('#general-row .gcard.is-dual-main'),s=document.querySelector('#general-row .gcard.is-dual-sub');return m&&s?[m.dataset.index,s.dataset.index]:null})()`);
+      console.log('SWAP', JSON.stringify(orderBefore), '->', JSON.stringify(orderAfter));
+      if (!orderBefore || !orderAfter || orderBefore[0] === orderAfter[0]) throw new Error('交换主副未生效');
+      await saveAsserted('10b_apk_swap.png', 'select', `(()=>{const m=document.querySelector('#general-row .gcard.is-dual-main'),s=document.querySelector('#general-row .gcard.is-dual-sub');return !!(m&&s&&m.dataset.index===${JSON.stringify(String(orderAfter[0]))}&&s.dataset.index===${JSON.stringify(String(orderAfter[1]))})})()&&${footOneRow}`, '主/副角标已互换 + 底栏单行');
+      await confirmSelect('10b_apk_select_two');
+      selectFlow = { mode: 'pair', picks: plan.names, swaps: plan.swaps };
+    }
+    await waitGameStarted('5p 选将确认');
   }
+  if (!selectFlow) throw new Error(MAX_SELECT_TRIES + ' 次开局未拿到可用双将组合' + (FORCE_LORD ? '（FORCE_LORD=1 需要人类主公）' : '') + '（候选未注入）');
+  console.log('SELECT_FLOW', JSON.stringify(selectFlow));
   // 等开局自动档落盘（不能先覆盖 g.pause：start() 会在 await pause(300) 处卡住，onSnapshot 不触发）
   await waitFor(`(()=>{try{return !!localStorage.getItem('sgs.save.auto')}catch(e){return false}})()`, 8000);
+  // 0.2：首帧必须等到玩家自己的出牌请求；玩家回合外的可选响应按「不响应」放行，继续等。
+  const action5p = await waitForPlayerAction(90000, { requirePlay: true, declineOthers: true });
+  console.log('ACTION_5P', JSON.stringify(action5p));
+  lastAction = action5p.type + ' / ' + action5p.prompt;
   await ev(`(()=>{const g=SGS_UI._state().game;g.pause=()=>new Promise(()=>{});SGS_UI.render(g);return true})()`);
   await sleep(900);
-  const gameInfo = await ev(`(()=>{const s=SGS_UI._state(),g=s.game,me=g.players[g.humanSeat];const names=g.players.map(p=>[p.general&&p.general.name,p.secondGeneral&&p.secondGeneral.name]).flat().filter(Boolean);return{general:me.general&&me.general.name,second:me.secondGeneral&&me.secondGeneral.name,hp:me.maxHp,seats:g.players.length,domSeats:document.querySelectorAll('#screen-game .seat').length,names}})()`);
+  const gameInfo = await ev(`(()=>{const s=SGS_UI._state(),g=s.game,me=g.players[g.humanSeat];const names=g.players.map(p=>[p.general&&p.general.name,p.secondGeneral&&p.secondGeneral.name]).flat().filter(Boolean);const inactive=(me.dualInactiveSkills||[]).map(x=>({name:x.name,from:x.from,reason:x.reason}));return{general:me.general&&me.general.name,second:me.secondGeneral&&me.secondGeneral.name,hp:me.maxHp,seats:g.players.length,domSeats:document.querySelectorAll('#screen-game .seat').length,names,inactive}})()`);
   console.log('DUAL', JSON.stringify(gameInfo));
   if (!gameInfo.second) throw new Error('APK 未进入双将：' + JSON.stringify(gameInfo));
   const norm = (n) => String(n || '').replace(/^(界|神|SP|谋)[·.]?/, '');
@@ -226,7 +517,9 @@ async function saveShot(name) {
   for (const n of gameInfo.names) { const k = norm(n); if (seen.has(k)) throw new Error('APK 阵容重复人物：' + k); seen.add(k); }
   await saveAsserted('10b_apk_game.png', 'game', `(()=>{const n=document.querySelectorAll('#screen-game .seat').length;const me=document.getElementById('me-portrait');return n>=4&&me&&me.getBoundingClientRect().width>20})()`, '座位数>0 + 玩家区立绘可见 + 阵容无重复人物');
 
-  // 5) 长按详情（必须断言详情弹层真实存在）
+  // 5) 长按详情（必须断言详情弹层真实存在；且仍停在玩家出牌请求上）
+  const stillPlay = await ev(`(()=>{const r=SGS_UI._state().pending&&SGS_UI._state().pending.req;return !!(r&&r.type==='play'&&r.player&&r.player.isHuman)})()`);
+  if (!stillPlay) throw new Error('长按详情前玩家出牌请求已丢失（详情截图会与首帧状态不一致）');
   // 长按详情：触摸坐标要乘 DPR；偶发被当成点击，重试最多 3 次并每次重新取坐标
   let detailOpen = false;
   for (let attempt = 0; attempt < 3 && !detailOpen; attempt++) {
@@ -240,7 +533,11 @@ async function saveShot(name) {
   }
   if (!detailOpen) throw new Error('长按 3 次仍未打开武将详情');
   const detailNames = [gameInfo.general, gameInfo.second].filter(Boolean).map((x) => String(x).replace(/^(界|神|SP|谋)[·.]?/, ''));
-  await saveAsserted('10b_apk_detail.png', 'game', `(()=>{const m=document.querySelector('.general-info-mask');if(!m||!m.checkVisibility())return false;const c=document.querySelector('[data-gi-close]');const art=document.querySelector('.gi-dual-art');const t=(m.innerText||'');return !!(c&&art&&${JSON.stringify(detailNames)}.every(n=>t.indexOf(n)>=0))})()`, '详情弹层存在 + 关闭按钮 + 副将小图 + 两将名字');
+  // 0.3/3.1：副将带主公技时，详情必须出现「<技能名>」和「副将主公技不生效」标注。
+  const expectInactive = (gameInfo.inactive || []).filter((x) => x && x.name && String(x.reason || '').indexOf('副将主公技') >= 0);
+  if (expectInactive.length) console.log('DETAIL_INACTIVE', JSON.stringify(expectInactive));
+  else console.log('WARN 当前副将没有主公技，10b_apk_detail 无法验证「副将主公技不生效」标注（0.3/3.1）；可用非主公双将组合重跑');
+  await saveAsserted('10b_apk_detail.png', 'game', `(()=>{const m=document.querySelector('.general-info-mask');if(!m||!m.checkVisibility())return false;const c=document.querySelector('[data-gi-close]');const art=document.querySelector('.gi-dual-art');const t=(m.innerText||'');const need=${JSON.stringify(expectInactive)};return !!(c&&art&&${JSON.stringify(detailNames)}.every(n=>t.indexOf(n)>=0)&&need.every(x=>t.indexOf(x.name)>=0&&t.indexOf(x.reason)>=0))})()`, '详情弹层存在 + 关闭按钮 + 副将小图 + 两将名字' + (expectInactive.length ? ' + 副将主公技不生效标注' : '（副将无主公技，标注 SKIP）'));
   await ev(`(()=>{const b=document.querySelector('[data-gi-close]');if(b)b.click();return true})()`);
   await sleep(400);
 
@@ -248,53 +545,92 @@ async function saveShot(name) {
   await relaunch();
   await saveAsserted('10b_apk_menu_continue.png', 'menu', `(()=>{const w=document.getElementById('continue-wrap');const b=document.getElementById('btn-continue');return !!(b&&w&&!w.classList.contains('is-hidden')&&b.getBoundingClientRect().width>40)})()`, '主菜单 + 继续按钮可见');
   await ev(`document.getElementById('btn-continue').click()`);
-  await sleep(1400);
+  // 0.2：读档后同样要等到玩家自己的操作请求（读档快照可能在 AI 回合/阶段动画中）
+  const actionLoaded = await waitForPlayerAction(90000, { requirePlay: true, declineOthers: true });
+  console.log('ACTION_LOADED', JSON.stringify(actionLoaded));
+  lastAction = actionLoaded.type + ' / ' + actionLoaded.prompt;
   const loaded = await ev(`(()=>{const s=SGS_UI._state(),g=s.game;if(!g)return null;const me=g.players[g.humanSeat];return{second:me.secondGeneral&&me.secondGeneral.name,general:me.general&&me.general.name}})()`);
   console.log('LOAD', JSON.stringify(loaded));
   if (!loaded || !loaded.second) throw new Error('读档丢副将：' + JSON.stringify(loaded));
-  await saveAsserted('10b_apk_loaded.png', 'game', `(()=>{const me=document.getElementById('me-portrait');return !!me&&me.getBoundingClientRect().width>20})()`, '读档后对局 + 玩家区可见（副将已恢复）');
+  await ev(`(()=>{const s=SGS_UI._state();if(s.game){s.game.pause=()=>new Promise(()=>{});SGS_UI.render(s.game);}return true})()`);
+  await sleep(600);
+  await saveAsserted('10b_apk_loaded.png', 'game', `(()=>{const me=document.getElementById('me-portrait');return !!me&&me.getBoundingClientRect().width>20})()`, '读档后对局 + 玩家区可见（副将已恢复） + 玩家出牌请求');
 
-  // 7) 斗地主首帧
+  // 7) 斗地主首帧（真实候选 + 玩家出牌请求）
   await menu();
-  await ev(`(()=>{document.querySelector('#seg-mode [data-mode="ddz"]').click();document.getElementById('btn-start').click();return true})()`);
-  await waitFor(`!!(SGS_UI._state().pending&&SGS_UI._state().pending.req)`, 10000);
-  await sleep(400);
-  for (let i = 0; i < 120; i++) {
-    const st = await ev(`(()=>{const s=SGS_UI._state(),g=s.game;const lord=g&&g.players.find(p=>p.role==='landlord');const req=s.pending&&s.pending.req;const mod=document.querySelector('#modal-root .modal');const opts=[...document.querySelectorAll('#modal-root .modal .btn,#modal-root .modal [data-c],#modal-root .modal .option-btn,#modal-root .option-btn')];return{second:!!(lord&&lord.secondGeneral),req:req&&req.type,modal:!!mod,opts:opts.length}})()`);
-    if (st.second) break;
+  const enterDdz = async () => {
+    await ev(`(()=>{document.querySelector('#seg-mode [data-mode="ddz"]').click();document.getElementById('btn-start').click();return true})()`);
+    if (!(await waitFor(`!!(SGS_UI._state().pending&&SGS_UI._state().pending.req)`, 10000))) throw new Error('斗地主未进入流程');
+    await sleep(400);
+  };
+  await enterDdz();
+  let ddzRestarts = 0;
+  for (let i = 0; i < 160; i++) {
+    const st = await ev(`(()=>{const s=SGS_UI._state(),g=s.game;const lord=g&&g.players.find(p=>p.role==='landlord');const req=s.pending&&s.pending.req;const mod=document.querySelector('#modal-root .modal');const opts=[...document.querySelectorAll('#modal-root .modal .btn,#modal-root .modal [data-c],#modal-root .modal .option-btn,#modal-root .option-btn')];return{started:!!(g&&g.started),second:!!(lord&&lord.secondGeneral),req:req&&req.type,modal:!!mod,opts:opts.length}})()`);
+    if (st.started && st.second) break;
     if (st.req === 'chooseGeneral') {
-      await ev(`(()=>{const cs=[...document.querySelectorAll('#general-row .gcard')];if(cs[0])cs[0].click();if(cs[1])cs[1].click();const b=document.getElementById('btn-general-confirm');if(b&&!b.disabled)b.click();return true})()`);
+      const picks = await selectAllGenerals('ddz', 2);
+      if (picks < 0) {
+        ddzRestarts += 1;
+        if (ddzRestarts > 3) throw new Error('斗地主选将 3 次仍无合法方案（候选未注入）');
+        console.log('WARN 斗地主选将无合法方案，换种子重开（第 ' + ddzRestarts + ' 次）');
+        await menu();
+        await enterDdz();
+      }
     } else if (st.modal && st.opts > 0) {
       await ev(`(()=>{const o=[...document.querySelectorAll('#modal-root .modal .btn,#modal-root .modal [data-c],#modal-root .modal .option-btn,#modal-root .option-btn')];if(o.length)o[o.length-1].click();return true})()`);
     }
     await sleep(250);
   }
+  await waitGameStarted('斗地主开局', 30000);
+  // 0.2：斗地主首帧同样要等玩家自己的出牌请求，不能在抢地主/发牌动画中拍
+  const actionDdz = await waitForPlayerAction(90000, { requirePlay: true, declineOthers: true });
+  console.log('ACTION_DDZ', JSON.stringify(actionDdz));
+  lastAction = actionDdz.type + ' / ' + actionDdz.prompt;
   await ev(`(()=>{const g=SGS_UI._state().game;g.pause=()=>new Promise(()=>{});SGS_UI.render(g);return true})()`);
   await sleep(700);
-  const ddz = await ev(`(()=>{const g=SGS_UI._state().game,lord=g.players.find(p=>p.role==='landlord');return{hp:lord.maxHp,second:lord.secondGeneral&&lord.secondGeneral.name,armor:lord.equips.armor&&lord.equips.armor.name,hand:lord.hand.length}})()`);
+  const ddz = await ev(`(()=>{const g=SGS_UI._state().game,lord=g.players.find(p=>p.role==='landlord');return{hp:lord.maxHp,baseHp:lord.general&&lord.general.hp,second:lord.secondGeneral&&lord.secondGeneral.name,armor:lord.equips.armor&&lord.equips.armor.name,hand:lord.hand.length}})()`);
   console.log('DDZ', JSON.stringify(ddz));
-  if (!ddz.second || ddz.armor !== 'diqi' || ddz.hp !== 4) throw new Error('斗地主双将/地契/体力异常：' + JSON.stringify(ddz));
-  await saveAsserted('10b_apk_ddz.png', 'game', `(()=>{const me=document.getElementById('me-portrait');return !!me&&me.getBoundingClientRect().width>20})()`, '斗地主首帧（地主双将/地契/体力4）');
+  // 任务 4.1 在「官方固定 4」与「退回首将体力 + 2」之间二选一：两种都算已确认方案，
+  // 这里只拦截既不是 4、也不是首将体力 + 2 的异常值（NaN / 未结算），并在证据里记录实际公式。
+  const ddzHpOk = ddz.hp === 4 || ddz.hp === (ddz.baseHp + 2);
+  if (!ddz.second || ddz.armor !== 'diqi' || !ddzHpOk) throw new Error('斗地主双将/地契/体力异常：' + JSON.stringify(ddz));
+  const ddzHpLabel = ddz.hp === 4 ? '体力4（官方固定）' : ('体力' + ddz.hp + '（首将' + ddz.baseHp + '+2）');
+  console.log('DDZ_HP', ddzHpLabel);
+  await saveAsserted('10b_apk_ddz.png', 'game', `(()=>{const me=document.getElementById('me-portrait');return !!me&&me.getBoundingClientRect().width>20})()`, '斗地主首帧（地主双将/地契/' + ddzHpLabel + '） + 玩家出牌请求');
 
-  // 8) 单挑 / 2v2 / 3v3 双将首帧
+  // 8) 单挑 / 2v2 / 3v3 双将首帧（真实候选 + 玩家出牌请求）
   for (const [mode, name] of [['1v1', '10b_apk_1v1.png'], ['2v2', '10b_apk_2v2.png'], ['3v3', '10b_apk_3v3.png']]) {
-    await menu();
-    await ev(`(()=>{const mb=document.querySelector('#seg-mode [data-mode="${mode}"]');if(mb&&!mb.classList.contains('is-on'))mb.click();const d=document.querySelector('#seg-dual [data-dual="on"]');if(d&&!d.classList.contains('is-on'))d.click();document.getElementById('btn-start').click();return true})()`);
-    await waitFor(`!!(SGS_UI._state().pending&&SGS_UI._state().pending.req.type==='chooseGeneral')`, 10000);
-    await sleep(300);
-    await ev(`(()=>{const cs=[...document.querySelectorAll('#general-row .gcard')];if(cs[0])cs[0].click();if(cs[1])cs[1].click();const b=document.getElementById('btn-general-confirm');if(b&&!b.disabled)b.click();return true})()`);
-    for (let i = 0; i < 60; i++) {
-      const st = await ev(`(()=>{const s=SGS_UI._state();return{started:!!(s.game&&s.game.started),modal:!!document.querySelector('#modal-root .modal')}})()`);
-      if (st.started) break;
-      await ev(`(()=>{const b=document.querySelector('#modal-root .modal-foot .btn-primary,#modal-root .modal-foot .btn');if(b&&!b.disabled)b.click();return true})()`);
-      await sleep(200);
+    let ready = false;
+    for (let gameTry = 0; gameTry < 3 && !ready; gameTry++) {
+      await menu();
+      await ev(`(()=>{const mb=document.querySelector('#seg-mode [data-mode="${mode}"]');if(mb&&!mb.classList.contains('is-on'))mb.click();const d=document.querySelector('#seg-dual [data-dual="on"]');if(d&&!d.classList.contains('is-on'))d.click();document.getElementById('btn-start').click();return true})()`);
+      if (!(await waitFor(`!!(SGS_UI._state().pending&&SGS_UI._state().pending.req&&SGS_UI._state().pending.req.type==='chooseGeneral')`, 10000))) throw new Error(mode + ' 未进入选将');
+      await sleep(350);
+      const req = await selectReq();
+      console.log('MODE_SELECT', mode, JSON.stringify(req));
+      if (!req || !req.dual) throw new Error(mode + ' 未进入双将选将：' + JSON.stringify(req));
+      const picks = await selectAllGenerals(mode + ' select', 3);
+      if (picks <= 0) {
+        console.log('WARN ' + mode + ' 真实候选无合法双将组合，换种子重开（第 ' + (gameTry + 1) + ' 次）');
+        await ev(`(()=>{try{SGS_UI.showScreen('menu')}catch(e){};return true})()`);
+        await sleep(600);
+        continue;
+      }
+      ready = true;
     }
+    if (!ready) throw new Error(mode + ' 重开 3 次仍无合法双将组合（候选未注入）');
+    await waitGameStarted(mode + ' 开局');
+    // 0.2：首帧等玩家自己的出牌请求；玩家回合外的可选响应按「不响应」放行
+    const act = await waitForPlayerAction(90000, { requirePlay: true, declineOthers: true });
+    console.log('ACTION_MODE', mode, JSON.stringify(act));
+    lastAction = act.type + ' / ' + act.prompt;
     await ev(`(()=>{const g=SGS_UI._state().game;g.pause=()=>new Promise(()=>{});SGS_UI.render(g);return true})()`);
-    await sleep(800);
+    await sleep(700);
     const info = await ev(`(()=>{const s=SGS_UI._state(),g=s.game,me=g.players[g.humanSeat];return{mode:g.mode,second:me.secondGeneral&&me.secondGeneral.name,hp:me.maxHp}})()`);
     console.log('MODE', mode, JSON.stringify(info));
     if (info.mode !== mode || !info.second) throw new Error(mode + ' 双将首帧异常：' + JSON.stringify(info));
-    await saveAsserted(name, 'game', `(()=>{const me=document.getElementById('me-portrait');return !!me&&me.getBoundingClientRect().width>20})()`, mode + ' 双将首帧');
+    await saveAsserted(name, 'game', `(()=>{const me=document.getElementById('me-portrait');return !!me&&me.getBoundingClientRect().width>20})()`, mode + ' 双将首帧 + 玩家出牌请求');
   }
 
   cdp.ws.close();

@@ -1024,15 +1024,22 @@ function pageState() {
   }
 
   // 启动双将局：开关→选两张→交换主副→确定→牌桌
+  // 5p 主公现在是两步选将（第一步主将、第二步副将），无法交换主副；T63 需要验证交换，
+  // 因此 5p 随机到主公时重开，最多 6 次（每次主公概率约 1/5）。
   async function startDualGame(mode, seats) {
-    await resetMenu();
-    await cdp.click('#seg-mode [data-mode="' + mode + '"]');
-    await cdp.click('#seg-dual [data-dual="on"]');
-    await setMenuPace('fast');
-    const summary = await cdp.eval(() => (document.getElementById('start-summary') || {}).textContent || '');
-    await cdp.click('#btn-start');
-    await waitState((s) => s.screenActive.select, 5000, mode + ' 双将选将页');
-    const cards = await cdp.eval(() => document.querySelectorAll('#general-row .general-card').length);
+    let cards = 0, summary = '', role = '';
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await resetMenu();
+      await cdp.click('#seg-mode [data-mode="' + mode + '"]');
+      await cdp.click('#seg-dual [data-dual="on"]');
+      await setMenuPace('fast');
+      summary = await cdp.eval(() => (document.getElementById('start-summary') || {}).textContent || '');
+      await cdp.click('#btn-start');
+      await waitState((s) => s.screenActive.select, 5000, mode + ' 双将选将页');
+      cards = await cdp.eval(() => document.querySelectorAll('#general-row .general-card').length);
+      role = await cdp.eval(() => { const g = SGS_UI._state().game; return g && g.players[g.humanSeat] ? g.players[g.humanSeat].role : ''; });
+      if (mode !== '5p' || role !== 'lord') break;
+    }
     await cdp.click('#general-row .general-card', 0);
     await cdp.click('#general-row .general-card', 1);
     const picked = await cdp.eval(() => (document.getElementById('select-picked') || {}).textContent || '');
@@ -1045,13 +1052,14 @@ function pageState() {
       const g = SGS_UI._state().game, me = g.players[g.humanSeat];
       return {
         general: me.general && me.general.name, second: me.secondGeneral && me.secondGeneral.name,
+        role: me.role,
         hp: me.hp, maxHp: me.maxHp, skills: (me.skills || []).slice(),
-        seatSub: (document.querySelector('#seats .seat .seat-sub') || {}).textContent || '',
+        seatSub: Array.prototype.map.call(document.querySelectorAll('#seats .seat .seat-name-dual'), (e) => e.textContent).join(' | '),
         title: (document.getElementById('me-title') || {}).textContent || '',
         save: (() => { try { return localStorage.getItem('sgs.save.auto') || ''; } catch (e) { return ''; } })(),
       };
     });
-    return { cards, picked, swapped, swapVisible, summary, info, st: entered.st };
+    return { cards, picked, swapped, swapVisible, summary, info, role, st: entered.st };
   }
 
   // 启动一局正常 8p（人类 0 号位），用于技能/装备/选目标/铁索/身份等 UI 验收
@@ -4202,11 +4210,14 @@ function pageState() {
       const ddzColor = { '地主': 'rgb(255, 101, 40)', '农民': 'rgb(255, 220, 179)' };
       assertEq(table.meColor, ddzColor[table.meRole], '自己斗地主身份色');
       for (const s of table.seatRoles) assertEq(s.color, ddzColor[s.text], '座位 ' + s.seat + ' ' + s.text + ' 身份色');
-      assertEq(table.hands.filter((n) => n === 6).length, 1, '地主初始手牌应为 6 张');
-      assertEq(table.hands.filter((n) => n === 4).length, 2, '农民初始手牌应为 4 张');
       const lordIdx = table.roles.indexOf('landlord');
       const farmerIdxs = table.roles.map((r, i) => r === 'farmer' ? i : -1).filter((i) => i >= 0);
-      assertEq(table.maxHp[lordIdx], 4, '地主体力应固定4');
+      // 起始 4 张 + 底牌 2 张 + 每名体力上限 4 的地主武将补偿 1 张
+      const lordGen2Hp = await cdp.eval(() => { const g = SGS_UI._state().game; const l = g.players.find((p) => p.role === 'landlord'); return l && l.secondGeneral ? l.secondGeneral.hp : null; });
+      const comp = (table.generalHp[lordIdx] === 4 ? 1 : 0) + (lordGen2Hp === 4 ? 1 : 0);
+      assertEq(table.hands[lordIdx], 6 + comp, '地主初始手牌应为 6+补偿');
+      assertEq(table.hands.filter((n) => n === 4).length, 2, '农民初始手牌应为 4 张');
+      assertEq(table.maxHp[lordIdx], table.generalHp[lordIdx] + 2, '地主体力应为首将体力+2');
       assert(table.second[lordIdx], '地主缺少第二武将');
       assertEq(table.armor[lordIdx], 'diqi', '地主防具栏应为地契');
       assertEq(table.second.filter(Boolean).length, 1, '只有地主应有第二武将');
@@ -5106,7 +5117,7 @@ function pageState() {
       assert(r.swapVisible, '未显示交换主副按钮');
       assert(r.picked.indexOf('（主）') >= 0 && r.picked.indexOf('（副）') >= 0, '已选文案异常：' + r.picked);
       assert(r.info.maxHp >= 2 && r.info.maxHp <= 7, '双将体力异常：' + r.info.hp + '/' + r.info.maxHp);
-      assert(r.info.seatSub.indexOf('副 ') >= 0, '座位未显示副将：' + r.info.seatSub);
+      assert(r.info.seatSub.split('|').every((x) => x.indexOf('/') >= 0), '座位未显示副将：' + r.info.seatSub);
       assert(r.info.title.indexOf('副将') >= 0, '玩家区标题未显示副将：' + r.info.title);
       assert(r.info.save.indexOf('secondGeneral') >= 0, '自动存档缺少 secondGeneral');
       row.notes.push('主将=' + r.info.general + ' 副将=' + r.info.second + ' 体力=' + r.info.maxHp + ' 技能=' + r.info.skills.join(','));

@@ -173,6 +173,11 @@
   }
   function seatImg(id) { return 'assets/seat/' + String(id).padStart(3, '0') + '.png'; }
   function bigImg(id) { return 'assets/big/' + String(id).padStart(3, '0') + '.png'; }
+  // 分屏立绘横向焦点（0～100，默认 50）：保证左/右半张都能看到脸
+  function artFocus(gen) {
+    const v = gen && D.FOCUS ? D.FOCUS[gen.id] : null;
+    return (typeof v === 'number' && v >= 0 && v <= 100) ? v : 50;
+  }
   function kingdomColor(k) { return (D.KINGDOM_COLOR || {})[k] || '#6b6250'; }
   function labelOfGeneral(g) {
     if (!g) return '';
@@ -187,6 +192,14 @@
     if (!p) return '无人';
     if (p.general) return labelOfGeneral(p.general);
     return p.isHuman ? '你' : (p.name || ('玩家' + (p.seat + 1)));
+  }
+  // 双将底栏/玩家区「主将名 / 副将名」：过长时副将名缩为人物名前两字，
+  // 不能出现「副··」这类无法辨认的截断（神·关羽 → 关羽）。
+  function shortDualSub(g, mainName, subGen) {
+    if (!subGen) return '';
+    const sub = labelOfGeneral(subGen);
+    const base = g && g.dualBaseName ? g.dualBaseName(subGen) : sub;
+    return (String(mainName || '').length + sub.length >= 5) ? base.slice(0, 2) : sub;
   }
   function rankCn(r) { return (D.RANK_CN || {})[r] || (r || ''); }
   function suitOf(c) { return c && SUITS[c.suit] ? SUITS[c.suit] : null; }
@@ -557,6 +570,7 @@
     els.screenGame = q('screen-game');
     els.screenResult = q('screen-result');
     els.generalRow = q('general-row');
+    els.selectTitle = q('select-title');
     els.selectRole = q('select-role');
     els.selectGoal = q('select-goal');
     els.selectLord = q('select-lord');
@@ -962,7 +976,7 @@
     humanSeat = g && g.humanSeat != null ? g.humanSeat : 0;
     if (els.screenGame) {
       els.screenGame.classList.toggle('mode-1v1', !!(g && g.mode === '1v1'));
-      ['8p', '5p', '3v3', 'ddz'].forEach(function (m) {
+      ['8p', '5p', '3v3', '2v2', 'ddz'].forEach(function (m) {
         els.screenGame.classList.toggle('mode-' + m, !!(g && g.mode === m));
       });
     }
@@ -2154,8 +2168,14 @@
       root.classList.toggle('eq-left', x > 62);
       root.classList.toggle('eq-bottom', x >= 38 && x <= 62);
       root.innerHTML =
-        '<div class="seat-art"><img alt=""></div>' +
+        '<div class="seat-art">' +
+        '  <div class="seat-half is-main"><img alt=""></div>' +
+        '  <div class="seat-half is-sub"><img alt=""></div>' +
+        '</div>' +
         '<div class="seat-veil"></div>' +
+        '<i class="seat-split" aria-hidden="true"></i>' +
+        '<b class="seat-dual-tag is-main">主</b>' +
+        '<b class="seat-dual-tag is-sub">副</b>' +
         '<div class="seat-frame"></div>' +
         '<div class="seat-role"></div>' +
         '<div class="seat-hand"></div>' +
@@ -2171,7 +2191,8 @@
         '<div class="seat-distance"></div>' +
         '<div class="seat-target-order"></div>';
       root.__ref = {
-        img: root.querySelector('.seat-art img'),
+        mainImg: root.querySelector('.seat-half.is-main img'),
+        subImg: root.querySelector('.seat-half.is-sub img'),
         role: root.querySelector('.seat-role'),
         hand: root.querySelector('.seat-hand'),
         eqs: root.querySelector('.seat-equip-list'),
@@ -2534,13 +2555,25 @@
       const gen = p.general;
       const color = kingdomColor(p.kingdom || (gen && gen.kingdom));
 
+      const dual = !!p.secondGeneral;
+      root.classList.toggle('seat-dual', dual);
       if (gen) {
         const want = seatImg(gen.id);
-        if (ref.img.getAttribute('src') !== want) ref.img.setAttribute('src', want);
-        ref.img.style.visibility = '';
+        if (ref.mainImg.getAttribute('src') !== want) ref.mainImg.setAttribute('src', want);
+        ref.mainImg.style.visibility = '';
+        ref.mainImg.style.objectPosition = (dual ? artFocus(gen) : 50) + '% 13%';
       } else {
-        ref.img.removeAttribute('src');
-        ref.img.style.visibility = 'hidden';
+        ref.mainImg.removeAttribute('src');
+        ref.mainImg.style.visibility = 'hidden';
+      }
+      if (dual && p.secondGeneral) {
+        const want2 = seatImg(p.secondGeneral.id);
+        if (ref.subImg.getAttribute('src') !== want2) ref.subImg.setAttribute('src', want2);
+        ref.subImg.style.visibility = '';
+        ref.subImg.style.objectPosition = artFocus(p.secondGeneral) + '% 13%';
+      } else {
+        ref.subImg.removeAttribute('src');
+        ref.subImg.style.visibility = 'hidden';
       }
 
       root.style.setProperty('--k', color);
@@ -2582,9 +2615,27 @@
         ref.hand.title = '手牌 ' + handCount;
       }
       setHTML(ref.hp, beadsHTML(Math.max(0, p.hp), p.maxHp, ''));
-      setHTML(ref.name, esc(displayName(p)) +
-        (p.secondGeneral ? '<span class="seat-sub">副 ' + esc(labelOfGeneral(p.secondGeneral)) + '</span>' : '') +
+      const mainName = displayName(p);
+      let nameHTML = esc(mainName);
+      if (p.secondGeneral) {
+        const shortSub = shortDualSub(g, mainName, p.secondGeneral);
+        nameHTML = '<span class="seat-name-dual"><b class="seat-main-name">' + esc(mainName) + '</b>' +
+          '<i>/</i><span class="seat-sub-name">' + esc(shortSub) + '</span></span>';
+      }
+      setHTML(ref.name, nameHTML +
         '<span class="seat-hpnum">♥ ' + Math.max(0, p.hp) + '/' + p.maxHp + '</span>');
+      // 双将名字完整显示：宽度不够时从当前字号向下微调（最低 7px），不用省略号截断
+      if (p.secondGeneral) {
+        ref.name.style.removeProperty('font-size');
+        let fs = parseFloat(global.getComputedStyle(ref.name).fontSize) || 12;
+        let guard = 0;
+        while (ref.name.scrollWidth > ref.name.clientWidth + 1 && fs > 7 && guard++ < 16) {
+          fs = Math.round((fs - 0.5) * 10) / 10;
+          ref.name.style.setProperty('font-size', fs + 'px', 'important');
+        }
+      } else {
+        ref.name.style.removeProperty('font-size');
+      }
       root.classList.toggle('is-hp-num', p.maxHp > 5);
       if (ref.kd.textContent !== (p.kingdom || (gen && gen.kingdom) || '')) {
         ref.kd.textContent = p.kingdom || (gen && gen.kingdom) || '';
@@ -2752,12 +2803,22 @@
     });
     const block = els.meSkills.closest ? els.meSkills.closest('.me-skills-block') : null;
     const panel = document.getElementById('human-panel');
+    // 技能块下方的装备/判定区高度要预留，否则分组展开会把它们顶出玩家区
+    let reserveH = 0;
+    if (block) {
+      let sib = block.nextElementSibling;
+      while (sib) {
+        const h = sib.getBoundingClientRect ? sib.getBoundingClientRect().height : 0;
+        if (h > 0) reserveH += h + 4;
+        sib = sib.nextElementSibling;
+      }
+    }
     const fits = function () {
       if (!block) return true;
       if (block.scrollHeight > block.clientHeight + 2) return false;
       if (panel) {
         const bb = block.getBoundingClientRect(), pb = panel.getBoundingClientRect();
-        if (bb.bottom > pb.bottom - 2) return false;
+        if (bb.bottom > pb.bottom - 2 - reserveH) return false;
       }
       return true;
     };
@@ -2788,15 +2849,42 @@
     const me = g.players[humanSeat];
     if (!me) return;
     const gen = me.general;
-    const artKey = gen ? (gen.id + '|' + gen.name) : 'none';
+    const humanPanel = document.getElementById('human-panel');
+    if (humanPanel) humanPanel.classList.toggle('is-dual-human', !!me.secondGeneral);
+    const artKey = gen ? [gen.id, gen.name, me.secondGeneral ? me.secondGeneral.id : '', me.secondGeneral ? me.secondGeneral.name : ''].join('|') : 'none';
     if (artKey !== meArtKey) {
       meArtKey = artKey;
-      els.meArt.innerHTML = gen
-        ? '<img src="' + bigImg(gen.id) + '" alt="" onerror="this.onerror=null;this.src=\'' + seatImg(gen.id) + '\'">'
-        : '';
+      if (!gen) {
+        els.meArt.innerHTML = '';
+      } else if (!me.secondGeneral) {
+        els.meArt.innerHTML = '<img src="' + bigImg(gen.id) + '" alt="" onerror="this.onerror=null;this.src=\'' + seatImg(gen.id) + '\'">';
+      } else {
+        // 玩家区头像同样左右分屏：左主将、右副将，中间细金线
+        els.meArt.innerHTML =
+          '<div class="pf-half is-main"><img src="' + bigImg(gen.id) + '" alt="" style="object-position:' + artFocus(gen) + '% 8%" onerror="this.onerror=null;this.src=\'' + seatImg(gen.id) + '\'"></div>' +
+          '<div class="pf-half is-sub"><img src="' + bigImg(me.secondGeneral.id) + '" alt="" style="object-position:' + artFocus(me.secondGeneral) + '% 8%" onerror="this.onerror=null;this.src=\'' + seatImg(me.secondGeneral.id) + '\'"></div>' +
+          '<i class="pf-split" aria-hidden="true"></i>';
+      }
     }
     const meLabel = gen ? labelOfGeneral(gen) : '—';
-    if (els.meName.textContent !== meLabel) els.meName.textContent = meLabel;
+    if (me.secondGeneral) {
+      const subLabel = shortDualSub(g, meLabel, me.secondGeneral);
+      const nameHTML = '<span class="pf-main-name">' + esc(meLabel) + '</span><i>/</i><span class="pf-sub-name">' + esc(subLabel) + '</span>';
+      if (els.meName.innerHTML !== nameHTML) els.meName.innerHTML = nameHTML;
+    } else if (els.meName.textContent !== meLabel) {
+      els.meName.textContent = meLabel;
+    }
+    els.meName.classList.toggle('is-dual-name', !!me.secondGeneral);
+    els.meName.style.removeProperty('font-size');
+    if (me.secondGeneral) {
+      // 玩家区「主将名 / 副将名」放不下时从当前字号向下微调（最低 13px），不截断名字
+      let fs = parseFloat(global.getComputedStyle(els.meName).fontSize) || 19;
+      let guard = 0;
+      while (els.meName.scrollWidth > els.meName.clientWidth + 1 && fs > 13 && guard++ < 14) {
+        fs = Math.round((fs - 0.5) * 10) / 10;
+        els.meName.style.setProperty('font-size', fs + 'px', 'important');
+      }
+    }
     els.meTitle.textContent = gen ? ((gen.title || '') + (me.secondGeneral ? ' · 副将 ' + me.secondGeneral.name : '')) : '';
     els.meKingdom.textContent = gen ? gen.kingdom : '';
     els.meKingdom.style.background = kingdomColor(gen && gen.kingdom);
@@ -2842,6 +2930,7 @@
       (pending.req.actions || []).forEach(function (a) { if (a.kind === 'skill') playTmpl[a.skill] = a; });
     }
     const skillsBlock = els.meSkills.closest ? els.meSkills.closest('.me-skills-block') : null;
+    if (skillsBlock) skillsBlock.classList.toggle('is-dual', !!me.secondGeneral);
     const skillSig = skills.join(',') + '|' + Object.keys(playTmpl).join(',') + '|' + me.alive + '|' + (pending && pending.req ? pending.req.type : '') + '|' + g.phase + '|' + skillsExpanded +
       '|g2:' + (me.secondGeneral ? me.secondGeneral.id : '') +
       '|in:' + (me.dualInactiveSkills || []).map(function (x) { return x.id; }).join(',') +
@@ -4078,6 +4167,14 @@
     const req = pending.req;
     const me = g && g.players ? g.players[humanSeat] : null;
     const duel = !!(g && g.mode === '1v1');
+    const dualStep = req.dualStep || '';
+    if (els.selectTitle) {
+      els.selectTitle.textContent = dualStep === 'main' ? '选择主将' : (dualStep === 'sub' ? '选择副将' : '选择武将');
+    }
+    if (els.selectHint) {
+      els.selectHint.textContent = dualStep === 'main' ? '点击卡片选择主将 · 长按查看完整描述'
+        : (dualStep === 'sub' ? '点击卡片选择副将 · 长按查看完整描述' : '点击卡片选择 · 长按查看完整描述');
+    }
 
     if (els.selectRole) {
       const roleText = selectRoleText(g, me);
@@ -4104,7 +4201,7 @@
       els.selectReason.hidden = !meaningful;
     }
 
-    const sig = (req.candidates || []).map(function (x) { return x.id; }).join(',');
+    const sig = dualStep + '|' + (req.candidates || []).map(function (x) { return x.id; }).join(',');
     if (sig !== selectSig) {
       selectSig = sig;
       selectIdx = -1;
@@ -4259,6 +4356,19 @@
     if (!card || !pending || pending.req.type !== 'chooseGeneral') return;
     const idx = Number(card.dataset.index);
     const req = pending.req;
+    if (req.dualStep) {
+      // 主公两步选将：每一步只选一名，已选再点取消
+      if (card.classList.contains('is-dual-disabled')) {
+        toast(card.dataset.banReason || '该武将不可选', true);
+        return;
+      }
+      const picked = dualSel.indexOf(idx);
+      if (picked >= 0) { dualSel = []; selectIdx = -1; updateSelectUI(); return; }
+      dualSel = [idx];
+      selectIdx = idx;
+      updateSelectUI();
+      return;
+    }
     if (req.dual) {
       const cands = req.candidates || [];
       const picked = dualSel.indexOf(idx);
@@ -4286,24 +4396,27 @@
     if (!els.generalRow) return;
     const req = pending && pending.req;
     const dual = !!(req && req.dual);
+    const dualStep = req && req.dualStep ? req.dualStep : '';
+    const subStep = dualStep === 'sub';
     const cands = (req && req.candidates) || [];
-    const first = dual && dualSel.length ? cands[dualSel[0]] : null;
+    const first = dual && !dualStep && dualSel.length ? cands[dualSel[0]] : null;
     Array.prototype.forEach.call(els.generalRow.children, function (el) {
       const i = Number(el.dataset.index);
       const on = dual ? dualSel.indexOf(i) >= 0 : i === selectIdx;
+      const isMainMark = !!dual && !!dualSel.length && dualSel[0] === i && !subStep;
+      const isSubMark = !!dual && ((subStep && dualSel[0] === i) || (!dualStep && dualSel[1] === i));
       el.classList.toggle('is-picked', on);
-      el.classList.toggle('is-dual-main', dual && dualSel[0] === i);
-      el.classList.toggle('is-dual-sub', dual && dualSel[1] === i);
+      el.classList.toggle('is-dual-main', isMainMark);
+      el.classList.toggle('is-dual-sub', isSubMark);
       const g = cands[i];
       let disabled = false, banReason = '';
       if (dual && !on && g) {
         const chooser = req.player || (game && game.players ? game.players[humanSeat] : null);
-        const subStep = req && req.dualStep === 'sub';
         const samePerson = !!(first && game.dualBaseName && game.dualBaseName(first) === game.dualBaseName(g));
         const taken = !!(game.personTakenByOther && game.personTakenByOther(g, chooser));
         if (samePerson || taken) {
           disabled = true; banReason = '同一人物';
-        } else if (!subStep && !first && g.pack === '神') {
+        } else if (!dualStep && !first && g.pack === '神') {
           // 神将只能做副将：未选主将前置灰并注明原因
           disabled = true; banReason = '神将只能做副将';
         } else if (first && game.dualForbidden && game.dualForbidden(first, g)) {
@@ -4321,11 +4434,19 @@
         if (banReason) reasonEl.textContent = banReason;
       }
       const mark = el.querySelector('.gc-picked-mark');
-      if (mark) mark.textContent = dual && dualSel[0] === i ? '主将' : (dual && dualSel[1] === i ? '副将' : '已选择');
+      if (mark) mark.textContent = isMainMark ? '主将' : (isSubMark ? '副将' : '已选择');
     });
-    if (els.btnGeneralConfirm) els.btnGeneralConfirm.disabled = dual ? dualSel.length !== 2 : (selectIdx < 0 || swapLock);
+    if (els.btnGeneralConfirm) {
+      els.btnGeneralConfirm.disabled = dualStep ? (selectIdx < 0 || swapLock) : (dual ? dualSel.length !== 2 : (selectIdx < 0 || swapLock));
+      els.btnGeneralConfirm.textContent = dualStep === 'main' ? '确定主将' : (dualStep === 'sub' ? '确定副将' : '确定出战');
+    }
     if (els.selectPicked) {
-      if (dual) {
+      if (dualStep) {
+        const g = cands[selectIdx];
+        els.selectPicked.innerHTML = g
+          ? ('已选：<b>' + esc(labelOfGeneral(g)) + '</b>（' + (subStep ? '副将' : '主将') + '）')
+          : '已选：—';
+      } else if (dual) {
         const names = dualSel.map((i) => cands[i]).filter(Boolean).map((x) => esc(labelOfGeneral(x)));
         // 底栏固定一行：双将用「已选：刘备（主） / 关羽（副）」紧凑写法，名字过长时整体省略而不是换行
         els.selectPicked.innerHTML = names.length
@@ -4336,9 +4457,9 @@
         els.selectPicked.innerHTML = g ? '已选：<b>' + esc(labelOfGeneral(g)) + '</b>' : '已选：—';
       }
     }
-    if (els.btnSwapDual) els.btnSwapDual.hidden = !(dual && dualSel.length === 2);
+    if (els.btnSwapDual) els.btnSwapDual.hidden = !(dual && !dualStep && dualSel.length === 2);
     if (els.selectDualHp) {
-      if (dual && dualSel.length === 2) {
+      if (dual && !dualStep && dualSel.length === 2) {
         els.selectDualHp.hidden = false;
         const a = cands[dualSel[0]], b = cands[dualSel[1]];
         let hp;
@@ -4350,6 +4471,7 @@
         els.selectDualHp.title = '体力 ' + hp + '（' + a.hp + '+' + b.hp + (game.mode === '5p' || game.mode === '8p' ? '−3' : '') + (isLord ? '+1' : '') + '）';
       } else { els.selectDualHp.hidden = true; }
     }
+    if (els.btnSwapCandidates) els.btnSwapCandidates.hidden = subStep;
     refreshSwapButton();
   }
 
@@ -4497,6 +4619,10 @@
     if (!pending || pending.req.type !== 'chooseGeneral' || selectIdx < 0) return;
     const req = pending.req;
     closeSelectDetail();
+    if (req.dualStep) {
+      resolveAnswer({ index: selectIdx });
+      return;
+    }
     if (req.dual) {
       if (dualSel.length !== 2) return;
       resolveAnswer({ index: dualSel[0], index2: dualSel[1] });

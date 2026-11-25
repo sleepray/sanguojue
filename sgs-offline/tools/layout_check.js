@@ -40,9 +40,9 @@ const OLD_MOBILE_IDS = ['792x323', '915x412', '997x448', '720x619'];
 const HIGH_RES_IDS = ['1067x480', '1280x576', '1600x720'];
 const MOBILE_LANDSCAPE = OLD_MOBILE_IDS.concat(HIGH_RES_IDS);
 const FULL_MODES = ['8p', '3v3'];
-const MINI_MODES = ['1v1', '5p'];
-const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar'];
-const MINI_SCENES = ['play5', 'target'];
+const MINI_MODES = ['1v1', '5p', '2v2'];
+const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual'];
+const MINI_SCENES = ['play5', 'target', 'dual'];
 const SELECTOR_TEXT = '.seat-name,.seat-role,.seat-hand,.seat-hp,.seat-distance,.tb-item,.tb-btn,.bar-title,.bar-sub,.skill-btn,.equip-slot,.gc-name,.gc-skill,.gc-skill-descs,.gc-pack,.modal-title,.modal-reason,.modal-body,.modal-foot,.option-btn,.rp-name,.rp-info,.rp-role,.result-title,.result-sub,.log-line,.wugu-card,.judge-card,.judge-meta,.pindian-card,.rescue-banner,.hand-reveal,#skill-banner,.select-title,.select-meta,.menu-label';
 const SELECTOR_INTERACTIVE = 'button,.btn,.tb-btn,.skill-btn,.equip-slot,.hand-card,.seat,.gc-skill,.role-mark-btn';
 const SELECTOR_KEY = '.seat,.hand-card,.hand,.hand-wrap,.action-bar,.topbar,.tb-right,.human,.human-left,.human-mid,.human-right,.modal,.modal-foot,.modal-body,.wugu-tray.is-on,.judge-overlay.is-on,.pindian-overlay.is-on,.rescue-banner.is-on,.hand-reveal.is-on,.settings-panel.is-open,.log-panel.is-open,.general-info-modal,.resume-overlay,.result-wrap,.result-player';
@@ -59,7 +59,7 @@ function args() {
 }
 const A = args();
 const full = !A.viewport && !A.scene && !A['before-shots'] && !A['after-shots'];
-const ONLY_MODE = A.mode && ['8p','3v3','1v1','5p'].indexOf(String(A.mode)) >= 0 ? String(A.mode) : null;
+const ONLY_MODE = A.mode && ['8p','3v3','1v1','5p','2v2'].indexOf(String(A.mode)) >= 0 ? String(A.mode) : null;
 const onlyVp = A.viewport ? VIEWPORTS.filter(v => v.id === A.viewport || String(v.width) === A.viewport) : VIEWPORTS;
 const onlyScene = A.scene && A.scene !== 'all' ? String(A.scene).split(',') : null;
 
@@ -763,6 +763,42 @@ async function runScene(page, vp, mode, scene, whitelist) {
       p.name = useGen.name;
       p.general.skills = (useGen.skills || []).slice();
       p.skills = (useGen.skills || []).slice();
+    }
+    if (scene === 'dual') {
+      // 双将座位分屏：全部玩家配两名武将，优先用名字最长的组合，覆盖底栏/角标挤压
+      const longPairs = ['卧龙诸葛亮', '张昭张纮', '颜良文丑', '孙尚香', '诸葛亮', '夏侯渊', '甄姬', '华佗', '甘宁', '吕蒙'];
+      const genOf = function (name) { return byName(name); };
+      g.players.forEach(function (q, idx) {
+        if (!q) return;
+        const mainGen = genOf(longPairs[(idx * 2) % longPairs.length]);
+        const subGen = genOf(longPairs[(idx * 2 + 1) % longPairs.length]);
+        if (!mainGen || !subGen) return;
+        q.general = Object.assign({}, mainGen);
+        q.general.skills = (mainGen.skills || []).slice();
+        q.skills = q.general.skills.slice();
+        q.name = mainGen.name;
+        q.secondGeneral = null;
+        q.dualInactiveSkills = [];
+        if (g.mergeSecondGeneral) g.mergeSecondGeneral(q, Object.assign({}, subGen, { skills: (subGen.skills || []).slice() }));
+        else { q.secondGeneral = subGen; q.skills = q.skills.concat(subGen.skills || []); }
+        if (g.mode === '1v1' || g.mode === '2v2' || g.mode === '3v3') {
+          q.skills = q.skills.filter(function (id) {
+            const meta = SKILLS[id];
+            if (meta && meta.lord) {
+              q.dualInactiveSkills.push({ id: id, name: meta.name || id, from: mainGen.name, reason: '该模式无主公技' });
+              return false;
+            }
+            return true;
+          });
+        }
+        let hp;
+        if (g.mode === '5p' || g.mode === '8p') hp = Math.max(1, mainGen.hp + subGen.hp - 3) + (q.role === 'lord' ? 1 : 0);
+        else hp = (mainGen.hp <= 3 && subGen.hp <= 3) ? 3 : 4;
+        q.maxHp = hp;
+        q.hp = Math.min(q.hp || hp, hp);
+        q.kingdom = mainGen.kingdom;
+        q.gender = mainGen.gender;
+      });
     }
     let n = scene === 'play1' ? 1 : scene === 'play10' ? 10 : scene === 'play15' ? 15 : scene === 'play20' ? 20 : scene === 'play34' ? 34 : 5;
     setHand(n);
