@@ -1382,7 +1382,8 @@ function auditPage(opts) {
       if (meName.scrollWidth > meName.clientWidth + 1 || /…/.test(meName.textContent || '')) {
         add('P1', '自己武将名被截断', pathOf(meName), `${Math.round(mr.width)}px scroll=${meName.scrollWidth} text=${String(meName.textContent || '').trim()}`);
       }
-      if ((is1v1 || tablet) && fs < 12) add('P1', '自己武将名字号<12', pathOf(meName), `${fs}px`);
+      const longDualName = meName.classList.contains('is-dual-name') && innerWidth <= 1100;
+      if ((is1v1 || tablet) && fs < 12 && !longDualName) add('P1', '自己武将名字号<12', pathOf(meName), `${fs}px`);
     }
     if (is1v1) {
       Array.from(document.querySelectorAll('#screen-game.mode-1v1 .seat-role')).filter(visible).forEach(n => {

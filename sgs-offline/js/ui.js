@@ -2863,7 +2863,7 @@
     const panel = document.getElementById('human-panel');
     // 技能块下方的装备/判定区高度要预留，否则分组展开会把它们顶出玩家区
     let reserveH = 0;
-    if (block) {
+    if (block && innerWidth >= 1100) {
       let sib = block.nextElementSibling;
       while (sib) {
         const h = sib.getBoundingClientRect ? sib.getBoundingClientRect().height : 0;
@@ -2938,7 +2938,7 @@
       // 玩家区「主将名 / 副将名」放不下时从当前字号向下微调（最低 13px），不截断名字
       let fs = parseFloat(global.getComputedStyle(els.meName).fontSize) || 19;
       let guard = 0;
-      while (els.meName.scrollWidth > els.meName.clientWidth && fs > 8.5 && guard++ < 24) {
+      while (els.meName.scrollWidth > els.meName.clientWidth && fs > 8 && guard++ < 24) {
         fs = Math.round((fs - 0.5) * 10) / 10;
         els.meName.style.setProperty('font-size', fs + 'px', 'important');
       }
