@@ -200,21 +200,22 @@
           const idx = this.rand(nonLord.length);
           extra.push(nonLord.splice(idx, 1)[0]);
         }
-        const lordCandidates = lordBase.concat(extra);
-        this._lordCandidatesFixed = lordBase.length;
+        const lordCandidates = this.dedupeByPerson(lordBase.concat(extra));
+        // 固定段 = 去重后仍带主公技的武将数（去重可能少掉同人物的另一个版本）
+        this._lordCandidatesFixed = lordCandidates.filter((g) => this.hasLordSkill(g)).length;
         // 抽出主公候选后，其余武将先给其他人；主公未选中的主公武将仍在池中，
-        // 可在主公选将后进入他人候选（由 syncOtherCandidatesAfterLord 负责补位）。
+        // 可在主公选将后进入他人候选（由 syncCandidatesAfterPick 负责补位）。
         const extraIds = new Set(extra.map((g) => g.id));
         const rest = pool.filter((g) => !extraIds.has(g.id));
         const lordSeat = roles.indexOf('lord');
         let k = 0;
         for (let seat = 0; seat < n; seat++) {
           if (seat === lordSeat) { candidates[seat] = lordCandidates.slice(); continue; }
-          candidates[seat] = rest.slice(k * per, (k + 1) * per);
+          candidates[seat] = this.fillCandidates(rest.slice(k * per, (k + 1) * per), rest, per);
           k++;
         }
       } else {
-        for (let i = 0; i < n; i++) candidates.push(pool.slice(i * per, (i + 1) * per));
+        for (let i = 0; i < n; i++) candidates.push(this.fillCandidates(pool.slice(i * per, (i + 1) * per), pool, per));
       }
       this.players = [];
       for (let seat = 0; seat < n; seat++) {
@@ -257,9 +258,54 @@
     }
 
     // ---------------- 双将公共 ----------------
+    // 人物名：不同版本（标准 / 界 / SP / 谋 / 神）算同一人物，如「神·关羽」=「关羽」。
     dualBaseName(g) {
       if (!g) return '';
-      return String(g.name || '').replace(/^(界|神|SP|谋)/, '');
+      return String(g.name || '').replace(/^(界|神|SP|谋)[·.]?/, '');
+    }
+
+    // 同一人物在整局只能出现一次：候选列表内按人物去重，保留首个版本。
+    dedupeByPerson(list) {
+      const seen = new Set(), out = [];
+      for (const g of (list || [])) {
+        if (!g) continue;
+        const k = this.dualBaseName(g);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(g);
+      }
+      return out;
+    }
+
+    // 候选分档：先按人物去重，数量不足 per 时从整池顺序补足（补位也保持列表内人物唯一）
+    fillCandidates(slice, source, per) {
+      const list = this.dedupeByPerson(slice);
+      if (per <= 0 || list.length >= per) return list;
+      const seen = new Set(list.map((g) => this.dualBaseName(g)));
+      for (const g of (source || [])) {
+        if (list.length >= per) break;
+        const k = this.dualBaseName(g);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        list.push(g);
+      }
+      return list;
+    }
+
+    // 本局已被其他玩家选走的人物名集合
+    takenPersons(exceptPlayer) {
+      const set = new Set();
+      for (const p of (this.players || [])) {
+        if (!p || p === exceptPlayer) continue;
+        for (const g of [p.general, p.secondGeneral]) if (g) set.add(this.dualBaseName(g));
+      }
+      return set;
+    }
+
+    // 某武将的人物是否已被其他玩家选走（供选将界面置灰 / 点击拦截）
+    personTakenByOther(g, self) {
+      if (!g) return false;
+      return this.takenPersons(self).has(this.dualBaseName(g));
     }
 
     dualForbidden(a, b) {
@@ -356,20 +402,25 @@
         if (per <= 0) return fail('没有更多可换的武将', per);
       }
       const used = new Set();
+      const usedPersons = new Set();
       for (const p of this.players) {
         if (p === player) continue;
         // 主公已选定后，未选中的主公武将已回池：只排除其已选武将，不再占用整批候选
         if (p.general && p.role === 'lord') {
           used.add(p.general.id);
+          usedPersons.add(this.dualBaseName(p.general));
+          if (p.secondGeneral) { used.add(p.secondGeneral.id); usedPersons.add(this.dualBaseName(p.secondGeneral)); }
           continue;
         }
         for (const g of (p.candidates || [])) used.add(g.id);
-        if (p.general) used.add(p.general.id);
-        if (p.secondGeneral) used.add(p.secondGeneral.id);
+        if (p.general) { used.add(p.general.id); usedPersons.add(this.dualBaseName(p.general)); }
+        if (p.secondGeneral) { used.add(p.secondGeneral.id); usedPersons.add(this.dualBaseName(p.secondGeneral)); }
       }
       // 当前这一批也排除；旧批仍留在总池里，下一轮可重新抽到
       for (const g of current) used.add(g.id);
-      const pool = this.candidatePool().filter((g) => !used.has(g.id));
+      // 同一人物全场唯一：已被选走的人物不再进入候选（不同版本一并排除）
+      const pool = this.dedupeByPerson(this.candidatePool())
+        .filter((g) => !used.has(g.id) && !usedPersons.has(this.dualBaseName(g)));
       if (pool.length < per) return fail('没有更多可换的武将', per);
       return { ok: true, reason: '', per: per, pool: pool, lordFixed: identityLord ? lordFixed : null };
     }
@@ -389,9 +440,17 @@
       }
       const pool = st.pool.slice();
       const picked = [];
-      while (picked.length < st.per) {
+      const pickedPersons = new Set();
+      while (picked.length < st.per && pool.length) {
         const idx = this.rand(pool.length);
-        picked.push(pool.splice(idx, 1)[0]);
+        const g = pool.splice(idx, 1)[0];
+        const k = this.dualBaseName(g);
+        if (pickedPersons.has(k)) continue;
+        pickedPersons.add(k);
+        picked.push(g);
+      }
+      if (picked.length < st.per) {
+        return { ok: false, candidates: player && Array.isArray(player.candidates) ? player.candidates.slice() : [], reason: '没有更多可换的武将' };
       }
       const fixed = st.lordFixed != null ? player.candidates.slice(0, st.lordFixed) : null;
       player.candidates = fixed ? fixed.concat(picked) : picked;
@@ -402,40 +461,55 @@
       return { ok: true, candidates: player.candidates.slice(), reason: '' };
     }
 
-    // 主公选完后：其他玩家候选剔除主公已选武将，并从池中补足（未选中的主公武将可回池补入）
-    syncOtherCandidatesAfterLord(lord) {
-      if (!this._isIdentityDraft || !lord || !lord.general) return;
+    // 一名玩家选定后：把其人物从其他玩家候选里剔除，并从池中补足（同名人物全场唯一）。
+    // 兼容旧入口：主公选完后的同步仍可调用 syncOtherCandidatesAfterLord。
+    syncCandidatesAfterPick(picker) {
+      if (!picker || !picker.general) return;
       const per = this._draftPer || 0;
-      const used = new Set([lord.general.id]);
-      if (lord.secondGeneral) used.add(lord.secondGeneral.id);
+      if (!this._draftTaken) this._draftTaken = new Set();
+      for (const g of [picker.general, picker.secondGeneral]) if (g) this._draftTaken.add(this.dualBaseName(g));
       for (const p of this.players) {
-        if (p === lord) continue;
-        p.candidates = (p.candidates || []).filter((g) => g.id !== lord.general.id && (!lord.secondGeneral || g.id !== lord.secondGeneral.id));
-        for (const g of p.candidates) used.add(g.id);
+        if (p === picker || p.general) continue;
+        const seen = new Set();
+        p.candidates = (p.candidates || []).filter((g) => {
+          const k = this.dualBaseName(g);
+          if (this._draftTaken.has(k) || seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
       }
       for (const p of this.players) {
-        if (p === lord) continue;
+        if (p === picker || p.general) continue;
         let guard = 0;
-        while (p.candidates.length < per && guard++ < 40) {
-          const pool = this.candidatePool().filter((g) => !used.has(g.id));
+        while (p.candidates.length < per && guard++ < 80) {
+          const seen = new Set(p.candidates.map((g) => this.dualBaseName(g)));
+          const pool = this.dedupeByPerson(this.candidatePool())
+            .filter((g) => {
+              const k = this.dualBaseName(g);
+              return !this._draftTaken.has(k) && !seen.has(k);
+            });
           if (!pool.length) break;
-          const idx = this.rand(pool.length);
-          const g = pool[idx];
-          p.candidates.push(g);
-          used.add(g.id);
+          p.candidates.push(pool[this.rand(pool.length)]);
         }
       }
     }
 
+    syncOtherCandidatesAfterLord(lord) {
+      this.syncCandidatesAfterPick(lord);
+    }
+
     async draft() {
-      // 身份局主公先选；其他人随后（候选已由 syncOtherCandidatesAfterLord 剔除主公已选）
+      // 身份局主公先选；其他人随后（候选已由 syncCandidatesAfterPick 剔除主公已选）
       const identity = this._isIdentityDraft;
       const lord = identity ? this.players.find((p) => p.role === 'lord') : null;
       const order = identity && lord ? [lord].concat(this.players.filter((p) => p !== lord)) : this.players;
+      this._draftTaken = new Set();
       for (const p of order) {
         let choice = 0, choice2 = -1;
         const dual = this.dualMode;
         const godsAllowed = dual && this.dualGod && (this.mode === '5p' || this.mode === '8p');
+        // 已被前面玩家选走的人物不再进入本次选择（候选同步是主路径，这里兜底）
+        p.candidates = this.dedupeByPerson(p.candidates).filter((g) => !this._draftTaken.has(this.dualBaseName(g)));
         const pairValid = (i, j) => {
           const a = p.candidates[i], b = p.candidates[j];
           if (!a || !b || i === j) return false;
@@ -488,7 +562,7 @@
           if (choice2 >= 0) g2 = p.candidates[choice2];
         }
         this.initGeneral(p, g, g2);
-        if (identity && p === lord) this.syncOtherCandidatesAfterLord(p);
+        this.syncCandidatesAfterPick(p);
       }
       this.emit();
     }

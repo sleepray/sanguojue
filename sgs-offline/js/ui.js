@@ -4182,6 +4182,11 @@
       if (dualSel.length >= 2) { toast('最多选择两名武将', true); return; }
       const a = dualSel.length ? cands[dualSel[0]] : null;
       const b = cands[idx];
+      const chooser = req.player || (game && game.players ? game.players[humanSeat] : null);
+      if (game && game.personTakenByOther && game.personTakenByOther(b, chooser)) {
+        toast('同一人物本局只能出现一次', true);
+        return;
+      }
       if (!a && b && b.pack === '神') { toast('双将中神将只能做副将', true); return; }
       if (a && (game.dualForbidden(a, b) || (a.name || '').replace(/^[界神SP谋]/, '') === (b.name || '').replace(/^[界神SP谋]/, ''))) { toast('这两名武将不能组成双将', true); return; }
       dualSel.push(idx);
@@ -4207,9 +4212,13 @@
       el.classList.toggle('is-dual-sub', dual && dualSel[1] === i);
       const g = cands[i];
       let disabled = false;
-      if (dual && !on && first && g) {
-        disabled = !!(game.dualForbidden && game.dualForbidden(first, g)) ||
-          (first.name || '').replace(/^[界神SP谋]/, '') === (g.name || '').replace(/^[界神SP谋]/, '');
+      if (dual && !on && g) {
+        const chooser = req.player || (game && game.players ? game.players[humanSeat] : null);
+        disabled = !!(game.personTakenByOther && game.personTakenByOther(g, chooser));
+        if (!disabled && first) {
+          disabled = !!(game.dualForbidden && game.dualForbidden(first, g)) ||
+            (first.name || '').replace(/^[界神SP谋]/, '') === (g.name || '').replace(/^[界神SP谋]/, '');
+        }
       }
       el.classList.toggle('is-dual-disabled', disabled);
       el.setAttribute('aria-disabled', disabled ? 'true' : 'false');

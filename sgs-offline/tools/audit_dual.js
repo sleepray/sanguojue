@@ -134,5 +134,72 @@ function initPair(mode, aName, bName, opt = {}) {
   g.initGeneral(p, gen('刘备'), gen('孙权'));
   t('D7 地主双将体力 4', p.maxHp === 4, 'maxHp=' + p.maxHp);
 }
-console.log('\nSUMMARY pass=' + pass + ' fail=' + fail + ' total=' + (pass + fail));
-process.exit(fail ? 1 : 0);
+// D8 全场同一人物只能出现一次（标准/界/SP/神按人物名合并），5 模式 × 200 次开局
+// 覆盖双将与单将：候选列表内不重复、最终阵容跨玩家不重复。
+async function d8() {
+  const person = (g) => String((g && g.name) || '').replace(/^(界|神|SP|谋)[·.]?/, '');
+  const packs = ['标准', '风', '火', '林', '山', '神', 'extras'];
+  const runMode = async (mode, dual) => {
+    let badCand = 0, badPick = 0, badExample = '';
+    for (let seed = 1; seed <= 200; seed++) {
+      const g = new SGS.Game({ mode, dual, dualGod: false, humanSeat: -1, seed, packs, onUpdate() {} });
+      g.pause = async () => {};
+      g.setup();
+      for (const p of g.players) {
+        const seen = new Set();
+        for (const c of (p.candidates || [])) {
+          const k = person(c);
+          if (seen.has(k)) { badCand++; badExample = badExample || (mode + ' seed' + seed + ' 候选 ' + k); }
+          seen.add(k);
+        }
+      }
+      await g.draft();
+      const seen = new Set();
+      for (const p of g.players) {
+        for (const gg of [p.general, p.secondGeneral]) {
+          if (!gg) continue;
+          const k = person(gg);
+          if (seen.has(k)) { badPick++; badExample = badExample || (mode + ' seed' + seed + ' 阵容 ' + k); }
+          seen.add(k);
+        }
+      }
+    }
+    t('D8 ' + mode + (dual ? ' 双将' : ' 单将') + ' 200 局无重复人物',
+      badCand === 0 && badPick === 0,
+      'candDup=' + badCand + ' pickDup=' + badPick + (badExample ? ' 例：' + badExample : ''));
+  };
+  for (const mode of ['5p', '8p', '2v2', '3v3', '1v1']) await runMode(mode, true);
+  for (const mode of ['5p', '8p', '2v2', '3v3', '1v1']) await runMode(mode, false);
+
+  // D8b 主公选刘备后：其他角色候选与最终阵容都不得再出现刘备（标准/界/神任一版本）
+  let found = 0, bad = '', checked = 0;
+  for (let seed = 1; seed <= 120 && found < 20; seed++) {
+    const g = new SGS.Game({ mode: '5p', dual: true, dualGod: true, humanSeat: -1, seed, packs, onUpdate() {} });
+    g.pause = async () => {};
+    g.setup();
+    const lord = g.players.find((p) => p.role === 'lord');
+    if (!lord || !(lord.candidates || []).some((c) => person(c) === '刘备')) continue;
+    const liu = lord.candidates.find((c) => person(c) === '刘备');
+    const mate = lord.candidates.find((c) => person(c) !== '刘备' && !g.dualForbidden(liu, c));
+    if (!mate) continue;
+    found++;
+    g.initGeneral(lord, liu, mate);
+    g.syncCandidatesAfterPick(lord);
+    for (const p of g.players) {
+      if (p === lord) continue;
+      checked++;
+      if ((p.candidates || []).some((c) => person(c) === '刘备')) bad = 'seed' + seed + ' 候选仍有刘备';
+      if (person(p.general) === '刘备' || person(p.secondGeneral) === '刘备') bad = 'seed' + seed + ' 阵容仍有刘备';
+    }
+  }
+  t('D8b 主公刘备后其他角色候选/阵容无刘备', found >= 20 && !bad,
+    '样本=' + found + ' 检查角色=' + checked + (bad ? ' ' + bad : ' 无刘备'));
+}
+
+d8().then(() => {
+  console.log('\nSUMMARY pass=' + pass + ' fail=' + fail + ' total=' + (pass + fail));
+  process.exit(fail ? 1 : 0);
+}).catch((err) => {
+  console.error(err && err.stack || err);
+  process.exit(1);
+});
