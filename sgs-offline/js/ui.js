@@ -4230,7 +4230,10 @@
     if (els.selectPicked) {
       if (dual) {
         const names = dualSel.map((i) => cands[i]).filter(Boolean).map((x) => esc(labelOfGeneral(x)));
-        els.selectPicked.innerHTML = names.length ? ('已选：<b>主将 ' + names[0] + '</b>' + (names[1] ? ' · <b>副将 ' + names[1] + '</b>' : '')) : '已选：—';
+        // 底栏固定一行：双将用「已选：刘备（主） / 关羽（副）」紧凑写法，名字过长时整体省略而不是换行
+        els.selectPicked.innerHTML = names.length
+          ? ('已选：<b>' + names[0] + '</b>（主）' + (names[1] ? ' / <b>' + names[1] + '</b>（副）' : ''))
+          : '已选：—';
       } else {
         const g = cands[selectIdx];
         els.selectPicked.innerHTML = g ? '已选：<b>' + esc(labelOfGeneral(g)) + '</b>' : '已选：—';
@@ -4245,7 +4248,9 @@
         const isLord = game.players && game.players[humanSeat] && game.players[humanSeat].role === 'lord';
         if (game.mode === '5p' || game.mode === '8p') hp = Math.max(1, a.hp + b.hp - 3) + (isLord ? 1 : 0);
         else hp = (a.hp <= 3 && b.hp <= 3) ? 3 : 4;
-        els.selectDualHp.textContent = '体力预览 ' + hp + '（' + a.hp + '+' + b.hp + (game.mode === '5p' || game.mode === '8p' ? '−3' : '') + (isLord ? '+1' : '') + '）';
+        // 底栏空间有限：只显示结论，完整公式放 title / 详情里
+        els.selectDualHp.textContent = '体力预览 ' + hp;
+        els.selectDualHp.title = '体力 ' + hp + '（' + a.hp + '+' + b.hp + (game.mode === '5p' || game.mode === '8p' ? '−3' : '') + (isLord ? '+1' : '') + '）';
       } else { els.selectDualHp.hidden = true; }
     }
     refreshSwapButton();

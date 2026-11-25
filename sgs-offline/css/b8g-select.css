@@ -385,11 +385,16 @@
 #screen-select .sel-foot {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  /* 返回 | 已选+体力（弹性） | 体力预览 | 操作组：四个子元素固定一行，不换行 */
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
   padding-top: 2px;
 }
+
+/* .btn 自带 display:inline-flex 会覆盖 UA 的 [hidden]{display:none}，
+   导致「交换主副」在未选满两张时仍占位并把操作组挤到第二行 */
+#screen-select .sel-foot .btn[hidden] { display: none; }
 
 #screen-select .sel-foot .btn {
   height: 44px;

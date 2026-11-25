@@ -5104,7 +5104,7 @@ function pageState() {
       assert(r.info.second, '未选中副将：' + JSON.stringify(r.info));
       assert(r.info.general !== r.info.second, '主副将相同：' + r.info.general + '/' + r.info.second);
       assert(r.swapVisible, '未显示交换主副按钮');
-      assert(r.picked.indexOf('主将') >= 0 && r.picked.indexOf('副将') >= 0, '已选文案异常：' + r.picked);
+      assert(r.picked.indexOf('（主）') >= 0 && r.picked.indexOf('（副）') >= 0, '已选文案异常：' + r.picked);
       assert(r.info.maxHp >= 2 && r.info.maxHp <= 7, '双将体力异常：' + r.info.hp + '/' + r.info.maxHp);
       assert(r.info.seatSub.indexOf('副 ') >= 0, '座位未显示副将：' + r.info.seatSub);
       assert(r.info.title.indexOf('副将') >= 0, '玩家区标题未显示副将：' + r.info.title);
