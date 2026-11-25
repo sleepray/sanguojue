@@ -2679,6 +2679,110 @@
   }
 
   /* ---------- 自己 ---------- */
+  // 技能列：双将按主/副分组；副将主公技灰显划线并注明不生效；
+  // 默认按实际可用高度尽量展开，放不下才折叠为「更多技能」。
+  function skillItemsOf(me) {
+    const gen = me.general, gen2 = me.secondGeneral;
+    const mainSk = gen ? (gen.skills || []).slice() : [];
+    const subSk = gen2 ? (gen2.skills || []).slice() : [];
+    const active = (me.skills || mainSk).slice();
+    const inactive = (me.dualInactiveSkills || []).slice();
+    const groups = [];
+    const mainName = gen ? labelOfGeneral(gen) : '';
+    const subName = gen2 ? labelOfGeneral(gen2) : '';
+    if (gen2) {
+      groups.push({ label: '主将 · ' + mainName, from: 'main', ids: [], inactive: [] });
+      groups.push({ label: '副将 · ' + subName, from: 'sub', ids: [], inactive: [] });
+    } else {
+      groups.push({ label: '', from: 'main', ids: [], inactive: [] });
+    }
+    const main = groups[0], sub = groups[1] || null;
+    const seen = new Set();
+    const addActive = (id, from) => {
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      const group = from === 'sub' && sub ? sub : main;
+      group.ids.push(id);
+    };
+    active.forEach(function (id) {
+      if (mainSk.indexOf(id) >= 0) addActive(id, 'main');
+      else if (gen2 && subSk.indexOf(id) >= 0) addActive(id, 'sub');
+      else addActive(id, gen2 ? 'sub' : 'main'); // 地主/农民附加技能等非武将技能
+    });
+    inactive.forEach(function (x) {
+      if (!x || !x.id || seen.has('in:' + x.id)) return;
+      seen.add('in:' + x.id);
+      const fromMain = !gen2 || x.from === (gen && gen.name) || x.from === mainName;
+      const group = fromMain ? main : (sub || main);
+      group.inactive.push(x);
+    });
+    return groups.filter(function (group) { return group.ids.length || group.inactive.length; });
+  }
+
+  function renderSkillList(me, playTmpl) {
+    const groups = skillItemsOf(me);
+    const totalSkills = groups.reduce(function (n, group) { return n + group.ids.length + group.inactive.length; }, 0);
+    if (!totalSkills) {
+      setHTML(els.meSkills, '<span class="judge-empty">无</span>');
+      return;
+    }
+    const skillHTML = function (id, inactiveInfo, from) {
+      const meta = (typeof SKILLS !== 'undefined' && SKILLS[id]) || {};
+      const desc = skillDesc(id);
+      const tip = skillName(id) + (desc ? '：' + desc : '') +
+        (inactiveInfo ? '（' + (inactiveInfo.reason || '副将主公技不生效') + '）' : '');
+      if (inactiveInfo) {
+        return '<div class="skill-row skill-btn is-inactive" data-skill="' + esc(id) + '" data-tip="' + esc(tip) + '" role="button" tabindex="0">' +
+          '<span class="sk-name">' + esc(skillName(id)) +
+          '<em class="sk-note">' + esc(inactiveInfo.reason || '副将主公技不生效') + '</em></span>' +
+          '<span class="sk-info" data-info="1" title="查看说明">ⓘ</span></div>';
+      }
+      const ready = !!playTmpl[id] && me.alive;
+      const active = !!meta.active;
+      return '<div class="skill-row skill-btn' + (active ? ' is-active' : ' is-passive') + (ready ? ' is-ready' : '') +
+        '" data-skill="' + esc(id) + '" data-tip="' + esc(tip) + '" role="button" tabindex="0">' +
+        '<span class="sk-name">' + esc(skillName(id)) + '</span>' +
+        '<span class="sk-info" data-info="1" title="查看说明">ⓘ</span></div>';
+    };
+    const items = [];
+    groups.forEach(function (group) {
+      if (group.label) items.push({ kind: 'group', label: group.label });
+      group.ids.forEach(function (id) { items.push({ kind: 'skill', id: id, from: group.from }); });
+      group.inactive.forEach(function (x) { items.push({ kind: 'inactive', info: x, from: group.from }); });
+    });
+    const block = els.meSkills.closest ? els.meSkills.closest('.me-skills-block') : null;
+    const panel = document.getElementById('human-panel');
+    const fits = function () {
+      if (!block) return true;
+      if (block.scrollHeight > block.clientHeight + 2) return false;
+      if (panel) {
+        const bb = block.getBoundingClientRect(), pb = panel.getBoundingClientRect();
+        if (bb.bottom > pb.bottom - 2) return false;
+      }
+      return true;
+    };
+    const paint = function (list, hidden) {
+      let html = list.map(function (item) {
+        if (item.kind === 'group') return '<div class="skill-group-title">' + esc(item.label) + '</div>';
+        if (item.kind === 'inactive') return skillHTML(item.info.id, item.info, item.from);
+        return skillHTML(item.id, null, item.from);
+      }).join('');
+      if (hidden > 0) html += '<div class="skill-more" data-more-skills="1">更多技能（' + hidden + '）</div>';
+      else if (skillsExpanded && totalSkills > 4) html += '<div class="skill-more" data-more-skills="1">收起技能</div>';
+      els.meSkills.innerHTML = html;
+    };
+    if (skillsExpanded) { paint(items, 0); return; }
+    // 从完整列表往下裁，直到不溢出玩家区；组标题不单独保留
+    for (let n = items.length; n >= 0; n--) {
+      const list = items.slice(0, n);
+      while (list.length && list[list.length - 1].kind === 'group') list.pop();
+      const shownSkills = list.filter(function (x) { return x.kind !== 'group'; }).length;
+      const hidden = totalSkills - shownSkills;
+      paint(list, hidden);
+      if (fits()) return;
+    }
+  }
+
   function renderMe(g) {
     if (!els.meName) return;
     const me = g.players[humanSeat];
@@ -2737,36 +2841,15 @@
     if (pending && pending.req && pending.req.type === 'play') {
       (pending.req.actions || []).forEach(function (a) { if (a.kind === 'skill') playTmpl[a.skill] = a; });
     }
-    const skillSig = skills.join(',') + '|' + Object.keys(playTmpl).join(',') + '|' + me.alive + '|' + (pending && pending.req ? pending.req.type : '') + '|' + g.phase + '|' + skillsExpanded;
+    const skillsBlock = els.meSkills.closest ? els.meSkills.closest('.me-skills-block') : null;
+    const skillSig = skills.join(',') + '|' + Object.keys(playTmpl).join(',') + '|' + me.alive + '|' + (pending && pending.req ? pending.req.type : '') + '|' + g.phase + '|' + skillsExpanded +
+      '|g2:' + (me.secondGeneral ? me.secondGeneral.id : '') +
+      '|in:' + (me.dualInactiveSkills || []).map(function (x) { return x.id; }).join(',') +
+      '|bh:' + Math.round((skillsBlock ? skillsBlock.clientHeight : 0) / 8) +
+      '|vp:' + window.innerWidth + 'x' + window.innerHeight;
     if (skillSig !== last.skillSig) {
       last.skillSig = skillSig;
-      if (!skills.length) {
-        setHTML(els.meSkills, '<span class="judge-empty">无</span>');
-      } else {
-        // 技能列按实际可用高度折叠：平板/桌面优先显示 4 行，短横屏 2 行；
-        // 只有确实放不下才出现「更多技能」，且计数与实际隐藏数一致。
-        let maxShow = 2;
-        const skillsBlock = els.meSkills.closest ? els.meSkills.closest('.me-skills-block') : null;
-        const blockH = skillsBlock ? skillsBlock.clientHeight : 0;
-        if (window.innerWidth >= 1200 || blockH >= 190) maxShow = 4;
-        else if (blockH >= 140) maxShow = 3;
-        if (skills.length <= maxShow) maxShow = skills.length;
-        const shown = skillsExpanded ? skills : skills.slice(0, maxShow);
-        els.meSkills.innerHTML = shown.map(function (id) {
-          const meta = (typeof SKILLS !== 'undefined' && SKILLS[id]) || {};
-          const ready = !!playTmpl[id] && me.alive;
-          const active = !!meta.active;
-          const desc = skillDesc(id);
-          const tip = skillName(id) + (desc ? '：' + desc : '');
-          return '<div class="skill-row skill-btn' + (active ? ' is-active' : ' is-passive') + (ready ? ' is-ready' : '') +
-            '" data-skill="' + esc(id) + '" data-tip="' + esc(tip) + '" role="button" tabindex="0">' +
-            '<span class="sk-name">' + esc(skillName(id)) +
-              (me.secondGeneral ? '<em class="sk-from">' + ((me.general && (me.general.skills || []).includes(id)) ? '主' : '副') + '</em>' : '') + '</span>' +
-            '<span class="sk-info" data-info="1" title="查看说明">ⓘ</span></div>';
-        }).join('') + (skills.length > shown.length && !skillsExpanded
-          ? '<div class="skill-more" data-more-skills="1">更多技能（' + (skills.length - shown.length) + '）</div>'
-          : '');
-      }
+      renderSkillList(me, playTmpl);
     }
 
     // 装备
@@ -4061,6 +4144,7 @@
       '<span class="gc-skills">' + descHTML + '</span>' +
       '</span>' +
       '<span class="gc-picked-mark">已选择</span>' +
+      '<span class="gc-disabled-reason" hidden></span>' +
       '</button>';
   }
 
@@ -4211,18 +4295,31 @@
       el.classList.toggle('is-dual-main', dual && dualSel[0] === i);
       el.classList.toggle('is-dual-sub', dual && dualSel[1] === i);
       const g = cands[i];
-      let disabled = false;
+      let disabled = false, banReason = '';
       if (dual && !on && g) {
         const chooser = req.player || (game && game.players ? game.players[humanSeat] : null);
-        disabled = !!(game.personTakenByOther && game.personTakenByOther(g, chooser));
-        if (!disabled && first) {
-          disabled = !!(game.dualForbidden && game.dualForbidden(first, g)) ||
-            (first.name || '').replace(/^[界神SP谋]/, '') === (g.name || '').replace(/^[界神SP谋]/, '');
+        const subStep = req && req.dualStep === 'sub';
+        const samePerson = !!(first && game.dualBaseName && game.dualBaseName(first) === game.dualBaseName(g));
+        const taken = !!(game.personTakenByOther && game.personTakenByOther(g, chooser));
+        if (samePerson || taken) {
+          disabled = true; banReason = '同一人物';
+        } else if (!subStep && !first && g.pack === '神') {
+          // 神将只能做副将：未选主将前置灰并注明原因
+          disabled = true; banReason = '神将只能做副将';
+        } else if (first && game.dualForbidden && game.dualForbidden(first, g)) {
+          disabled = true; banReason = '与' + labelOfGeneral(first) + '禁配';
         }
       }
       el.classList.toggle('is-dual-disabled', disabled);
       el.setAttribute('aria-disabled', disabled ? 'true' : 'false');
       el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      el.title = banReason || '';
+      el.setAttribute('data-ban-reason', banReason || '');
+      const reasonEl = el.querySelector('.gc-disabled-reason');
+      if (reasonEl) {
+        reasonEl.hidden = !banReason;
+        if (banReason) reasonEl.textContent = banReason;
+      }
       const mark = el.querySelector('.gc-picked-mark');
       if (mark) mark.textContent = dual && dualSel[0] === i ? '主将' : (dual && dualSel[1] === i ? '副将' : '已选择');
     });
