@@ -386,11 +386,38 @@
       return this.dualFilterPool(pool);
     }
 
+    // 身份局双将主公第二步（副将）候选：非主公技武将，数量同其他角色候选数。
+    // 动态生成，不写回 player.candidates（第一步的主将候选保持不变）。
+    // 按人物去重，排除第一步主将候选里的全部人物、主公已选主将、其他角色已选人物；
+    // 已选主将确定后再过滤掉与其禁配的武将，保证第二步只能选合法配将。
+    lordSubCandidates(lord, mainGeneral) {
+      if (!this._isIdentityDraft || !lord) return [];
+      const per = this._draftPer || 0;
+      if (per <= 0) return [];
+      const exclude = new Set();
+      for (const g of (lord.candidates || [])) exclude.add(this.dualBaseName(g));
+      for (const g of [lord.general, lord.secondGeneral, mainGeneral]) if (g) exclude.add(this.dualBaseName(g));
+      for (const p of this.players) {
+        if (!p || p === lord) continue;
+        for (const g of [p.general, p.secondGeneral]) if (g) exclude.add(this.dualBaseName(g));
+      }
+      for (const k of (this._draftTaken || [])) exclude.add(k);
+      const pool = this.dedupeByPerson(this.shuffle(this.candidatePool().slice()))
+        .filter((g) => g && !this.hasLordSkill(g) && !exclude.has(this.dualBaseName(g)));
+      const legal = mainGeneral ? pool.filter((g) => !this.dualForbidden(mainGeneral, g)) : pool;
+      return legal.slice(0, per);
+    }
+
     // 换一批的只读校验：返回 { ok, reason, per, pool }；pool 是本次可抽取的池。
     candidateSwapState(player) {
       const fail = (reason, per) => ({ ok: false, reason: reason, per: per || 0, pool: null });
       if (!player || !this.players || this.players.indexOf(player) < 0) return fail('玩家不存在');
       if (!player.isHuman) return fail('只有人类玩家可以换一批');
+      // 主公两步选将的第二步：候选是动态生成的副将列表，不能在这里换第一步的主将候选
+      if (this.pendingRequest && this.pendingRequest.type === 'chooseGeneral' &&
+          this.pendingRequest.player === player && this.pendingRequest.dualStep === 'sub') {
+        return fail('副将选择中，不能更换主将候选', this._draftPer || 0);
+      }
       if (player.general || player.secondGeneral) return fail('已选定武将，无法更换');
       const current = Array.isArray(player.candidates) ? player.candidates : [];
       if (!current.length) return fail('当前没有候选武将');
@@ -457,7 +484,8 @@
       }
       const fixed = st.lordFixed != null ? player.candidates.slice(0, st.lordFixed) : null;
       player.candidates = fixed ? fixed.concat(picked) : picked;
-      if (this.pendingRequest && this.pendingRequest.type === 'chooseGeneral' && this.pendingRequest.player === player) {
+      if (this.pendingRequest && this.pendingRequest.type === 'chooseGeneral' &&
+          this.pendingRequest.player === player && this.pendingRequest.dualStep !== 'sub') {
         this.pendingRequest.candidates = player.candidates;
       }
       this.emit();
@@ -520,6 +548,63 @@
           if (godsAllowed && a.pack === '神') return false; // 神将只能做副将
           return true;
         };
+        if (dual && identity && p === lord) {
+          // 身份局主公双将分两步：第一步从主公候选选主将，第二步从动态生成的普通候选选副将。
+          // 第二步候选不写入 p.candidates，避免覆盖第一步（换一批只作用于第一步）。
+          let mainCands = p.candidates;
+          let mainIdx = 0;
+          if (p.isHuman) {
+            const res = await this.ask(p, {
+              type: 'chooseGeneral', player: p, candidates: mainCands, dual: true,
+              dualStep: 'main', dualStepIndex: 1, dualStepTotal: 2,
+              reason: '你是主公，请选择主将',
+            });
+            mainIdx = res && res.index != null ? Number(res.index) : 0;
+            // 第一步可能点过「换一批」：候选数组已被替换，索引要按最新候选解释
+            mainCands = p.candidates || [];
+          } else {
+            let best = -Infinity;
+            for (let i = 0; i < mainCands.length; i++) {
+              if (godsAllowed && mainCands[i].pack === '神') continue; // 神将只能做副将
+              const s = this.aiGeneralScore(p, mainCands[i]);
+              if (s > best) { best = s; mainIdx = i; }
+            }
+          }
+          if (!Number.isFinite(mainIdx) || mainIdx < 0 || mainIdx >= mainCands.length) mainIdx = 0;
+          if (godsAllowed && mainCands[mainIdx] && mainCands[mainIdx].pack === '神') {
+            const alt = mainCands.findIndex((g) => g.pack !== '神');
+            if (alt >= 0) mainIdx = alt;
+          }
+          const gMain = mainCands[mainIdx] || null;
+          const subCands = gMain ? this.lordSubCandidates(p, gMain) : [];
+          let gSub = null;
+          if (gMain && subCands.length) {
+            let subIdx = 0;
+            if (p.isHuman) {
+              const res2 = await this.ask(p, {
+                type: 'chooseGeneral', player: p, candidates: subCands, dual: true,
+                dualStep: 'sub', dualStepIndex: 2, dualStepTotal: 2,
+                reason: '请选择副将',
+              });
+              subIdx = res2 && res2.index != null ? Number(res2.index) : 0;
+            } else {
+              let best = -Infinity;
+              for (let j = 0; j < subCands.length; j++) {
+                const b = subCands[j];
+                if (!b || this.dualBaseName(b) === this.dualBaseName(gMain)) continue;
+                if (this.dualForbidden(gMain, b)) continue;
+                const s = this.aiGeneralScore(p, b) + (b.skills || []).length * 0.4;
+                if (s > best) { best = s; subIdx = j; }
+              }
+            }
+            if (!Number.isFinite(subIdx) || subIdx < 0 || subIdx >= subCands.length) subIdx = 0;
+            const b = subCands[subIdx];
+            if (b && this.dualBaseName(b) !== this.dualBaseName(gMain) && !this.dualForbidden(gMain, b)) gSub = b;
+          }
+          this.initGeneral(p, gMain, gSub);
+          this.syncCandidatesAfterPick(p);
+          continue;
+        }
         if (p.isHuman) {
           const res = await this.ask(p, {
             type: 'chooseGeneral',
@@ -588,7 +673,7 @@
       p.gender = g.gender;
       let hp = g.hp;
       if (g2) {
-        if (this.ddzMode && p.role === 'landlord') hp = 4; // 官方：地主体力上限恒为 4
+        if (this.ddzMode && p.role === 'landlord') hp = g.hp + 2; // 平衡：官方固定 4 已退回第一武将+2
         else if (this.mode === '5p' || this.mode === '8p') hp = Math.max(1, g.hp + g2.hp - 3);
         else hp = (g.hp <= 3 && g2.hp <= 3) ? 3 : 4; // 1v1 / 2v2 / 3v3 民间双将
       }
@@ -907,9 +992,11 @@
         p.skills = (p.skills || []).filter((s2) => s2 !== 'juzhong' && s2 !== 'gongji');
         if (p.role === 'farmer') p.skills.push('juzhong', 'gongji');
       });
-      // 原版：地主初始体力固定为 4 点（不再按武将体力 +2）
-      caller.maxHp = 4;
-      caller.hp = 4;
+      // 平衡退回旧公式：地主初始体力 = 第一武将基础体力 + 2（官方原文为固定 4；AI 地主在 4 血下
+      // 胜率仅 13.3%，见 1.1.0-双将报告与本轮重测数据）。地契与起始手牌补偿保持不变。
+      const lordBaseHp = caller.general ? caller.general.hp : 4;
+      caller.maxHp = lordBaseHp + 2;
+      caller.hp = caller.maxHp;
       this.drawCards(caller, 2, '地主底牌');
       // 地契：游戏开始时置入地主的防具栏（原版 6104）
       caller.equips.armor = this.makeCard('diqi', 'club', 13, 10001);
@@ -918,6 +1005,17 @@
       this.currentSeat = caller.seat;
       this.log(`地主是 ${this.nameOf(caller)}，倍率 ×${mult}`, 'system');
       await this.ddzPickSecondGeneral(caller);
+      // 官方补偿（线下《三国杀斗地主》2020）：地主两名武将中每有一张基础体力上限为 4 的武将牌，
+      // 起始手牌 +1。第二将选完才结算；没有第二将（池空）时只按第一将算。
+      let comp = 0;
+      for (const g of [caller.general, caller.secondGeneral]) if (g && g.hp === 4) comp += 1;
+      caller.ddzCompensation = comp;
+      if (comp > 0) {
+        const names = [caller.general, caller.secondGeneral]
+          .filter((g) => g && g.hp === 4).map((g) => g.name).join('、');
+        this.drawCards(caller, comp, '地主起始手牌补偿');
+        this.log(`地主起始手牌补偿：${names} 基础体力上限为 4，起始手牌 +${comp}`, 'draw');
+      }
       this.emit();
     }
 

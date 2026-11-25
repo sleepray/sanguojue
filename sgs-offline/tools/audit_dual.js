@@ -125,15 +125,36 @@ function initPair(mode, aName, bName, opt = {}) {
   const q = raw.players.find((x) => x.seat === p.seat);
   t('D6 快照含副将', !!(q.secondGeneral && q.secondGeneral.name === '陆逊') && q.maxHp === p.maxHp, JSON.stringify({ g2: q.secondGeneral && q.secondGeneral.name, hp: q.maxHp }));
 }
-// D7 斗地主地主双将体力 4
-{
+// D7 斗地主地主双将体力 = 第一武将体力 + 2（为平衡偏离官方固定 4），地契与手牌补偿保留
+async function d7() {
   const g = new SGS.Game({ mode: 'ddz', humanSeat: 0, seed: 3, onUpdate() {} });
   g.pause = async () => {};
   g.setup();
-  const p = g.players[0];
-  p.role = 'landlord';
-  g.initGeneral(p, gen('刘备'), gen('孙权'));
-  t('D7 地主双将体力 4', p.maxHp === 4, 'maxHp=' + p.maxHp);
+  g.buildDeck();
+  g.players.forEach((p, i) => {
+    p.general = gen(i === 0 ? '刘备' : (i === 1 ? '张飞' : '黄盖'));
+    p.secondGeneral = null;
+    p.skills = (p.general.skills || []).slice();
+    p.hand = [g.makeCard('sha', 'spade', 2), g.makeCard('sha', 'club', 3), g.makeCard('shan', 'heart', 4), g.makeCard('shan', 'diamond', 5)];
+  });
+  g.agents = [0, 1, 2].map((seat) => ({
+    decide: async (req) => {
+      if (req.type === 'chooseOption') return (seat === 0 && (req.options || []).some((o) => o.id === 'call')) ? 'call' : 'pass';
+      if (req.type === 'chooseGeneral') {
+        const idx = (req.candidates || []).findIndex((x) => x.name === '孙权');
+        return { index: idx >= 0 ? idx : 0 };
+      }
+      return null;
+    },
+  }));
+  await g.ddzAuction();
+  const lord = g.players.find((p) => p.role === 'landlord');
+  const base = gen('刘备').hp;
+  t('D7 地主双将体力=第一将+2',
+    !!lord && lord.maxHp === base + 2 && lord.hp === base + 2 && !!lord.secondGeneral && lord.secondGeneral.name === '孙权' &&
+      !!lord.equips.armor && lord.equips.armor.name === 'diqi' && lord.ddzCompensation === 2,
+    'maxHp=' + (lord && lord.maxHp) + '（应' + (base + 2) + '）第二将=' + (lord && lord.secondGeneral && lord.secondGeneral.name) +
+      ' 地契=' + (lord && lord.equips.armor && lord.equips.armor.name) + ' 补偿=' + (lord && lord.ddzCompensation));
 }
 // D8 全场同一人物只能出现一次（标准/界/SP/神按人物名合并），5 模式 × 200 次开局
 // 覆盖双将与单将：候选列表内不重复、最终阵容跨玩家不重复。
@@ -197,10 +218,222 @@ async function d8() {
     '样本=' + found + ' 检查角色=' + checked + (bad ? ' ' + bad : ' 无刘备'));
 }
 
-d8().then(() => {
+// D9 人类主公两步选将：请求契约、固定段、副将候选构成与全场人物唯一（5p/8p 各 150 局）
+const D9_PACKS = ['标准', '风', '火', '林', '山'];
+const personOf = (g) => String((g && g.name) || '').replace(/^(界|神|SP|谋)[·.]?/, '');
+async function d9() {
+  for (const mode of ['5p', '8p']) {
+    let samples = 0, reqBad = '', candBad = '', dupBad = '', pickBad = '', swapBad = '', mainSwapBad = '';
+    let subTotal = 0, fixedTotal = 0;
+    for (let seed = 1; seed <= 150; seed++) {
+      const g = new SGS.Game({ mode, dual: true, dualGod: false, humanSeat: -1, seed, packs: D9_PACKS, onUpdate() {} });
+      g.pause = async () => {};
+      g.setup();
+      const lord = g.players.find((p) => p.role === 'lord');
+      if (!lord) { reqBad = reqBad || (mode + ' seed' + seed + ' 无主公'); continue; }
+      lord.isHuman = true;
+      const per = g._draftPer;
+      const fixed = lord.lordCandidatesFixed;
+      const otherPer = g.players.find((p) => p !== lord).candidates.length;
+      const reqs = [];
+      let step1Ids = lord.candidates.map((x) => x.id).join(',');
+      let subSwap = null, mainSwap = null;
+      g.agents = [];
+      g.agents[lord.seat] = {
+        decide: async (req) => {
+          if (req.type !== 'chooseGeneral') return null;
+          reqs.push(req);
+          if (req.dualStep === 'main') {
+            // 第一步「换一批」后，引擎要按新候选解释 index（而不是 await 前的旧数组）
+            const before = (req.candidates || []).map((x) => x.id).join(',');
+            const sw = g.swapCandidates(lord);
+            mainSwap = sw.ok
+              ? { ok: true, changed: sw.candidates.map((x) => x.id).join(',') !== before, ids: sw.candidates.map((x) => x.id) }
+              : { ok: false, reason: sw.reason };
+            if (sw.ok) step1Ids = sw.candidates.map((x) => x.id).join(',');
+          }
+          if (req.dualStep === 'sub') {
+            // 第二步进行中：换一批必须被拒绝，且不能把动态副将候选写回第一步
+            const before = (req.candidates || []).map((x) => x.id).join(',');
+            const can = g.canSwapCandidates(lord);
+            const sw = g.swapCandidates(lord);
+            subSwap = { can: can.ok, sw: sw.ok, sameReq: (req.candidates || []).map((x) => x.id).join(',') === before,
+              sameStep1: lord.candidates.map((x) => x.id).join(',') === step1Ids };
+          }
+          return { index: 0 };
+        },
+      };
+      await g.draft();
+      samples++;
+      fixedTotal += fixed;
+      if (reqs.length !== 2) { reqBad = reqBad || (mode + ' seed' + seed + ' 请求数=' + reqs.length); continue; }
+      const [r1, r2] = reqs;
+      if (r1.dualStep !== 'main' || r1.dualStepIndex !== 1 || r1.dualStepTotal !== 2 ||
+          r1.reason !== '你是主公，请选择主将' || r1.dual !== true || r1.player !== lord) {
+        reqBad = reqBad || (mode + ' seed' + seed + ' 第一步契约=' + JSON.stringify({ step: r1.dualStep, i: r1.dualStepIndex, t: r1.dualStepTotal, reason: r1.reason, dual: r1.dual }));
+      }
+      if (r2.dualStep !== 'sub' || r2.dualStepIndex !== 2 || r2.dualStepTotal !== 2 ||
+          r2.reason !== '请选择副将' || r2.dual !== true || r2.player !== lord) {
+        reqBad = reqBad || (mode + ' seed' + seed + ' 第二步契约=' + JSON.stringify({ step: r2.dualStep, i: r2.dualStepIndex, t: r2.dualStepTotal, reason: r2.reason, dual: r2.dual }));
+      }
+      const mainCands = r1.candidates || [];
+      const subCands = r2.candidates || [];
+      subTotal += subCands.length;
+      // 第一步固定段：前 lordCandidatesFixed 张都带主公技
+      const fixedOk = mainCands.length >= fixed && mainCands.slice(0, fixed).every((x) => g.hasLordSkill(x));
+      if (!fixedOk) candBad = candBad || (mode + ' seed' + seed + ' 固定段=' + fixed + '/' + mainCands.length);
+      // 第二步候选：全部非主公技、数量=其他角色候选数、与主将人物无重叠
+      if (subCands.some((x) => g.hasLordSkill(x))) candBad = candBad || (mode + ' seed' + seed + ' 副将候选含主公武将');
+      if (subCands.length !== per || subCands.length !== otherPer) candBad = candBad || (mode + ' seed' + seed + ' 副将候选数=' + subCands.length + '/' + per + '/' + otherPer);
+      const mainPersons = new Set(mainCands.map(personOf));
+      if (subCands.some((x) => mainPersons.has(personOf(x)))) candBad = candBad || (mode + ' seed' + seed + ' 副将候选与第一步候选人物重叠');
+      if (subCands.some((x) => personOf(x) === personOf(mainCands[0]))) candBad = candBad || (mode + ' seed' + seed + ' 副将候选含主将人物');
+      // 第一步换一批后主将必须来自新候选（索引不按旧数组解释）
+      if (!mainSwap || !mainSwap.ok || !mainSwap.changed || !lord.general || mainSwap.ids[0] !== lord.general.id) {
+        mainSwapBad = mainSwapBad || (mode + ' seed' + seed + ' 第一步换批=' + JSON.stringify(mainSwap) +
+          ' 落地=' + (lord.general && lord.general.id));
+      }
+      // 第二步进行中换一批被拒绝、第一步候选未被覆盖
+      if (!subSwap || subSwap.can || subSwap.sw || !subSwap.sameReq || !subSwap.sameStep1 ||
+          lord.candidates.map((x) => x.id).join(',') !== step1Ids) {
+        swapBad = swapBad || (mode + ' seed' + seed + ' 第二步换批=' + JSON.stringify(subSwap));
+      }
+      // 两步都完成后：主/副正确落地，全场人物唯一
+      if (lord.general !== mainCands[0] || lord.secondGeneral !== subCands[0]) pickBad = pickBad || (mode + ' seed' + seed + ' 主副落地不符');
+      const seen = new Set();
+      for (const p of g.players) {
+        for (const x of [p.general, p.secondGeneral]) {
+          if (!x) continue;
+          const k = personOf(x);
+          if (seen.has(k)) dupBad = dupBad || (mode + ' seed' + seed + ' 阵容人物重复=' + k);
+          seen.add(k);
+        }
+      }
+    }
+    t('D9 ' + mode + ' 人类主公两步选将', samples === 150 && !reqBad && !candBad && !pickBad && !dupBad && !swapBad && !mainSwapBad,
+      '样本=' + samples + ' 固定段均值=' + (fixedTotal / samples).toFixed(1) + ' 副将候选均值=' + (subTotal / samples).toFixed(1) +
+      (reqBad ? ' 契约问题：' + reqBad : '') + (candBad ? ' 候选问题：' + candBad : '') +
+      (pickBad ? ' 落地问题：' + pickBad : '') + (dupBad ? ' 重复问题：' + dupBad : '') +
+      (swapBad ? ' 换批问题：' + swapBad : '') + (mainSwapBad ? ' 第一步换批问题：' + mainSwapBad : ''));
+  }
+}
+
+// D10 AI 主公两步选将：第一步候选固定段、第二步动态候选、AI 主将选择与全场人物唯一（5p/8p 各 150 局）
+async function d10() {
+  for (const mode of ['5p', '8p']) {
+    let samples = 0, bad = '';
+    let mainLord = 0, mainExtra = 0, subTotal = 0;
+    for (let seed = 1; seed <= 150; seed++) {
+      const g = new SGS.Game({ mode, dual: true, dualGod: false, humanSeat: -1, seed, packs: D9_PACKS, onUpdate() {} });
+      g.pause = async () => {};
+      g.setup();
+      const lord = g.players.find((p) => p.role === 'lord');
+      if (!lord) { bad = bad || (mode + ' seed' + seed + ' 无主公'); continue; }
+      const per = g._draftPer;
+      const fixed = lord.lordCandidatesFixed;
+      const otherPer = g.players.find((p) => p !== lord).candidates.length;
+      const step1 = lord.candidates.slice();
+      const seen = [];
+      const orig = g.lordSubCandidates.bind(g);
+      g.lordSubCandidates = (l, main) => {
+        const subs = orig(l, main);
+        seen.push({ main: main, subs: subs.slice() });
+        return subs;
+      };
+      await g.draft();
+      samples++;
+      // 第一步固定段带主公技
+      if (step1.length < fixed || step1.slice(0, fixed).some((x) => !g.hasLordSkill(x))) {
+        bad = bad || (mode + ' seed' + seed + ' 固定段=' + fixed + '/' + step1.length);
+      }
+      if (seen.length !== 1) { bad = bad || (mode + ' seed' + seed + ' lordSubCandidates 调用=' + seen.length); continue; }
+      const { main, subs } = seen[0];
+      subTotal += subs.length;
+      if (!main || !step1.includes(main)) bad = bad || (mode + ' seed' + seed + ' 主将不在第一步候选');
+      if (main && main.pack === '神') bad = bad || (mode + ' seed' + seed + ' 神将作主将=' + main.name);
+      if (main && !g.hasLordSkill(main)) mainExtra++;
+      if (main && g.hasLordSkill(main)) mainLord++;
+      if (lord.general !== main) bad = bad || (mode + ' seed' + seed + ' 主将未落地');
+      if (!lord.secondGeneral || subs.indexOf(lord.secondGeneral) < 0) bad = bad || (mode + ' seed' + seed + ' 副将未落地');
+      if (subs.length !== per || subs.length !== otherPer) bad = bad || (mode + ' seed' + seed + ' 副将候选数=' + subs.length + '/' + per + '/' + otherPer);
+      if (subs.some((x) => g.hasLordSkill(x))) bad = bad || (mode + ' seed' + seed + ' 副将候选含主公武将');
+      if (subs.some((x) => personOf(x) === personOf(main))) bad = bad || (mode + ' seed' + seed + ' 副将含主将人物');
+      if (subs.some((x) => g.dualForbidden(main, x))) bad = bad || (mode + ' seed' + seed + ' 副将含与主将禁配');
+      const seenP = new Set();
+      for (const p of g.players) {
+        for (const x of [p.general, p.secondGeneral]) {
+          if (!x) continue;
+          const k = personOf(x);
+          if (seenP.has(k)) bad = bad || (mode + ' seed' + seed + ' 阵容人物重复=' + k);
+          seenP.add(k);
+        }
+      }
+    }
+    t('D10 ' + mode + ' AI 主公两步选将', samples === 150 && !bad,
+      '样本=' + samples + ' 主将带主公技=' + mainLord + ' 主将取随机陪选=' + mainExtra + ' 副将候选均值=' + (subTotal / samples).toFixed(1) +
+      (bad ? ' 问题：' + bad : ''));
+  }
+}
+
+// D11 斗地主地主起始手牌补偿：两名武将中每有一张基础体力上限 4 的武将牌，起始手牌 +1
+async function d11() {
+  const run = async ({ first, second, poolEmpty, expectComp }) => {
+    const g = new SGS.Game({ mode: 'ddz', seed: 11, humanSeat: -1, onUpdate() {} });
+    g.pause = async () => {};
+    g.setup();
+    g.buildDeck();
+    const gens = [gen(first), gen('张飞'), gen('黄盖')];
+    g.players.forEach((p, i) => {
+      p.general = gens[i];
+      p.secondGeneral = null;
+      p.skills = (gens[i].skills || []).slice();
+      p.hand = [g.makeCard('sha', 'spade', 2), g.makeCard('sha', 'club', 3), g.makeCard('shan', 'heart', 4), g.makeCard('shan', 'diamond', 5)];
+    });
+    const decide = async (p, req) => {
+      if (req.type === 'chooseOption') {
+        const call = (req.options || []).some((o) => o.id === 'call');
+        return p.seat === 0 && call ? 'call' : 'pass';
+      }
+      if (req.type === 'chooseGeneral') {
+        if (!second) return { index: 0 };
+        const idx = (req.candidates || []).findIndex((x) => x.name === second);
+        return { index: idx >= 0 ? idx : 0 };
+      }
+      return null;
+    };
+    g.agents = [0, 1, 2].map((seat) => ({ decide: (req) => decide(g.players[seat], req) }));
+    if (poolEmpty) g.availableGenerals = () => [];
+    await g.ddzAuction();
+    const lord = g.players.find((p) => p.role === 'landlord');
+    return { g, lord, expectComp };
+  };
+  // 4+4 → +2；4+3 → +1；3+3 → 0；4+池空 → +1
+  for (const c of [
+    { first: '刘备', second: '许褚', expectComp: 2 },
+    { first: '刘备', second: '郭嘉', expectComp: 1 },
+    { first: '甄姬', second: '郭嘉', expectComp: 0 },
+    { first: '刘备', second: null, poolEmpty: true, expectComp: 1 },
+  ]) {
+    const { lord } = await run(c);
+    const hand = lord ? lord.hand.length : -1;
+    const comp = lord ? lord.ddzCompensation : -1;
+    const wantHand = 4 + 2 + c.expectComp;
+    const wantHp = gen(c.first).hp + 2;
+    t('D11 地主手牌补偿 ' + c.first + '+' + (c.second || '池空') , !!lord && comp === c.expectComp && hand === wantHand && lord.maxHp === wantHp,
+      'comp=' + comp + '（应' + c.expectComp + '）起手=' + hand + '（应' + wantHand + '）maxHp=' + (lord && lord.maxHp) + '（应' + wantHp + '）' +
+      ' second=' + (lord && lord.secondGeneral && lord.secondGeneral.name));
+  }
+}
+
+(async () => {
+  await d7();
+  await d8();
+  await d9();
+  await d10();
+  await d11();
   console.log('\nSUMMARY pass=' + pass + ' fail=' + fail + ' total=' + (pass + fail));
   process.exit(fail ? 1 : 0);
-}).catch((err) => {
+})().catch((err) => {
   console.error(err && err.stack || err);
   process.exit(1);
 });

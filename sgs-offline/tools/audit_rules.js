@@ -1197,8 +1197,8 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     g.handler = async (pl, req) => { if (req.type === 'chooseOption') { asked++; return asked === 1 ? 'call' : 'rob'; } return null; };
     await g.ddzAuction();
     const lord = g.players.find((p) => p.role === 'landlord');
-    t('T90', '斗地主叫抢倍率', g.ddzMultiplier === 4 && !!lord && lord.maxHp === 4 && lord.hand.length === 6,
-      '叫+两次抢后倍率=' + g.ddzMultiplier + '（应4），地主 maxHp=' + (lord && lord.maxHp) + '（应4：固定体力），起手=' + (lord && lord.hand.length) + '（应6）');
+    t('T90', '斗地主叫抢倍率', g.ddzMultiplier === 4 && !!lord && lord.maxHp === lord.general.hp + 2 && lord.hand.length === 6,
+      '叫+两次抢后倍率=' + g.ddzMultiplier + '（应4），地主 maxHp=' + (lord && lord.maxHp) + '（应' + (lord && lord.general ? lord.general.hp + 2 : '?') + '：第一武将体力+2），起手=' + (lord && lord.hand.length) + '（应6）');
   }
 
 
@@ -1716,15 +1716,15 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
 
 
   // ================= 第八批：斗地主模式级规则 =================
-  // T121 地主初始体力固定为 4（不随武将体力 +2）
+  // T121 地主初始体力 = 第一武将体力 + 2（为平衡偏离官方固定 4）
   {
     const g = game([{ name: 'P0', role: 'farmer', skills: [], maxHp: 3 }, { name: 'P1', role: 'farmer', skills: [] }, { name: 'P2', role: 'farmer', skills: [] }], { mode: 'ddz' });
     g.deck = [C('sha', 'spade', 2), C('sha', 'club', 3)];
-    g.handler = async (pl, req) => { if (req.type === 'chooseOption') return req.options.some((o) => o.id === 'call') ? 'call' : 'pass'; return null; };
+    g.handler = async (pl, req) => { if (req.type === 'chooseOption') return (pl.seat === 0 && req.options.some((o) => o.id === 'call')) ? 'call' : 'pass'; return null; };
     await g.ddzAuction();
     const lord = g.players.find((p) => p.role === 'landlord');
-    t('T121', '地主初始体力固定4', !!lord && lord.maxHp === 4 && lord.hp === 4,
-      '地主 maxHp=' + (lord && lord.maxHp) + '（应4），hp=' + (lord && lord.hp) + '（应4，原武将3体力也固定4）');
+    t('T121', '地主初始体力=第一武将+2', !!lord && lord.seat === 0 && lord.maxHp === 5 && lord.hp === 5,
+      '地主座位=' + (lord && lord.seat) + '，maxHp=' + (lord && lord.maxHp) + '（应5：3体力+2），hp=' + (lord && lord.hp) + '（应5）');
   }
 
   // T122 场次倍率上限：基础场2 / 高级场4 / 练兵场2
@@ -1848,8 +1848,8 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     const skills = lord.skills || [];
     const uniq = new Set(skills).size === skills.length;
     const merged = ['yiji', 'tiandu'].every((s2) => skills.includes(s2)) && skills.includes('qingguo') && skills.includes('luoshen');
-    t('T128', '地主双将技能合并', !!lord.secondGeneral && lord.secondGeneral.name === '郭嘉' && lord.general.name === '甄姬' && lord.gender === 'female' && lord.maxHp === 4 && merged && uniq && names.indexOf('甄姬') < 0,
-      '第二将=' + (lord.secondGeneral && lord.secondGeneral.name) + '，仍显示第一将=' + lord.general.name + '，性别=' + lord.gender + '，maxHp=' + lord.maxHp + '，技能=' + JSON.stringify(skills) + '，候选已排除甄姬=' + (names.indexOf('甄姬') < 0) + '，无重复=' + uniq);
+    t('T128', '地主双将技能合并', !!lord.secondGeneral && lord.secondGeneral.name === '郭嘉' && lord.general.name === '甄姬' && lord.gender === 'female' && lord.maxHp === lord.general.hp + 2 && merged && uniq && names.indexOf('甄姬') < 0,
+      '第二将=' + (lord.secondGeneral && lord.secondGeneral.name) + '，仍显示第一将=' + lord.general.name + '，性别=' + lord.gender + '，maxHp=' + lord.maxHp + '（应' + (lord.general.hp + 2) + '），技能=' + JSON.stringify(skills) + '，候选已排除甄姬=' + (names.indexOf('甄姬') < 0) + '，无重复=' + uniq);
   }
 
   // T129 AI 地主自动选第二将
@@ -1871,8 +1871,8 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     g2.restore(snap);
     const lord2 = g2.players.find((p) => p.role === 'landlord');
     const sameSkills = JSON.stringify([...(lord2.skills || [])].sort()) === JSON.stringify([...(lord.skills || [])].sort());
-    t('T130', '双将存档恢复', !!lord2.secondGeneral && lord2.secondGeneral.name === '郭嘉' && lord2.general.name === '甄姬' && lord2.maxHp === 4 && lord2.gender === 'female' && sameSkills,
-      'restore 后 secondGeneral=' + (lord2.secondGeneral && lord2.secondGeneral.name) + '，第一将=' + lord2.general.name + '，maxHp=' + lord2.maxHp + '，技能一致=' + sameSkills);
+    t('T130', '双将存档恢复', !!lord2.secondGeneral && lord2.secondGeneral.name === '郭嘉' && lord2.general.name === '甄姬' && lord2.maxHp === lord2.general.hp + 2 && lord2.gender === 'female' && sameSkills,
+      'restore 后 secondGeneral=' + (lord2.secondGeneral && lord2.secondGeneral.name) + '，第一将=' + lord2.general.name + '，maxHp=' + lord2.maxHp + '（应' + (lord2.general.hp + 2) + '），技能一致=' + sameSkills);
   }
 
   // T131 非斗地主模式不受影响（无 secondGeneral）
