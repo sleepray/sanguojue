@@ -539,11 +539,30 @@ const PACKS = [
   //   game.setExtras(true) 必须在 start()（setup 选将池）之前调用；EXTRAS_PACK.defaultEnabled === false。
   const EXTRAS_PACK = {
     id: 'extras',
-    name: '变体扩展包',
+    name: '界限变体',
     defaultEnabled: false,
     generals: GENERALS.filter((g) => g.pack === 'extras'),
   };
   const isExtrasEnabled = (packs) => (packs || []).indexOf('extras') >= 0;
+
+  // 武将包内部标识 → 玩家可见名称。界面上显示 gen.pack 时必须走这里，
+  // 不得把 extras / new1v1 这类内部标识直接渲染给玩家。
+  const PACK_DISPLAY = {
+    '标准': '标准',
+    '风': '风',
+    '火': '火',
+    '林': '林',
+    '山': '山',
+    '神': '神',
+    extras: '界限变体',
+    new1v1: '新1V1将池',
+  };
+  const packDisplayName = (pack) => {
+    if (pack == null || pack === '') return '';
+    if (Object.prototype.hasOwnProperty.call(PACK_DISPLAY, pack)) return PACK_DISPLAY[pack];
+    if (typeof console !== 'undefined' && console.warn) console.warn('[SGS] 未登记显示名的武将包：' + pack);
+    return '';
+  };
 
   // 武将显示名：官方把「界/神/谋/OL」等前缀算进名字（界关羽、神关羽），内部 id / name 保持不变
   const generalLabel = (g) => {
@@ -579,5 +598,5 @@ const PACKS = [
   };
   const DUAL_GOD_FORBIDDEN = ['神曹操'];
 
-  global.SGS_DATA = { SUITS, RANK_CN, CARDS, sourceName, generalLabel, prefixOf, DECK_STANDARD, DECK_MANEUVERING, DECK_1V1_BAN, DECK_DDZ, DDZ_MAX_MULTIPLE, DDZ_SCENES, GENERALS, SKILLS, KINGDOM_COLOR, PACKS, DUEL_POOL, GENERAL_GRADATION, EXTRA_GENERALS, GOD_GENERALS, EXTRAS_PACK, isExtrasEnabled, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES, NEW_DUEL_PACK, DUAL_BAN, DUAL_GOD_FORBIDDEN };
+  global.SGS_DATA = { SUITS, RANK_CN, CARDS, sourceName, generalLabel, prefixOf, DECK_STANDARD, DECK_MANEUVERING, DECK_1V1_BAN, DECK_DDZ, DDZ_MAX_MULTIPLE, DDZ_SCENES, GENERALS, SKILLS, KINGDOM_COLOR, PACKS, PACK_DISPLAY, packDisplayName, DUEL_POOL, GENERAL_GRADATION, EXTRA_GENERALS, GOD_GENERALS, EXTRAS_PACK, isExtrasEnabled, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES, NEW_DUEL_PACK, DUAL_BAN, DUAL_GOD_FORBIDDEN };
 })(typeof window !== 'undefined' ? window : globalThis);

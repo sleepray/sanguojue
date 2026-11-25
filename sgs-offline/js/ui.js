@@ -179,6 +179,10 @@
     try { if (D.generalLabel) return D.generalLabel(g); } catch (e) { /* ignore */ }
     return g.name || '';
   }
+  // 武将包显示名统一走数据层映射，禁止把内部标识（extras 等）渲染给玩家
+  function packNameOf(pack) {
+    return D.packDisplayName ? D.packDisplayName(pack) : '';
+  }
   function displayName(p) {
     if (!p) return '无人';
     if (p.general) return labelOfGeneral(p.general);
@@ -4041,7 +4045,7 @@
       const desc = stripSkillTypePrefix(skillDesc(id) || '');
       return '<span class="sk"><b>' + esc(skillName(id)) + '</b>' + (desc ? ' ' + esc(desc) : '') + '</span>';
     }).join('');
-    const titleParts = [gen.title || '', gen.pack || ''].filter(Boolean);
+    const titleParts = [gen.title || '', packNameOf(gen.pack)].filter(Boolean);
     return '<button class="gcard general-card" data-index="' + i + '" style="--k:' + kingdomColor(gen.kingdom) + '" aria-pressed="false">' +
       '<span class="gc-art">' +
       '<img src="' + bigImg(gen.id) + '" alt="" onerror="this.onerror=null;this.src=\'' + seatImg(gen.id) + '\'">' +
@@ -4340,7 +4344,7 @@
       '势力 <b>' + esc(gen.kingdom || '—') + '</b>',
       '性别 <b>' + (gen.gender === 'female' ? '女' : '男') + '</b>',
       '体力 <b>' + totalHp + '</b>',
-      '武将包 <b>' + esc(gen.pack || '—') + '</b>',
+      '武将包 <b>' + esc(packNameOf(gen.pack) || '—') + '</b>',
     ];
     els.selectDetailRoot.innerHTML = '<div class="sel-detail-mask" data-sd-mask>' +
       '<div class="sel-detail' + (skills.length > 2 ? ' is-tall' : '') + '" role="dialog" aria-modal="true" aria-label="武将详情">' +

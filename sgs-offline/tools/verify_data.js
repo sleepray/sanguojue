@@ -23,6 +23,21 @@ ok(D.GENERALS.every((g) => g.gradation === 0), '默认 0 阶（金龙关闭，g 
 const packs = {};
 D.GENERALS.forEach((g) => { packs[g.pack] = (packs[g.pack] || 0) + 1; });
 ok(packs['标准'] === 25 && packs['风'] === 8 && packs['火'] === 8 && packs['林'] === 8 && packs['山'] === 8 && packs['神'] === 6, `分包 ${JSON.stringify(packs)}`);
+// 包名显示映射：玩家可见文本不得回落到英文内部标识（extras 必须显示「界限变体」）
+ok(typeof D.packDisplayName === 'function' && D.packDisplayName('extras') === '界限变体', `extras 显示名 = ${D.packDisplayName ? D.packDisplayName('extras') : '(缺失)'}`);
+const displayPacks = new Set();
+D.GENERALS.concat(D.NEW_DUEL_GENERALS || []).forEach((g) => displayPacks.add(g.pack));
+const badPacks = [];
+displayPacks.forEach((p) => {
+  const shown = D.packDisplayName(p);
+  if (!shown || /^[A-Za-z]/.test(shown) || !/[\u4e00-\u9fa5]/.test(shown)) badPacks.push(p + '→' + (shown || '(空)'));
+});
+ok(badPacks.length === 0, `武将包显示名全部为中文（${displayPacks.size} 种）` + (badPacks.length ? '：' + badPacks.join('、') : ''));
+const uiSrc = fs.readFileSync(path.join(base, 'js', 'ui.js'), 'utf8');
+const rawPackLines = uiSrc.split('\n').map((line, i) => [i + 1, line])
+  .filter(([, line]) => /gen\.pack\b/.test(line) && !/packNameOf\s*\(/.test(line))
+  .map(([n]) => 'ui.js:' + n);
+ok(rawPackLines.length === 0, '界面渲染 gen.pack 均经包名映射' + (rawPackLines.length ? '：' + rawPackLines.join('、') : ''));
 const skillIds = new Set();
 D.GENERALS.forEach((g) => g.skills.forEach((s) => skillIds.add(s)));
 let noDesc = 0, noImpl = 0;
