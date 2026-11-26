@@ -40,8 +40,8 @@ const HIGH_RES_IDS = ['1067x480', '1280x576', '1600x720'];
 const MOBILE_LANDSCAPE = OLD_MOBILE_IDS.concat(HIGH_RES_IDS);
 const FULL_MODES = ['8p', '3v3'];
 const MINI_MODES = ['1v1', '5p', '2v2'];
-const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'dead'];
-const MINI_SCENES = ['play5', 'target', 'dual', 'dead'];
+const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'skill4', 'dead'];
+const MINI_SCENES = ['play5', 'target', 'dual', 'skill4', 'dead'];
 const SELECTOR_TEXT = '.seat-name,.seat-role,.seat-hand,.seat-hp,.seat-distance,.tb-item,.tb-btn,.bar-title,.bar-sub,.skill-btn,.equip-slot,.gc-name,.gc-skill,.gc-skill-descs,.gc-pack,.modal-title,.modal-reason,.modal-body,.modal-foot,.option-btn,.rp-name,.rp-info,.rp-role,.result-title,.result-sub,.log-line,.wugu-card,.judge-card,.judge-meta,.pindian-card,.rescue-banner,.hand-reveal,#skill-banner,.select-title,.select-meta,.menu-label';
 const SELECTOR_INTERACTIVE = 'button,.btn,.tb-btn,.skill-btn,.equip-slot,.hand-card,.seat,.gc-skill,.role-mark-btn';
 const SELECTOR_KEY = '.seat,.hand-card,.hand,.hand-wrap,.action-bar,.topbar,.tb-right,.human,.human-left,.human-mid,.human-right,.modal,.modal-foot,.modal-body,.wugu-tray.is-on,.judge-overlay.is-on,.pindian-overlay.is-on,.rescue-banner.is-on,.hand-reveal.is-on,.settings-panel.is-open,.log-panel.is-open,.general-info-modal,.resume-overlay,.result-wrap,.result-player';
@@ -764,7 +764,7 @@ async function runScene(page, vp, mode, scene, whitelist) {
       p.general.skills = (useGen.skills || []).slice();
       p.skills = (useGen.skills || []).slice();
     }
-    if (scene === 'dual' || scene === 'dead') {
+    if (scene === 'dual' || scene === 'dead' || scene === 'skill4') {
       // 双将座位分屏：全部玩家配两名武将，优先用名字最长的组合，覆盖底栏/角标挤压
       const longPairs = ['卧龙诸葛亮', '张昭张纮', '颜良文丑', '孙尚香', '诸葛亮', '夏侯渊', '甄姬', '华佗', '甘宁', '吕蒙'];
       const genOf = function (name) { return byName(name); };
@@ -799,6 +799,17 @@ async function runScene(page, vp, mode, scene, whitelist) {
         q.kingdom = mainGen.kingdom;
         q.gender = mainGen.gender;
       });
+      // B0：太史慈 + 卧龙 4 个技能，验证平板/大屏技能列全部展开
+      if (scene === 'skill4') {
+        const h = g.players[0];
+        const taishi = byName('太史慈'), wolong = byName('卧龙诸葛亮');
+        if (h && taishi && wolong) {
+          h.general = Object.assign({}, taishi); h.general.skills = (taishi.skills || []).slice();
+          h.name = taishi.name; h.skills = h.general.skills.slice();
+          h.secondGeneral = null; h.dualInactiveSkills = [];
+          if (g.mergeSecondGeneral) g.mergeSecondGeneral(h, Object.assign({}, wolong, { skills: (wolong.skills || []).slice() }));
+        }
+      }
       // 阵亡揭示：A1 需要检查阵亡座位的身份珠不被父级 filter 灰化。
       if (scene === 'dead') {
         const victim = g.players.find(q => q && q.seat !== 0 && q.role !== 'lord') || g.players[1];
@@ -1925,6 +1936,29 @@ function auditPage(opts) {
         const needShrink = meName.scrollWidth > meName.clientWidth + 1;
         if (attr) meName.setAttribute('style', attr);
         if (cur < base - 0.01 && !needShrink) add('P1', '玩家区双将名字无必要缩小', pathOf(meName), 'cur=' + cur + ' base=' + base + ' 未溢出');
+      }
+    }
+  }
+  // B0：技能列按可用高度尽量展开；平板上如果还显示「更多技能」，说明还有空白没利用
+  if (context === 'game' && !fullOverlayOpen && innerWidth >= 1101 && innerHeight > 640) {
+    const more = document.querySelector('#me-skills .skill-more');
+    const panel = document.getElementById('human-panel');
+    const right = panel && (panel.querySelector('.human-right') || panel);
+    if (more && visible(more) && right) {
+      const kids = Array.from(right.children).filter(visible);
+      const lastBottom = kids.length ? Math.max.apply(null, kids.map((e) => rect(e).bottom)) : rect(right).bottom;
+      const blank = rect(right).bottom - lastBottom;
+      const row = document.querySelector('#me-skills .skill-row');
+      const rowH = row ? rect(row).height : 44;
+      if (blank >= rowH) add('P1', '技能列仍有空白但已折叠', pathOf(more), `blank=${blank.toFixed(1)} rowH=${rowH.toFixed(1)}`);
+    }
+    if (opts.scene === 'skill4') {
+      const me = (window.SGS_UI && SGS_UI._state()) ? SGS_UI._state().game.players[0] : null;
+      if (me) {
+        const want = (me.skills || []).length + (me.dualInactiveSkills || []).length;
+        const got = document.querySelectorAll('#me-skills .skill-row').length;
+        if (more && visible(more)) add('P1', '太史慈+卧龙4技能未全部展开', pathOf(more), 'more=' + more.textContent);
+        if (got !== want) add('P1', '技能列条数与武将技能数不符', '#me-skills', 'rows=' + got + ' want=' + want);
       }
     }
   }

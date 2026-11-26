@@ -4,16 +4,7 @@
   #screen-game.mode-2v2 .action-bar { right: calc(var(--seat-w) + 200px); }
 }
 
-/* 双将技能列：主将/副将分组标题与副将主公技灰显划线（样式沿用现有 HUD 行） */
-#screen-game .skill-group-title {
-  grid-column: 1 / -1;
-  display: flex; align-items: center;
-  padding: 2px 3px 1px; min-width: 0;
-  font-size: 10px; line-height: 1.2; letter-spacing: .06em;
-  color: #c9ae78; opacity: .85;
-  border-bottom: 1px dashed rgba(216,179,106,.18);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
+/* 技能不再按主/副分组（收尾1 复核用户决定），.skill-group-title 已不再渲染 */
 #screen-game .skill-row.is-inactive {
   color: #6f6a5e !important;
   border-color: rgba(120,110,90,.24) !important;
@@ -49,7 +40,6 @@
   #human-panel.is-dual-human .human-right .me-block:nth-of-type(2) .equip-grid { gap: 4px !important; }
   #screen-game .human-right .me-marks:empty { display: none !important; }
   #screen-game .human-right .me-skills-block.is-dual .skill-more { height: 36px !important; min-height: 36px !important; font-size: 11px; }
-  #screen-game .human-right .me-skills-block.is-dual .skill-group-title { padding: 1px 2px 0; font-size: 9px; line-height: 1.15; }
   #screen-game .human-right .me-skills-block.is-dual .skill-row.is-inactive { grid-column: auto; }
   #screen-game .human-right .me-skills-block.is-dual .skill-row.is-inactive .sk-note { font-size: 7.5px; }
 }

@@ -499,9 +499,10 @@ img { display: block; }
 .seat-dead .seat-name,
 .seat-dead .seat-hp,
 .seat-dead .seat-hand { filter: grayscale(1) brightness(.55); }
-/* 身份珠/势力珠压在「阵亡」遮罩之上，保持原色、实线圈、不透明 */
-.seat-dead .seat-role,
-.seat-dead .seat-kingdom { z-index: 6; }
+/* 身份珠/势力珠压在「阵亡」遮罩之上，保持原色、实线圈、不透明。
+   任务6 末尾有 #screen-game .seat .seat-role { z-index:1 !important }，这里必须同等提权。 */
+#screen-game .seat.seat-dead .seat-role,
+#screen-game .seat.seat-dead .seat-kingdom { z-index: 6 !important; }
 .seat-dead { border-color: rgba(150, 150, 150, .22); }
 .seat-dead::before {
   content: "阵 亡"; position: absolute; inset: 0; z-index: 5;
@@ -4434,3 +4435,6 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   text-shadow: 0 1px 0 rgba(255, 255, 255, .28) !important;
   font-weight: 600;
 }
+
+/* B0：双将平板/大屏把空判定区隐藏，把高度让给技能列（任务 3.1 全部展开） */
+#human-panel.is-dual-human .human-right .me-block:has(.judge-list .judge-empty) { display: none !important; }

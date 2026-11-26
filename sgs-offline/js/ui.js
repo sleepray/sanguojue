@@ -408,16 +408,12 @@
     const roleCls = roleClassOf(game, p);
     let skills = (p.skills && p.skills.length) ? p.skills.slice() : ((gen && gen.skills) ? gen.skills.slice() : []);
     skills = skills.filter(function (id, i) { return skills.indexOf(id) === i; });
-    const mainSkillIds = gen ? (gen.skills || []) : [];
-    const subSkillIds = gen2 ? (gen2.skills || []) : [];
+    // 详情同样不区分主将/副将：两将技能合并，主将在前、副将在后；只保留副将主公技的划线说明。
     const skillHTML = skills.length ? skills.map(function (id) {
       const desc = skillDesc(id) || '暂无描述';
-      const fromMain = mainSkillIds.indexOf(id) >= 0;
-      const fromSub = !fromMain && subSkillIds.indexOf(id) >= 0;
-      const tag = gen2 ? '<em class="gi-from">' + (fromMain ? '主将' : (fromSub ? '副将' : '')) + '</em>' : '';
-      return '<div class="gi-skill"><b>' + esc(skillName(id)) + '</b>' + tag + '<p>' + esc(desc) + '</p></div>';
+      return '<div class="gi-skill"><b>' + esc(skillName(id)) + '</b><p>' + esc(desc) + '</p></div>';
     }).join('') + ((p.dualInactiveSkills || []).map(function (x) {
-      return '<div class="gi-skill is-inactive"><b>' + esc(x.name) + '</b><em class="gi-from">副将</em><p>' + esc(x.reason || '副将主公技不生效') + '</p></div>';
+      return '<div class="gi-skill is-inactive"><b>' + esc(x.name) + '</b><p>' + esc(x.reason || '副将主公技不生效') + '</p></div>';
     }).join('')) : '<div class="gi-empty">暂无技能</div>';
     const art = gen
       ? '<img src="' + bigImg(gen.id) + '" alt="" onerror="this.onerror=null;this.src=\'' + seatImg(gen.id) + '\'">' +
@@ -2805,54 +2801,37 @@
   }
 
   /* ---------- 自己 ---------- */
-  // 技能列：双将按主/副分组；副将主公技灰显划线并注明不生效；
-  // 默认按实际可用高度尽量展开，放不下才折叠为「更多技能」。
+  // 技能列：技能不区分主将 / 副将（用户决定），按主将在前、副将在后的顺序平铺；
+  // 只有「副将主公技不生效」保留灰字删除线标注。默认按可用高度尽量展开，
+  // 放不下才折叠为「更多技能」。
   function skillItemsOf(me) {
-    const gen = me.general, gen2 = me.secondGeneral;
-    const mainSk = gen ? (gen.skills || []).slice() : [];
-    const subSk = gen2 ? (gen2.skills || []).slice() : [];
-    const active = (me.skills || mainSk).slice();
+    const gen = me.general;
+    const active = (me.skills && me.skills.length ? me.skills : (gen && gen.skills) || []).slice();
     const inactive = (me.dualInactiveSkills || []).slice();
-    const groups = [];
-    const mainName = gen ? labelOfGeneral(gen) : '';
-    const subName = gen2 ? labelOfGeneral(gen2) : '';
-    if (gen2) {
-      groups.push({ label: '主将 · ' + mainName, from: 'main', ids: [], inactive: [] });
-      groups.push({ label: '副将 · ' + subName, from: 'sub', ids: [], inactive: [] });
-    } else {
-      groups.push({ label: '', from: 'main', ids: [], inactive: [] });
-    }
-    const main = groups[0], sub = groups[1] || null;
     const seen = new Set();
-    const addActive = (id, from) => {
+    const ids = [];
+    active.forEach(function (id) {
       if (!id || seen.has(id)) return;
       seen.add(id);
-      const group = from === 'sub' && sub ? sub : main;
-      group.ids.push(id);
-    };
-    active.forEach(function (id) {
-      if (mainSk.indexOf(id) >= 0) addActive(id, 'main');
-      else if (gen2 && subSk.indexOf(id) >= 0) addActive(id, 'sub');
-      else addActive(id, gen2 ? 'sub' : 'main'); // 地主/农民附加技能等非武将技能
+      ids.push(id);
     });
+    const list = [];
     inactive.forEach(function (x) {
       if (!x || !x.id || seen.has('in:' + x.id)) return;
       seen.add('in:' + x.id);
-      const fromMain = !gen2 || x.from === (gen && gen.name) || x.from === mainName;
-      const group = fromMain ? main : (sub || main);
-      group.inactive.push(x);
+      list.push(x);
     });
-    return groups.filter(function (group) { return group.ids.length || group.inactive.length; });
+    return { ids: ids, inactive: list };
   }
 
   function renderSkillList(me, playTmpl) {
-    const groups = skillItemsOf(me);
-    const totalSkills = groups.reduce(function (n, group) { return n + group.ids.length + group.inactive.length; }, 0);
+    const flat = skillItemsOf(me);
+    const totalSkills = flat.ids.length + flat.inactive.length;
     if (!totalSkills) {
       setHTML(els.meSkills, '<span class="judge-empty">无</span>');
       return;
     }
-    const skillHTML = function (id, inactiveInfo, from) {
+    const skillHTML = function (id, inactiveInfo) {
       const meta = (typeof SKILLS !== 'undefined' && SKILLS[id]) || {};
       const desc = skillDesc(id);
       const tip = skillName(id) + (desc ? '：' + desc : '') +
@@ -2871,11 +2850,8 @@
         '<span class="sk-info" data-info="1" title="查看说明">ⓘ</span></div>';
     };
     const items = [];
-    groups.forEach(function (group) {
-      if (group.label) items.push({ kind: 'group', label: group.label });
-      group.ids.forEach(function (id) { items.push({ kind: 'skill', id: id, from: group.from }); });
-      group.inactive.forEach(function (x) { items.push({ kind: 'inactive', info: x, from: group.from }); });
-    });
+    flat.ids.forEach(function (id) { items.push({ kind: 'skill', id: id }); });
+    flat.inactive.forEach(function (x) { items.push({ kind: 'inactive', info: x }); });
     const block = els.meSkills.closest ? els.meSkills.closest('.me-skills-block') : null;
     const panel = document.getElementById('human-panel');
     // 技能块下方的装备/判定区高度要预留，否则分组展开会把它们顶出玩家区
@@ -2899,9 +2875,8 @@
     };
     const paint = function (list, hidden) {
       let html = list.map(function (item) {
-        if (item.kind === 'group') return '<div class="skill-group-title">' + esc(item.label) + '</div>';
-        if (item.kind === 'inactive') return skillHTML(item.info.id, item.info, item.from);
-        return skillHTML(item.id, null, item.from);
+        if (item.kind === 'inactive') return skillHTML(item.info.id, item.info);
+        return skillHTML(item.id, null);
       }).join('');
       if (hidden > 0) html += '<div class="skill-more" data-more-skills="1">更多技能（' + hidden + '）</div>';
       else if (skillsExpanded && totalSkills > 4) html += '<div class="skill-more" data-more-skills="1">收起技能</div>';
@@ -2911,8 +2886,7 @@
     // 从完整列表往下裁，直到不溢出玩家区；组标题不单独保留
     for (let n = items.length; n >= 0; n--) {
       const list = items.slice(0, n);
-      while (list.length && list[list.length - 1].kind === 'group') list.pop();
-      const shownSkills = list.filter(function (x) { return x.kind !== 'group'; }).length;
+      const shownSkills = list.length;
       const hidden = totalSkills - shownSkills;
       paint(list, hidden);
       if (fits()) return;

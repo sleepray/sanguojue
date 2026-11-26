@@ -5131,7 +5131,36 @@ function pageState() {
       assert(r.info.title.indexOf('副将') >= 0, '玩家区标题未显示副将：' + r.info.title);
       assert(r.info.save.indexOf('secondGeneral') >= 0, '自动存档缺少 secondGeneral');
       row.notes.push('主将=' + r.info.general + ' 副将=' + r.info.second + ' 体力=' + r.info.maxHp + ' 技能=' + r.info.skills.join(','));
-      return { actual: '主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.hp + '/' + r.info.maxHp + '，技能=' + r.info.skills.join('/') + '；座位条与存档均含副将' };
+      // B5：长按敌方座位打开详情，两将技能全部列出、不分组、无主将/副将小标签
+      const pv = await cdp.eval(() => {
+        const q = SGS_UI._state().game.players[1];
+        return {
+          skills: (q.skills || []).slice(),
+          inactive: (q.dualInactiveSkills || []).map((x) => x.name),
+          name: q.general ? q.general.name : '', sub: q.secondGeneral ? q.secondGeneral.name : '',
+        };
+      });
+      const pt = await cdp.point('#seats .seat[data-seat="1"]');
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1 });
+      await sleep(700);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', buttons: 0, clickCount: 1 });
+      await sleep(250);
+      const det = await cdp.eval(() => ({
+        open: !!document.querySelector('.general-info-modal'),
+        count: document.querySelectorAll('.gi-skill').length,
+        fromTags: document.querySelectorAll('.gi-skills .gi-from').length,
+        names: Array.from(document.querySelectorAll('.gi-skill b')).map((e) => e.textContent),
+        activeText: Array.from(document.querySelectorAll('.gi-skill:not(.is-inactive)')).map((e) => e.textContent).join(''),
+      }));
+      assert(det.open, '长按座位未打开武将详情');
+      assertEq(det.count, pv.skills.length + pv.inactive.length, '详情技能数与两将技能数不符：' + JSON.stringify(det) + ' pv=' + JSON.stringify(pv));
+      assertEq(det.fromTags, 0, '详情仍有主将/副将小标签 ' + det.fromTags + ' 个');
+      assert(!/主将|副将/.test(det.activeText), '详情技能区出现主将/副将字样：' + det.activeText.slice(0, 80));
+      await cdp.eval(() => { const b = document.querySelector('[data-gi-close]'); if (b) b.click(); });
+      await sleep(150);
+      await shot('qa_dual_detail.png', row);
+      return { actual: '主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.hp + '/' + r.info.maxHp + '，技能=' + r.info.skills.join('/') + '；详情技能=' + det.names.join('/') + '（' + det.count + ' 条，无主副标签）' };
     });
 
     /* ---------- T64 双将：单挑 ---------- */
