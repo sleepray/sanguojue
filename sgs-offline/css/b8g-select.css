@@ -890,3 +890,15 @@
 #screen-select .gcard.is-dual-main { box-shadow: 0 0 0 2px var(--gold-2) inset; }
 #screen-select .gcard.is-dual-sub { box-shadow: 0 0 0 2px rgba(120,200,255,.65) inset; }
 #screen-select .sel-dual-hp { font-size: 12px; color: var(--gold-2); margin-left: 4px; white-space: nowrap; }
+
+/* 复核2 E4：720×619 选将底栏四列放不下「已选：主（主）/ 副（副）」，
+   操作组按钮压到 320px 导致已选列只有 191px、文字被省略。窄屏收紧按钮内边距/最小宽度，
+   把空间还给已选列；仍保持单行、返回 ≥88px、确定 ≥88px、热区 44px。 */
+@media (max-width: 760px) and (max-height: 640px) {
+  #screen-select .sel-foot { gap: 6px; }
+  #screen-select .sel-foot .btn { padding: 0 7px !important; font-size: 12px !important; letter-spacing: .02em; }
+  #screen-select .sel-btn-swap { min-width: 70px !important; }
+  #screen-select .sel-btn-confirm { min-width: 88px !important; }
+  #screen-select .sel-picked { font-size: 12px !important; letter-spacing: 0; }
+  #screen-select .sel-actions { gap: 5px; }
+}
