@@ -150,6 +150,11 @@ Game.prototype.executeAction = async function (p, act) {
       const isWeaken = !!(cardT && WEAKEN_AS.has(cardT));
       if (isDamage || isWeaken) {
         const ai = this.agents && this.agents[p.seat];
+        if (b.ren.firstAction == null) {
+          b.ren.firstAction = this.turnCount;
+          b.ren.firstActionSum += this.turnCount;
+          b.ren.firstActionCount++;
+        }
         let onTrueRebel = false, onInferredEnemy = false, onAnyEnemy = false;
         for (const s of targets) {
           const q = this.players[s];
@@ -159,7 +164,9 @@ Game.prototype.executeAction = async function (p, act) {
           if (rel === 'enemy') onAnyEnemy = true;
           if (q.role === 'rebel') {
             onTrueRebel = true;
-            if (rel === 'enemy') onInferredEnemy = true;
+            let infRebel = false;
+            try { infRebel = !!(ai && ai.inferred && ai.inferred(q.seat) === 'enemy'); } catch (e) { infRebel = false; }
+            if (rel === 'enemy' || infRebel) onInferredEnemy = true;
           }
         }
         if (onTrueRebel || onAnyEnemy) {
@@ -167,7 +174,14 @@ Game.prototype.executeAction = async function (p, act) {
           rn.actions++;
           if (isDamage) rn.damage++; else rn.weaken++;
           if (onTrueRebel) rn.trueRebelActions++; else rn.otherEnemyActions++;
-          if (onInferredEnemy) rn.inferredRebelActions++;
+          if (onInferredEnemy) {
+            rn.inferredRebelActions++;
+            if (rn.firstRebelTurn == null) {
+              rn.firstRebelTurn = this.turnCount;
+              rn.firstRebelTurnSum += this.turnCount;
+              rn.firstRebelTurnCount++;
+            }
+          }
           if (onAnyEnemy) rn.enemyActions++;
           if (rn.firstTurn == null) {
             rn.firstTurn = this.turnCount;
@@ -344,6 +358,8 @@ function newBench(mode, seed) {
       turns: 0, games: 0, actions: 0, damage: 0, weaken: 0,
       trueRebelActions: 0, inferredRebelActions: 0, enemyActions: 0, otherEnemyActions: 0,
       firstTurn: null, firstTurnSum: 0, firstTurnCount: 0,
+      firstRebelTurn: null, firstRebelTurnSum: 0, firstRebelTurnCount: 0,
+      firstAction: null, firstActionSum: 0, firstActionCount: 0,
     },
     _curEp: null,
   };
@@ -446,6 +462,8 @@ function summarize() {
     actions: 0, damage: 0, weaken: 0,
     trueRebelActions: 0, inferredRebelActions: 0, enemyActions: 0, otherEnemyActions: 0,
     firstTurnSum: 0, firstTurnCount: 0,
+    firstRebelTurnSum: 0, firstRebelTurnCount: 0,
+    firstActionSum: 0, firstActionCount: 0,
   };
   for (const r of results) {
     if (r.winner === 'lord' || r.winner === 'rebel' || r.winner === 'renegade') wins[r.winner]++; else wins.draw++;
@@ -485,6 +503,10 @@ function summarize() {
       ren.firstTurnSum += rn.firstTurnSum || 0;
       ren.firstTurnCount += rn.firstTurnCount || 0;
     }
+    ren.firstRebelTurnSum += rn.firstRebelTurnSum || 0;
+    ren.firstRebelTurnCount += rn.firstRebelTurnCount || 0;
+    ren.firstActionSum += rn.firstActionSum || 0;
+    ren.firstActionCount += rn.firstActionCount || 0;
     ren.actions += rn.actions || 0; ren.damage += rn.damage || 0; ren.weaken += rn.weaken || 0;
     ren.trueRebelActions += rn.trueRebelActions || 0;
     ren.inferredRebelActions += rn.inferredRebelActions || 0;
@@ -531,6 +553,10 @@ function summarize() {
       otherEnemyActions: ren.otherEnemyActions,
       firstTurnAvg: ren.firstTurnCount ? +(ren.firstTurnSum / ren.firstTurnCount).toFixed(2) : null,
       firstTurnGames: ren.firstTurnCount,
+      firstRebelTurnAvg: ren.firstRebelTurnCount ? +(ren.firstRebelTurnSum / ren.firstRebelTurnCount).toFixed(2) : null,
+      firstRebelTurnGames: ren.firstRebelTurnCount,
+      firstActionAvg: ren.firstActionCount ? +(ren.firstActionSum / ren.firstActionCount).toFixed(2) : null,
+      firstActionGames: ren.firstActionCount,
     },
     inference: { accuracy: pct(inferCorrect, inferTotal), correct: inferCorrect, total: inferTotal, byCamp: Object.fromEntries(Object.entries(inferByCamp).map(([k, v]) => [k, { accuracy: pct(v.correct, v.total), correct: v.correct, total: v.total }])) },
     renegadeLastTwo: { rate: pct(renegadeLastTwo, n), count: renegadeLastTwo },
@@ -558,7 +584,7 @@ if (JSON_OUT) {
   console.log(`救援：${s.rescue.rate}% (${s.rescue.success}/${s.rescue.chances})，按角色 ${JSON.stringify(s.rescue.byRole)}`);
   const rc = s.rescueClass;
   console.log(`救主分类：机会 ${rc.opportunities}（内奸有桃且场上>2人）= 救起 ${rc.saved} / 类2先被救 ${rc.cat2} / 类3违规 ${rc.cat3} / 类4其他 ${rc.cat4} ${JSON.stringify(rc.cat4Reasons)}；类1仅剩2人 ${rc.cat1}，内奸无桃 ${rc.skippedNoTao}，内奸已死 ${rc.skippedRenDead}；被询问>2人 ${rc.asksGt2} 次（出桃 ${rc.asksGt2Saved}/未出 ${rc.asksGt2Passed}），≤2人 ${rc.asksLe2} 次（出桃 ${rc.asksLe2Saved}）`);
-  console.log(`内奸压反：每回合 ${s.ren.perTurn} 次（伤害 ${s.ren.damagePerTurn} / 削弱 ${s.ren.weakenPerTurn}；推断反贼 ${s.ren.inferredRebelPerTurn}；真反贼 ${s.ren.trueRebelPerTurn}），首次出手第 ${s.ren.firstTurnAvg} 回合，有出手 ${s.ren.gamesWithAction}/${s.games}`);
+  console.log(`内奸压反：每回合 ${s.ren.perTurn} 次（伤害 ${s.ren.damagePerTurn} / 削弱 ${s.ren.weakenPerTurn}；推断反贼 ${s.ren.inferredRebelPerTurn}；真反贼 ${s.ren.trueRebelPerTurn}），首次出手第 ${s.ren.firstTurnAvg} 回合，首次主动出手第 ${s.ren.firstActionAvg} 回合，首次压反第 ${s.ren.firstRebelTurnAvg} 回合，有出手 ${s.ren.gamesWithAction}/${s.games}`);
   console.log(`推断：${s.inference.accuracy}% (${s.inference.correct}/${s.inference.total})，按阵营 ${JSON.stringify(s.inference.byCamp)}`);
   console.log(`内奸最后两人存活：${s.renegadeLastTwo.rate}% (${s.renegadeLastTwo.count}/${s.games})，平均名次 ${s.renegadeRank.avg}`);
   console.log(`首次推断：平均第 ${s.firstJudge.avgTurn} 回合，分布 ${JSON.stringify(s.firstJudge.histogram)}，按阵营 ${JSON.stringify(s.firstJudge.byCampAvg)}`);

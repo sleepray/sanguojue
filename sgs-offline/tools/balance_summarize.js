@@ -64,6 +64,8 @@ function row(s) {
     renInferredPerTurn: rn.inferredRebelPerTurn,
     renTruePerTurn: rn.trueRebelPerTurn,
     renFirstTurn: rn.firstTurnAvg,
+    renFirstRebelTurn: rn.firstRebelTurnAvg,
+    renFirstAction: rn.firstActionAvg,
     renGamesAction: rn.gamesWithActionRate,
   };
 }
@@ -71,7 +73,7 @@ function printTable(rows) {
   const cols = [
     ['tag', '结果文件'], ['commit', 'commit'], ['ai', 'ai'], ['mode', '模式'], ['dual', '口径'], ['level', '难度'], ['N', 'N'],
     ['lord', '主公方'], ['rebel', '反贼'], ['renegade', '内奸'], ['draw', '平局%'], ['turns', '平均回合'], ['timeout', '超时%'],
-    ['resc', '救主机会/救起/类1/类2/类3/类4'], ['ren', '内奸压反每回合(推断/真反)'], ['renFirst', '首次出手回合'], ['renGames', '有出手局%'],
+    ['resc', '救主机会/救起/类1/类2/类3/类4'], ['ren', '内奸压反每回合(推断/真反)'], ['renFirst', '首次对敌出手'], ['renFirstAction', '首次主动出手'], ['renFirstRebel', '首次压反回合'], ['renGames', '有出手局%'],
   ];
   const val = (r, k) => {
     switch (k) {
@@ -90,6 +92,8 @@ function printTable(rows) {
       case 'resc': return `${r.rescueOpp}/${r.rescueSaved}/${r.resCat1}/${r.resCat2}/${r.resCat3}/${r.resCat4}`;
       case 'ren': return `${r.renPerTurn} (${r.renInferredPerTurn}/${r.renTruePerTurn})`;
       case 'renFirst': return r.renFirstTurn;
+      case 'renFirstAction': return r.renFirstAction;
+      case 'renFirstRebel': return r.renFirstRebelTurn;
       case 'renGames': return r.renGamesAction;
       default: return '';
     }
