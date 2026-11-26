@@ -108,6 +108,7 @@
   let moreOpen = false;
   let skillsExpanded = false;
   let meJudgeHome = null;
+  let meJudgeMobileHost = null;
   let toastSeq = 0;
   let lastAnswer = null;
   let lastPhaseShown = null;
@@ -679,6 +680,8 @@
     els.meEquips = q('me-equips');
     els.meJudges = q('me-judges');
     meJudgeHome = els.meJudges ? els.meJudges.parentElement : null;
+    // E8：手机短横屏把自己的判定区放到玩家面板底部（手牌区下方空白带右侧）
+    meJudgeMobileHost = document.querySelector('#human-panel .human-mid');
     els.meMarks = q('me-marks');
     els.actionBar = q('action-bar');
     els.pickBar = q('pick-bar');
@@ -2602,6 +2605,86 @@
   }
   window.addEventListener('resize', clampSeatBeads);
 
+  /* E8（手机短横屏）：判定块默认贴座位下沿外 2px 居中横排（12×12），
+     若座位底边到下方障碍物（玩家区上沿 / 下方邻座 / 屏幕底边）不足 14px，
+     则加 .jd-outer-left / .jd-outer-right 移到座位外侧竖排：装备挂件在右的座位放左侧，
+     在左的放右侧，中间座位（装备挂下）默认放左侧、左侧不够再翻到右侧。
+     座位带 0.22s transform 过渡，resize 重建座位后先等一帧，再在过渡结束后复算一次。 */
+  let judgePlaceRaf = 0;
+  let judgePlaceTimer = 0;
+  function placeSeatJudgesNow() {
+    const seats = Array.prototype.slice.call(document.querySelectorAll('#seats .seat'));
+    if (!seats.length) return;
+    const phone = global.innerWidth <= 1400 && global.innerWidth > global.innerHeight && global.innerHeight <= 640;
+    if (!phone) {
+      seats.forEach(function (s) {
+        s.classList.remove('jd-below', 'jd-outer', 'jd-outer-left', 'jd-outer-right');
+        s.style.removeProperty('--jd-out-gap');
+      });
+      return;
+    }
+    const human = document.getElementById('human-panel');
+    const humanTop = human ? human.getBoundingClientRect().top : global.innerHeight;
+    const vw = global.innerWidth, vh = global.innerHeight;
+    const rows = seats.map(function (s) {
+      return { s: s, r: s.getBoundingClientRect(), block: s.querySelector('.seat-jds') };
+    });
+    rows.forEach(function (d) {
+      d.s.classList.remove('jd-outer', 'jd-outer-left', 'jd-outer-right');
+      d.s.style.removeProperty('--jd-out-gap');
+      const n = d.block ? d.block.children.length : 0;
+      if (!n) { d.s.classList.remove('jd-below'); return; }
+      const r = d.r;
+      const w = n * 12 + (n - 1); // 12px 方块 + 1px 间距
+      const cx = r.left + r.width / 2;
+      const bl = cx - w / 2, br = cx + w / 2;
+      let limit = vh;
+      if (humanTop > r.bottom) limit = Math.min(limit, humanTop);
+      rows.forEach(function (o) {
+        if (o === d) return;
+        const or = o.r;
+        if (or.top < r.bottom - 0.5) return; // 只算下方座位
+        // 邻座珠子会向上/向内伸出座位：伸进判定带宽度的珠子也要算障碍
+        let top = null;
+        if (!(or.right <= bl || or.left >= br)) top = or.top;
+        ['role', 'kingdom'].forEach(function (sel) {
+          const b = o.s.querySelector('.seat-' + sel);
+          if (!b) return;
+          const bst = global.getComputedStyle(b);
+          if (bst.display === 'none' || bst.visibility === 'hidden') return;
+          const br2 = b.getBoundingClientRect();
+          if (br2.width < 0.5 || br2.height < 0.5) return;
+          if (br2.right <= bl || br2.left >= br) return;
+          if (top === null || br2.top < top) top = br2.top;
+        });
+        if (top !== null && top < limit) limit = top;
+      });
+      if (limit - r.bottom >= 14) { d.s.classList.add('jd-below'); return; }
+      let side = d.s.classList.contains('eq-right') ? 'left'
+        : d.s.classList.contains('eq-left') ? 'right' : 'left';
+      let leftRoom = r.left, rightRoom = vw - r.right;
+      if (side === 'left' && leftRoom < 13 && rightRoom > leftRoom) side = 'right';
+      else if (side === 'right' && rightRoom < 13 && leftRoom > rightRoom) side = 'left';
+      const room = side === 'left' ? leftRoom : rightRoom;
+      d.s.style.setProperty('--jd-out-gap', Math.max(0, Math.min(2, room - 12)) + 'px');
+      d.s.classList.add('jd-outer');
+      d.s.classList.add(side === 'left' ? 'jd-outer-left' : 'jd-outer-right');
+    });
+  }
+  function placeSeatJudges() {
+    if (judgePlaceRaf) cancelAnimationFrame(judgePlaceRaf);
+    judgePlaceRaf = requestAnimationFrame(function () {
+      judgePlaceRaf = 0;
+      placeSeatJudgesNow();
+    });
+    if (judgePlaceTimer) clearTimeout(judgePlaceTimer);
+    judgePlaceTimer = setTimeout(function () {
+      judgePlaceTimer = 0;
+      placeSeatJudgesNow();
+    }, 260);
+  }
+  window.addEventListener('resize', placeSeatJudges);
+
   function renderSeats(g) {
     if (!g.players || !g.players.length) return;
     ensureSeats(g);
@@ -2777,12 +2860,12 @@
       root.classList.toggle('seat-dim', !!targeting && !isCand && !isPicked);
       if (targeting && p.alive && !isCand) {
         const reject = targetRejectInfo(p.seat);
-        ref.dist.textContent = reject.distance ? '距离不足' : '不可选';
+        ref.dist.textContent = reject.distance ? '超距' : '不可选';
         ref.dist.title = reject.text || '';
         ref.dist.setAttribute('data-tip', reject.text || '无法指定该角色为目标');
         ref.dist.classList.add('is-warn');
       } else {
-        ref.dist.textContent = isCand ? '距离 ' + g.distance(g.players[humanSeat], p) : '';
+        ref.dist.textContent = isCand ? '距 ' + g.distance(g.players[humanSeat], p) : '';
         ref.dist.title = '';
         ref.dist.removeAttribute('data-tip');
         ref.dist.classList.remove('is-warn');
@@ -2801,6 +2884,7 @@
     fitSeatRails();
     drawAim();
     clampSeatBeads();
+    placeSeatJudges();
   }
 
   /* ---------- 自己 ---------- */
@@ -2945,10 +3029,10 @@
     els.meKingdom.classList.toggle('is-bright', isBrightColor(meKColor));
     els.mePortrait.style.setProperty('--k', meKColor);
     els.meArt.classList.toggle('has-general', !!gen);
-    // 手机横屏：自己的判定移到头像右上角；平板恢复到右侧面板
+    // 手机横屏：自己的判定移到玩家面板底部（手牌区下方空白带右侧）；平板恢复到右侧面板
     if (els.meJudges && els.mePortrait && meJudgeHome) {
       const mobile = global.innerWidth <= 1400 && global.innerHeight <= 640;
-      const host = mobile ? els.mePortrait : meJudgeHome;
+      const host = mobile ? (meJudgeMobileHost || els.mePortrait) : meJudgeHome;
       if (els.meJudges.parentElement !== host) host.appendChild(els.meJudges);
     }
 

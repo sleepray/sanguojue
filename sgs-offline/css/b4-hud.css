@@ -889,3 +889,81 @@
     bottom: auto; top: 100%;
   }
 }
+
+/* ===== 1.1.0 E8：手机短横屏判定牌布局（12×12 / 9px / 1px，默认座位下沿横排，放不下转座位外侧竖排） =====
+   判定块默认紧贴座位下沿外侧 2px；由 js/ui.js 的 placeSeatJudges() 实测下方空间
+   （玩家区上沿 / 下方邻座 / 屏幕底边），不足 14px 时加 .jd-outer-left / .jd-outer-right
+   移到座位外侧竖排，从势力珠、身份珠下方开始，避开朝牌桌中心的外挂装备栏。
+   仅手机短横屏生效；平板（min-height:641）区块保持原样。 */
+@media (orientation: landscape) and (max-height: 640px) and (max-width: 1400px) {
+  #screen-game .seat-jds {
+    position: absolute !important;
+    left: 50% !important; right: auto !important;
+    top: calc(100% + 3px) !important; /* 座位 1px 边框：padding box 的 100% 比 border box 少 1px，+3 = 真实 2px 间距 */
+    transform: translateX(-50%) !important;
+    display: flex !important; flex-direction: row !important;
+    gap: 1px !important; z-index: 10 !important;
+    margin: 0 !important; padding: 0 !important;
+  }
+  #screen-game .seat-jds .jd-dot {
+    position: relative;
+    width: 12px; height: 12px; flex: 0 0 12px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 2px; font-size: 9px; line-height: 12px; color: #fff;
+    background: rgba(178,58,50,.96); overflow: hidden; box-sizing: border-box;
+    border: 0; box-shadow: inset 0 0 0 1px rgba(255,160,140,.7), 0 0 6px rgba(178,58,50,.3);
+  }
+  #screen-game .seat-jds .jd-dot::before {
+    content: attr(data-ch);
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 9px; line-height: 12px;
+  }
+  /* 下方放不下：座位外侧竖排（左右由 JS 按装备栏反方向 / 可用空间决定） */
+  #screen-game .seat.jd-outer .seat-jds {
+    top: 22px !important;
+    left: auto !important; right: auto !important;
+    transform: none !important;
+    flex-direction: column !important;
+  }
+  #screen-game .seat.jd-outer.jd-outer-left .seat-jds {
+    right: calc(100% + var(--jd-out-gap, 2px) + 1px) !important;
+  }
+  #screen-game .seat.jd-outer.jd-outer-right .seat-jds {
+    left: calc(100% + var(--jd-out-gap, 2px) + 1px) !important;
+  }
+
+  /* 玩家自己的判定：移到玩家面板底部、手牌区下方空白带右侧，横排 12×12，不压立绘/勾玉/手牌/按钮 */
+  #screen-game .human-mid > #me-judges {
+    position: absolute; right: 2px; bottom: 2px; left: auto; top: auto;
+    display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center;
+    gap: 1px; margin: 0; padding: 0; min-height: 0; height: 12px;
+    z-index: 8;
+  }
+  #screen-game .human-mid > #me-judges:has(.judge-empty) { display: none !important; }
+  #screen-game .human-mid > #me-judges .judge-chip {
+    width: 12px; height: 12px; min-height: 12px; flex: 0 0 12px;
+    padding: 0; display: grid; place-items: center;
+    border-radius: 2px; font-size: 9px; line-height: 12px; color: #fff;
+    background: rgba(178,58,50,.94); border: 0; box-sizing: border-box;
+    box-shadow: inset 0 0 0 1px rgba(255,160,140,.75), 0 0 6px rgba(178,58,50,.4);
+    overflow: hidden;
+  }
+  #screen-game .human-mid > #me-judges .judge-chip .jd-ico,
+  #screen-game .human-mid > #me-judges .judge-chip .jd-name { display: none !important; }
+  #screen-game .human-mid > #me-judges .judge-chip .jd-ch {
+    display: block !important; font-size: 9px !important; line-height: 12px;
+  }
+}
+
+/* 复核2 E8：平板/大屏玩家区判定牌三张时底沿贴出屏（1280×800 实测 bottom 800.8）。
+   只压缩玩家区判定条高度，座位判定块保持 1.0.7-B4 原样。 */
+@media (min-height: 641px) {
+  #screen-game .human-right .judge-list { gap: 3px !important; min-height: 26px !important; }
+  #screen-game .human-right .judge-chip {
+    height: 26px !important; min-height: 26px !important; padding: 0 4px !important;
+    font-size: 11px !important;
+  }
+  #screen-game .human-right .judge-chip .jd-ico { width: 14px; height: 20px; }
+  #screen-game .human-right .judge-chip .jd-name { font-size: 11px !important; }
+}

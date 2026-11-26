@@ -4418,7 +4418,9 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   border-width: 2px !important;
   border-style: dashed !important;
   font-weight: 700;
-  opacity: .7;
+  /* 复核2 E4：2 倍图确认 0.7 整体偏淡。改为接近不透明（文字/底色 0.9），
+     靠虚线圈区分「标记」与真实身份珠；不再是 0.7。 */
+  opacity: .9;
 }
 /* A7：平板档势力珠不小于 24px、字号不小于 12px（1101～1440 宽） */
 @media (min-width: 1101px) and (max-width: 1440px) {
@@ -4448,4 +4450,102 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
     transform: translate(-50%, -50%) !important; z-index: 9;
   }
   #screen-game .seat.seat-picked .seat-distance { display: none !important; }
+}
+
+/* ===== 1.1.0 收尾1 复核修正 第二轮：E5/E7/E9 ===== */
+/* E7：势力色边改画在立绘外侧，立绘（含双将两半）从色边右侧开始，避免色边盖住主将像素。
+   座位外框、珠子位置不变；色边宽度桌面 5px、手机 3.5px。 */
+#screen-game .seat .seat-art { left: 5px; }
+#screen-game .seat .seat-veil {
+  box-shadow: none;
+  border-left: 5px solid var(--k, #6b6250);
+  box-sizing: border-box;
+}
+@media (max-height: 640px) {
+  #screen-game .seat .seat-art { left: 3.5px; }
+  #screen-game .seat .seat-veil { border-left-width: 3.5px; }
+}
+
+/* E9：平板/大屏体力上限可到 9（单将主公董卓），勾玉必须留在座位内：
+   从色边右侧起排，直径 ≥8px，一行不够自动换第二行，不压名字/手牌数。 */
+@media (min-height: 641px) {
+  #screen-game .seat .seat-hp {
+    left: 8px;
+    max-width: calc(var(--seat-w, 148px) - 12px);
+    z-index: 7;
+  }
+  #screen-game .seat .seat-hp .beads {
+    flex-wrap: wrap;
+    max-width: 100%;
+    gap: 2px;
+    row-gap: 2px;
+  }
+  #screen-game .seat .seat-hp .bead {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 8px;
+  }
+}
+
+/* E5：手机档「阵亡」改横排小字并上移，完整显示在名字条上方（名字条高 14px）。 */
+@media (max-height: 640px) {
+  #screen-game .seat.seat-dead::before {
+    content: "阵亡";
+    font-size: 15px;
+    letter-spacing: .06em;
+    padding-bottom: 16px;
+  }
+}
+
+/* E1：手机距离角标不再压脸。放在座位内侧上沿、两颗珠子之间的空白区（E8 判定块已移出上沿），
+   8px 字、最多 1 行；被选中时仍隐藏。 */
+@media (max-height: 640px) {
+  #screen-game .seat .seat-distance {
+    left: 50% !important; right: auto !important; top: -1px !important; bottom: auto !important;
+    transform: translateX(-50%) !important;
+    font-size: 8px !important; line-height: 11px !important;
+    padding: 0 3px !important; border-radius: 3px !important;
+    max-width: calc(100% - 26px) !important;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    z-index: 9;
+  }
+  #screen-game .seat.seat-picked .seat-distance { display: none !important; }
+}
+
+/* E1 平板/大屏：距离角标从左上（压势力珠）移到座位右下、名字条上方，避开脸部中央区。 */
+@media (min-height: 641px) {
+  #screen-game .seat .seat-distance {
+    left: auto !important; right: 6px !important; top: auto !important; bottom: 26px !important;
+    transform: none !important; font-size: 10px; line-height: 14px; padding: 1px 5px;
+    max-width: calc(50% - 8px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 9;
+  }
+}
+
+/* E1：贴边座位的势力珠会被 clamp 系列类向内收，和居中的距离角标相撞；
+   有 clamp 时把距离移到被收珠子的反侧，保持在座位上沿的空白条内。 */
+@media (max-height: 640px) {
+  #screen-game .seat.bead-clamp-left .seat-distance {
+    left: auto !important; right: 1px !important; transform: none !important;
+  }
+  #screen-game .seat.bead-clamp-right .seat-distance {
+    right: auto !important; left: 1px !important; transform: none !important;
+  }
+}
+
+/* E1 最终：手机 58px 座位顶部的两珠之间放不下 2 个字（实测距离 23px > 间隙 14～20px）。
+   改为竖排贴在座位侧边中线：默认左边缘，eq-left（装备栏在左侧）改右边缘；
+   竖条宽 12px，只占 x<20% 或 >80% 的非脸部区，避开顶部珠子、底部判定块/名字条。 */
+@media (max-height: 640px) {
+  #screen-game .seat .seat-distance {
+    left: -2px !important; right: auto !important; top: 50% !important; bottom: auto !important;
+    transform: translateY(-50%) !important;
+    writing-mode: vertical-rl; text-orientation: upright;
+    width: 12px !important; height: auto !important; max-width: none !important;
+    font-size: 8px !important; line-height: 9px !important; padding: 2px 1px !important;
+    white-space: nowrap; overflow: visible; text-align: center; border-radius: 3px !important;
+    z-index: 9;
+  }
+  #screen-game .seat.eq-left .seat-distance {
+    left: auto !important; right: -2px !important;
+  }
 }
