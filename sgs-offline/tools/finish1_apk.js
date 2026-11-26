@@ -637,7 +637,7 @@ async function saveShot(name) {
     if (!ready) throw new Error(mode + ' 重开 3 次仍无合法双将组合（候选未注入）');
     await waitGameStarted(mode + ' 开局');
     // 0.2：首帧等玩家自己的出牌请求；玩家回合外的可选响应按「不响应」放行
-    const act = await waitForPlayerAction(90000, { requirePlay: true, declineOthers: true });
+    const act = await waitForPlayerAction(180000, { requirePlay: true, declineOthers: true }); // 3v3 在模拟器上 AI 回合慢
     console.log('ACTION_MODE', mode, JSON.stringify(act));
     lastAction = act.type + ' / ' + act.prompt;
     await ev(`(()=>{const g=SGS_UI._state().game;g.pause=()=>new Promise(()=>{});SGS_UI.render(g);return true})()`);

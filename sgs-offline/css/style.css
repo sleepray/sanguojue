@@ -4439,3 +4439,13 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 
 /* B0：双将平板/大屏把空判定区隐藏，把高度让给技能列（任务 3.1 全部展开） */
 #human-panel.is-dual-human .human-right .me-block:has(.judge-list .judge-empty) { display: none !important; }
+
+/* A3：手机短横屏的距离角标原来固定在座位左上，正好压住势力珠；改为座位中央，
+   被选中（显示目标序号）时隐藏距离，避免两个角标叠在中心。 */
+@media (max-height: 640px) {
+  #screen-game .seat .seat-distance {
+    left: 50% !important; right: auto !important; top: 50% !important; bottom: auto !important;
+    transform: translate(-50%, -50%) !important; z-index: 9;
+  }
+  #screen-game .seat.seat-picked .seat-distance { display: none !important; }
+}

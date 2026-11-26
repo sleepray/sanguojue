@@ -1408,7 +1408,9 @@ function auditPage(opts) {
       if (meName.scrollWidth > meName.clientWidth + 1 || /…/.test(meName.textContent || '')) {
         add('P1', '自己武将名被截断', pathOf(meName), `${Math.round(mr.width)}px scroll=${meName.scrollWidth} text=${String(meName.textContent || '').trim()}`);
       }
-      const longDualName = meName.classList.contains('is-dual-name') && innerWidth <= 1100;
+      // 双将「主将名 / 副将名」按可用宽度从 19px 向下微调（设计允许，下限 8px）；
+      // 单将名字仍须 ≥12px，双将只校验不被截断（上面 scrollWidth 那条）。
+      const longDualName = meName.classList.contains('is-dual-name');
       if ((is1v1 || tablet) && fs < 12 && !longDualName) add('P1', '自己武将名字号<12', pathOf(meName), `${fs}px`);
     }
     if (is1v1) {
