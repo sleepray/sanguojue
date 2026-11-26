@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+/* APK 走查：真实 5p 开局 → 人类出牌 → 注入一张【杀】→ 点手牌 → 点对手座位，
+ * 断言座位距离角标可见且不压脸，CDP 截图 10b_apk_realtarget.png。 */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const WebSocket = require(path.join(__dirname, '..', 'node_modules', 'ws'));
+const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function sh(cmd, args) { return execFileSync(cmd, args, { encoding: 'utf8' }).trim(); }
+function findSocket() {
+  const unix = sh('adb', ['shell', 'cat', '/proc/net/unix']);
+  const m = unix.match(/webview_devtools_remote_(\d+)/);
+  if (!m) throw new Error('找不到 WebView devtools socket');
+  return { pid: m[1], name: '@webview_devtools_remote_' + m[1] };
+}
+function connect(wsUrl) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    let id = 0; const pend = new Map();
+    ws.on('message', (raw) => { const d = JSON.parse(raw); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } });
+    ws.on('error', reject);
+    ws.on('open', () => resolve({
+      send: (method, params) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); }),
+      close: () => ws.close(),
+    }));
+  });
+}
+
+(async () => {
+  const { pid, name } = findSocket();
+  sh('adb', ['forward', 'tcp:9333', 'localabstract:' + name.slice(1)]);
+  // 等 socket 可连
+  let list = [];
+  for (let i = 0; i < 20; i++) {
+    try { list = JSON.parse(sh('curl', ['-s', 'http://127.0.0.1:9333/json'])); if (list.length) break; } catch (e) {}
+    await sleep(500);
+  }
+  if (!list.length) throw new Error('CDP 无 target');
+  const cdp = await connect(list[0].webSocketDebuggerUrl);
+  await cdp.send('Runtime.enable'); await cdp.send('Page.enable');
+  const ev = async (expr) => {
+    const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+    if (r.result && r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.text || 'eval error');
+    return r.result && r.result.result ? r.result.result.value : undefined;
+  };
+  const waitFor = async (fn, timeout, label) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) { if (await ev(fn)) return true; await sleep(300); }
+    throw new Error('超时：' + label);
+  };
+  // 等原生 splash 后的菜单
+  await waitFor("!!(document.getElementById('screen-menu') && document.getElementById('screen-menu').classList.contains('is-active'))", 30000, '菜单');
+  await ev("(()=>{document.querySelector('#seg-mode [data-mode=\"5p\"]').click();const off=document.querySelector('#seg-dual [data-dual=\"off\"]');if(off)off.click();const p=document.querySelector('#seg-pace [data-pace=\"fast\"]');if(p)p.click();document.getElementById('btn-start').click();return true})()");
+  await waitFor("!!(SGS_UI._state().pending && SGS_UI._state().pending.req && SGS_UI._state().pending.req.type==='chooseGeneral')", 20000, '选将');
+  // 选将：最多 2 步，每次点第一张合法卡并确定
+  for (let i = 0; i < 12; i++) {
+    const done = await ev(`(()=>{const s=SGS_UI._state();const r=s.pending&&s.pending.req;if(!r||r.type!=='chooseGeneral')return true;const c=[...document.querySelectorAll('#general-row .gcard')].find(x=>x.getAttribute('aria-disabled')!=='true'&&!x.classList.contains('is-picked'));if(c)c.click();const b=document.getElementById('btn-general-confirm');if(b&&!b.disabled)b.click();return false})()`);
+    if (done) break;
+    await sleep(500);
+  }
+  await waitFor("document.getElementById('screen-game').classList.contains('is-active')", 30000, '牌桌');
+  // 人类出牌（若 AI 先手卡住，重载重开）
+  let ready = false;
+  for (let attempt = 0; attempt < 6 && !ready; attempt++) {
+    try {
+      await waitFor("(()=>{const s=SGS_UI._state();const r=s.pending&&s.pending.req;const b=document.getElementById('phase-banner');return !!(r&&r.type==='play'&&r.player&&r.player.isHuman&&!(b&&Number(getComputedStyle(b).opacity)>0.05))})()", 30000, '人类出牌');
+      ready = true;
+    } catch (e) {
+      await ev("location.reload()");
+      await sleep(2500);
+      await waitFor("!!(document.getElementById('screen-menu') && document.getElementById('screen-menu').classList.contains('is-active'))", 30000, '菜单重置');
+      await ev("(()=>{document.querySelector('#seg-mode [data-mode=\"5p\"]').click();const off=document.querySelector('#seg-dual [data-dual=\"off\"]');if(off)off.click();const p=document.querySelector('#seg-pace [data-pace=\"fast\"]');if(p)p.click();document.getElementById('btn-start').click();return true})()");
+      await waitFor("!!(SGS_UI._state().pending && SGS_UI._state().pending.req && SGS_UI._state().pending.req.type==='chooseGeneral')", 20000, '选将重置');
+      for (let i = 0; i < 12; i++) {
+        const done = await ev(`(()=>{const s=SGS_UI._state();const r=s.pending&&s.pending.req;if(!r||r.type!=='chooseGeneral')return true;const c=[...document.querySelectorAll('#general-row .gcard')].find(x=>x.getAttribute('aria-disabled')!=='true'&&!x.classList.contains('is-picked'));if(c)c.click();const b=document.getElementById('btn-general-confirm');if(b&&!b.disabled)b.click();return false})()`);
+        if (done) break;
+        await sleep(400);
+      }
+      await sleep(1200);
+    }
+  }
+  if (!ready) throw new Error('6 次重开未等到人类出牌');
+  // 注入一张杀并点击手牌 → 点对手座位
+  const target = await ev(`(()=>{
+    const s=SGS_UI._state(),g=s.game,me=g.players[g.humanSeat];
+    if(!(me.hand||[]).some(c=>c.name==='sha')) me.hand.push(g.makeCard('sha','spade',7,990001));
+    SGS_UI.render(g);
+    const cid=me.hand.find(c=>c.name==='sha').id;
+    const el=document.querySelector('.hand-card[data-cid="'+cid+'"]');
+    if(el)el.click();
+    return {seat:g.players.find(p=>p.seat!==g.humanSeat&&p.alive).seat, cid};
+  })()`);
+  await sleep(400);
+  await ev(`(()=>{const t=document.querySelector('#seats .seat[data-seat="${target.seat}"]');if(t)t.click();return true})()`);
+  await sleep(500);
+  const chk = await ev(`(()=>{
+    const ds=[...document.querySelectorAll('#seats .seat-distance')].filter(d=>d.textContent.trim()&&getComputedStyle(d).display!=='none');
+    const faceOK=ds.every(d=>{const seat=d.closest('.seat'),sr=seat.getBoundingClientRect(),dr=d.getBoundingClientRect();return !(dr.left<sr.left+sr.width*0.8&&dr.right>sr.left+sr.width*0.2&&dr.top<sr.top+sr.height*0.7&&dr.bottom>sr.top+sr.height*0.15)});
+    return {count:ds.length, texts:ds.map(d=>d.textContent.trim()), faceOK, selected:!!document.querySelector('.seat.is-selected,.seat.seat-targeted,.seat.seat-picked')};
+  })()`);
+  if (!chk.count || !chk.faceOK) throw new Error('距离角标断言失败 ' + JSON.stringify(chk));
+  await ev("document.body.classList.add('reduce-motion')");
+  await sleep(300);
+  const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+  if (!shot.result || !shot.result.data) throw new Error('截图失败');
+  fs.mkdirSync(OUT, { recursive: true });
+  const file = path.join(OUT, '10b_apk_realtarget.png');
+  fs.writeFileSync(file, Buffer.from(shot.result.data, 'base64'));
+  console.log('APK_TARGET_OK', pid, JSON.stringify(chk), fs.statSync(file).size);
+  cdp.close();
+})().catch((e) => { console.error('FAILED', e.stack || e); process.exit(1); });

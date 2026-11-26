@@ -1,4 +1,6 @@
 /* 1.0.9 收尾1 截图：全部带空闲断言 + 场景校验，输出 out/ui/b9a/9d_*.jpg */
+// E3：本脚本用 SGS_UI.freeze 伪造请求，默认退役；仅复现历史缺陷时 LEGACY_FREEZE=1 运行。
+if (process.env.LEGACY_FREEZE !== '1') { console.log('SKIP legacy freeze script (E3)：历史证据脚本已退役，不作为本轮证据'); process.exit(0); }
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');

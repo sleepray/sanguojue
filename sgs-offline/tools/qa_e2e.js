@@ -5159,6 +5159,43 @@ function pageState() {
       assert(!/主将|副将/.test(det.activeText), '详情技能区出现主将/副将字样：' + det.activeText.slice(0, 80));
       await cdp.eval(() => { const b = document.querySelector('[data-gi-close]'); if (b) b.click(); });
       await sleep(150);
+      // E2：真实开局里对所有座位核对详情势力/体力算式/技能数/人物唯一
+      const all = await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        const persons = [];
+        g.players.forEach((p) => { if (p.general) persons.push(p.general.name); if (p.secondGeneral) persons.push(p.secondGeneral.name); });
+        return {
+          humanSeat: g.humanSeat,
+          unique: new Set(persons).size === persons.length,
+          dup: persons.filter((n, i) => persons.indexOf(n) !== i),
+          seats: g.players.map((p) => ({ seat: p.seat, kingdom: p.kingdom || (p.general && p.general.kingdom), maxHp: p.maxHp, role: p.role, expected: ((p.skills || []).length) + ((p.dualInactiveSkills || []).length), general: p.general && p.general.name, second: p.secondGeneral && p.secondGeneral.name })),
+        };
+      });
+      assert(all.unique, '全场人物重复：' + all.dup.join(','));
+      for (const ss of all.seats) {
+        const sel = ss.seat === all.humanSeat ? '#me-portrait' : '#seats .seat[data-seat="' + ss.seat + '"]';
+        const pt = await cdp.point(sel);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1 });
+        await sleep(700);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', buttons: 0, clickCount: 1 });
+        await sleep(200);
+        const dd = await cdp.eval(() => {
+          const root = document.querySelector('.general-info-modal');
+          return { open: !!root, stats: root ? (root.querySelector('.gi-stats') || {}).innerText || '' : '', count: document.querySelectorAll('.gi-skill').length };
+        });
+        assert(dd.open, 'seat' + ss.seat + ' 详情未打开');
+        assert(new RegExp('势力\\s*' + ss.kingdom).test(dd.stats), 'seat' + ss.seat + ' 详情势力≠主将势力 ' + ss.kingdom + '：' + dd.stats);
+        const fm = dd.stats.match(/体力\s*(\d+)\s*\/\s*(\d+)\s*（\s*(\d+)\s*\+\s*(\d+)\s*[−-]\s*3\s*(?:\+1)?\s*=\s*(\d+)\s*）/);
+        assert(fm, 'seat' + ss.seat + ' 体力算式未解析：' + dd.stats);
+        assertEq(Number(fm[2]), ss.maxHp, 'seat' + ss.seat + ' 详情上限≠maxHp');
+        assertEq(Number(fm[3]) + Number(fm[4]) - 3 + (ss.role === 'lord' ? 1 : 0), Number(fm[5]), 'seat' + ss.seat + ' 算式左边≠右边');
+        assertEq(Number(fm[5]), ss.maxHp, 'seat' + ss.seat + ' 算式右边≠maxHp');
+        assertEq(dd.count, ss.expected, 'seat' + ss.seat + ' 详情技能数≠两将之和');
+        await cdp.eval(() => { const b = document.querySelector('[data-gi-close]'); if (b) b.click(); });
+        await sleep(120);
+      }
+      row.notes.push('全座位详情核对：' + all.seats.map((x) => 'seat' + x.seat + '=' + x.general + '/' + x.second + ' ' + x.maxHp).join('；'));
       await shot('qa_dual_detail.png', row);
       return { actual: '主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.hp + '/' + r.info.maxHp + '，技能=' + r.info.skills.join('/') + '；详情技能=' + det.names.join('/') + '（' + det.count + ' 条，无主副标签）' };
     });

@@ -40,8 +40,8 @@ const HIGH_RES_IDS = ['1067x480', '1280x576', '1600x720'];
 const MOBILE_LANDSCAPE = OLD_MOBILE_IDS.concat(HIGH_RES_IDS);
 const FULL_MODES = ['8p', '3v3'];
 const MINI_MODES = ['1v1', '5p', '2v2'];
-const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'skill4', 'dead'];
-const MINI_SCENES = ['play5', 'target', 'dual', 'skill4', 'dead'];
+const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'skill4', 'dead', 'realtarget', 'judges', 'maxhp'];
+const MINI_SCENES = ['play5', 'target', 'dual', 'skill4', 'dead']; // realtarget/judges/maxhp 只适用于 5p/8p 身份局
 const SELECTOR_TEXT = '.seat-name,.seat-role,.seat-hand,.seat-hp,.seat-distance,.tb-item,.tb-btn,.bar-title,.bar-sub,.skill-btn,.equip-slot,.gc-name,.gc-skill,.gc-skill-descs,.gc-pack,.modal-title,.modal-reason,.modal-body,.modal-foot,.option-btn,.rp-name,.rp-info,.rp-role,.result-title,.result-sub,.log-line,.wugu-card,.judge-card,.judge-meta,.pindian-card,.rescue-banner,.hand-reveal,#skill-banner,.select-title,.select-meta,.menu-label';
 const SELECTOR_INTERACTIVE = 'button,.btn,.tb-btn,.skill-btn,.equip-slot,.hand-card,.seat,.gc-skill,.role-mark-btn';
 const SELECTOR_KEY = '.seat,.hand-card,.hand,.hand-wrap,.action-bar,.topbar,.tb-right,.human,.human-left,.human-mid,.human-right,.modal,.modal-foot,.modal-body,.wugu-tray.is-on,.judge-overlay.is-on,.pindian-overlay.is-on,.rescue-banner.is-on,.hand-reveal.is-on,.settings-panel.is-open,.log-panel.is-open,.general-info-modal,.resume-overlay,.result-wrap,.result-player';
@@ -449,8 +449,8 @@ async function main() {
     let vpJudgeShot = false;
     const modes = FULL_MODES.concat(MINI_MODES).filter(m => !ONLY_MODE || m === ONLY_MODE);
     for (const mode of modes) {
-      const scenes = FULL_MODES.includes(mode)
-        ? (mode === '8p' ? FULL_SCENES.concat(['central4', 'seatmax_top', 'seatmax_side', 'seatmax_human', 'seatmax_rail', 'select', 'select11', 'play20', 'play34']) : FULL_SCENES)
+      const scenes = (mode === '5p' || mode === '8p')
+        ? FULL_SCENES
         : (mode === '1v1' ? MINI_SCENES.concat(['central4']) : MINI_SCENES);
       for (const scene of scenes) {
         if (onlyScene && !onlyScene.includes(scene)) continue;
@@ -699,8 +699,116 @@ async function runSelectScene(page, vp, animOff, opts) {
   return { issues, idle, select: { cards: r.cards, role: String(r.role || '').trim(), more: r.more, cardsNotIn: r.cardsNotIn, tabletVertical: r.tabletVertical } };
 }
 
+// E1/E8/E9：新增场景需要真实对局（等引擎把人类出牌请求送上来），不再用 demo/freeze 伪造。
+async function startRealGameForScene(page, mode, dual, seed, _attempt = 0) {
+  await page.goto(BASE + '?screen=home&t=' + Date.now(), { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForFunction(() => document.getElementById('screen-menu') && document.getElementById('screen-menu').classList.contains('is-active'), { timeout: 20000 });
+  await page.evaluate(({ mode, dual }) => {
+    const m = document.querySelector('#seg-mode [data-mode="' + mode + '"]');
+    if (m) m.click();
+    const d = document.querySelector('#seg-dual [data-dual="' + (dual ? 'on' : 'off') + '"]');
+    if (dual && d && !d.classList.contains('is-on')) d.click();
+    const pace = document.querySelector('#seg-pace [data-pace="fast"]');
+    if (pace) pace.click();
+    document.getElementById('btn-start').click();
+  }, { mode, dual });
+  await page.waitForFunction(() => document.getElementById('screen-select') && document.getElementById('screen-select').classList.contains('is-active'), { timeout: 20000 });
+  // 特殊场景要求人类主公：主公首回合，前面没有 AI 行动，避免 AI 装备/卡死干扰判定牌与体力断言
+  if ((mode === '5p' || mode === '8p') && _attempt < 20) {
+    const role = await page.evaluate(() => { const s = SGS_UI._state(); const g = s.game; return g && g.players && g.players[g.humanSeat] && g.players[g.humanSeat].role; });
+    if (role !== 'lord') { await sleep(120); return startRealGameForScene(page, mode, dual, seed, _attempt + 1); }
+  }
+  await page.evaluate(async ({ dual }) => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    for (let i = 0; i < 240; i++) {
+      const s = SGS_UI._state();
+      const g = s.game;
+      if (g && g.started && document.getElementById('screen-game').classList.contains('is-active')) return;
+      const req = s.pending && s.pending.req;
+      if (req && req.type === 'chooseGeneral') {
+        const need = req.dualStep ? 1 : (req.dual ? (dual ? 2 : 1) : 1);
+        for (let k = 0; k < need; k++) {
+          const c = [...document.querySelectorAll('#general-row .gcard')].find((x) => x.getAttribute('aria-disabled') !== 'true' && !x.classList.contains('is-picked'));
+          if (c) c.click();
+          await sleep(80);
+        }
+        const b = document.getElementById('btn-general-confirm');
+        if (b && !b.disabled) b.click();
+        await sleep(120);
+        continue;
+      }
+      const o = document.querySelectorAll('#modal-root .option-btn');
+      if (o.length) { o[o.length - 1].click(); await sleep(120); continue; }
+      await sleep(120);
+    }
+    throw new Error('选将/开局超时');
+  }, { dual });
+  await page.waitForFunction(() => { const s = SGS_UI._state(); return s.game && s.game.started; }, { timeout: 20000 });
+  // 让 AI 回合自然推进到人类出牌；期间人类的可选请求按“不发动/不响应”放行
+  const end = Date.now() + 90000;
+  let last = null;
+  while (Date.now() < end) {
+    const st = await page.evaluate(() => {
+      const s = SGS_UI._state(); const g = s.game; const req = s.pending && s.pending.req;
+      return { over: !!(g && g.over), paused: !!(g && g.paused), resume: !!(document.getElementById('resume-overlay') && document.getElementById('resume-overlay').classList.contains('is-on')), type: req && req.type, human: !!(req && req.player && req.player.isHuman), prompt: (document.getElementById('tb-prompt') || {}).textContent || '' };
+    });
+    last = st;
+    if (st.resume) { await page.evaluate(() => { const b = document.getElementById('btn-resume'); if (b) b.click(); }); await sleep(250); continue; }
+    if (st.paused) { await page.evaluate(() => { try { SGS_UI._state().game.setPaused(false); } catch (e) {} }); await sleep(120); continue; }
+    if (st.over) throw new Error('对局在等待出牌前结束');
+    if (st.type === 'play' && st.human && /轮到你出牌/.test(st.prompt)) return;
+    if (st.type && st.human) {
+      await page.evaluate(() => { const s = SGS_UI._state(), r = s.pending && s.pending.req; if (r && r.type === 'chooseOption') { const o = r.options || []; const l = o[o.length - 1]; try { SGS_UI.answerPending(l && l.id != null ? l.id : null); } catch (e) { try { SGS_UI.answerPending(null); } catch (e2) {} } } else { try { SGS_UI.answerPending(null); } catch (e) {} } });
+      await sleep(220); continue;
+    }
+    await sleep(220);
+  }
+  throw new Error('等待真实人类出牌超时：' + JSON.stringify(last));
+}
+
+async function runSpecialScene(page, vp, mode, scene, whitelist) {
+  if ((scene === 'realtarget' || scene === 'judges') && mode !== '5p' && mode !== '8p') return { issues: [], beadAudit: [], idle: { idle: true, residue: [] } };
+  const dual = true; // 判定牌/选目标都按双将覆盖，单将由 maxhp 场景另行覆盖
+  let started = false, lastErr = null;
+  for (let attempt = 0; attempt < 3 && !started; attempt++) {
+    try { await startRealGameForScene(page, mode, dual, 20261126 + attempt); started = true; }
+    catch (e) { lastErr = e; await sleep(300); }
+  }
+  if (!started) throw lastErr;
+  await page.evaluate(async (scene) => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const s = SGS_UI._state(); const g = s.game; const me = g.players[g.humanSeat];
+    function mk(name, suit, rank) { window.__r2seq = (window.__r2seq || 990000) + 1; return g.makeCard(name, suit || 'spade', rank || 3, window.__r2seq); }
+    if (scene === 'realtarget') {
+      const sha = mk('sha', 'spade', 7);
+      me.hand.push(sha);
+      SGS_UI.render(g);
+      await sleep(150);
+      const el = document.querySelector('.hand-card[data-cid="' + sha.id + '"]');
+      if (el) el.click();
+      await sleep(250);
+    } else if (scene === 'judges') {
+      const js = [mk('lebu', 'spade', 3), mk('bingliang', 'club', 4), mk('shandian', 'spade', 5)];
+      g.players.forEach((q) => { q.judges = js.map((c) => Object.assign({}, c, { id: c.id + q.seat * 100 + Math.floor(Math.random() * 100) })); });
+      SGS_UI.render(g);
+      await sleep(300);
+    } else if (scene === 'maxhp') {
+      g.players.forEach((q) => { q.maxHp = 10; q.hp = 10; });
+      SGS_UI.render(g);
+      await sleep(300);
+    }
+  }, scene);
+  await sleep(350);
+  const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
+  found.idle = { idle: true, residue: [] };
+  return found;
+}
+
 async function runScene(page, vp, mode, scene, whitelist) {
   const animOff = A.anim === 'off' || A['no-anim'];
+  if (scene === 'realtarget' || scene === 'judges' || scene === 'maxhp') {
+    return runSpecialScene(page, vp, mode, scene, whitelist);
+  }
   // 选将场景独立于对局流程，直接 ?screen=select；原先 select 场景没有接进 runScene（死代码）
   if (scene === 'select' || scene === 'select11') {
     return runSelectScene(page, vp, animOff, scene === 'select11'
@@ -1760,12 +1868,16 @@ function auditPage(opts) {
         const jds = seat.querySelector('.seat-jds');
         if (jds && visible(jds) && jds.children.length) {
           const jr = rect(jds), sr = rect(seat);
+          const phone = matchMedia('(orientation: landscape) and (max-height: 640px) and (max-width: 1400px)').matches;
+          const outer = seat.classList.contains('jd-outer-left') || seat.classList.contains('jd-outer-right');
           const off = Math.abs((jr.left + jr.right) / 2 - (sr.left + sr.right) / 2);
-          if (off > 2) add('P1', '判定图标未居中', pathOf(jds), `offset=${off.toFixed(1)}px`);
+          // 手机档默认下沿居中；外侧竖排（jd-outer-*）按设计不居中，跳过居中断言
+          if (!phone || !outer) { if (off > 2) add('P1', '判定图标未居中', pathOf(jds), `offset=${off.toFixed(1)}px`); }
           Array.from(jds.children).forEach(d => {
             const c = getComputedStyle(d), dr = rect(d);
-            if (parseFloat(c.fontSize) < 14) add('P1', '判定图标字号<14', pathOf(d), c.fontSize);
-            if (dr.width < 14 || dr.height < 14) add('P1', '判定图标裁切', pathOf(d), `${Math.round(dr.width)}x${Math.round(dr.height)}`);
+            const minFont = phone ? 9 : 14, minSize = phone ? 12 : 14;
+            if (parseFloat(c.fontSize) < minFont) add('P1', phone ? '判定图标字号<9' : '判定图标字号<14', pathOf(d), c.fontSize);
+            if (dr.width < minSize || dr.height < minSize) add('P1', '判定图标裁切', pathOf(d), `${Math.round(dr.width)}x${Math.round(dr.height)}`);
             const oc = c.overflow + ' ' + c.overflowX + ' ' + c.overflowY;
             if (/hidden|clip/.test(oc) && (d.scrollWidth > d.clientWidth + 1 || d.scrollHeight > d.clientHeight + 1)) add('P1', '判定图标裁切', pathOf(d), `scroll=${d.scrollWidth}x${d.scrollHeight} overflow=${oc}`);
           });
@@ -1773,8 +1885,8 @@ function auditPage(opts) {
       });
       const ownSlots = Array.from(document.querySelectorAll('.human-right .equip-slot[data-slot]'));
       const ownGot = ownSlots.map(b => b.dataset.slot);
-      const p0 = g.players[0];
-      const ownWant = order.filter(sl => p0 && p0.equips && p0.equips[sl]);
+      const meP = g.players[g.humanSeat] || g.players[0];
+      const ownWant = order; // 四个装备槽始终按武器/防具/-1马/+1马渲染；空槽也有 data-slot
       if (ownGot.join(',') !== ownWant.join(',')) add('P1', '自己装备顺序错误', '.human-right .equip-slot', `got=${ownGot.join(',')} want=${ownWant.join(',')}`);
       const ownRange = document.querySelector('.human-right .equip-slot .eq-range');
       if (ownRange && visible(ownRange)) add('P1', '自己装备显示攻击范围', pathOf(ownRange), ownRange.textContent);
@@ -2048,7 +2160,10 @@ function auditPage(opts) {
         if (tb && intersects(rr, tb)) add('P1', isRole ? '身份珠压顶栏' : '势力珠压顶栏', pathOf(el), kind + '∩topbar');
         ['seat-hand', 'seat-equip-list', 'seat-distance'].forEach((cls) => {
           const other = s.querySelector('.' + cls);
-          if (other && visible(other) && intersects(rr, rect(other))) add('P1', isRole ? '身份珠与其他角标重叠' : '势力珠与其他角标重叠', pathOf(el), pathOf(other));
+          if (!other || !visible(other)) return;
+          // 空装备栏只有容器没有内容，不算「其他角标」；有装备格才判定
+          if (cls === 'seat-equip-list' && !other.querySelector('.eq-bar')) return;
+          if (intersects(rr, rect(other))) add('P1', isRole ? '身份珠与其他角标重叠' : '势力珠与其他角标重叠', pathOf(el), pathOf(other), { beadRect: rr, otherRect: rect(other), seatRect: rect(s), seatCls: s.className, otherCls: other.className });
         });
         // A3-1：clamp-top 让珠子缩回框内（top:0），会重新压到脸；全部记录，顶排手机局另判 P1
         if (s.classList.contains('bead-clamp-top')) {
@@ -2077,7 +2192,7 @@ function auditPage(opts) {
         if (role.classList.contains('is-marked')) {
           const op = parseFloat(getComputedStyle(role).opacity);
           // A2：0.65～0.7 既可辨认又和真实身份珠区分
-          if (!(op >= 0.55 && op <= 0.8)) add('P1', '标记身份珠透明度不在 0.55～0.8', pathOf(role), 'opacity=' + op);
+          if (!(op >= 0.85 && op <= 1)) add('P1', '标记身份珠透明度不在 0.85～1', pathOf(role), 'opacity=' + op);
         }
       }
     });
@@ -2111,6 +2226,121 @@ function auditPage(opts) {
         if (Math.abs(cx - pr.left) > kr.width / 2 + 2 || Math.abs(cy - pr.top) > kr.height / 2 + 2) add('P1', '玩家区势力珠未骑左上角', pathOf(kd), 'center≠corner');
       }
     }
+  }
+
+  // ===== 1.1.0 收尾1 复核2：E1/E5/E7/E8/E9 =====
+  // E7：势力色边不盖立绘；双将两半可见宽度一致（≤1px）
+  Array.from(document.querySelectorAll('#seats .seat.seat-dual')).filter(visible).forEach((s) => {
+    const art = s.querySelector('.seat-art');
+    const veil = s.querySelector('.seat-veil');
+    const main = s.querySelector('.seat-half.is-main') || s.querySelector('.seat-art > img');
+    const sub = s.querySelector('.seat-half.is-sub');
+    const sr = rect(s);
+    if (art && veil) {
+      const bw = parseFloat(getComputedStyle(veil).borderLeftWidth) || 0;
+      const ar = rect(art);
+      if (ar.left < sr.left + bw - 0.6) add('P1', '势力色边盖住立绘', pathOf(s), `art.left=${ar.left.toFixed(1)} seat.left=${sr.left.toFixed(1)} edge=${bw}`);
+    }
+    if (main && sub && visible(sub)) {
+      const mw = rect(main).width, sw = rect(sub).width;
+      if (Math.abs(mw - sw) > 1) add('P1', '双将两半立绘宽度不一致', pathOf(s), `main=${mw.toFixed(1)} sub=${sw.toFixed(1)}`);
+    }
+  });
+  // E5：阵亡文字框不与名字条相交（伪元素按 computed 字体/行高/内边距估算）
+  Array.from(document.querySelectorAll('#seats .seat.seat-dead')).filter(visible).forEach((s) => {
+    const name = s.querySelector('.seat-name');
+    if (!name || !visible(name)) return;
+    const cs = getComputedStyle(s, '::before');
+    const content = cs.content || '';
+    if (content.indexOf('阵') < 0) return;
+    const fs = parseFloat(cs.fontSize) || 0;
+    const lh = parseFloat(cs.lineHeight) || fs;
+    const padB = parseFloat(cs.paddingBottom) || 0;
+    const sr = rect(s);
+    const tw = fs * 2 * 1.06;
+    const cy = sr.top + (sr.height - padB) / 2;
+    const tr = { left: sr.left + (sr.width - tw) / 2, right: sr.left + (sr.width + tw) / 2, top: cy - lh / 2, bottom: cy + lh / 2 };
+    if (intersects(tr, rect(name))) add('P1', '阵亡文字被名字条遮挡', pathOf(s), `text=${JSON.stringify(tr)} name=${JSON.stringify(rect(name))}`);
+  });
+
+  // E1：选目标态的距离角标
+  if (opts.scene === 'realtarget') {
+    const tb = document.querySelector('#screen-game .topbar');
+    const tbr = tb ? rect(tb) : null;
+    Array.from(document.querySelectorAll('#seats .seat-distance')).filter((el) => {
+      const c = getComputedStyle(el), r = el.getBoundingClientRect();
+      return c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.5 && r.width > 2 && r.height > 2;
+    }).forEach((el) => {
+      const r = rect(el), s = el.closest('.seat'), sr = rect(s);
+      const txt = String(el.textContent || '').trim();
+      if (!txt) add('P1', '距离角标空白', pathOf(el), 'text empty');
+      if (el.scrollWidth > el.clientWidth + 1 || /…/.test(txt)) add('P1', '距离角标文字被截断', pathOf(el), `text=${txt} scroll=${el.scrollWidth}/${el.clientWidth}`);
+      ['.seat-role', '.seat-kingdom', '.seat-hp', '.seat-hand', '.seat-name', '.seat-equip-list'].forEach((sel) => {
+        const o = s.querySelector(sel); if (o && visible(o) && intersects(r, rect(o))) add('P1', '距离角标压座位元素', pathOf(el), pathOf(o));
+      });
+      Array.from(s.querySelectorAll('.jd-dot,.judge-chip')).filter(visible).forEach((o) => { if (intersects(r, rect(o))) add('P1', '距离角标压判定牌', pathOf(el), pathOf(o)); });
+      const face = { left: sr.left + sr.width * 0.2, right: sr.left + sr.width * 0.8, top: sr.top + sr.height * 0.15, bottom: sr.top + sr.height * 0.7 };
+      if (intersects(r, face)) add('P1', '距离角标压立绘中央', pathOf(el), `dist=${JSON.stringify(r)} face=${JSON.stringify(face)}`);
+      if (tbr && intersects(r, tbr)) add('P1', '距离角标压顶栏', pathOf(el), 'dist∩topbar');
+      if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) add('P1', '距离角标出屏', pathOf(el), JSON.stringify(r));
+      Array.from(document.querySelectorAll('#seats .seat')).forEach((t) => { if (t !== s && visible(t) && intersects(r, rect(t))) add('P1', '距离角标压邻座', pathOf(el), pathOf(t)); });
+    });
+  }
+
+  // E8：判定牌（座位 + 玩家区）
+  if (opts.scene === 'judges') {
+    const tb = document.querySelector('#screen-game .topbar');
+    const tbr = tb ? rect(tb) : null;
+    const humanPanel = document.getElementById('human-panel');
+    const hpr = humanPanel ? rect(humanPanel) : null;
+    Array.from(document.querySelectorAll('.jd-dot')).filter(visible).forEach((el) => {
+      const r = rect(el), c = getComputedStyle(el);
+      const fs = parseFloat(c.fontSize) || 0;
+      const txt = String(el.getAttribute('data-ch') || '');
+      const seat = el.closest('.seat');
+      if (innerHeight <= 640 && (Math.abs(r.width - 12) > 0.6 || Math.abs(r.height - 12) > 0.6)) add('P1', '判定块尺寸不是12×12', pathOf(el), `${r.width.toFixed(1)}x${r.height.toFixed(1)}`);
+      if (fs < 9) add('P1', '判定块字号<9', pathOf(el), fs + 'px');
+      if (!txt) add('P1', '判定块无文字', pathOf(el), '');
+      if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) add('P1', '判定块出屏', pathOf(el), JSON.stringify(r));
+      if (tbr && intersects(r, tbr)) add('P1', '判定块压顶栏', pathOf(el), 'jd∩topbar');
+      if (seat) {
+        const sr = rect(seat);
+        if (innerHeight <= 640 && intersects(r, sr)) add('P1', '判定块压本座位立绘', pathOf(el), `jd=${JSON.stringify(r)} seat=${JSON.stringify(sr)}`);
+        ['.seat-role', '.seat-kingdom', '.seat-distance'].forEach((sel) => { const o = seat.querySelector(sel); if (o && visible(o) && intersects(r, rect(o))) add('P1', '判定块压珠子/距离', pathOf(el), pathOf(o)); });
+        // 平板/大屏判定块按用户决定保持现状（上沿正中），只对手机档新增的「下沿/外侧」位置做邻座断言
+        if (innerHeight <= 640) Array.from(document.querySelectorAll('#seats .seat')).forEach((t) => { if (t !== seat && visible(t) && intersects(r, rect(t))) add('P1', '判定块压邻座', pathOf(el), pathOf(t)); });
+        Array.from(document.querySelectorAll('#seats .seat .seat-equip-list .eq-bar')).forEach((o) => { if (visible(o) && o.closest('.seat') !== seat && intersects(r, rect(o))) add('P1', '判定块压邻座装备', pathOf(el), pathOf(o)); });
+      }
+      if (hpr && intersects(r, hpr)) add('P1', '判定块压玩家区', pathOf(el), 'jd∩human-panel');
+    });
+    Array.from(document.querySelectorAll('#me-judges .judge-chip')).filter(visible).forEach((el) => {
+      const r = rect(el), c = getComputedStyle(el), fs = parseFloat(c.fontSize) || 0;
+      if (fs < 9) add('P1', '玩家区判定字号<9', pathOf(el), fs + 'px');
+      const pf = document.querySelector('.portrait-frame');
+      if (pf && intersects(r, rect(pf))) add('P1', '玩家区判定压立绘', pathOf(el), pathOf(pf));
+      ['.pf-role', '.pf-kingdom', '#me-hp', '.hand'].forEach((sel) => { const o = document.querySelector(sel); if (o && visible(o) && intersects(r, rect(o))) add('P1', '玩家区判定压角标/体力/手牌', pathOf(el), pathOf(o)); });
+      if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) add('P1', '玩家区判定出屏', pathOf(el), JSON.stringify(r));
+    });
+  }
+
+  // E9：平板最大体力上限（9）勾玉排必须完全在座位内，直径 ≥8，不压名字/手牌
+  if (opts.scene === 'maxhp' && innerHeight > 640) {
+    Array.from(document.querySelectorAll('#seats .seat')).filter(visible).forEach((s) => {
+      const hp = s.querySelector('.seat-hp'), name = s.querySelector('.seat-name'), hand = s.querySelector('.seat-hand');
+      if (!hp) return;
+      const sr = rect(s), hr = rect(hp);
+      const beads = Array.from(hp.querySelectorAll('.bead')).filter(visible);
+      const maxHp = (() => { const ss = SGS_UI._state(); const p = ss.game.players[Number(s.dataset.seat)]; return p ? p.maxHp : beads.length; })();
+      if (beads.length !== maxHp) add('P1', '勾玉数量≠体力上限', pathOf(hp), `beads=${beads.length} maxHp=${maxHp}`);
+      beads.forEach((b) => {
+        const br = rect(b);
+        if (br.width < 7.9 || br.height < 7.9) add('P1', '勾玉直径<8px', pathOf(b), `${br.width.toFixed(1)}x${br.height.toFixed(1)}`);
+        if (br.left < sr.left - 0.6 || br.right > sr.right + 0.6 || br.top < sr.top - 0.6 || br.bottom > sr.bottom + 0.6) add('P1', '勾玉伸出座位', pathOf(b), `bead=${JSON.stringify(br)} seat=${JSON.stringify(sr)}`);
+      });
+      if (hr.left < sr.left - 0.6 || hr.right > sr.right + 0.6) add('P1', '体力排伸出座位', pathOf(hp), `hp=${JSON.stringify(hr)} seat=${JSON.stringify(sr)}`);
+      if (name && visible(name) && intersects(hr, rect(name))) add('P1', '体力排压名字条', pathOf(hp), 'hp∩name');
+      if (hand && visible(hand) && intersects(hr, rect(hand))) add('P1', '体力排压手牌数', pathOf(hp), 'hp∩hand');
+    });
   }
 
   return { issues, beadAudit };

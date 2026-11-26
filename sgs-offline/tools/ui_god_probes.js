@@ -1,4 +1,6 @@
 /* 神将询问弹窗可复现点击探测：node tools/ui_god_probes.js（需先 python3 tools/serve.py 8899） */
+// E3：本脚本用 SGS_UI.freeze 伪造请求，默认退役；仅复现历史缺陷时 LEGACY_FREEZE=1 运行。
+if (process.env.LEGACY_FREEZE !== '1') { console.log('SKIP legacy freeze script (E3)：历史证据脚本已退役，不作为本轮证据'); process.exit(0); }
 const puppeteer=require('puppeteer-core');const CHROME=process.env.CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{const b=await puppeteer.launch({executablePath:CHROME,headless:'new',args:['--no-sandbox','--disable-gpu']});const p=await b.newPage();
 await p.setViewport({width:1280,height:800,deviceScaleFactor:1});

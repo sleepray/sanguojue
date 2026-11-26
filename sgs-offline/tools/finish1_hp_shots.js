@@ -13,7 +13,7 @@ const puppeteer = require('puppeteer-core');
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
-const VIEWPORTS = [[1280, 800], [1600, 720]];
+const VIEWPORTS = [[1280, 800], [1600, 720], [792, 323], [720, 619]];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -70,31 +70,55 @@ async function waitIdle(page, timeout = 8000) {
       }
       await page.evaluate(() => { const g = SGS_UI._state().game; g.pause = () => new Promise(() => {}); SGS_UI.render(g); });
       await sleep(1200);
+      const baseNames = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#seats .seat[data-seat]')].map((s) => [s.dataset.seat, parseFloat(getComputedStyle(s.querySelector('.seat-name')).fontSize)])));
       for (const [tag, hp] of [['6', 6], ['max', 7]]) {
         await page.evaluate((v) => { const s = SGS_UI._state(); s.game.players.forEach((p) => { p.maxHp = v; p.hp = v; }); SGS_UI.render(s.game); }, hp);
         await sleep(800);
         await waitIdle(page);
-        const chk = await page.evaluate(() => {
+        const phone = h <= 640;
+        const chk = await page.evaluate((phone) => {
           const seats = [...document.querySelectorAll('#seats .seat[data-seat]')].map((seat) => {
             const host = seat.querySelector('.seat-hp');
+            const sr = seat.getBoundingClientRect();
             const beads = host ? host.querySelectorAll('.bead').length : -1;
             const name = seat.querySelector('.seat-name');
+            const hand = seat.querySelector('.seat-hand');
             const nr = name && name.getBoundingClientRect();
             const hr = host && host.getBoundingClientRect();
-            return { seat: seat.dataset.seat, beads, overlapName: !!(nr && hr && hr.bottom > nr.top + 1 && hr.top < nr.bottom - 1) };
+            const hdr = hand && hand.getBoundingClientRect();
+            const num = seat.querySelector('.hp-num');
+            const nvis = !!(num && num.getBoundingClientRect().width > 1 && getComputedStyle(num).display !== 'none');
+            const nr2 = num ? num.getBoundingClientRect() : null;
+            return {
+              seat: seat.dataset.seat, beads, num: nvis, text: num ? String(num.textContent || '').trim() : '',
+              trunc: !!(num && num.scrollWidth > num.clientWidth + 1),
+              inSeat: !!(nr2 && nr2.left >= sr.left - 0.6 && nr2.right <= sr.right + 0.6),
+              overlapName: !!(nr && hr && hr.bottom > nr.top + 1 && hr.top < nr.bottom - 1),
+              overlapHand: !!(hr && hdr && hr.left < hdr.right - 0.5 && hr.right > hdr.left + 0.5 && hr.top < hdr.bottom - 0.5 && hr.bottom > hdr.top + 0.5),
+              nameFont: name ? parseFloat(getComputedStyle(name).fontSize) : 0,
+              beadW: host && host.querySelector('.bead') ? host.querySelector('.bead').getBoundingClientRect().width : 0,
+            };
           });
           const meHp = document.getElementById('me-hp');
-          const me = { beads: meHp ? meHp.querySelectorAll('.bead').length : -1 };
+          const me = { beads: meHp ? meHp.querySelectorAll('.bead').length : -1, num: !!(meHp && meHp.classList.contains('is-hp-num')), text: meHp ? String(meHp.textContent || '').trim() : '' };
           const numVisible = [...document.querySelectorAll('.hp-num,.is-hp-num')].some((el) => { const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; });
           return { seats, me, numVisible };
-        });
+        }, phone);
         if (!chk.seats.length) throw new Error(w + 'x' + h + ' 未找到座位');
-        if (chk.numVisible) throw new Error(w + 'x' + h + ' 平板档出现数字体力 ' + JSON.stringify(chk));
-        const bad = chk.seats.filter((x) => x.beads !== hp);
-        if (bad.length) throw new Error(w + 'x' + h + ' 座位勾玉数 ' + JSON.stringify(bad) + ' ≠ 上限 ' + hp);
-        if (chk.me.beads !== hp) throw new Error(w + 'x' + h + ' 玩家区勾玉数 ' + chk.me.beads + ' ≠ 上限 ' + hp);
-        const ov = chk.seats.filter((x) => x.overlapName);
-        if (ov.length) throw new Error(w + 'x' + h + ' 体力压名字 ' + JSON.stringify(ov));
+        if (!phone) {
+          if (chk.numVisible) throw new Error(w + 'x' + h + ' 平板档出现数字体力 ' + JSON.stringify(chk));
+          const bad = chk.seats.filter((x) => x.beads !== hp);
+          if (bad.length) throw new Error(w + 'x' + h + ' 座位勾玉数 ' + JSON.stringify(bad) + ' ≠ 上限 ' + hp);
+          if (chk.me.beads !== hp) throw new Error(w + 'x' + h + ' 玩家区勾玉数 ' + chk.me.beads + ' ≠ 上限 ' + hp);
+          if (chk.seats.some((x) => x.overlapName || x.overlapHand)) throw new Error(w + 'x' + h + ' 体力压名字/手牌 ' + JSON.stringify(chk.seats));
+          if (chk.seats.some((x) => x.beadW < 7.9)) throw new Error(w + 'x' + h + ' 勾玉直径<8 ' + JSON.stringify(chk.seats.map((x) => x.beadW)));
+        } else {
+          const bad = chk.seats.filter((x) => !x.num || x.text.indexOf(hp + '/' + hp) < 0 || x.trunc || !x.inSeat || x.overlapHand || x.beads < 1);
+          if (bad.length) throw new Error(w + 'x' + h + ' 手机体力数字异常 ' + JSON.stringify(bad));
+          if (!chk.me.num || chk.me.text.indexOf(hp + '/' + hp) < 0) throw new Error(w + 'x' + h + ' 玩家区手机体力数字异常 ' + JSON.stringify(chk.me));
+          const nameChanged = chk.seats.filter((x) => baseNames[x.seat] != null && Math.abs(x.nameFont - baseNames[x.seat]) > 0.1);
+          if (nameChanged.length) throw new Error(w + 'x' + h + ' 体力改数字后名字字号变化 ' + JSON.stringify(nameChanged));
+        }
         const meInfo = await page.evaluate(() => { const s = SGS_UI._state(); const me = s.game.players[s.game.humanSeat]; return { name: me.general && me.general.name, second: me.secondGeneral && me.secondGeneral.name, skills: me.skills, inactive: me.dualInactiveSkills || [], rows: [...document.querySelectorAll('#me-skills .skill-row')].map((x) => x.textContent.replace(/ⓘ/g, '').trim()) }; });
         console.log('ME', w + 'x' + h, JSON.stringify(meInfo));
         const file = path.join(OUT, '10b_hp_' + tag + '_' + w + 'x' + h + '.jpg');

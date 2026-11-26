@@ -20,7 +20,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(OUT, { recursive: true });
 
 const VIEWPORTS = [
-  [792, 323], [915, 412], [997, 448], [1067, 480], [1280, 576], [998, 448], [1376, 1032],
+  [792, 323], [720, 619], [915, 412], [997, 448], [1067, 480], [1280, 576], [1376, 1032],
 ];
 const IDLE = [
   '.flow-card', '.flow-float', '.flow-trail', '.fx-float', '.fx-ring', '.fx-card',

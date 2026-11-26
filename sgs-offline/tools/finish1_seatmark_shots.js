@@ -3,7 +3,7 @@
 // - 身份局（5p 双将，真实武将，不注入任何武将/身份）：主公、未知「?」、玩家标记、阵亡揭示
 // - 斗地主：地主双将 / 农民（地主本来就是双将时不注入）
 // - B4：主公两步选将（第一步主将 / 第二步副将），792×323 与 1376×1032
-// - B5 fixture：主将曹操 + 副将刘备，验证副将主公技灰字删除线（注入，文件名带 _fixture）
+// - E3：全部等真实人类出牌，不再 SGS_UI.freeze 伪造请求；副将主公技 fixture 已删除（见 finish1_sub_lord_skill_shots.js）
 // 用法：node tools/finish1_seatmark_shots.js [--only=792x323] [--skip=ddz,lordstep,fixture]
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
@@ -13,7 +13,7 @@ const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Conte
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
 const VPS = [
-  [792, 323], [915, 412], [997, 448], [1280, 800], [1376, 1032], [1600, 900],
+  [792, 323], [720, 619], [997, 448], [1280, 800], [1376, 1032], [1600, 720],
 ];
 const LORDSELECT_VPS = [[792, 323], [1376, 1032]];
 
@@ -25,6 +25,7 @@ const argOf = (name) => {
 
 async function waitIdle(page, label) {
   await page.mouse.move(2, 2).catch(() => {});
+  let lastIdle = null;
   for (let i = 0; i < 40; i++) {
     const idle = await page.evaluate(() => {
       const vis = (sel) => Array.from(document.querySelectorAll(sel)).filter((e) => {
@@ -41,23 +42,100 @@ async function waitIdle(page, label) {
         overlay: vis('.reveal-box.is-on,.judge-overlay.is-on,.pindian-overlay.is-on,.rescue-banner.is-on,.hand-reveal.is-on,.wugu-tray.is-on,.wugu-tray.is-picking').length,
         prompt: (document.querySelector('#tb-prompt') || {}).textContent || '',
         pending: (() => { const s = SGS_UI._state(); return s.pending && s.pending.req && s.pending.req.type; })(),
+        autosave: vis('#autosave-toast').length,
+        orbit: (() => {
+          const o = document.querySelector('.phase-orbit .orbit-phase, .phase-orbit .orbit-sub');
+          if (!o) return '';
+          const c = getComputedStyle(o);
+          if (c.display === 'none' || c.visibility === 'hidden' || Number(c.opacity) <= 0.05) return '';
+          return String(o.textContent || '').trim();
+        })(),
+        humanName: (() => {
+          const s = SGS_UI._state(); const g = s.game; if (!g) return '';
+          const me = g.players[g.humanSeat]; const gen = me && me.general;
+          return gen ? (SGS_DATA.generalLabel ? SGS_DATA.generalLabel(gen) : gen.name) : '';
+        })(),
+        otherNames: (() => {
+          const s = SGS_UI._state(); const g = s.game; if (!g) return [];
+          return g.players.filter((p) => p.seat !== g.humanSeat && p.general).map((p) => (SGS_DATA.generalLabel ? SGS_DATA.generalLabel(p.general) : p.general.name));
+        })(),
       };
     });
-    if (idle.screen === 'screen-game' && !idle.banner && !idle.float && !idle.flow && !idle.toast && !idle.tip && !idle.overlay &&
+    lastIdle = idle;
+    // 中央阶段文字只能是通用阶段名（如「出牌阶段」）或指向人类；出现其他玩家名 = 仍是别人的回合
+    const orbitOther = (idle.otherNames || []).some((n) => n && idle.orbit.indexOf(n) >= 0);
+    const orbitOk = !idle.orbit || !orbitOther || idle.orbit.indexOf('你') >= 0 || (idle.humanName && idle.orbit.indexOf(idle.humanName) >= 0);
+    if (idle.screen === 'screen-game' && !idle.banner && !idle.float && !idle.flow && !idle.toast && !idle.tip && !idle.overlay && !idle.autosave && orbitOk &&
         idle.pending === 'play' && /轮到你出牌/.test(idle.prompt)) return idle;
     await sleep(150);
   }
-  throw new Error(label + ' 未进入空闲出牌态');
+  throw new Error(label + ' 未进入空闲出牌态：' + JSON.stringify(lastIdle));
 }
 
-async function freezePlay(page, seat) {
-  await page.evaluate((seat) => {
-    const g = SGS_UI._state().game;
-    const p = g.players[seat] || g.players[g.humanSeat];
-    SGS_UI.freeze({ type: 'play', player: p });
-    SGS_UI.request({ type: 'play', player: p, actions: [], reason: '座位角标截图' }, () => {});
-  }, seat);
-  await sleep(220);
+// E3：不再用 SGS_UI.freeze 伪造出牌请求。让对局自然推进，等引擎真正把人类出牌请求送上来；
+// 期间人类的其他请求（选将第二步/可选技能/响应）按“不发动/不响应”放行。
+async function waitHumanPlay(page, label, timeout) {
+  const end = Date.now() + (timeout || 90000);
+  let last = null;
+  while (Date.now() < end) {
+    const st = await page.evaluate(() => {
+      const s = SGS_UI._state();
+      const g = s.game;
+      const req = s.pending && s.pending.req;
+      const pr = document.getElementById('tb-prompt');
+      const b = document.getElementById('phase-banner');
+      const bc = b ? getComputedStyle(b) : null;
+      const bannerOn = !!(b && Number(bc.opacity) > 0.01 && bc.display !== 'none' && bc.visibility !== 'hidden');
+      const modal = !!document.querySelector('#modal-root .modal');
+      const opts = document.querySelectorAll('#modal-root .option-btn').length;
+      return {
+        paused: !!(s.game && s.game.paused),
+        resume: !!(document.getElementById('resume-overlay') && document.getElementById('resume-overlay').classList.contains('is-on')),
+        started: !!(g && g.started), over: !!(g && g.over),
+        type: req && req.type, human: !!(req && req.player && req.player.isHuman),
+        step: req && req.dualStep, prompt: (pr && pr.textContent) || '', bannerOn, modal, opts, vis: document.visibilityState, focus: document.hasFocus(),
+      };
+    });
+    last = st;
+    if (st.resume) { await page.evaluate(() => { const b = document.getElementById('btn-resume'); if (b) b.click(); }); await sleep(250); continue; }
+    if (st.paused) { await page.evaluate(() => { try { SGS_UI._state().game.setPaused(false); } catch (e) {} }); await sleep(120); continue; }
+    if (st.over) throw new Error(label + ' 对局已结束');
+    if (st.started) {
+      if (st.type === 'play' && st.human && !st.bannerOn) return st;
+      if (st.type === 'chooseGeneral' && st.human) {
+        // 主公两步第二步 / 斗地主地主第二将：选第一张合法卡并确定
+        await page.evaluate(() => {
+          const ok = (c) => c && c.getAttribute('aria-disabled') !== 'true';
+          const c = [...document.querySelectorAll('#general-row .gcard')].find(ok);
+          if (c) c.click();
+          const b = document.getElementById('btn-general-confirm');
+          if (b && !b.disabled) b.click();
+        });
+        await sleep(300);
+        continue;
+      }
+      if (st.type && st.human) {
+        await page.evaluate(() => {
+          const s = SGS_UI._state(); const req = s.pending && s.pending.req;
+          if (req && req.type === 'chooseOption') {
+            const o = req.options || []; const last = o[o.length - 1];
+            try { SGS_UI.answerPending(last && last.id != null ? last.id : null); } catch (e) { try { SGS_UI.answerPending(null); } catch (e2) {} }
+          } else {
+            try { SGS_UI.answerPending(null); } catch (e) {}
+          }
+        });
+        await sleep(250);
+        continue;
+      }
+    }
+    if (st.modal && st.opts > 0) {
+      await page.evaluate(() => { const o = document.querySelectorAll('#modal-root .option-btn'); if (o.length) o[o.length - 1].click(); });
+      await sleep(250);
+      continue;
+    }
+    await sleep(250);
+  }
+  throw new Error(label + ' 等待真实人类出牌超时：' + JSON.stringify(last));
 }
 
 async function shot(page, file, row) {
@@ -202,7 +280,7 @@ async function assertSeatShot(page) {
   const only = argOf('only');
   const skip = (argOf('skip') || '').split(',').filter(Boolean);
   fs.mkdirSync(OUT, { recursive: true });
-  const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--hide-scrollbars'] });
+  const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--hide-scrollbars', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] });
   const report = [];
   const problems = [];
 
@@ -210,13 +288,24 @@ async function assertSeatShot(page) {
     const tag = w + 'x' + h;
     if (only && only !== tag) continue;
     if (skip.indexOf('identity') < 0) {
-      const page = await browser.newPage();
-      await page.setCacheEnabled(false);
-      await page.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
-      await startDualGame(page, '5p', { seats: 5, lord: false });
-      await freezePlay(page, 0);
+      let page = null;
+      for (let attempt = 0; attempt < 20 && !page; attempt++) {
+        const p2 = await browser.newPage();
+        await p2.setCacheEnabled(false);
+        await p2.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
+        try {
+          await startDualGame(p2, '5p', { seats: 5 });
+          await p2.bringToFront();
+          await p2.evaluate(() => { const g = SGS_UI._state().game; if (g && g.started) { g.paceFactor = 0; g.pause = () => Promise.resolve(); } });
+          await waitHumanPlay(p2, tag + ' identity');
+          page = p2;
+        } catch (e) {
+          console.log('RETRY', tag, 'identity', e.message);
+          await p2.close().catch(() => {});
+        }
+      }
+      if (!page) throw new Error(tag + ' identity 20 次开局失败');
       const st = await setupStates(page);
-      await freezePlay(page, 0);
       // 冻结出牌请求后可能还有排队中的 +N 牌/飞牌动画：等一次空闲后再隔 900ms 复检，
       // 两次都空闲才拍，避免动画进行中截图（B2）。
       await sleep(900);
@@ -237,42 +326,66 @@ async function assertSeatShot(page) {
     }
 
     if (skip.indexOf('ddz') < 0) {
-      const p2 = await browser.newPage();
-      await p2.setCacheEnabled(false);
-      await p2.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
-      // 斗地主用 demo 局：地主已由叫抢流程确定；先检查地主是否本来就是双将，是则不注入
-      await p2.goto(BASE + '?demo=1&freeze=play&speed=0&mode=ddz&seed=15&t=' + Date.now(), { waitUntil: 'domcontentloaded', timeout: 30000 });
-      await p2.waitForFunction(() => SGS_UI._state().game && SGS_UI._state().game.players && SGS_UI._state().game.players.length === 3, { timeout: 20000 });
-      await sleep(700);
-      await freezePlay(p2, 0);
-      const injected = await p2.evaluate(() => {
-        const g = SGS_UI._state().game;
-        const l = g.players.find((q) => q.role === 'landlord');
-        if (!l || l.secondGeneral) return false;
-        const all = Object.keys(SGS_DATA.GENERALS).map((k) => SGS_DATA.GENERALS[k]).filter(Boolean);
-        const sub = all.find((x) => x.name === '张辽') || all.find((x) => x.name && x.hp >= 3);
-        if (sub && g.mergeSecondGeneral) { g.mergeSecondGeneral(l, Object.assign({}, sub, { skills: (sub.skills || []).slice() })); SGS_UI.render(g); return true; }
-        return false;
-      });
-      const idle = await waitIdle(p2, tag + ' ddz');
-      const info = await p2.evaluate(() => {
-        const g = SGS_UI._state().game;
-        const l = g.players.find((q) => q.role === 'landlord');
-        const persons = []; g.players.forEach((p) => { if (p.general) persons.push(p.general.name); if (p.secondGeneral) persons.push(p.secondGeneral.name); });
-        return {
-          roles: Array.from(document.querySelectorAll('#seats .seat-role,.pf-role')).map((e) => e.textContent.trim()),
-          landlordSecond: !!(l && l.secondGeneral),
-          unique: new Set(persons).size === persons.length,
-          persons,
-        };
-      });
-      if (!info.landlordSecond) problems.push(tag + ' 斗地主地主不是双将');
-      if (!info.unique) problems.push(tag + ' ddz 人物重复：' + info.persons.join(','));
-      const files = [];
-      await shot(p2, path.join(OUT, '10b_seatmark_' + tag + '_ddz.jpg'), files);
-      report.push({ tag, scene: 'ddz', idle, info, injected, files });
-      await p2.close();
-      console.log('OK ddz', tag);
+      let done = false;
+      for (let attempt = 0; attempt < 6 && !done; attempt++) {
+        const p2 = await browser.newPage();
+        try {
+          await p2.setCacheEnabled(false);
+          await p2.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
+          await openMenu(p2, 'ddz', false);
+          await p2.click('#general-row .general-card');
+          await p2.click('#btn-general-confirm');
+          await p2.bringToFront();
+          // 叫/抢地主：优先点「叫地主/抢地主」，让人做地主，保证首回合是人类出牌
+          for (let i = 0; i < 40; i++) {
+            const st = await p2.evaluate(() => {
+              const s = SGS_UI._state(); const req = s.pending && s.pending.req;
+              const opts = [...document.querySelectorAll('#modal-root .option-btn')].map((b) => b.textContent.trim());
+              return { type: req && req.type, human: !!(req && req.player && req.player.isHuman), prompt: (document.getElementById('tb-prompt') || {}).textContent || '', opts };
+            });
+            if (st.type === 'play' && st.human) break;
+            if (st.type === 'chooseGeneral' && st.human) {
+              await p2.evaluate(() => {
+                const c = [...document.querySelectorAll('#general-row .gcard')].find((x) => x.getAttribute('aria-disabled') !== 'true' && !x.classList.contains('is-picked'));
+                if (c) c.click();
+                const b = document.getElementById('btn-general-confirm'); if (b && !b.disabled) b.click();
+              });
+              await sleep(350); continue;
+            }
+            if (st.opts.length) {
+              await p2.evaluate(() => {
+                const bs = [...document.querySelectorAll('#modal-root .option-btn')];
+                const pick = bs.find((b) => /叫地主|抢地主|叫|抢/.test(b.textContent) && !/不叫|不抢/.test(b.textContent)) || bs[bs.length - 1];
+                if (pick) pick.click();
+              });
+              await sleep(350); continue;
+            }
+            await sleep(250);
+          }
+          await waitHumanPlay(p2, tag + ' ddz', 40000);
+          const info = await p2.evaluate(() => {
+            const g = SGS_UI._state().game;
+            const l = g.players.find((q) => q.role === 'landlord');
+            const persons = []; g.players.forEach((p) => { if (p.general) persons.push(p.general.name); if (p.secondGeneral) persons.push(p.secondGeneral.name); });
+            return {
+              landlordSecond: !!(l && l.secondGeneral),
+              landlord: l ? ((l.general && l.general.name) + '/' + (l.secondGeneral && l.secondGeneral.name)) : '',
+              unique: new Set(persons).size === persons.length,
+              persons,
+            };
+          });
+          if (!info.landlordSecond) problems.push(tag + ' 斗地主地主不是双将');
+          if (!info.unique) problems.push(tag + ' ddz 人物重复：' + info.persons.join(','));
+          const idle = await waitIdle(p2, tag + ' ddz');
+          const files = [];
+          await shot(p2, path.join(OUT, '10b_seatmark_' + tag + '_ddz.jpg'), files);
+          report.push({ tag, scene: 'ddz', idle, info, files });
+          done = true;
+        } catch (e) {
+          console.log('RETRY', tag, 'ddz', e.message.slice(0, 80));
+        } finally { await p2.close().catch(() => {}); }
+      }
+      if (!done) problems.push(tag + ' ddz 8 次开局失败');
     }
   }
 
@@ -319,85 +432,6 @@ async function assertSeatShot(page) {
       report.push({ tag, scene: 'lordstep', step1, step2, files });
       await page.close();
       console.log('OK lordstep', tag);
-    }
-  }
-
-  // B5：主将曹操 + 副将刘备 fixture（注入，非真实对局）
-  if (skip.indexOf('fixture') < 0) {
-    // 手机技能列只有 3 行高（滚动 HUD），平板 1280×800 才能同屏看到 4 条技能；
-    // fixture 取证固定在 1280×800，详情先滚到底再截图。
-    for (const [w, h] of [[1280, 800]]) {
-      const tag = w + 'x' + h;
-      if (only && only !== tag) continue;
-      const page = await browser.newPage();
-      await page.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
-      await startDualGame(page, '5p', { seats: 5, lord: false });
-      await freezePlay(page, 0);
-      const injected = await page.evaluate(() => {
-        const g = SGS_UI._state().game; const me = g.players[g.humanSeat];
-        const all = Object.keys(SGS_DATA.GENERALS).map((k) => SGS_DATA.GENERALS[k]);
-        const cao = all.find((x) => x.name === '曹操'), liu = all.find((x) => x.name === '刘备');
-        if (!cao || !liu) return false;
-        me.general = Object.assign({}, cao); me.general.skills = (cao.skills || []).slice();
-        me.skills = me.general.skills.slice(); me.name = cao.name;
-        me.secondGeneral = null; me.dualInactiveSkills = [];
-        g.mergeSecondGeneral(me, Object.assign({}, liu, { skills: (liu.skills || []).slice() }));
-        SGS_UI.render(g);
-        return true;
-      });
-      if (!injected) { problems.push(tag + ' fixture 注入失败'); await page.close(); continue; }
-      await freezePlay(page, 0);
-      await waitIdle(page, tag + ' fixture');
-      // 手机技能列放不下时先展开「更多技能」，保证副将主公技灰行可见
-      await page.evaluate(() => { const m = document.querySelector('#me-skills .skill-more'); if (m) m.click(); });
-      await sleep(350);
-      const skill = await page.evaluate(() => {
-        const row = document.querySelector('#me-skills .skill-row.is-inactive');
-        return {
-          inactive: !!row,
-          name: row ? (row.querySelector('.sk-name') || {}).textContent || '' : '',
-          note: row ? (row.querySelector('.sk-note') || {}).textContent || '' : '',
-          strike: row ? getComputedStyle(row.querySelector('.sk-name')).textDecorationLine : '',
-          groups: document.querySelectorAll('#me-skills .skill-group-title').length,
-        };
-      });
-      if (!skill.inactive || !/激将/.test(skill.name)) problems.push(tag + ' fixture 技能列未显示激将灰行：' + JSON.stringify(skill));
-      if (!/副将主公技不生效/.test(skill.note)) problems.push(tag + ' fixture 缺少不生效标注');
-      if (!/line-through/.test(skill.strike)) problems.push(tag + ' fixture 激将未划线：' + skill.strike);
-      const files = [];
-      await shot(page, path.join(OUT, '10b_fixture_skill_' + tag + '.jpg'), files);
-      // 长按玩家头像打开详情
-      const pr = await page.evaluate(() => { const r = document.querySelector('#me-portrait').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
-      await page.mouse.move(pr.x, pr.y);
-      await page.mouse.down();
-      await sleep(700);
-      await page.mouse.up();
-      await sleep(300);
-      // 详情弹层内容可滚动：滚到副将主公技那一条，保证截图里看得到灰字删除线
-      await page.evaluate(() => {
-        const body = document.querySelector('.general-info-modal .modal-body');
-        if (body) body.scrollTop = body.scrollHeight;
-      });
-      await sleep(250);
-      const det = await page.evaluate(() => {
-        const inact = document.querySelector('.gi-skill.is-inactive');
-        const ir = inact ? inact.getBoundingClientRect() : null;
-        return {
-          open: !!document.querySelector('.general-info-modal'),
-          inactive: Array.from(document.querySelectorAll('.gi-skill.is-inactive')).map((e) => ({ text: e.textContent, strike: getComputedStyle(e.querySelector('b')).textDecorationLine })),
-          count: document.querySelectorAll('.gi-skill').length,
-          labels: document.querySelectorAll('.gi-from').length,
-          inView: !!ir && ir.bottom > 0 && ir.top < innerHeight && ir.width > 10 && ir.height > 10,
-        };
-      });
-      if (!det.open) problems.push(tag + ' fixture 详情未打开');
-      if (!det.inactive.some((x) => /激将/.test(x.text))) problems.push(tag + ' fixture 详情缺少激将灰行');
-      if (!det.inView) problems.push(tag + ' fixture 详情激将不在可视区（滚动到底后仍不可见）');
-      if (det.labels !== 0) problems.push(tag + ' fixture 详情仍有主/副标签');
-      await shot(page, path.join(OUT, '10b_fixture_detail_' + tag + '.jpg'), files);
-      report.push({ tag, scene: 'fixture', skill, det, injected: true, files });
-      await page.close();
-      console.log('OK fixture', tag);
     }
   }
 
