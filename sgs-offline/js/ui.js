@@ -179,6 +179,16 @@
     return (typeof v === 'number' && v >= 0 && v <= 100) ? v : 50;
   }
   function kingdomColor(k) { return (D.KINGDOM_COLOR || {})[k] || '#6b6250'; }
+  // 势力珠底色过亮时改用深色字（A7：群提亮后仍需 12px 可读）
+  function isBrightColor(hex) {
+    const m = /^#([0-9a-f]{6})$/i.exec(String(hex || ''));
+    if (!m) return false;
+    const r = parseInt(m[1].slice(0, 2), 16) / 255;
+    const g = parseInt(m[1].slice(2, 4), 16) / 255;
+    const b = parseInt(m[1].slice(4, 6), 16) / 255;
+    const f = (c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b) > 0.45;
+  }
   function labelOfGeneral(g) {
     if (!g) return '';
     try { if (D.generalLabel) return D.generalLabel(g); } catch (e) { /* ignore */ }
@@ -2699,10 +2709,12 @@
         ref.name.style.removeProperty('font-size');
       }
       root.classList.toggle('is-hp-num', seatHpNum);
-      if (ref.kd.textContent !== (p.kingdom || (gen && gen.kingdom) || '')) {
-        ref.kd.textContent = p.kingdom || (gen && gen.kingdom) || '';
+      const kdName = p.kingdom || (gen && gen.kingdom) || '';
+      if (ref.kd.textContent !== kdName) {
+        ref.kd.textContent = kdName;
         ref.kd.style.background = color;
       }
+      ref.kd.classList.toggle('is-bright', isBrightColor(color));
 
       const eqSig = SLOTS.map(function (slot) { const c = p.equips && p.equips[slot]; return c ? c.id : '-'; }).join(',');
       const prevSig = seatEqSeen[p.seat];
@@ -2953,6 +2965,7 @@
     els.meKingdom.title = gen ? ('势力：' + gen.kingdom) : '';
     const meKColor = kingdomColor(gen && gen.kingdom);
     els.meKingdom.style.background = meKColor;
+    els.meKingdom.classList.toggle('is-bright', isBrightColor(meKColor));
     els.mePortrait.style.setProperty('--k', meKColor);
     els.meArt.classList.toggle('has-general', !!gen);
     // 手机横屏：自己的判定移到头像右上角；平板恢复到右侧面板

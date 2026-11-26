@@ -391,7 +391,6 @@ img { display: block; }
 }
 .seat-role.is-lord { color: #1c1305; background: linear-gradient(160deg, var(--gold-2), var(--gold)); border-color: transparent; font-weight: 700; }
 .seat-role.is-dead { color: #cfc6b2; border-color: rgba(224,96,79,.5); }
-.seat-role.is-marked { border-color: transparent; font-weight: 700; }
 .seat-role.mark-loyalist { background: linear-gradient(160deg, #2f7d4f, #1e5a37); color: #eafff1; }
 .seat-role.mark-rebel { background: linear-gradient(160deg, #9b3327, #6d1f17); color: #ffe9e4; }
 .seat-role.mark-renegade { background: linear-gradient(160deg, #5b3f8e, #3c2963); color: #f0e9ff; }
@@ -4284,10 +4283,6 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 #screen-game .pf-role.is-team0 { --role-c: #2c5f9e; }
 #screen-game .seat .seat-role.is-team1,
 #screen-game .pf-role.is-team1 { --role-c: #9b3327; }
-#screen-game .seat .seat-role.is-marked,
-#screen-game .pf-role.is-marked {
-  border-style: dashed !important; opacity: .6;
-}
 /* 20px 珠子的透明热区扩到 32×32（仅热区，不改变视觉尺寸） */
 #screen-game .seat .seat-role::after {
   content: '' !important; position: absolute !important;
@@ -4371,13 +4366,6 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 }
 /* 左侧座位的外挂装备栏在座位左外侧，势力珠改为贴座位左边内沿，避免横向压栏 */
 #screen-game .seat.eq-left .seat-kingdom { left: calc(var(--kd-d) * .55) !important; }
-/* 玩家标记珠：虚线圈 + 明显降透明，必须和真实身份珠一眼区分（手机也一样） */
-#screen-game .seat .seat-role.is-marked,
-#screen-game .pf-role.is-marked {
-  opacity: .5 !important;
-  border-width: 2px !important;
-  border-style: dashed !important;
-}
 /* 中间档座位按实际宽度取珠径，1280 等窄座位不再用 40px 导致相邻座位珠相撞 */
 #screen-game .seat {
   --bead-d: clamp(20px, calc(var(--seat-w, 174px) * .26), 44px);
@@ -4433,4 +4421,33 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   }
   #screen-game .seat.seat-dual .seat-hand::before { display: none !important; }
   #screen-game .seat.seat-dual .seat-hp .hp-num { font-size: 9px; gap: 1px; }
+}
+
+/* ============================================================
+   1.1.0 收尾1 复核修正 · A2 标记珠 / A7 群势力色与平板势力珠
+   .is-marked 全文件只保留这一处定义（原 394 / 4279 / 4367 三处已合并）。
+   ============================================================ */
+#screen-game .seat .seat-role.is-marked,
+#screen-game .pf-role.is-marked {
+  border-color: transparent !important;
+  border-width: 2px !important;
+  border-style: dashed !important;
+  font-weight: 700;
+  opacity: .68; /* A2：0.65～0.7，保证手机 792 上能辨认字 */
+}
+/* A7：平板档势力珠不小于 24px、字号不小于 12px（1101～1440 宽） */
+@media (min-width: 1101px) and (max-width: 1440px) {
+  #screen-game .seat .seat-kingdom {
+    width: 24px !important; height: 24px !important;
+    font-size: 12px !important;
+  }
+}
+/* A7：群势力色偏暗，提亮为同一颜色（色边与势力珠共用 --k） */
+/* A7：提亮后的势力色（群 #d3b25c）珠子改用深色字保证 12px 可读；
+   深色势力（蜀/魏/吴/晋/神）仍是白字。JS 按势力色亮度加 .is-bright。 */
+#screen-game .seat .seat-kingdom.is-bright,
+#screen-game .portrait-frame .pf-kingdom.is-bright {
+  color: #241606 !important;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .28) !important;
+  font-weight: 600;
 }

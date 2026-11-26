@@ -253,8 +253,9 @@ async function openGame(page, vp, mode) {
       await p.close();
     }
 
-    // 移动端取牌弹窗：412×915
-    {
+    // 移动端取牌弹窗：412×915（竖屏已按用户决定移出检测/截图范围，默认不拍；
+    // 需要复现历史缺陷时设 SHOT_PORTRAIT=1）
+    if (process.env.SHOT_PORTRAIT === '1') {
       const p = await browser.newPage();
       await p.setViewport({ width: 412, height: 915, deviceScaleFactor: 1 });
       await openGame(p, [412, 915]);

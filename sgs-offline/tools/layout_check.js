@@ -3,7 +3,7 @@
  * 1.0.7 子 agent A：移动端/平板 UI 布局检查
  * 用法：
  *   node tools/layout_check.js                     # 10 视口全量（会滚动 latest/prev）
- *   node tools/layout_check.js --viewport=412x915 --scene=play5,target
+ *   node tools/layout_check.js --viewport=792x323 --scene=play5,target
  *   node tools/layout_check.js --viewport=323x792 --scene=all --no-shot
  *   node tools/layout_check.js --scene=judge       # 只跑判定浮层，遍历全部 10 个视口
  *   node tools/layout_check.js --scene=menu        # 主菜单 5 短横屏 × 6 模式可达性 + b8j/9b 截图
@@ -34,7 +34,6 @@ const VIEWPORTS = [
   { id: '720x619', width: 720, height: 619 },
   { id: '1280x800', width: 1280, height: 800 },
   { id: '1376x1032', width: 1376, height: 1032 },
-  { id: '412x915', width: 412, height: 915 },
 ];
 const OLD_MOBILE_IDS = ['792x323', '915x412', '997x448', '720x619'];
 const HIGH_RES_IDS = ['1067x480', '1280x576', '1600x720'];
@@ -479,6 +478,7 @@ async function main() {
         if (one.idle && !one.idle.idle) report.notes.push({ viewport: vp.id, mode, scene, note: 'waitForIdle timeout residue=' + one.idle.residue.join(',') });
         vpres.scenes.push({ mode, scene, count: one.issues.length, p0: one.issues.filter(x => x.level === 'P0').length, p1: one.issues.filter(x => x.level === 'P1').length, p2: one.issues.filter(x => x.level === 'P2').length });
         one.issues.forEach(i => { i.viewport = vp.id; i.mode = mode; i.scene = scene; report.issues.push(i); });
+        if (one.beadAudit && one.beadAudit.length) report.notes.push({ viewport: vp.id, mode, scene, beadAudit: one.beadAudit });
         if (one.judgeGeo) {
           runJudgeVps.add(vp.id);
           report.judgeGeo.push(Object.assign({}, one.judgeGeo, { viewport: vp.id, mode: mode, scene: scene }));
@@ -803,6 +803,12 @@ async function runScene(page, vp, mode, scene, whitelist) {
       if (scene === 'dead') {
         const victim = g.players.find(q => q && q.seat !== 0 && q.role !== 'lord') || g.players[1];
         if (victim) { victim.alive = false; victim.revealed = true; if (victim.hp > 0) victim.hp = 1; }
+        // A2：另找一个存活、未公开的座位加「忠」标记，覆盖标记珠透明度断言
+        const marked = g.players.find(q => q && q !== victim && q.seat !== 0 && q.role !== 'lord' && q.alive);
+        if (marked && !g.teamMode && !g.ddzMode) {
+          marked.revealed = false;
+          if (SGS_UI._debugSeat) SGS_UI._debugSeat(marked.seat, { mark: 'loyalist' });
+        }
       }
     }
     let n = scene === 'play1' ? 1 : scene === 'play10' ? 10 : scene === 'play15' ? 15 : scene === 'play20' ? 20 : scene === 'play34' ? 34 : 5;
@@ -1016,7 +1022,7 @@ async function runScene(page, vp, mode, scene, whitelist) {
   }
   const idle = await waitForIdle(page, 5000);
   await sleep(80);
-  const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
+  const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
   found.idle = idle;
   if (judgeMeasured) {
     if (judgeMeasured.issues && judgeMeasured.issues.length) found.issues = judgeMeasured.issues.concat(found.issues);
@@ -1124,6 +1130,8 @@ function measureJudgeGeometry() {
 /* 页面内审计，必须在页面上下文执行；不要引用 Node。 */
 function auditPage(opts) {
   const issues = [];
+  const beadAudit = [];
+  const mode = opts.mode || '';
   const vw = innerWidth, vh = innerHeight;
   const W = opts.whitelist || [];
   function add(level, type, selector, measure, extra) {
@@ -1877,6 +1885,15 @@ function auditPage(opts) {
         const hp = s.querySelector('.seat-hp');
         if (!hp || !visible(hp)) return;
         checkHp(hp, q, pathOf(hp));
+        // A7：平板档（1101～1440 宽）势力珠 ≥24px、字号 ≥12px
+        if (innerWidth >= 1101 && innerWidth <= 1440) {
+          const kdEl = s.querySelector('.seat-kingdom');
+          if (kdEl && visible(kdEl)) {
+            const kr = kdEl.getBoundingClientRect();
+            const kfs = parseFloat(getComputedStyle(kdEl).fontSize);
+            if (kr.width < 24 - 0.5 || kfs < 12 - 0.01) add('P1', '平板势力珠过小', pathOf(kdEl), `w=${kr.width.toFixed(1)} font=${kfs}`);
+          }
+        }
         const nm = s.querySelector('.seat-name');
         const hd = s.querySelector('.seat-hand');
         const hr = rect(hp);
@@ -1911,48 +1928,121 @@ function auditPage(opts) {
       }
     }
   }
-  if (opts.mobileLandscape && context === 'game' && !fullOverlayOpen) {
+  // A7：势力色边必须和座位立绘左缘 8px 的平均色拉开亮度（≥25%），否则「群体暗金细线」
+  if (context === 'game' && !fullOverlayOpen) {
+    const lumOf = (r, g, b) => {
+      const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const parseColor = (v) => {
+      const t = String(v || '').trim();
+      let m = /^#([0-9a-f]{6})$/i.exec(t);
+      if (m) return [parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16)];
+      m = /^#([0-9a-f]{3})$/i.exec(t);
+      if (m) return [parseInt(m[1][0] + m[1][0], 16), parseInt(m[1][1] + m[1][1], 16), parseInt(m[1][2] + m[1][2], 16)];
+      m = /^rgba?\(([^)]+)\)$/i.exec(t);
+      if (m) { const p = m[1].split(',').map(Number); return [p[0] || 0, p[1] || 0, p[2] || 0]; }
+      return null;
+    };
+    // 断言针对 A7 报告的「群势力」座位：群色提亮后必须和立绘左缘拉开亮度差。
+    // 其他势力沿用原版深色（深色立绘上绝对亮度接近，但色相区分明显），不在本断言范围。
+    const qun = parseColor((window.SGS_DATA && SGS_DATA.KINGDOM_COLOR && SGS_DATA.KINGDOM_COLOR['群']) || '#d3b25c');
+    const sameColor = (a, b) => a && b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+    Array.from(document.querySelectorAll('#seats .seat')).filter(visible).forEach((s) => {
+      const half = s.querySelector('.seat-half.is-main');
+      const img = half && half.querySelector('img');
+      if (!img || !img.complete || !img.naturalWidth) return;
+      const rgb = parseColor(getComputedStyle(s).getPropertyValue('--k'));
+      if (!rgb || !sameColor(rgb, qun)) return;
+      const hr = rect(half);
+      try {
+        const cw = Math.max(1, Math.round(hr.width)), ch = Math.max(1, Math.round(hr.height));
+        const cv = document.createElement('canvas');
+        cv.width = cw; cv.height = ch;
+        const ctx = cv.getContext('2d', { willReadFrequently: true });
+        const scale = Math.max(cw / img.naturalWidth, ch / img.naturalHeight);
+        const dw = img.naturalWidth * scale, dh = img.naturalHeight * scale;
+        const op = String(getComputedStyle(img).objectPosition || '50% 13%').split(' ');
+        const px = (parseFloat(op[0]) || 50) / 100, py = (parseFloat(op[1]) || 50) / 100;
+        ctx.drawImage(img, (cw - dw) * px, (ch - dh) * py, dw, dh);
+        const stripW = Math.max(1, Math.min(8, cw));
+        const data = ctx.getImageData(0, 0, stripW, ch).data;
+        let sr = 0, sg = 0, sb = 0, n = 0;
+        for (let i = 0; i < data.length; i += 4) { sr += data[i]; sg += data[i + 1]; sb += data[i + 2]; n++; }
+        const artL = lumOf(sr / n, sg / n, sb / n);
+        const edgeL = lumOf(rgb[0], rgb[1], rgb[2]);
+        const diff = Math.abs(edgeL - artL) / Math.max(edgeL, artL, 0.001);
+        if (diff < 0.25) add('P1', '势力色边与立绘亮度差<25%', pathOf(s), `seat=${s.dataset.seat} k=rgb(${rgb.join(',')}) edgeL=${edgeL.toFixed(2)} artL=${artL.toFixed(2)} diff=${(diff * 100).toFixed(0)}%`);
+      } catch (e) { /* canvas 被跨域污染时跳过，不影响其他断言 */ }
+    });
+  }
+  // A3：珠子检查不再只跑手机视口——平板/大屏同样可能贴边、压顶栏或被邻座盖住
+  if (context === 'game' && !fullOverlayOpen) {
     const topbar = document.querySelector('.topbar');
     const tb = topbar ? rect(topbar) : null;
     Array.from(document.querySelectorAll('.seat')).filter(visible).forEach((s) => {
       const sr = rect(s);
       const role = s.querySelector('.seat-role');
       const kd = s.querySelector('.seat-kingdom');
-      if (role && visible(role) && !s.className.includes('bead-clamp')) {
-        const rr = rect(role);
+      const clamped = s.className.includes('bead-clamp');
+      if (clamped) {
+        const others = Array.from(document.querySelectorAll('#seats .seat')).filter((t) => t !== s && visible(t));
+        const beadRects = [s.querySelector('.seat-role'), s.querySelector('.seat-kingdom')].filter(visible).map(rect);
+        const over = others.filter((t) => { const tr = rect(t); return beadRects.some((a) => a.left < tr.right - 0.5 && a.right > tr.left + 0.5 && a.top < tr.bottom - 0.5 && a.bottom > tr.top + 0.5); }).map((t) => Number(t.dataset.seat));
+        beadAudit.push({ seat: Number(s.dataset.seat), clamp: s.className.match(/bead-clamp-[a-z]+/g) || [], seatTop: Math.round(sr.top), seatLeft: Math.round(sr.left), seatRight: Math.round(sr.right), overlapsSeats: over });
+      }
+      // A3：clamp / eq-left 只豁免「中心骑角」这一项；裁切、压顶栏、与手牌数/装备/距离重叠
+      // 对所有珠子仍然强制，不能因为带了 clamp 类就整段跳过。
+      const checkBead = (el, kind) => {
+        if (!el || !visible(el)) return;
+        const rr = rect(el);
         const cx = rr.left + rr.width / 2, cy = rr.top + rr.height / 2;
-        if (Math.abs(cx - sr.right) > rr.width / 2 + 2 || Math.abs(cy - sr.top) > rr.height / 2 + 2) {
-          add('P1', '身份珠未骑右上角', pathOf(role), `center=${Math.round(cx)},${Math.round(cy)} seat=${Math.round(sr.right)},${Math.round(sr.top)}`);
+        const isRole = kind === 'role';
+        const skipCenter = clamped || (!isRole && s.classList.contains('eq-left'));
+        if (!skipCenter) {
+          const ax = isRole ? Math.abs(cx - sr.right) : Math.abs(cx - sr.left);
+          const ay = Math.abs(cy - sr.top);
+          if (ax > rr.width / 2 + 2 || ay > rr.height / 2 + 2) {
+            add('P1', isRole ? '身份珠未骑右上角' : '势力珠未骑左上角', pathOf(el), `center=${Math.round(cx)},${Math.round(cy)} seat=${Math.round(isRole ? sr.right : sr.left)},${Math.round(sr.top)}`);
+          }
         }
         if (rr.left < 0 || rr.top < 0 || rr.right > innerWidth || rr.bottom > innerHeight) {
-          add('P1', '身份珠被屏幕裁切', pathOf(role), `rect=${JSON.stringify(rr)}`);
+          add('P1', isRole ? '身份珠被屏幕裁切' : '势力珠被屏幕裁切', pathOf(el), `rect=${JSON.stringify(rr)}`);
         }
-        if (tb && intersects(rr, tb)) add('P1', '身份珠压顶栏', pathOf(role), 'role∩topbar');
+        if (tb && intersects(rr, tb)) add('P1', isRole ? '身份珠压顶栏' : '势力珠压顶栏', pathOf(el), kind + '∩topbar');
+        ['seat-hand', 'seat-equip-list', 'seat-distance'].forEach((cls) => {
+          const other = s.querySelector('.' + cls);
+          if (other && visible(other) && intersects(rr, rect(other))) add('P1', isRole ? '身份珠与其他角标重叠' : '势力珠与其他角标重叠', pathOf(el), pathOf(other));
+        });
+        // A3-1：clamp-top 让珠子缩回框内（top:0），会重新压到脸；全部记录，顶排手机局另判 P1
+        if (s.classList.contains('bead-clamp-top')) {
+          beadAudit.push({ kind, seat: Number(s.dataset.seat), clamp: s.className.match(/bead-clamp-[a-z]+/g) || [], top: Math.round(rr.top), seatTop: Math.round(sr.top) });
+          const topRow = sr.top < innerHeight * 0.34;
+          if (topRow && (mode === '5p' || mode === '8p') && innerHeight <= 640) {
+            add('P1', '顶排座位靠珠子缩回框内', pathOf(el), `seat=${s.dataset.seat} top=${Math.round(rr.top)} seatTop=${Math.round(sr.top)}`);
+          }
+        }
+        // A3-2：珠子中心被其他座位盖住 = 用邻座挡住伸出的部分，而不是消除重叠
+        const hit = document.elementFromPoint(Math.max(0, Math.min(innerWidth - 1, cx)), Math.max(0, Math.min(innerHeight - 1, cy)));
+        const hitSeat = hit && hit.closest ? hit.closest('.seat') : null;
+        if (hitSeat && hitSeat !== s) {
+          beadAudit.push({ kind, seat: Number(s.dataset.seat), coveredBy: Number(hitSeat.dataset.seat), center: [Math.round(cx), Math.round(cy)] });
+          add('P1', isRole ? '身份珠中心被邻座遮挡' : '势力珠中心被邻座遮挡', pathOf(el), `seat=${s.dataset.seat} over=${hitSeat.dataset.seat} center=${Math.round(cx)},${Math.round(cy)}`);
+        }
+      };
+      checkBead(role, 'role');
+      checkBead(kd, 'kd');
+      if (role && visible(role)) {
         const txt = String(role.textContent || '').trim();
-        if (role.classList.contains('is-unknown') || role.classList.contains('is-role-unknown')) {
+        // 未知珠显示「?」；玩家自己标记后显示 忠/反/内，这是标记入口的正常状态
+        if ((role.classList.contains('is-unknown') || role.classList.contains('is-role-unknown')) && !role.classList.contains('is-marked')) {
           if (txt !== '?') add('P1', '未知身份珠未显示?', pathOf(role), 'text=' + txt);
         }
         if (role.classList.contains('is-marked')) {
           const op = parseFloat(getComputedStyle(role).opacity);
-          if (!(op < 0.8)) add('P1', '标记身份珠不够透明', pathOf(role), 'opacity=' + op);
+          // A2：0.65～0.7 既可辨认又和真实身份珠区分
+          if (!(op >= 0.55 && op <= 0.8)) add('P1', '标记身份珠透明度不在 0.55～0.8', pathOf(role), 'opacity=' + op);
         }
-        ['seat-hand', 'seat-equip-list', 'seat-distance'].forEach((cls) => {
-          const other = s.querySelector('.' + cls);
-          if (other && visible(other) && intersects(rr, rect(other))) add('P1', '身份珠与其他角标重叠', pathOf(role), pathOf(other));
-        });
-      }
-      if (kd && visible(kd) && !s.className.includes('bead-clamp') && !s.classList.contains('eq-left')) {
-        const kr = rect(kd);
-        const cx = kr.left + kr.width / 2, cy = kr.top + kr.height / 2;
-        if (Math.abs(cx - sr.left) > kr.width / 2 + 2 || Math.abs(cy - sr.top) > kr.height / 2 + 2) {
-          add('P1', '势力珠未骑左上角', pathOf(kd), `center=${Math.round(cx)},${Math.round(cy)} seat=${Math.round(sr.left)},${Math.round(sr.top)}`);
-        }
-        if (kr.left < 0 || kr.top < 0 || kr.right > innerWidth || kr.bottom > innerHeight) {
-          add('P1', '势力珠被屏幕裁切', pathOf(kd), `rect=${JSON.stringify(kr)}`);
-        }
-        if (tb && intersects(kr, tb)) add('P1', '势力珠压顶栏', pathOf(kd), 'kingdom∩topbar');
-        const eq = s.querySelector('.seat-equip-list');
-        if (eq && visible(eq) && intersects(kr, rect(eq))) add('P1', '势力珠压地契/装备', pathOf(kd), pathOf(eq) + ' kd=' + JSON.stringify(kr) + ' eq=' + JSON.stringify(rect(eq)));
       }
     });
     // A1：阵亡座位的身份珠保持原色、实线圈、不透明。filter 不继承，父级 filter 在珠子
@@ -1987,7 +2077,7 @@ function auditPage(opts) {
     }
   }
 
-  return { issues };
+  return { issues, beadAudit };
 }
 
 main().catch(async e => { console.error('FATAL', e && e.stack || e); process.exit(2); });

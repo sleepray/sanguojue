@@ -1,6 +1,12 @@
 #!/usr/bin/env node
-/* 收尾3：412×915 取牌弹窗按钮不换行 */
+/* 收尾3：412×915 取牌弹窗按钮不换行（历史缺陷脚本）
+   注：1.1.0 收尾1 复核起，竖屏 412×915 已按用户决定移出检测与截图视口；
+   本脚本仅在显式设置 SHOT_PORTRAIT=1 时运行，用于复现 1.0.9 的历史问题。 */
 'use strict';
+if (process.env.SHOT_PORTRAIT !== '1') {
+  console.log('SKIP 412×915 竖屏已移出检测范围（需要复现历史问题时设 SHOT_PORTRAIT=1）');
+  process.exit(0);
+}
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';

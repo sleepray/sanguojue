@@ -35,7 +35,7 @@ const DEFAULT_CHROME = [
 ].find((p) => { try { return fs.existsSync(p); } catch (e) { return false; } });
 
 function parseArgs(argv) {
-  const out = { baseUrl: 'http://127.0.0.1:8899/', chrome: process.env.CHROME_PATH || DEFAULT_CHROME, viewport: '412x915', json: false, headless: true };
+  const out = { baseUrl: 'http://127.0.0.1:8899/', chrome: process.env.CHROME_PATH || DEFAULT_CHROME, viewport: '997x448', json: false, headless: true };
   for (let i = 2; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--float-check') out.floatCheck = true;

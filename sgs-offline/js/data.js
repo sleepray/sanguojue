@@ -248,7 +248,7 @@
     G(57, '蔡文姬', '群', 3, 'female', '山', ['beige', 'duanchang'], '异乡的孤女'),
   ];
 
-  const KINGDOM_COLOR = { 蜀: '#c0392b', 魏: '#2c5aa0', 吴: '#1e8449', 群: '#7d6b3f', 晋: '#6c4fa1', 神: '#8e44ad' };
+  const KINGDOM_COLOR = { 蜀: '#c0392b', 魏: '#2c5aa0', 吴: '#1e8449', 群: '#d3b25c', 晋: '#6c4fa1', 神: '#8e44ad' };
 
   // ---------------- 变体扩展包（30 名，默认关闭） ----------------
   // 素材：assets/extras/manifest.json（Bundles 原尺寸立绘 big 535x678 / seat 139x214）。
