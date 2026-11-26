@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
-const OUT = path.join(__dirname, '..', 'out', 'ui', 'b9c');
+const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
@@ -17,7 +17,9 @@ const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Conte
     for (const id of [201, 202, 203, 204, 205, 206]) {
       const page = await browser.newPage();
       await page.setViewport({ width: 1376, height: 1032, deviceScaleFactor: 1 });
-      await page.goto(BASE + '?mode=5p&screen=select&seed=3&packs=standard', { waitUntil: 'load' });
+      // 收尾1 复核 3.4：每名神将独立 seed，避免「同一局面换武将」
+      const seed = 3000 + Number(id);
+      await page.goto(BASE + '?mode=5p&screen=select&seed=' + seed + '&packs=standard', { waitUntil: 'load' });
       await page.waitForFunction(() => document.getElementById('screen-select').classList.contains('is-active') && SGS_UI._state().pending && SGS_UI._state().pending.req && SGS_UI._state().pending.req.type === 'chooseGeneral', { timeout: 15000 });
       await page.evaluate((gid) => {
         const s = SGS_UI._state();
@@ -80,6 +82,12 @@ const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Conte
           stars: (me.marks && me.marks.stars || []).length, baonu: me.marks && me.marks.baonu || 0,
           skillCount: sk.length, skills: sk, more: !!more, moreText: more ? more.textContent : '', badges,
           active: [...document.querySelectorAll('.screen')].filter((e) => e.classList.contains('is-active')).map((e) => e.id),
+          seed: 3000 + Number(gid),
+          boardSig: [
+            (g.players || []).filter((q) => q.seat !== g.humanSeat).map((q) => q.general && q.general.name).join(','),
+            (me.hand || []).map((c) => c.name + (c.suit || '') + c.rank).join(','),
+            (g.deck || []).length, g.turnCount || 0,
+          ].join('|'),
         };
       }, id);
       if (info.active.indexOf('screen-game') < 0) throw new Error(id + ' 非对局场景 ' + JSON.stringify(info.active));
@@ -87,19 +95,27 @@ const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Conte
       if (id === 206 && info.more) throw new Error('神吕布 4 技能仍折叠：' + info.moreText);
       if (id === 204 && info.stars !== 7) throw new Error('神诸葛亮星不是 7：' + info.stars);
       if (id === 206 && info.baonu !== 2) throw new Error('神吕布暴怒不是 2：' + info.baonu);
-      // 空闲断言
-      const bad = await page.evaluate(() => {
-        const sels = ['.phase-banner', '.flow-card', '.flow-float', '.flow-trail', '.fx-float', '.fx-ring', '.toast', '.aim-layer path', '.chain-arc', '.chain-line'];
-        return sels.filter((s) => [...document.querySelectorAll(s)].some((el) => { const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; }));
-      });
+      // 空闲断言：阶段大字淡出、浮字消失后再拍（最多等 8s）
+      let bad = [];
+      for (let t = 0; t < 40; t++) {
+        bad = await page.evaluate(() => {
+          const sels = ['.phase-banner', '.flow-card', '.flow-float', '.flow-trail', '.fx-float', '.fx-ring', '.toast', '.aim-layer path', '.chain-arc', '.chain-line'];
+          return sels.filter((s) => [...document.querySelectorAll(s)].some((el) => { const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; }));
+        });
+        if (!bad.length) break;
+        await sleep(200);
+      }
       if (bad.length) throw new Error(id + ' 空闲断言失败 ' + bad.join(','));
-      const file = path.join(OUT, '9f_god_' + id + '_1376x1032.jpg');
+      const file = path.join(OUT, '10c_god_' + id + '_1376x1032.jpg');
       await page.screenshot({ path: file, type: 'jpeg', quality: 74 });
       console.log('SHOT', path.relative(path.join(__dirname, '..'), file), JSON.stringify({ name: info.name, hp: info.hp, stars: info.stars, baonu: info.baonu, skills: info.skills, more: info.more }));
       rows.push({ id, file: path.relative(path.join(__dirname, '..'), file), ...info });
       await page.close();
     }
-    fs.writeFileSync(path.join(OUT, 'gods.json'), JSON.stringify(rows, null, 1));
-    console.log('GODS_OK', rows.length);
+    fs.writeFileSync(path.join(OUT, '10c_gods.json'), JSON.stringify(rows, null, 1));
+    const sigs = rows.map((r) => r.boardSig);
+    const uniq = new Set(sigs).size;
+    console.log('GODS_OK', rows.length, 'distinctBoards=' + uniq);
+    if (uniq !== rows.length) throw new Error('独立 seed 下仍出现重复局面：' + JSON.stringify(rows.map((r) => r.id + ':' + r.boardSig)));
   } finally { await browser.close(); }
 })().catch((e) => { console.error('FAILED', e && e.stack || e); process.exit(1); });

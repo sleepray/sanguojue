@@ -872,14 +872,15 @@
 }
 
 /* 双将：主/副标记、禁配置灰、合并体力预览 */
-#screen-select .gcard.is-dual-disabled { opacity: .42; filter: grayscale(.6); }
+#screen-select .gcard.is-dual-disabled { opacity: .6; filter: grayscale(.55); }
 /* 禁配 / 同一人物 / 神将只能做副将：卡面左下角注明原因，绝对定位不挤压卡片内容 */
 #screen-select .gc-disabled-reason {
   position: absolute; left: 6px; bottom: 6px; z-index: 4;
   max-width: calc(100% - 12px); padding: 1px 5px; border-radius: 3px;
-  font-size: 9px; line-height: 1.35; letter-spacing: .02em;
-  color: #ffe0cc; background: rgba(24, 9, 7, .86);
-  border: 1px solid rgba(224, 96, 79, .5);
+  font-size: 10px; line-height: 1.35; letter-spacing: .02em; font-weight: 600;
+  color: #fff1e6; background: rgba(42, 10, 7, .96);
+  border: 1px solid rgba(255, 132, 108, .8);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .6); text-shadow: 0 1px 2px #000;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   pointer-events: none;
 }

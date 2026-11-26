@@ -4413,11 +4413,12 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
    ============================================================ */
 #screen-game .seat .seat-role.is-marked,
 #screen-game .pf-role.is-marked {
-  border-color: transparent !important;
+  /* A2：虚线圈必须是身份色（不能 transparent，否则虚线看不见），字同色；0.7 兼顾辨认与区分 */
+  border-color: var(--role-c, #8a6a4f) !important;
   border-width: 2px !important;
   border-style: dashed !important;
   font-weight: 700;
-  opacity: .68; /* A2：0.65～0.7，保证手机 792 上能辨认字 */
+  opacity: .7;
 }
 /* A7：平板档势力珠不小于 24px、字号不小于 12px（1101～1440 宽） */
 @media (min-width: 1101px) and (max-width: 1440px) {

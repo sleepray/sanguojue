@@ -464,7 +464,7 @@ async function saveShot(name) {
         if (!(await waitFor(`(()=>{const s=SGS_UI._state(),r=s.pending&&s.pending.req,g=s.game;return !!((r&&r.dualStep==='sub')||(g&&g.started))})()`, 12000))) throw new Error('主公第一步确认后未进入第二步/对局');
         const reqSub = await selectReq();
         const picks = [mainName];
-        if (reqSub && reqSub.dualStep === 'sub') picks.push(await stepSub('10b_apk_select_two'));
+        if (reqSub && reqSub.dualStep === 'sub') picks.push(await stepSub('10b_apk_select_two.png'));
         selectFlow = { mode: 'two-step', picks };
       } else {
         // 兼容从第二步进入（例如重开/恢复）：只截副将这一步
@@ -523,6 +523,9 @@ async function saveShot(name) {
   await saveAsserted('10b_apk_game.png', 'game', `(()=>{const n=document.querySelectorAll('#screen-game .seat').length;const me=document.getElementById('me-portrait');return n>=4&&me&&me.getBoundingClientRect().width>20})()`, '座位数>0 + 玩家区立绘可见 + 阵容无重复人物');
 
   // 5) 长按详情（必须断言详情弹层真实存在；且仍停在玩家出牌请求上）
+  // B5：详情技能数=主将技能数+副将技能数，且不出现「主将」「副将」小标签
+  const apkSkillCount = await ev(`(()=>{const s=SGS_UI._state(),me=s.game.players[s.game.humanSeat];window.__apkSkillCount=(me.skills||[]).length+(me.dualInactiveSkills||[]).length;return window.__apkSkillCount})()`);
+  console.log('DETAIL_SKILL_COUNT', apkSkillCount);
   const stillPlay = await ev(`(()=>{const r=SGS_UI._state().pending&&SGS_UI._state().pending.req;return !!(r&&r.type==='play'&&r.player&&r.player.isHuman)})()`);
   if (!stillPlay) throw new Error('长按详情前玩家出牌请求已丢失（详情截图会与首帧状态不一致）');
   // 长按详情：触摸坐标要乘 DPR；偶发被当成点击，重试最多 3 次并每次重新取坐标
@@ -542,7 +545,7 @@ async function saveShot(name) {
   const expectInactive = (gameInfo.inactive || []).filter((x) => x && x.name && String(x.reason || '').indexOf('副将主公技') >= 0);
   if (expectInactive.length) console.log('DETAIL_INACTIVE', JSON.stringify(expectInactive));
   else console.log('WARN 当前副将没有主公技，10b_apk_detail 无法验证「副将主公技不生效」标注（0.3/3.1）；可用非主公双将组合重跑');
-  await saveAsserted('10b_apk_detail.png', 'game', `(()=>{const m=document.querySelector('.general-info-mask');if(!m||!m.checkVisibility())return false;const c=document.querySelector('[data-gi-close]');const art=document.querySelector('.gi-dual-art');const t=(m.innerText||'');const need=${JSON.stringify(expectInactive)};return !!(c&&art&&${JSON.stringify(detailNames)}.every(n=>t.indexOf(n)>=0)&&need.every(x=>t.indexOf(x.name)>=0&&t.indexOf(x.reason)>=0))})()`, '详情弹层存在 + 关闭按钮 + 副将小图 + 两将名字' + (expectInactive.length ? ' + 副将主公技不生效标注' : '（副将无主公技，标注 SKIP）'));
+  await saveAsserted('10b_apk_detail.png', 'game', `(()=>{const m=document.querySelector('.general-info-mask');if(!m||!m.checkVisibility())return false;const c=document.querySelector('[data-gi-close]');const art=document.querySelector('.gi-dual-art');const t=(m.innerText||'');const need=${JSON.stringify(expectInactive)};const cnt=document.querySelectorAll('.gi-skill').length;const labels=document.querySelectorAll('.gi-from').length;return !!(c&&art&&cnt===(window.__apkSkillCount||0)&&labels===0&&${JSON.stringify(detailNames)}.every(n=>t.indexOf(n)>=0)&&need.every(x=>t.indexOf(x.name)>=0&&t.indexOf(x.reason)>=0))})()`, '详情弹层存在 + 关闭按钮 + 副将小图 + 两将名字 + 技能数=' + apkSkillCount + ' 且无主副标签' + (expectInactive.length ? ' + 副将主公技不生效标注' : '（副将无主公技，标注 SKIP）'));
   await ev(`(()=>{const b=document.querySelector('[data-gi-close]');if(b)b.click();return true})()`);
   await sleep(400);
 
@@ -572,7 +575,7 @@ async function saveShot(name) {
   let ddzRestarts = 0;
   for (let i = 0; i < 160; i++) {
     const st = await ev(`(()=>{const s=SGS_UI._state(),g=s.game;const lord=g&&g.players.find(p=>p.role==='landlord');const req=s.pending&&s.pending.req;const mod=document.querySelector('#modal-root .modal');const opts=[...document.querySelectorAll('#modal-root .modal .btn,#modal-root .modal [data-c],#modal-root .modal .option-btn,#modal-root .option-btn')];return{started:!!(g&&g.started),second:!!(lord&&lord.secondGeneral),req:req&&req.type,modal:!!mod,opts:opts.length}})()`);
-    if (st.started && st.second) break;
+    if (st.started && st.second && (!st.req || st.req === 'play')) break;
     if (st.req === 'chooseGeneral') {
       const picks = await selectAllGenerals('ddz', 2);
       if (picks < 0) {
@@ -582,6 +585,12 @@ async function saveShot(name) {
         await menu();
         await enterDdz();
       }
+    } else if (st.req === 'chooseOption') {
+      // 农民限定技（共济等）可选：选最后一项「不发动/取消」
+      await ev(`(()=>{const s=SGS_UI._state(),req=s.pending&&s.pending.req;const o=(req&&req.options)||[];const last=o[o.length-1];try{SGS_UI.answerPending(last&&last.id!=null?last.id:null)}catch(e){try{SGS_UI.answerPending(null)}catch(e2){}}return true})()`);
+    } else if (st.req === 'chooseCards') {
+      // 共济弃牌：点第一张可选牌再点确认，让流程继续走向玩家出牌
+      await ev(`(()=>{const c=document.querySelector('#modal-root .hand-pick-card,#modal-root .hc-card,#modal-root .pick-card,#modal-root .hidden-card');if(c)c.click();const b=document.querySelector('#modal-root .modal-foot .btn-primary,#modal-root .modal-foot .btn');if(b&&!b.disabled)b.click();return true})()`);
     } else if (st.modal && st.opts > 0) {
       await ev(`(()=>{const o=[...document.querySelectorAll('#modal-root .modal .btn,#modal-root .modal [data-c],#modal-root .modal .option-btn,#modal-root .option-btn')];if(o.length)o[o.length-1].click();return true})()`);
     }

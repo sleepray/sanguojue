@@ -2278,6 +2278,9 @@
     if (!p.alive || p.isHuman || p.role === 'lord' || p.revealed) {
       return p.role ? ' is-role-' + p.role : '';
     }
+    // 玩家自己标记的身份：珠子按标记身份着色（忠橙/反绿/内蓝），虚线圈+降透明表示未证实
+    const mk = seatMarks[p.seat];
+    if (mk) return ' is-role-' + mk;
     return ' is-role-unknown';
   }
 

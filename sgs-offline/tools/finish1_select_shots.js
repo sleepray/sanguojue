@@ -29,6 +29,7 @@ const IDLE = [
   '.skill-line', '.phase-banner.is-on', '.aim-layer path', '.wugu-tray.is-on', '.wugu-tray.is-picking',
 ];
 const rows = [];
+const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').split('=')[1] || '';
 
 async function waitIdle(page, timeout = 8000) {
   const end = Date.now() + timeout;
@@ -91,6 +92,28 @@ async function openDualSelect(page, w, h) {
 }
 
 // 底栏单行断言：所有可见直接子元素垂直中心落在同一行，且都在 .sel-foot 内
+async function assertPickedMarks(page, name) {
+  const m = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('#general-row .gcard')].filter((c) => c.classList.contains('is-picked'));
+    const out = cards.map((c) => {
+      const mark = c.querySelector('.gc-picked-mark');
+      const cr = c.getBoundingClientRect(), mr = mark ? mark.getBoundingClientRect() : null;
+      return {
+        cls: c.className,
+        text: mark ? mark.textContent : '',
+        visible: !!mark && getComputedStyle(mark).display !== 'none' && mr.width > 10 && mr.height > 8,
+        inside: !!mr && mr.left >= cr.left - 1 && mr.right <= cr.right + 1 && mr.top >= cr.top - 1 && mr.bottom <= cr.bottom + 1,
+      };
+    });
+    return { count: cards.length, marks: out };
+  });
+  if (m.count !== 2) throw new Error(name + ' 选中卡片数=' + m.count);
+  const texts = m.marks.map((x) => x.text).sort().join('/');
+  if (texts !== '主将/副将') throw new Error(name + ' 主副角标文本异常：' + JSON.stringify(m.marks));
+  if (!m.marks.every((x) => x.visible && x.inside)) throw new Error(name + ' 主副角标不可见或越界：' + JSON.stringify(m.marks));
+  return m;
+}
+
 async function assertFootOneRow(page, name, w) {
   const m = await page.evaluate(() => {
     const foot = document.querySelector('#screen-select .sel-foot');
@@ -120,23 +143,96 @@ async function assertFootOneRow(page, name, w) {
   return m;
 }
 
+async function captureBanReasons(page, tag) {
+  // 3.2：选将卡禁用原因。为了让「同一人物」「与 X 禁配」「神将只能做副将」同时出现，
+  // 这里把候选换成真实武将对象（吕布/神·吕布/张飞），不使用改名或伪技能。
+  const injected = await page.evaluate(() => {
+    const s = SGS_UI._state(); const req = s.pending && s.pending.req; const g = s.game;
+    if (!req || req.type !== 'chooseGeneral') return null;
+    const all = Object.keys(SGS_DATA.GENERALS).map((k) => SGS_DATA.GENERALS[k]);
+    const pick = (n, pack) => all.find((x) => x.name === n && (!pack || x.pack === pack));
+    const lv = pick('吕布', '标准') || all.find((x) => x.name === '吕布' && x.pack !== '神');
+    const god = all.find((x) => x.name === '吕布' && x.pack === '神') || all.find((x) => x.pack === '神');
+    const zf = pick('张飞');
+    if (!lv || !god || !zf) return null;
+    req.candidates = [lv, god, zf].concat((req.candidates || []).filter((c) => ['吕布', '神·吕布', '张飞'].indexOf(c.name) < 0)).slice(0, 6);
+    SGS_UI.render(g);
+    return req.candidates.map((c) => c.name);
+  });
+  if (!injected) throw new Error(tag + ' 禁用原因候选注入失败');
+  await sleep(150);
+  const before = await page.evaluate(() => Array.from(document.querySelectorAll('#general-row .gcard[data-ban-reason]')).map((c) => ({ name: (c.querySelector('.gc-name') || {}).textContent || '', reason: c.getAttribute('data-ban-reason') })).filter((x) => x.reason));
+  const f1 = path.join(OUT, '10b_select_ban_god_' + tag + '.jpg');
+  await page.screenshot({ path: f1, type: 'jpeg', quality: 72 });
+  // 选吕布做主将：神·吕布 = 同一人物；张飞 = 与吕布禁配
+  await page.evaluate(() => { const c = document.querySelectorAll('#general-row .gcard')[0]; if (c) c.click(); });
+  await sleep(250);
+  const after = await page.evaluate(() => Array.from(document.querySelectorAll('#general-row .gcard[data-ban-reason]')).map((c) => ({ name: (c.querySelector('.gc-name') || {}).textContent || '', reason: c.getAttribute('data-ban-reason'), picked: c.classList.contains('is-picked'), dis: c.getAttribute('aria-disabled') })).filter((x) => x.reason));
+  console.log('BANDBG', tag, JSON.stringify(before), '=>', JSON.stringify(after), 'picked=', await page.evaluate(() => document.querySelectorAll('#general-row .gcard.is-picked').length));
+  const kinds = new Set(after.map((x) => x.reason));
+  const f2 = path.join(OUT, '10b_select_ban_' + tag + '.jpg');
+  await page.screenshot({ path: f2, type: 'jpeg', quality: 72 });
+  rows.push({ scene: 'select-ban', tag, injected, before, after, files: [f1, f2] });
+  if (![...kinds].some((x) => /^与/.test(x)) || ![...kinds].some((x) => x === '同一人物')) {
+    throw new Error(tag + ' 未同时出现「与 X 禁配」「同一人物」：' + JSON.stringify(after));
+  }
+  console.log('BAN', tag, JSON.stringify(after));
+}
+
 (async () => {
   const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--disable-gpu', '--hide-scrollbars'] });
   const page = await browser.newPage();
   for (const [w, h] of VIEWPORTS) {
+    if (ONLY && ONLY !== w + 'x' + h) continue;
     await openDualSelect(page, w, h);
     for (const n of [0, 1, 2]) {
-      if (n > 0) {
-        await page.evaluate((idx) => {
-          const cs = [...document.querySelectorAll('#general-row .gcard')];
-          if (cs[idx]) cs[idx].click();
-        }, n - 1);
-        await sleep(320);
-      }
       const name = '10b_select_dual_' + n + '_' + w + 'x' + h + '.jpg';
+      if (n > 0) {
+        let picked = 0;
+        for (let attempt = 0; attempt < 3 && picked !== n; attempt++) {
+          // 每档从零开始：先取消上一档已选的卡
+          await page.evaluate(() => {
+            [...document.querySelectorAll('#general-row .gcard.is-picked')].forEach((c) => c.click());
+          });
+          await sleep(260);
+          for (let k = 0; k < n; k++) {
+            const idxs = await page.evaluate(() => [...document.querySelectorAll('#general-row .gcard')]
+              .filter((c) => c.getAttribute('aria-disabled') !== 'true' && !c.classList.contains('is-picked'))
+              .map((c) => c.dataset.index));
+            for (const idx of idxs) {
+              await page.evaluate((i) => {
+                const c = document.querySelector('#general-row .gcard[data-index="' + i + '"]');
+                if (c) c.click();
+              }, idx);
+              await sleep(320);
+              picked = await page.evaluate(() => document.querySelectorAll('#general-row .gcard.is-picked').length);
+              if (picked === k + 1) break;
+            }
+            if (picked !== k + 1) break;
+          }
+          if (picked !== n) {
+            console.log('RETRY_SELECT', name, 'attempt=' + (attempt + 1), 'picked=' + picked);
+            await openDualSelect(page, w, h);
+          }
+        }
+        if (picked !== n) throw new Error(name + ' 选卡失败：期望 ' + n + '，实际 ' + picked);
+      }
       await capture(page, name, 'select');
       await assertFootOneRow(page, name, w);
+      if (n === 2) {
+        const mk = await assertPickedMarks(page, name);
+        rows.push({ check: 'picked-marks', name, marks: mk.marks });
+      }
     }
+  }
+  for (const [w, h] of [[792, 323], [1280, 800]]) {
+    // 主公两步选将的候选过滤规则不同（第二步没有主公技武将），禁用原因取证要用非主公局
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await openDualSelect(page, w, h);
+      const step = await page.evaluate(() => { const r = SGS_UI._state().pending && SGS_UI._state().pending.req; return r && r.dualStep; });
+      if (!step) break;
+    }
+    await captureBanReasons(page, w + 'x' + h);
   }
   await browser.close();
   const idxPath = path.join(OUT, 'index-select.json');
