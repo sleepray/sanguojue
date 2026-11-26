@@ -1,11 +1,16 @@
 #!/usr/bin/env node
-/* 三国杀 1.0.8 阵营平衡统计
+/* 三国杀 1.0.8/1.1.0 阵营平衡统计
  * 用法：
  *   node tools/balance_bench.js --mode=5p --games=400 --seed=1000 --level=normal
  *   node tools/balance_bench.js --mode=8p --games=100 --seed=1000 --json
+ *   node tools/balance_bench.js --mode=5p --games=1000 --dual=1 --seed=1000
  * 指标：胜方阵营/回合/超时、各阵营首个阵亡回合、主公阵亡分布、误伤率、
- * 主公濒死有桃忠臣出桃率、AI 身份推断准确率/首次判断回合、内奸最后两人存活率、风格（如有）。
+ * 主公濒死救主率（按机会四类）、AI 身份推断准确率/首次判断回合、
+ * 内奸最后两人存活率、内奸压反活跃度（每回合伤害/削弱次数、首次出手回合）、风格（如有）。
  * 真实身份只在本工具里读取，AI 仍只使用自己的公开信息推断。
+ *
+ * --dual=1        双将口径（与单将同统计项）；省略同旧行为（单将）
+ * --commit=xxx    记录 git commit（默认自动读工作区 HEAD，失败记 unknown）
  */
 'use strict';
 const path = require('path');
@@ -33,6 +38,15 @@ const TIMEOUT = Math.max(1000, Number(flags.timeout || 30000));
 const PLAYER_ROLE = flags['player-role'] || flags.playerRole || null;
 if (PLAYER_ROLE && !['lord','loyalist','rebel','renegade'].includes(PLAYER_ROLE)) { console.error('player-role 必须是 lord/loyalist/rebel/renegade'); process.exit(2); }
 const PROXY_LEVEL = flags.proxy || 'easy';
+const DUAL = flags.dual === '1' || flags.dual === 'true' || flags.dual === true;
+let COMMIT = flags.commit ? String(flags.commit) : null;
+if (!COMMIT) {
+  try {
+    COMMIT = require('child_process').execSync('git rev-parse --short HEAD', {
+      cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'ignore'],
+    }).toString().trim();
+  } catch (e) { COMMIT = 'unknown'; }
+}
 const AI_FILE = flags.ai ? path.resolve(flags.ai) : path.join(base, 'ai.js');
 require(AI_FILE);
 const AI_HASH = crypto.createHash('sha256').update(fs.readFileSync(AI_FILE)).digest('hex');
@@ -44,6 +58,50 @@ const CAMP = { lord: 'lord', loyalist: 'lord', rebel: 'rebel', renegade: 'renega
 const ROLE_CN = { lord: '主公', loyalist: '忠臣', rebel: '反贼', renegade: '内奸' };
 const HARM_AS = new Set(['sha', 'huosha', 'leisha', 'juedou', 'huogong', 'guohe', 'shunshou', 'lebu', 'bingliang']);
 const HARM_SKILL = new Set(['qiangxi', 'tiaoxin', 'lijian', 'quhu', 'j_quhu', 'luanwu', 'luanji', 'nanman', 'wanjian']);
+// P3 内奸活跃度拆分：伤害类 / 削弱类（拆牌、控制、判定）
+const DAMAGE_AS = new Set(['sha', 'huosha', 'leisha', 'juedou', 'huogong']);
+const WEAKEN_AS = new Set(['guohe', 'shunshou', 'lebu', 'bingliang']);
+const DAMAGE_SKILL = new Set(['qiangxi', 'tiaoxin', 'lijian', 'quhu', 'j_quhu', 'luanwu', 'luanji', 'nanman', 'wanjian']);
+function aliveRebels(g) { let n = 0; for (const p of g.players) if (p.role === 'rebel' && p.alive) n++; return n; }
+function hasTao(p) {
+  if (!p) return false;
+  const all = [...(p.hand || []), ...Object.values(p.equips || {}).filter(Boolean)];
+  return all.some((c) => c && c.name === 'tao');
+}
+// 与 cards.js askForPeach() 的选项构造保持一致：桃 / 酒（自己或龙胆）/ 急救红牌
+function peachOptionCount(g, healer, dying) {
+  if (!healer || !dying) return 0;
+  if (healer.flags && healer.flags.noHand) return 0;
+  const cur = g.players[g.currentSeat];
+  if (cur && cur.alive && (cur.skills || []).includes('wansha') && healer.seat !== dying.seat && healer.seat !== cur.seat) return 0;
+  let n = 0;
+  const skills = healer.skills || [];
+  for (const c of [...(healer.hand || []), ...Object.values(healer.equips || {}).filter(Boolean)]) {
+    if (!c) continue;
+    if (c.name === 'tao') n++;
+    else if (c.name === 'jiu' && (healer.seat === dying.seat || skills.includes('j_longdan'))) n++;
+    else if (skills.includes('jijiu') && c.color === 'red' && healer.seat !== g.currentSeat) n++;
+  }
+  return n;
+}
+function finishRescueEpisode(b, ep) {
+  const c = b.rescueCls;
+  if (!ep.rg) { c.skippedRenDead++; return; }
+  if (!ep.hadTao) { c.skippedNoTao++; return; }
+  if (ep.aliveN <= 2) { c.cat1++; return; } // 只剩主公+内奸：规则本就不该救
+  c.opportunities++;
+  if (ep.violation) { c.cat3++; return; } // 被询问了、有桃、>2 人却不出桃 = P0
+  if (ep.savedByRen) { c.saved++; return; }
+  if (ep.savedBeforeRen) { c.cat2++; return; } // 轮到内奸前已被别人救回
+  let reason;
+  if (ep.blocked) reason = 'blocked_' + ep.blocked;
+  else if (!ep.asked && ep.lordAlive && ep.lordHp > 0) reason = 'lord_escaped_by_skill'; // 涅槃/不屈等
+  else if (!ep.asked && (!ep.lordAlive || ep.lordHp <= 0)) reason = 'lord_died_without_ask';
+  else if (ep.saved && ep.savedByOther) reason = 'saved_after_ren_pass_no_tao';
+  else reason = 'unclassified';
+  c.cat4++;
+  c.cat4Reasons[reason] = (c.cat4Reasons[reason] || 0) + 1;
+}
 function sameCamp(a, b) {
   if (a === 'lord' || a === 'loyalist') return b === 'lord' || b === 'loyalist';
   if (a === 'rebel') return b === 'rebel';
@@ -59,7 +117,7 @@ function wilson(k, n, z = 1.96) {
 function ci(k, n) { const [a, b] = wilson(k, n); return { low: +(a * 100).toFixed(1), high: +(b * 100).toFixed(1) }; }
 function pct(k, n) { return n ? +(100 * k / n).toFixed(1) : null; }
 
-// ---- 全局钩子：误伤、救援、身份推断 ----
+// ---- 全局钩子：误伤、救援、身份推断、内奸压反活跃度 ----
 const origExecute = Game.prototype.executeAction;
 Game.prototype.executeAction = async function (p, act) {
   const b = this._balance;
@@ -83,6 +141,42 @@ Game.prototype.executeAction = async function (p, act) {
         if (anySame) b.friendlyActions++;
       }
     }
+    // ---- P3：反贼清空之前，内奸主动伤害/削弱（真实反贼 + AI 当前判定） ----
+    if (p.role === 'renegade' && aliveRebels(this) > 0) {
+      const targets = Array.isArray(act.targets) ? act.targets : [];
+      const cardT = act.kind === 'card' ? (act.as || '') : null;
+      const skillT = act.kind === 'skill' ? (act.skill || '') : null;
+      const isDamage = (cardT && (DAMAGE_AS.has(cardT) || cardT === 'nanman' || cardT === 'wanjian')) || (skillT && DAMAGE_SKILL.has(skillT));
+      const isWeaken = !!(cardT && WEAKEN_AS.has(cardT));
+      if (isDamage || isWeaken) {
+        const ai = this.agents && this.agents[p.seat];
+        let onTrueRebel = false, onInferredEnemy = false, onAnyEnemy = false;
+        for (const s of targets) {
+          const q = this.players[s];
+          if (!q || q.seat === p.seat || !q.role) continue;
+          let rel = 'neutral';
+          try { rel = ai && ai.relation ? ai.relation(q) : 'neutral'; } catch (e) { rel = 'neutral'; }
+          if (rel === 'enemy') onAnyEnemy = true;
+          if (q.role === 'rebel') {
+            onTrueRebel = true;
+            if (rel === 'enemy') onInferredEnemy = true;
+          }
+        }
+        if (onTrueRebel || onAnyEnemy) {
+          const rn = b.ren;
+          rn.actions++;
+          if (isDamage) rn.damage++; else rn.weaken++;
+          if (onTrueRebel) rn.trueRebelActions++; else rn.otherEnemyActions++;
+          if (onInferredEnemy) rn.inferredRebelActions++;
+          if (onAnyEnemy) rn.enemyActions++;
+          if (rn.firstTurn == null) {
+            rn.firstTurn = this.turnCount;
+            rn.firstTurnSum += this.turnCount;
+            rn.firstTurnCount++;
+          }
+        }
+      }
+    }
   }
   return origExecute.call(this, p, act);
 };
@@ -90,14 +184,93 @@ Game.prototype.executeAction = async function (p, act) {
 const origPeach = Game.prototype.askForPeach;
 Game.prototype.askForPeach = async function (healer, dying) {
   const b = this._balance;
-  let eligible = false, hasTao = false;
-  if (b && healer && dying && dying.role === 'lord' && (healer.role === 'loyalist' || healer.role === 'renegade')) {
-    hasTao = [...(healer.hand || []), ...Object.values(healer.equips || {}).filter(Boolean)].some(c => c.name === 'tao');
-    if (hasTao) { b.rescueChances++; b.rescueByRole[healer.role] = b.rescueByRole[healer.role] || { chances: 0, success: 0 }; b.rescueByRole[healer.role].chances++; eligible = true; }
+  let eligible = false;
+  const lordDying = !!(b && healer && dying && dying.role === 'lord');
+  if (lordDying && (healer.role === 'loyalist' || healer.role === 'renegade')) {
+    const hasPeach = hasTao(healer);
+    if (hasPeach) { b.rescueChances++; b.rescueByRole[healer.role] = b.rescueByRole[healer.role] || { chances: 0, success: 0 }; b.rescueByRole[healer.role].chances++; eligible = true; }
+  }
+  // P2 分类：内奸被询问时是否有桃、是否 >2 人（规则要求必救）
+  const ep = b ? b._curEp : null;
+  let renConsulted = false;
+  let renHadPeach = false;
+  if (lordDying && healer.role === 'renegade') {
+    renHadPeach = peachOptionCount(this, healer, dying) > 0;
+    if (renHadPeach) {
+      const cur = this.players[this.currentSeat];
+      const blockedWansha = !!(cur && cur.alive && (cur.skills || []).includes('wansha') && healer.seat !== dying.seat && healer.seat !== cur.seat);
+      const blockedNoHand = !!(healer.flags && healer.flags.noHand);
+      if (blockedWansha || blockedNoHand) {
+        b.rescueCls.blockedWansha += blockedWansha ? 1 : 0;
+        b.rescueCls.blockedNoHand += blockedNoHand ? 1 : 0;
+        if (ep && !ep.blocked) ep.blocked = blockedWansha ? 'wansha' : 'noHand';
+      } else {
+        renConsulted = true;
+        const aliveN = this.alivePlayers.length;
+        if (aliveN > 2) { b.rescueCls.asksGt2++; if (ep) ep.askedGt2 = true; }
+        else { b.rescueCls.asksLe2++; if (ep) ep.askedLe2 = true; }
+        if (ep) ep.asked = true;
+      }
+    }
   }
   const r = await origPeach.call(this, healer, dying);
+  if (renConsulted && renHadPeach) {
+    const aliveN = this.alivePlayers.length;
+    if (aliveN > 2) { if (r) b.rescueCls.asksGt2Saved++; else b.rescueCls.asksGt2Passed++; }
+    else { if (r) b.rescueCls.asksLe2Saved++; else b.rescueCls.asksLe2Passed++; }
+  }
   if (eligible && r) { b.rescueSuccess++; b.rescueByRole[healer.role].success++; }
+  if (ep) {
+    if (r) {
+      ep.saved = true;
+      if (healer.role === 'renegade') ep.savedByRen = true;
+      else {
+        ep.savedByOther = true;
+        if (!ep.askedGt2 && !ep.askedLe2) ep.savedBeforeRen = true;
+      }
+    } else if (renConsulted && renHadPeach) {
+      ep.passed = true;
+      if (this.alivePlayers.length > 2) {
+        ep.violation = true;
+        if (b.rescueCls.cat3Seeds.length < 30) b.rescueCls.cat3Seeds.push({ seed: b.seed, turn: this.turnCount, alive: this.alivePlayers.length });
+      }
+    }
+  }
   return r;
+};
+
+const origDying = Game.prototype.dying;
+Game.prototype.dying = async function (p, source) {
+  const b = this._balance;
+  let ep = null;
+  if (b && p && p.alive && p.hp <= 0 && p.role === 'lord') {
+    const rg = this.players.find((x) => x.alive && x.role === 'renegade');
+    ep = {
+      rg: rg || null,
+      aliveN: this.alivePlayers.length,
+      hadTao: rg ? peachOptionCount(this, rg, p) > 0 : false,
+      asked: false, askedGt2: false, askedLe2: false,
+      saved: false, savedByRen: false, savedByOther: false, savedBeforeRen: false,
+      passed: false, blocked: null, violation: false,
+      lordAlive: false, lordHp: 0,
+    };
+    b.rescueCls.episodes++;
+    b.rescueCls.lordDying++;
+  }
+  const prevEp = b ? b._curEp : null;
+  if (b) b._curEp = ep;
+  try {
+    return await origDying.call(this, p, source);
+  } finally {
+    if (b) {
+      b._curEp = prevEp;
+      if (ep) {
+        ep.lordAlive = !!(p && p.alive);
+        ep.lordHp = p ? p.hp : 0;
+        finishRescueEpisode(b, ep);
+      }
+    }
+  }
 };
 
 const origKill = Game.prototype.kill;
@@ -113,8 +286,16 @@ Game.prototype.kill = async function (p, source) {
 
 const origTakeTurn = Game.prototype.takeTurn;
 Game.prototype.takeTurn = async function () {
+  const b = this._balance;
+  if (b) {
+    const p = this.players[this.currentSeat];
+    if (p && p.alive && p.role === 'renegade' && aliveRebels(this) > 0) {
+      b.ren.turns++;
+      b.ren.games = 1;
+    }
+  }
   const r = await origTakeTurn.call(this);
-  if (this._balance && !this.over) sampleInference(this);
+  if (b && !this.over) sampleInference(this);
   return r;
 };
 
@@ -149,12 +330,28 @@ function newBench(mode, seed) {
     harmTargets: 0, friendlyTargets: 0, harmActions: 0, friendlyActions: 0,
     harmByCamp: {}, rescueChances: 0, rescueSuccess: 0, rescueByRole: {}, deathSeq: 0,
     infer: { total: 0, correct: 0, byCamp: {}, byRole: {}, first: {} },
+    // P2 救主机会四类
+    rescueCls: {
+      episodes: 0, lordDying: 0, opportunities: 0,
+      skippedNoTao: 0, skippedRenDead: 0,
+      cat1: 0, cat2: 0, cat3: 0, cat4: 0, saved: 0,
+      asksGt2: 0, asksLe2: 0, asksGt2Saved: 0, asksGt2Passed: 0, asksLe2Saved: 0, asksLe2Passed: 0,
+      blockedWansha: 0, blockedNoHand: 0,
+      cat4Reasons: {}, cat3Seeds: [],
+    },
+    // P3 内奸压反活跃度（反贼清空之前）
+    ren: {
+      turns: 0, games: 0, actions: 0, damage: 0, weaken: 0,
+      trueRebelActions: 0, inferredRebelActions: 0, enemyActions: 0, otherEnemyActions: 0,
+      firstTurn: null, firstTurnSum: 0, firstTurnCount: 0,
+    },
+    _curEp: null,
   };
 }
 
 async function runOne(mode, seed) {
   const n = mode === '8p' ? 8 : 5;
-  const g = new Game({ mode, seed, cardPack: 'full', humanSeat: -1, onUpdate() {} });
+  const g = new Game({ mode, seed, cardPack: 'full', humanSeat: -1, onUpdate() {}, dual: DUAL });
   const b = g._balance = newBench(mode, seed);
   if (PLAYER_ROLE) {
     const origSetup = g.setup.bind(g);
@@ -236,6 +433,20 @@ function summarize() {
   const firstJudgeByCamp = {};
   const styles = {};
   let playerWins = 0, playerGames = 0;
+  const rescueCls = {
+    episodes: 0, lordDying: 0, opportunities: 0,
+    skippedNoTao: 0, skippedRenDead: 0,
+    cat1: 0, cat2: 0, cat3: 0, cat4: 0, saved: 0,
+    asksGt2: 0, asksLe2: 0, asksGt2Saved: 0, asksGt2Passed: 0, asksLe2Saved: 0, asksLe2Passed: 0,
+    blockedWansha: 0, blockedNoHand: 0,
+    cat4Reasons: {}, cat3Seeds: [],
+  };
+  const ren = {
+    turns: 0, gamesWithTurn: 0, gamesWithAction: 0,
+    actions: 0, damage: 0, weaken: 0,
+    trueRebelActions: 0, inferredRebelActions: 0, enemyActions: 0, otherEnemyActions: 0,
+    firstTurnSum: 0, firstTurnCount: 0,
+  };
   for (const r of results) {
     if (r.winner === 'lord' || r.winner === 'rebel' || r.winner === 'renegade') wins[r.winner]++; else wins.draw++;
     if (r.timedOut) timeouts++;
@@ -258,12 +469,34 @@ function summarize() {
       d.total += v.total; d.correct += v.correct;
     }
     for (const p of r.players) if (p.style) styles[p.style] = (styles[p.style] || 0) + 1;
+    // P2
+    const rc = b.rescueCls || {};
+    for (const k of ['episodes', 'lordDying', 'opportunities', 'skippedNoTao', 'skippedRenDead', 'cat1', 'cat2', 'cat3', 'cat4', 'saved', 'asksGt2', 'asksLe2', 'asksGt2Saved', 'asksGt2Passed', 'asksLe2Saved', 'asksLe2Passed', 'blockedWansha', 'blockedNoHand']) {
+      rescueCls[k] += rc[k] || 0;
+    }
+    for (const [k, v] of Object.entries(rc.cat4Reasons || {})) rescueCls.cat4Reasons[k] = (rescueCls.cat4Reasons[k] || 0) + v;
+    if (Array.isArray(rc.cat3Seeds) && rc.cat3Seeds.length) rescueCls.cat3Seeds.push(...rc.cat3Seeds.slice(0, 5));
+    // P3
+    const rn = b.ren || {};
+    ren.turns += rn.turns || 0;
+    if ((rn.turns || 0) > 0) ren.gamesWithTurn++;
+    if ((rn.actions || 0) > 0) {
+      ren.gamesWithAction++;
+      ren.firstTurnSum += rn.firstTurnSum || 0;
+      ren.firstTurnCount += rn.firstTurnCount || 0;
+    }
+    ren.actions += rn.actions || 0; ren.damage += rn.damage || 0; ren.weaken += rn.weaken || 0;
+    ren.trueRebelActions += rn.trueRebelActions || 0;
+    ren.inferredRebelActions += rn.inferredRebelActions || 0;
+    ren.enemyActions += rn.enemyActions || 0;
+    ren.otherEnemyActions += rn.otherEnemyActions || 0;
   }
   const avg = arr => arr.length ? +(arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(2) : null;
   const lordHist = {};
   lordDeaths.forEach(t => { const k = t <= 5 ? '1-5' : t <= 10 ? '6-10' : t <= 15 ? '11-15' : t <= 20 ? '16-20' : t <= 30 ? '21-30' : '31+'; lordHist[k] = (lordHist[k] || 0) + 1; });
   return {
     mode: MODE, games: n, seedStart: SEED, level: LEVEL, aiFile: AI_FILE, aiHash: AI_HASH,
+    commit: COMMIT, dual: DUAL,
     wins, winRate: {
       lord: pct(wins.lord, n), rebel: pct(wins.rebel, n), renegade: pct(wins.renegade, n), draw: pct(wins.draw, n),
     },
@@ -278,6 +511,27 @@ function summarize() {
       byCamp: Object.fromEntries(Object.entries((() => { const o = {}; for (const r of results) for (const [k, v] of Object.entries(r.stats.harmByCamp)) { o[k] = o[k] || { targets: 0, same: 0 }; o[k].targets += v.targets; o[k].same += v.same; } return o; })()).map(([k, v]) => [k, { rate: pct(v.same, v.targets), same: v.same, targets: v.targets }])),
     },
     rescue: { rate: pct(rescueSuccess, rescueChances), success: rescueSuccess, chances: rescueChances, byRole: Object.fromEntries(Object.entries(rescueByRole).map(([k, v]) => [k, { rate: pct(v.success, v.chances), success: v.success, chances: v.chances }])) },
+    rescueClass: {
+      ...rescueCls,
+      decisionRate: pct(rescueCls.saved, rescueCls.opportunities),
+      violationRate: pct(rescueCls.cat3, rescueCls.opportunities),
+    },
+    ren: {
+      turns: ren.turns, gamesWithTurn: ren.gamesWithTurn, gamesWithAction: ren.gamesWithAction,
+      gamesWithActionRate: pct(ren.gamesWithAction, n),
+      actions: ren.actions, damage: ren.damage, weaken: ren.weaken,
+      perTurn: ren.turns ? +(ren.actions / ren.turns).toFixed(3) : null,
+      damagePerTurn: ren.turns ? +(ren.damage / ren.turns).toFixed(3) : null,
+      weakenPerTurn: ren.turns ? +(ren.weaken / ren.turns).toFixed(3) : null,
+      trueRebelActions: ren.trueRebelActions,
+      trueRebelPerTurn: ren.turns ? +(ren.trueRebelActions / ren.turns).toFixed(3) : null,
+      inferredRebelActions: ren.inferredRebelActions,
+      inferredRebelPerTurn: ren.turns ? +(ren.inferredRebelActions / ren.turns).toFixed(3) : null,
+      enemyActions: ren.enemyActions,
+      otherEnemyActions: ren.otherEnemyActions,
+      firstTurnAvg: ren.firstTurnCount ? +(ren.firstTurnSum / ren.firstTurnCount).toFixed(2) : null,
+      firstTurnGames: ren.firstTurnCount,
+    },
     inference: { accuracy: pct(inferCorrect, inferTotal), correct: inferCorrect, total: inferTotal, byCamp: Object.fromEntries(Object.entries(inferByCamp).map(([k, v]) => [k, { accuracy: pct(v.correct, v.total), correct: v.correct, total: v.total }])) },
     renegadeLastTwo: { rate: pct(renegadeLastTwo, n), count: renegadeLastTwo },
     renegadeRank: { avg: avg(renegadeRanks), values: renegadeRanks },
@@ -288,19 +542,23 @@ function summarize() {
 }
 const summary = summarize();
 const out = { generated: new Date().toISOString(), summary, results };
-const file = path.join(OUTDIR, `${TAG}${PLAYER_ROLE ? 'player_' + PLAYER_ROLE + '_' : ''}${MODE}_${LEVEL}_${SEED}_${GAMES}.json`);
+const file = path.join(OUTDIR, `${TAG}${PLAYER_ROLE ? 'player_' + PLAYER_ROLE + '_' : ''}${MODE}_${LEVEL}_${SEED}_${GAMES}${DUAL ? '_dual' : ''}.json`);
 fs.writeFileSync(file, JSON.stringify(out, null, 2));
 if (JSON_OUT) {
   console.log(JSON.stringify({ file, summary }, null, 2));
 } else {
   const s = summary;
-  console.log(`\n== 平衡统计 ${MODE} ${LEVEL} games=${s.games} seed=${s.seedStart} ==`);
+  console.log(`\n== 平衡统计 ${MODE} ${LEVEL}${DUAL ? ' 双将' : ' 单将'} games=${s.games} seed=${s.seedStart} commit=${s.commit} ==`);
+  console.log(`AI: ${s.aiFile}  sha256=${s.aiHash}`);
   console.log(`胜率：主公方 ${s.winRate.lord}% [${s.ci.lord.low}-${s.ci.lord.high}]  反贼 ${s.winRate.rebel}% [${s.ci.rebel.low}-${s.ci.rebel.high}]  内奸 ${s.winRate.renegade}% [${s.ci.renegade.low}-${s.ci.renegade.high}]  平局 ${s.winRate.draw}%`);
   console.log(`回合：平均 ${s.avgTurns}；超时 ${s.timeouts} (${s.timeoutRate}%)；崩溃 ${s.crashes}；平均耗时 ${s.avgMs}ms/局`);
   console.log(`首阵亡：主忠 ${s.firstDeathAvg.lord} / 反贼 ${s.firstDeathAvg.rebel} / 内奸 ${s.firstDeathAvg.renegade}`);
   console.log(`主公阵亡：平均 ${s.lordDeathAvg}，分布 ${JSON.stringify(s.lordDeathHist)}`);
   console.log(`误伤：目标率 ${s.harm.targetRate}% (${s.harm.friendlyTargets}/${s.harm.harmTargets})，动作率 ${s.harm.actionRate}% (${s.harm.friendlyActions}/${s.harm.harmActions})`);
   console.log(`救援：${s.rescue.rate}% (${s.rescue.success}/${s.rescue.chances})，按角色 ${JSON.stringify(s.rescue.byRole)}`);
+  const rc = s.rescueClass;
+  console.log(`救主分类：机会 ${rc.opportunities}（内奸有桃且场上>2人）= 救起 ${rc.saved} / 类2先被救 ${rc.cat2} / 类3违规 ${rc.cat3} / 类4其他 ${rc.cat4} ${JSON.stringify(rc.cat4Reasons)}；类1仅剩2人 ${rc.cat1}，内奸无桃 ${rc.skippedNoTao}，内奸已死 ${rc.skippedRenDead}；被询问>2人 ${rc.asksGt2} 次（出桃 ${rc.asksGt2Saved}/未出 ${rc.asksGt2Passed}），≤2人 ${rc.asksLe2} 次（出桃 ${rc.asksLe2Saved}）`);
+  console.log(`内奸压反：每回合 ${s.ren.perTurn} 次（伤害 ${s.ren.damagePerTurn} / 削弱 ${s.ren.weakenPerTurn}；推断反贼 ${s.ren.inferredRebelPerTurn}；真反贼 ${s.ren.trueRebelPerTurn}），首次出手第 ${s.ren.firstTurnAvg} 回合，有出手 ${s.ren.gamesWithAction}/${s.games}`);
   console.log(`推断：${s.inference.accuracy}% (${s.inference.correct}/${s.inference.total})，按阵营 ${JSON.stringify(s.inference.byCamp)}`);
   console.log(`内奸最后两人存活：${s.renegadeLastTwo.rate}% (${s.renegadeLastTwo.count}/${s.games})，平均名次 ${s.renegadeRank.avg}`);
   console.log(`首次推断：平均第 ${s.firstJudge.avgTurn} 回合，分布 ${JSON.stringify(s.firstJudge.histogram)}，按阵营 ${JSON.stringify(s.firstJudge.byCampAvg)}`);
