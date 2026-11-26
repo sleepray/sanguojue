@@ -13,7 +13,7 @@
  *
  * 用法：
  *   node tools/ui_probe.js
- *   node tools/ui_probe.js --base-url http://127.0.0.1:8899/ --viewport 412x915
+ *   node tools/ui_probe.js --base-url http://127.0.0.1:8899/ --viewport 997x448
  *   node tools/ui_probe.js --chrome "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
  *   node tools/ui_probe.js --json
  *
@@ -53,7 +53,7 @@ function parseArgs(argv) {
     }
   }
   const m = /^(\d+)x(\d+)$/.exec(out.viewport);
-  if (!m) { console.error('viewport 格式应为 412x915'); process.exit(2); }
+  if (!m) { console.error('viewport 格式应为 997x448'); process.exit(2); }
   out.width = Number(m[1]);
   out.height = Number(m[2]);
   return out;

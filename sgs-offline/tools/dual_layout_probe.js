@@ -2,7 +2,7 @@
 'use strict';
 const puppeteer = require('puppeteer-core');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const VPS = [[792,323],[915,412],[997,448],[1067,480],[1280,576],[1600,720],[720,619],[1280,800],[1376,1032],[412,915]];
+const VPS = [[792,323],[915,412],[997,448],[1067,480],[1280,576],[1600,720],[720,619],[1280,800],[1376,1032]];
 (async () => {
   const b = await puppeteer.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: 'new', args: ['--no-sandbox'] });
   let p0 = 0, p1 = 0;
