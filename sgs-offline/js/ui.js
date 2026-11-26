@@ -2175,8 +2175,6 @@
         '</div>' +
         '<div class="seat-veil"></div>' +
         '<i class="seat-split" aria-hidden="true"></i>' +
-        '<b class="seat-dual-tag is-main">主</b>' +
-        '<b class="seat-dual-tag is-sub">副</b>' +
         '<div class="seat-frame"></div>' +
         '<div class="seat-role"></div>' +
         '<div class="seat-hand"></div>' +

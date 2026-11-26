@@ -487,7 +487,23 @@ img { display: block; }
   background: linear-gradient(180deg, rgba(216,179,106,.14), transparent 40%);
   animation: activeGlow 2.2s ease-in-out infinite;
 }
-.seat-dead { filter: grayscale(1) brightness(.55); }
+/* 阵亡灰化只作用于立绘/信息层：.seat 本身不再 filter，否则 overflow:visible 后
+   骑边的身份珠、势力珠会被父级 filter 一起灰掉（任务 6「阵亡揭示：实线圈，不透明」）。 */
+.seat-dead .seat-art,
+.seat-dead .seat-veil,
+.seat-dead .seat-frame,
+.seat-dead .seat-split,
+.seat-dead .seat-mid,
+.seat-dead .seat-equip-list,
+.seat-dead .seat-distance,
+.seat-dead .seat-target-order,
+.seat-dead .seat-name,
+.seat-dead .seat-hp,
+.seat-dead .seat-hand { filter: grayscale(1) brightness(.55); }
+/* 身份珠/势力珠压在「阵亡」遮罩之上，保持原色、实线圈、不透明 */
+.seat-dead .seat-role,
+.seat-dead .seat-kingdom { z-index: 6; }
+.seat-dead { border-color: rgba(150, 150, 150, .22); }
 .seat-dead::before {
   content: "阵 亡"; position: absolute; inset: 0; z-index: 5;
   display: grid; place-items: center;
@@ -4148,25 +4164,14 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   pointer-events: none;
 }
 .seat.seat-dual .seat-split { display: block; }
-.seat-dual-tag {
-  display: none; position: absolute; top: 30px; z-index: 4;
-  min-width: 14px; height: 14px; padding: 0 3px;
-  place-items: center; border-radius: 2px;
-  font-family: var(--font-kai); font-size: 9px; font-weight: 400; line-height: 1;
-  color: #f4e7c6; background: rgba(8, 11, 13, .72);
-  border: 1px solid rgba(216, 179, 106, .48);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, .5);
-  pointer-events: none;
-}
-.seat.seat-dual .seat-dual-tag { display: grid; }
-.seat-dual-tag.is-main { left: 4px; }
-.seat-dual-tag.is-sub { right: 4px; }
+/* 座位不再显示「主 / 副」角标（用户决定）：主副由左右分屏位置和底栏名字区分；
+   角标原来的位置已被骑边身份珠/势力珠占用。选将卡上的主将/副将角标保留。 */
 .seat-name-dual { display: inline-flex; align-items: baseline; max-width: 100%; min-width: 0; vertical-align: bottom; }
 .seat-name-dual .seat-main-name { flex: 0 0 auto; max-width: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seat-name-dual i { font-style: normal; margin: 0 2px; color: #e8c98a; }
 .seat-name-dual .seat-sub-name { flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #9fd0ff; }
 @media (max-height: 520px) {
-  .seat-dual-tag { top: 20px; height: 12px; min-width: 12px; padding: 0 2px; font-size: 8px; }
+  .seat-name-dual { letter-spacing: 0; }
 }
 /* 双将底栏要放「主将名 / 副将名」，单将名条在窄屏留给身份/手牌角标的 left/right
    会把副将名裁掉；双将座位放开整条宽度（b4 手机 HUD 里有 !important，这里同等提权）。 */

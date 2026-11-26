@@ -41,8 +41,8 @@ const HIGH_RES_IDS = ['1067x480', '1280x576', '1600x720'];
 const MOBILE_LANDSCAPE = OLD_MOBILE_IDS.concat(HIGH_RES_IDS);
 const FULL_MODES = ['8p', '3v3'];
 const MINI_MODES = ['1v1', '5p', '2v2'];
-const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual'];
-const MINI_SCENES = ['play5', 'target', 'dual'];
+const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'dead'];
+const MINI_SCENES = ['play5', 'target', 'dual', 'dead'];
 const SELECTOR_TEXT = '.seat-name,.seat-role,.seat-hand,.seat-hp,.seat-distance,.tb-item,.tb-btn,.bar-title,.bar-sub,.skill-btn,.equip-slot,.gc-name,.gc-skill,.gc-skill-descs,.gc-pack,.modal-title,.modal-reason,.modal-body,.modal-foot,.option-btn,.rp-name,.rp-info,.rp-role,.result-title,.result-sub,.log-line,.wugu-card,.judge-card,.judge-meta,.pindian-card,.rescue-banner,.hand-reveal,#skill-banner,.select-title,.select-meta,.menu-label';
 const SELECTOR_INTERACTIVE = 'button,.btn,.tb-btn,.skill-btn,.equip-slot,.hand-card,.seat,.gc-skill,.role-mark-btn';
 const SELECTOR_KEY = '.seat,.hand-card,.hand,.hand-wrap,.action-bar,.topbar,.tb-right,.human,.human-left,.human-mid,.human-right,.modal,.modal-foot,.modal-body,.wugu-tray.is-on,.judge-overlay.is-on,.pindian-overlay.is-on,.rescue-banner.is-on,.hand-reveal.is-on,.settings-panel.is-open,.log-panel.is-open,.general-info-modal,.resume-overlay,.result-wrap,.result-player';
@@ -764,7 +764,7 @@ async function runScene(page, vp, mode, scene, whitelist) {
       p.general.skills = (useGen.skills || []).slice();
       p.skills = (useGen.skills || []).slice();
     }
-    if (scene === 'dual') {
+    if (scene === 'dual' || scene === 'dead') {
       // 双将座位分屏：全部玩家配两名武将，优先用名字最长的组合，覆盖底栏/角标挤压
       const longPairs = ['卧龙诸葛亮', '张昭张纮', '颜良文丑', '孙尚香', '诸葛亮', '夏侯渊', '甄姬', '华佗', '甘宁', '吕蒙'];
       const genOf = function (name) { return byName(name); };
@@ -799,6 +799,11 @@ async function runScene(page, vp, mode, scene, whitelist) {
         q.kingdom = mainGen.kingdom;
         q.gender = mainGen.gender;
       });
+      // 阵亡揭示：A1 需要检查阵亡座位的身份珠不被父级 filter 灰化。
+      if (scene === 'dead') {
+        const victim = g.players.find(q => q && q.seat !== 0 && q.role !== 'lord') || g.players[1];
+        if (victim) { victim.alive = false; victim.revealed = true; if (victim.hp > 0) victim.hp = 1; }
+      }
     }
     let n = scene === 'play1' ? 1 : scene === 'play10' ? 10 : scene === 'play15' ? 15 : scene === 'play20' ? 20 : scene === 'play34' ? 34 : 5;
     setHand(n);
@@ -1464,7 +1469,9 @@ function auditPage(opts) {
   }
   const fullOverlayOpen = Array.from(document.querySelectorAll('#resume-overlay.is-on,.modal-mask,.settings-panel.is-open,.log-panel.is-open')).some(visible);
   // 1d-0) 座位内角标禁止 backdrop-filter/filter（1.1）
-  Array.from(document.querySelectorAll('.seat *')).forEach(e => {
+  // 只约束骑边角标本身：阵亡灰化按设计作用在立绘/信息层（.seat-art、名字、体力、手牌数），
+  // 不是角标；身份珠/势力珠/热区一旦带 filter 就会被灰掉或糊掉，必须保持 none。
+  Array.from(document.querySelectorAll('.seat-role,.seat-role *,.seat-kingdom,.role-hit,.seat-distance,.seat-target-order')).forEach(e => {
     if (!visible(e)) return;
     const c = getComputedStyle(e);
     const bf = c.backdropFilter || c.webkitBackdropFilter || 'none';
@@ -1828,6 +1835,11 @@ function auditPage(opts) {
     if (hit && /^[a-z_][a-z0-9_]*$/.test(hit)) add('P1', '技能内部 id', pathOf(e), hit + ' | ' + t.slice(0, 40));
   });
   // 6) 座位角标：手机视口身份珠/势力珠骑边位置、未知「?」可见、标记透明度
+  if (context === 'game' && !fullOverlayOpen) {
+    // A6：对局座位不再有「主 / 副」角标（用户决定，主副由分屏位置 + 底栏名字区分）
+    const dualTags = Array.from(document.querySelectorAll('#seats .seat-dual-tag'));
+    if (dualTags.length) add('P1', '座位仍有主副角标', pathOf(dualTags[0]), 'count=' + dualTags.length);
+  }
   if (opts.mobileLandscape && context === 'game' && !fullOverlayOpen) {
     const topbar = document.querySelector('.topbar');
     const tb = topbar ? rect(topbar) : null;
@@ -1871,6 +1883,21 @@ function auditPage(opts) {
         const eq = s.querySelector('.seat-equip-list');
         if (eq && visible(eq) && intersects(kr, rect(eq))) add('P1', '势力珠压地契/装备', pathOf(kd), pathOf(eq) + ' kd=' + JSON.stringify(kr) + ' eq=' + JSON.stringify(rect(eq)));
       }
+    });
+    // A1：阵亡座位的身份珠保持原色、实线圈、不透明。filter 不继承，父级 filter 在珠子
+    // 的 computed style 上仍显示 none，所以必须沿祖先链检查（这就是原实现漏判的原因）。
+    Array.from(document.querySelectorAll('#seats .seat.seat-dead')).filter(visible).forEach((s) => {
+      const role = s.querySelector('.seat-role');
+      if (!role || !visible(role)) return;
+      let fam = role, filters = [], opac = 1;
+      while (fam && fam !== document.body) {
+        const cs2 = getComputedStyle(fam);
+        if (cs2.filter && cs2.filter !== 'none') filters.push((fam.className || fam.id || fam.tagName) + ':' + cs2.filter);
+        opac *= parseFloat(cs2.opacity);
+        fam = fam.parentElement;
+      }
+      if (filters.length) add('P1', '阵亡身份珠被滤镜灰化', pathOf(role), filters.join(' | '));
+      if (!(opac >= 0.95)) add('P1', '阵亡身份珠不透明不足', pathOf(role), 'effectiveOpacity=' + opac.toFixed(2));
     });
     const pf = document.querySelector('.portrait-frame');
     if (pf && visible(pf)) {

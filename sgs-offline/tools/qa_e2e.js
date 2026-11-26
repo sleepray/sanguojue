@@ -4622,13 +4622,28 @@ function pageState() {
         g.players[1].alive = false;
         SGS_UI.render(g);
         const el = document.querySelector('#seats .seat[data-seat="1"] .seat-role');
-        return { text: el.textContent, cls: el.className };
+        const seat = document.querySelector('#seats .seat[data-seat="1"]');
+        let fam = el, filters = [], opac = 1;
+        while (fam && fam !== document.body) {
+          const cs = getComputedStyle(fam);
+          if (cs.filter && cs.filter !== 'none') filters.push((fam.className || fam.tagName) + ':' + cs.filter);
+          opac *= parseFloat(cs.opacity);
+          fam = fam.parentElement;
+        }
+        return { text: el.textContent, cls: el.className, filters, opac,
+          deadTag: seat.querySelectorAll('.seat-dual-tag').length,
+          seatTags: document.querySelectorAll('#seats .seat-dual-tag').length };
       });
       assertEq(dead.text, '反', '死亡后身份珠文本');
       assert(dead.cls.indexOf('is-role-rebel') >= 0, '死亡后缺少 is-role-rebel：' + dead.cls);
       assert(dead.cls.indexOf('mark-') < 0 && dead.cls.indexOf('is-marked') < 0, '死亡后 mark class 未清除：' + dead.cls);
+      // A1：阵亡灰化不得作用到身份珠（父级 filter 也算）
+      assertEq(dead.filters.length, 0, '阵亡身份珠被灰化：' + dead.filters.join(' | '));
+      assert(dead.opac >= 0.95, '阵亡身份珠不透明度 ' + dead.opac);
+      // A6：对局座位不再有主/副角标
+      assertEq(dead.seatTags, 0, '对局座位仍有主副角标 ' + dead.seatTags + ' 个');
       await shot('qa_role_death_reveal.png', row);
-      return { actual: '标记态=' + marked.text + '/' + marked.cls + '；死亡后=' + dead.text + '/' + dead.cls };
+      return { actual: '标记态=' + marked.text + '/' + marked.cls + '；死亡后=' + dead.text + '/' + dead.cls + '（无 filter，opacity=' + dead.opac.toFixed(2) + '，座位主副角标=0）' };
     });
 
     /* ---------- T52 装备 tooltip / 手牌角标 ---------- */
