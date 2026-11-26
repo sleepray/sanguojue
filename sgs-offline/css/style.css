@@ -4470,8 +4470,10 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
    从色边右侧起排，直径 ≥8px，一行不够自动换第二行，不压名字/手牌数。 */
 @media (min-height: 641px) {
   #screen-game .seat .seat-hp {
-    left: 8px;
-    max-width: calc(var(--seat-w, 148px) - 12px);
+    /* 复核2：8px 起排在 eq-left 座位会与左下角手牌数徽标重叠（1600×720 实测）；
+       手牌数占左 0～29px，勾玉排从 34px 起，仍在色边右侧、座位内。 */
+    left: 34px;
+    max-width: 44px; /* 与右下角手牌数徽标留 2px：手牌数在 seat 左 80px 起 */
     z-index: 7;
   }
   #screen-game .seat .seat-hp .beads {
