@@ -244,6 +244,13 @@
     return head + ' · ' + typeCn(def) + (extra.length ? ' · ' + extra.join(' · ') : '') + '\n' + (def.desc || '');
   }
   function hpClass(hp, maxHp) { return hp >= maxHp ? ' is-healthy' : ''; }
+  // 体力显示分档（用户决定）：手机档（短横屏，max-height:640）上限 >5 才用数字；
+  // 平板/大屏一律勾玉，同屏统一。数字行用勾玉图标代替原来的「♥」。
+  function hpPhoneTier() { return global.innerHeight <= 640; }
+  function hpUseNumber(maxHp) { return hpPhoneTier() && (maxHp || 0) > 5; }
+  function hpNumHTML(hp, maxHp) {
+    return '<span class="hp-num"><i class="bead on"></i>' + Math.max(0, hp) + '/' + maxHp + '</span>';
+  }
   function beadsHTML(hp, maxHp, extra) {
     const max = Math.max(1, maxHp || 1);
     let h = '<span class="beads">';
@@ -2669,7 +2676,8 @@
         ref.hand.removeAttribute('data-tip');
         ref.hand.title = '手牌 ' + handCount;
       }
-      setHTML(ref.hp, beadsHTML(Math.max(0, p.hp), p.maxHp, ''));
+      const seatHpNum = hpUseNumber(p.maxHp);
+      setHTML(ref.hp, seatHpNum ? hpNumHTML(p.hp, p.maxHp) : beadsHTML(Math.max(0, p.hp), p.maxHp, ''));
       const mainName = displayName(p);
       let nameHTML = esc(mainName);
       if (p.secondGeneral) {
@@ -2677,8 +2685,7 @@
         nameHTML = '<span class="seat-name-dual"><b class="seat-main-name">' + esc(mainName) + '</b>' +
           '<i>/</i><span class="seat-sub-name">' + esc(shortSub) + '</span></span>';
       }
-      setHTML(ref.name, nameHTML +
-        '<span class="seat-hpnum">♥ ' + Math.max(0, p.hp) + '/' + p.maxHp + '</span>');
+      setHTML(ref.name, nameHTML);
       // 双将名字完整显示：宽度不够时从当前字号向下微调（最低 7px），不用省略号截断
       if (p.secondGeneral) {
         ref.name.style.removeProperty('font-size');
@@ -2691,7 +2698,7 @@
       } else {
         ref.name.style.removeProperty('font-size');
       }
-      root.classList.toggle('is-hp-num', p.maxHp > 5);
+      root.classList.toggle('is-hp-num', seatHpNum);
       if (ref.kd.textContent !== (p.kingdom || (gen && gen.kingdom) || '')) {
         ref.kd.textContent = p.kingdom || (gen && gen.kingdom) || '';
         ref.kd.style.background = color;
@@ -2963,8 +2970,9 @@
     els.meRole.className = 'pf-role' + roleClassOf(g, me) + (meLordLike ? ' is-lord' : '') + (!me.alive ? ' is-dead' : '') + (roleBead.length > 1 ? ' is-vertical' : '');
     els.meKingdom.title = gen ? ('势力：' + gen.kingdom) : '';
 
-    setHTML(els.meHp, beadsHTML(Math.max(0, me.hp), me.maxHp, '') + '<span class="hp-num">♥ ' + Math.max(0, me.hp) + ' / ' + me.maxHp + '</span>');
-    els.meHp.classList.toggle('is-hp-num', me.maxHp > 5);
+    const meHpNum = hpUseNumber(me.maxHp);
+    setHTML(els.meHp, meHpNum ? hpNumHTML(me.hp, me.maxHp) : beadsHTML(Math.max(0, me.hp), me.maxHp, ''));
+    els.meHp.classList.toggle('is-hp-num', meHpNum);
 
     const st = [];
     if (me.chained) st.push('<span class="badge-mini is-chain">横置</span>');

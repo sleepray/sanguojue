@@ -1335,8 +1335,10 @@ function auditPage(opts) {
       const name = seat.querySelector('.seat-name');
       if (name && visible(name)) {
         const nr = contentRect(name), fs = effectiveFont(name);
-        const longDual = seat.classList.contains('seat-dual') && String(name.textContent || '').replace(/\s+/g, '').length >= 8 && (innerWidth <= 760 || innerHeight <= 640);
-        if (fs < 12 && !longDual) add('P1', '座位名字号<12', pathOf(name), `effective=${fs.toFixed(2)}px computed=${getComputedStyle(name).fontSize}`);
+        // 手机短横屏的双将名字条只有 58～72px 宽，底栏要完整显示「主将名 / 副将名」，
+        // 允许按收尾1续规则从 12px 向下微调（最低 7px）；单将名字仍须 ≥12。
+        const dualMobile = seat.classList.contains('seat-dual') && (innerWidth <= 760 || innerHeight <= 640);
+        if (fs < 12 && !dualMobile) add('P1', '座位名字号<12', pathOf(name), `effective=${fs.toFixed(2)}px computed=${getComputedStyle(name).fontSize}`);
         const others = Array.from(seat.querySelectorAll('.seat-hand,.seat-hp,.seat-role,.seat-equip-list,.seat-distance,.seat-mid,.seat-badges')).filter(visible);
         others.forEach(o => {
           const or = contentRect(o);
@@ -1839,6 +1841,75 @@ function auditPage(opts) {
     // A6：对局座位不再有「主 / 副」角标（用户决定，主副由分屏位置 + 底栏名字区分）
     const dualTags = Array.from(document.querySelectorAll('#seats .seat-dual-tag'));
     if (dualTags.length) add('P1', '座位仍有主副角标', pathOf(dualTags[0]), 'count=' + dualTags.length);
+  }
+  // A8/A9：体力分档（平板/大屏一律勾玉；手机 >5 才数字）与平板双将名字字号
+  if (context === 'game' && !fullOverlayOpen) {
+    const st = (window.SGS_UI && SGS_UI._state && SGS_UI._state()) || {};
+    const gg = st.game;
+    const maxOf = (q) => (q && (q.maxHp || (q.general && q.general.hp) || 0)) || 0;
+    const tablet = innerHeight > 640;
+    const checkHp = (host, q, label) => {
+      if (!host || !q) return;
+      const maxHp = maxOf(q);
+      const numEl = host.querySelector('.hp-num');
+      const beads = Array.from(host.querySelectorAll('.bead'));
+      const numVisible = !!(numEl && visible(numEl));
+      const wantNum = !tablet && maxHp > 5;
+      if (tablet) {
+        if (numVisible) add('P1', '平板/大屏仍用数字体力', label, 'maxHp=' + maxHp + ' seat=' + q.seat);
+        if (beads.length !== maxHp) add('P1', '勾玉数量≠体力上限', label, 'beads=' + beads.length + ' maxHp=' + maxHp + ' seat=' + q.seat);
+      } else if (wantNum) {
+        if (!numVisible) add('P1', '手机高体力未显示数字', label, 'maxHp=' + maxHp + ' seat=' + q.seat);
+        else {
+          const nr = numEl.getBoundingClientRect();
+          if (nr.width < 1 || nr.height < 1) add('P1', '手机体力数字不可见', label, 'rect=' + JSON.stringify(nr));
+          if (numEl.scrollWidth > numEl.clientWidth + 1) add('P1', '手机体力数字被截断', label, 'sw=' + numEl.scrollWidth + ' cw=' + numEl.clientWidth);
+        }
+      } else {
+        if (beads.length !== maxHp) add('P1', '勾玉数量≠体力上限', label, 'beads=' + beads.length + ' maxHp=' + maxHp + ' seat=' + q.seat);
+        if (numVisible) add('P1', '手机低体力仍显示数字', label, 'maxHp=' + maxHp + ' seat=' + q.seat);
+      }
+    };
+    if (gg && gg.players) {
+      Array.from(document.querySelectorAll('#seats .seat')).filter(visible).forEach((s) => {
+        const q = gg.players[Number(s.dataset.seat)];
+        if (!q) return;
+        const hp = s.querySelector('.seat-hp');
+        if (!hp || !visible(hp)) return;
+        checkHp(hp, q, pathOf(hp));
+        const nm = s.querySelector('.seat-name');
+        const hd = s.querySelector('.seat-hand');
+        const hr = rect(hp);
+        if (nm && visible(nm) && intersects(hr, rect(nm))) add('P1', '体力区压名字', pathOf(hp), pathOf(nm));
+        if (hd && visible(hd) && intersects(hr, rect(hd))) add('P1', '体力区压手牌数', pathOf(hp), pathOf(hd));
+        // A8：平板/大屏双将名字不得小于同视口单将名字字号的 85%
+        if (tablet && s.classList.contains('seat-dual') && nm) {
+          const attr = nm.getAttribute('style');
+          const cur = parseFloat(getComputedStyle(nm).fontSize);
+          if (attr) nm.removeAttribute('style');
+          const base = parseFloat(getComputedStyle(nm).fontSize);
+          const needShrink = nm.scrollWidth > nm.clientWidth + 1;
+          if (attr) nm.setAttribute('style', attr);
+          if (cur < base * 0.85 - 0.01) add('P1', '平板双将名字字号过小', pathOf(nm), 'cur=' + cur + ' base=' + base + ' ratio=' + (cur / base).toFixed(2));
+          if (cur < base - 0.01 && !needShrink) add('P1', '双将名字无必要缩小', pathOf(nm), 'cur=' + cur + ' base=' + base + ' 未溢出');
+        }
+      });
+      const meHp = document.querySelector('.me-hp');
+      const meSeat = Number.isInteger(gg.humanSeat) ? gg.humanSeat : 0;
+      if (meHp && visible(meHp) && gg.players[meSeat]) checkHp(meHp, gg.players[meSeat], pathOf(meHp));
+      const meName = document.querySelector('.pf-name');
+      const me = gg.players[meSeat];
+      if (tablet && meName && me && me.secondGeneral) {
+        // 玩家区只要求「确实放不下才缩」：基准字号下不溢出就不允许缩
+        const attr = meName.getAttribute('style');
+        const cur = parseFloat(getComputedStyle(meName).fontSize);
+        if (attr) meName.removeAttribute('style');
+        const base = parseFloat(getComputedStyle(meName).fontSize);
+        const needShrink = meName.scrollWidth > meName.clientWidth + 1;
+        if (attr) meName.setAttribute('style', attr);
+        if (cur < base - 0.01 && !needShrink) add('P1', '玩家区双将名字无必要缩小', pathOf(meName), 'cur=' + cur + ' base=' + base + ' 未溢出');
+      }
+    }
   }
   if (opts.mobileLandscape && context === 'game' && !fullOverlayOpen) {
     const topbar = document.querySelector('.topbar');

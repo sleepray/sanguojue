@@ -2655,9 +2655,7 @@ body > .sgs-tooltip {
     width: auto; height: auto; font-size: 10px; line-height: 1.15;
   }
   #screen-game .seat-name .seat-hpnum { display: none; }
-  #screen-game .seat.is-hp-num .seat-name .seat-hpnum {
-    position: absolute; left: 2px; bottom: 18px; margin: 0;
-    padding: 0 3px; border-radius: 3px; background: rgba(6,8,10,.85);
+  #screen-game .seat.is-hp-num .seat-hp .hp-num {
     font-size: 9px; line-height: 13px; color: #ffd9a2;
   }
   #screen-game .seat-role { right: 2px; top: 2px; }
@@ -3800,9 +3798,7 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
     border-radius: 0 0 4px 0;
   }
   #screen-game .seat-name .seat-hpnum { display: none; }
-  #screen-game .seat.is-hp-num .seat-name .seat-hpnum {
-    position: absolute; left: 2px; bottom: 18px; margin: 0;
-    padding: 0 3px; border-radius: 3px; background: rgba(6,8,10,.85);
+  #screen-game .seat.is-hp-num .seat-hp .hp-num {
     font-size: 9px; line-height: 13px; color: #ffd9a2;
   }
   #screen-game .seat-hand,
@@ -3980,14 +3976,21 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   }
 }
 
-/* 1c-15：体力上限 >5 用「♥ 当前/上限」数字，避免 10 颗圆点溢出座位 */
-#screen-game .seat.is-hp-num .seat-hp { display: none; }
-#screen-game .seat.is-hp-num .seat-name .seat-hpnum {
-  display: inline !important; margin-left: 3px; font-size: 10px;
-  color: #ffd9a2; letter-spacing: 0;
+/* 1c-15 / A9：体力显示分档（用户决定）
+   手机档（短横屏）上限 >5 才用「勾玉图标 + 当前/上限」数字；平板/大屏一律勾玉。
+   数字渲染在原来勾玉那一行（.seat-hp / .me-hp 内），不再挤进名字条。 */
+#screen-game .seat .hp-num { display: none; }
+#screen-game .seat.is-hp-num .seat-hp .beads { display: none; }
+#screen-game .seat.is-hp-num .seat-hp .hp-num {
+  display: inline-flex; align-items: center; gap: 2px;
+  font-size: 9px; line-height: 1; letter-spacing: 0;
+  color: #ffd9a2; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+#screen-game .seat .hp-num .bead,
+#screen-game .me-hp .hp-num .bead { width: 5px; height: 5px; flex: 0 0 5px; }
 #screen-game .me-hp.is-hp-num .beads { display: none; }
-#screen-game .me-hp.is-hp-num .hp-num { display: inline; font-size: 11px; color: #ffd9a2; }
+#screen-game .me-hp .hp-num { display: none; }
+#screen-game .me-hp.is-hp-num .hp-num { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: #ffd9a2; white-space: nowrap; }
 
 /* 792×323 极短横屏：菜单再压缩一档，保证 AI/牌堆行完整 */
 @media (orientation: landscape) and (max-height: 360px) and (max-width: 1100px) {
@@ -4408,3 +4411,26 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
    邻座立绘会自然遮住伸出部分，避免珠子盖住邻座身份/血量等可读信息 */
 #screen-game .seat .seat-role,
 #screen-game .seat .seat-kingdom { z-index: 1 !important; }
+
+/* ============================================================
+   1.1.0 收尾1 复核修正 · A9 体力分档 / A8 平板双将名字
+   手机档（短横屏 max-height:640）：上限 >5 用数字，≤5 勾玉；
+   平板/大屏：一律勾玉，单行不换行。数字在原来勾玉那一行显示。
+   ============================================================ */
+#screen-game .seat .seat-hp { flex-wrap: nowrap; }
+#screen-game .seat .seat-hp .bead { width: 7px; height: 7px; }
+@media (max-height: 640px) {
+  /* 手机双将：体力贴左、手牌数贴右，同在名字条上方一行，间距 ≥2px */
+  #screen-game .seat.seat-dual .seat-hp {
+    left: 1px !important; right: auto !important; bottom: 14px !important;
+    gap: 1px !important; max-width: calc(100% - 18px); z-index: 8;
+  }
+  #screen-game .seat.seat-dual .seat-hp .bead { width: 4px; height: 4px; }
+  #screen-game .seat.seat-dual .seat-hand {
+    left: auto !important; right: 1px !important; top: auto !important; bottom: 14px !important;
+    width: auto !important; min-width: 14px; height: 12px; padding: 0 2px !important;
+    font-size: 9px; line-height: 1; justify-content: center;
+  }
+  #screen-game .seat.seat-dual .seat-hand::before { display: none !important; }
+  #screen-game .seat.seat-dual .seat-hp .hp-num { font-size: 9px; gap: 1px; }
+}
