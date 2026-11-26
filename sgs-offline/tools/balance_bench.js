@@ -370,18 +370,26 @@ async function runOne(mode, seed) {
   const g = new Game({ mode, seed, cardPack: 'full', humanSeat: -1, onUpdate() {}, dual: DUAL });
   const b = g._balance = newBench(mode, seed);
   if (PLAYER_ROLE) {
+    // P4 玩家视角：把 seat 0 固定为 PLAYER_ROLE，但必须发生在 setup 分配候选之前，
+    // 否则候选池/主公座位与角色不一致（旧实现先 setup 再换身份，lordSeat 会指向错人）。
+    // 做法：setup 内只截获“角色数组”的那一次 shuffle，把 seat 0 与目标角色互换。
     const origSetup = g.setup.bind(g);
     g.setup = function () {
+      const total = (this.modeDef && this.modeDef.roles) ? this.modeDef.roles.length : n;
+      const origShuffle = this.shuffle.bind(this);
+      let rolesDone = false;
+      this.shuffle = (arr) => {
+        if (!rolesDone && Array.isArray(arr) && arr.length === total && arr.indexOf('lord') >= 0) {
+          rolesDone = true;
+          const roles = arr.slice();
+          const idx = roles.indexOf(PLAYER_ROLE);
+          if (idx >= 0 && idx !== 0) { const t = roles[0]; roles[0] = roles[idx]; roles[idx] = t; }
+          return roles;
+        }
+        return origShuffle(arr);
+      };
       origSetup();
-      const human = this.players[0];
-      if (!human || human.role === PLAYER_ROLE) { if (human && human.role === 'lord') this.lordSeat = 0; return; }
-      if (PLAYER_ROLE === 'lord') {
-        const lord = this.players.find(p => p.role === 'lord');
-        if (lord) { const r = human.role; human.role = 'lord'; lord.role = r; this.lordSeat = 0; }
-      } else {
-        const other = this.players.find(p => p.role === PLAYER_ROLE);
-        if (other) { const r = human.role; human.role = PLAYER_ROLE; other.role = r; }
-      }
+      this.shuffle = origShuffle;
     };
   }
   const agents = [];
