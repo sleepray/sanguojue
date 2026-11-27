@@ -765,9 +765,15 @@
 }
 
 /* ===== 1.0.8 收尾2 (B8g)：HUD 修复 ===== */
-/* 1.1 手机横屏技能列：3 行完整，30px/行，不裁切 */
+/* 1.1 手机横屏技能列：默认 3 行完整，30px/行；「更多技能」展开后高于可视区时
+   技能块自身纵向滚动（V10）。旧规则 overflow:visible 会让第 4/5 行和「收起技能」
+   直接伸出屏幕下沿，既看不到也摸不到滚动。 */
 @media (orientation: landscape) and (max-height: 640px) and (max-width: 1400px) {
-  #screen-game .human-right .me-skills-block { overflow: visible !important; max-height: none !important; }
+  #screen-game .human-right .me-skills-block {
+    overflow-y: auto !important; overflow-x: hidden !important;
+    max-height: none !important; min-height: 0;
+    overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  }
   #screen-game .human-right .skill-list { display: flex !important; flex-direction: column !important; gap: 2px !important; }
   #screen-game .human-right .skill-row.skill-btn {
     height: 30px !important; min-height: 30px !important; max-height: 30px !important;

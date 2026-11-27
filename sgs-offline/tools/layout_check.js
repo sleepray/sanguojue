@@ -489,6 +489,10 @@ async function main() {
         if (one.skillMatrix && one.skillMatrix.length) {
           one.skillMatrix.forEach((m) => report.skillMatrix.push(Object.assign({}, m, { viewport: vp.id, mode: mode })));
         }
+        if (one.skillMore) {
+          report.skillMore = report.skillMore || [];
+          report.skillMore.push(Object.assign({}, one.skillMore, { viewport: vp.id, mode: mode, scene: scene }));
+        }
         if (!vpShot && !A['no-shot']) {
           try {
             await page.screenshot({ path: path.join(LATEST, `full_${vp.id}.jpg`), type: 'jpeg', quality: 70, fullPage: false });
@@ -1129,6 +1133,52 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
   return found;
 }
 
+/* V10（用户实测 2026-11-28）：「更多技能」展开后必须能滚动。
+ * 手机短横屏技能块可视高度约 136px，双将 4/5 技能展开后内容更高；
+ * 旧规则 overflow:visible 会让后面的行和「收起技能」直接伸出屏幕下沿。
+ * 这里真实点击展开，逐行设置 scrollTop，要求每一行与收起按钮都能完整进入
+ * 技能块可视区；不靠「元素存在」冒充「用户看得到」。
+ */
+function auditExpandedSkillMore() {
+  const R = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+  const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; };
+  const out = { issues: [], metrics: null };
+  const add = (type, measure) => out.issues.push({ level: 'P1', type, selector: '#me-skills', measure });
+  const block = document.querySelector('.me-skills-block');
+  const more0 = document.querySelector('#me-skills .skill-more');
+  if (!block || !more0 || !vis(more0)) return out;
+  const st = (window.SGS_UI && SGS_UI._state) ? SGS_UI._state() : null;
+  const g = st && st.game, me = g && g.players[g.humanSeat];
+  const want = me ? ((me.skills || []).length + (me.dualInactiveSkills || []).length) : 0;
+  const wasExpanded = /收起/.test(String(more0.textContent || ''));
+  if (!wasExpanded) more0.click();
+  const rows = Array.from(document.querySelectorAll('#me-skills .skill-row')).filter(vis);
+  const more = document.querySelector('#me-skills .skill-more');
+  const br = R(block);
+  const cs = getComputedStyle(block);
+  const maxScroll = Math.max(0, block.scrollHeight - block.clientHeight);
+  const clipped = block.scrollHeight > block.clientHeight + 2;
+  const metrics = { expanded: true, want: want, rows: rows.length, hasMore: !!more, clipped: clipped, overflowY: cs.overflowY, scrollHeight: block.scrollHeight, clientHeight: block.clientHeight };
+  if (want && rows.length !== want) add('展开后技能行数与武将技能数不符', `rows=${rows.length} want=${want} more=${more ? String(more.textContent || '').trim() : 'none'}`);
+  if (clipped && !/^(auto|scroll)$/.test(cs.overflowY)) add('展开后技能列被裁切且不可滚动', `overflowY=${cs.overflowY} scroll=${block.scrollHeight} client=${block.clientHeight}`);
+  const reach = (el, label) => {
+    if (!el) return;
+    const cur = block.scrollTop;
+    const topInBlock = el.getBoundingClientRect().top - br.t + cur;
+    block.scrollTop = Math.max(0, Math.min(maxScroll, topInBlock));
+    const r = R(el), b2 = R(block);
+    const ok = r.t >= b2.t - 0.5 && r.b <= b2.b + 0.5 && r.l >= b2.l - 0.5 && r.r <= b2.r + 0.5;
+    if (!ok) add('展开后技能行/收起按钮无法滚到可视区', `${label} row=${JSON.stringify(r)} block=${JSON.stringify(b2)} scrollTop=${block.scrollTop}/${maxScroll}`);
+    block.scrollTop = cur;
+  };
+  rows.forEach((row, i) => reach(row, 'row' + (i + 1) + ':' + String(row.textContent || '').replace(/ⓘ/g, '').trim().slice(0, 8)));
+  if (more) reach(more, 'more:' + String(more.textContent || '').trim());
+  block.scrollTop = 0;
+  metrics.reachable = out.issues.length === 0;
+  out.metrics = metrics;
+  return out;
+}
+
 async function runScene(page, vp, mode, scene, whitelist) {
   const animOff = A.anim === 'off' || A['no-anim'];
   if (scene === 'skills') return runSkillMatrixScene(page, vp, mode, scene, whitelist);
@@ -1440,6 +1490,24 @@ async function runScene(page, vp, mode, scene, whitelist) {
     }
   }, { scene, mode });
 
+  // V10：技能列展开后的可滚动性。只在 skill4（太史慈+卧龙 4 技能）上真实点「更多技能」，
+  // 覆盖 1v1/2v2/3v3/5p/8p 与全部视口；测完收起，避免影响后续截图/几何断言。
+  let skillMoreAudit = null;
+  if (scene === 'skill4' || scene === 'dual') {
+    try {
+      skillMoreAudit = await page.evaluate(auditExpandedSkillMore);
+      await page.evaluate(() => {
+        const m = document.querySelector('#me-skills .skill-more');
+        if (m && /收起/.test(String(m.textContent || ''))) m.click();
+        const b = document.querySelector('.me-skills-block');
+        if (b) b.scrollTop = 0;
+      });
+      await sleep(120);
+    } catch (e) {
+      skillMoreAudit = { issues: [{ level: 'P1', type: '技能列展开审计失败', selector: '#me-skills', measure: e.message, rect: null }], metrics: null };
+    }
+  }
+
   // 判定浮层只显示 1.5s，而 waitForIdle 会等它消失；必须在窗口内先测几何。
   let judgeMeasured = null;
   if (scene === 'judge') {
@@ -1469,6 +1537,10 @@ async function runScene(page, vp, mode, scene, whitelist) {
   await sleep(80);
   const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
   found.idle = idle;
+  if (skillMoreAudit) {
+    if (skillMoreAudit.issues && skillMoreAudit.issues.length) found.issues = found.issues.concat(skillMoreAudit.issues);
+    found.skillMore = skillMoreAudit.metrics;
+  }
   if (judgeMeasured) {
     if (judgeMeasured.issues && judgeMeasured.issues.length) found.issues = judgeMeasured.issues.concat(found.issues);
     found.judgeGeo = judgeMeasured.geo;

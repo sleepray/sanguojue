@@ -1053,11 +1053,14 @@
       const shown = (pick && pick.length) ? (target.hand.find((c) => c.id === pick[0].id) || pick[0]) : target.hand[0];
       if (!shown) return;
       const shownSuit = this.suitOf(target, shown);
+      // 人类使用火攻且手里有同花色牌时，展示必须保持到弃牌选择结束；
+      // 旧实现固定 1.1s 收起，玩家还没看清花色/点数就消失了（用户实测）。
+      const pool = p.hand.filter((c) => this.suitOf(p, c) === shownSuit);
+      const hold = !!(p && p.isHuman && pool.length);
       this.log(`${this.nameOf(target)} 展示了 ${this.cardText(shown)}${shownSuit !== shown.suit ? '（视为' + SUITS[shownSuit].name + '）' : ''}`, 'info');
-      this.recent.push({ kind: 'handReveal', seat: target.seat, card: { name: shown.name, suit: shown.suit, rank: shown.rank, color: shown.color }, reason: '火攻 · 展示手牌' });
+      this.recent.push({ kind: 'handReveal', seat: target.seat, card: { name: shown.name, suit: shown.suit, rank: shown.rank, color: shown.color }, reason: '火攻 · 展示手牌', hold: hold });
       if (this.recent.length > 200) this.recent.shift();
       this.emit();
-      const pool = p.hand.filter((c) => this.suitOf(p, c) === shownSuit);
       if (!pool.length) { this.log(`${this.nameOf(p)} 没有同花色手牌，火攻未造成伤害`, 'info'); return; }
       const sel = await this.ask(p, { type: 'chooseCards', player: p, reason: `火攻：弃置一张${SUITS[shownSuit].name}手牌以造成伤害（否则放弃）`, cards: pool, min: 0, max: 1 });
       if (sel && sel.length) {

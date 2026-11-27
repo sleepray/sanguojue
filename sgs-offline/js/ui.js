@@ -93,6 +93,7 @@
   let countdownRemainMs = 0;
   let countdownTotalSecs = 0;
   let pindianTimer = 0;
+  let handRevealTimer = 0;
   let effectsGame = null;
   let tooltipEl = null;
   let generalInfoOpen = false;
@@ -982,6 +983,7 @@
       closeChooser(); setLog(false); setSettings(false); setMore(false);
       if (els.aim) els.aim.innerHTML = '';
       if (els.skillBanner) els.skillBanner.classList.remove('is-on');
+      hideHandReveal();
       clearJudgeOverlay();
       clearFlowFx();
       closeGeneralInfo();
@@ -1004,6 +1006,7 @@
     heldBarHTML = ''; holdUntil = 0;
     if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; }
     if (skillBannerTimer) { clearTimeout(skillBannerTimer); skillBannerTimer = 0; }
+    hideHandReveal();
     if (els.skillBanner) { els.skillBanner.classList.remove('is-on'); els.skillBanner.innerHTML = ''; }
     if (els.aim) els.aim.innerHTML = '';
     pending = null;
@@ -1296,6 +1299,7 @@
     pending = null;
     tablePick = null;
     if (els.pickBar) els.pickBar.innerHTML = '';
+    hideHandReveal();
     sel.action = null; sel.cards = []; sel.targets = [];
     respSel = null; respCardId = null; chooser = null;
     modalReq = null; m = null;
@@ -1889,10 +1893,17 @@
     showRescue._t = setTimeout(function () { ov.classList.remove('is-on'); }, ev.phase === 'ask' ? 700 : 800);
   }
 
+  function hideHandReveal() {
+    if (handRevealTimer) { clearTimeout(handRevealTimer); handRevealTimer = 0; }
+    const ov = q('hand-reveal');
+    if (ov) ov.classList.remove('is-on', 'is-reveal');
+  }
+
   function showHandReveal(ev) {
     if (!ev || !ev.card) return;
     const ov = q('hand-reveal');
     if (!ov) return;
+    hideHandReveal();
     const c = ev.card;
     const def = cardDef(c.name);
     const img = q('hr-img');
@@ -1909,7 +1920,9 @@
     void ov.offsetWidth;
     ov.classList.add('is-on');
     setTimeout(function () { if (ov.classList.contains('is-on')) ov.classList.add('is-reveal'); }, 30);
-    setTimeout(function () { ov.classList.remove('is-on', 'is-reveal'); }, 1100);
+    // 火攻等「展示后马上要玩家选牌」的场景由事件带 hold：不按 1.1s 收起，
+    // 等这张待处理请求被回答时再收起（见 resolveAnswer），否则玩家记不住花色。
+    if (!ev.hold) handRevealTimer = setTimeout(hideHandReveal, 1100);
   }
 
   function showPindian(ev) {

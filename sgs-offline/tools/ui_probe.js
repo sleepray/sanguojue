@@ -974,6 +974,66 @@ async function probeTipAndCountdown(page) {
 
 /* ---------------- 9. 按钮 32/44 热区 + 取牌弹窗分档（1.0.8 收尾4 / 任务 7.8、4.1、4.3） ---------------- */
 
+/* ---------------- 10. 火攻展示手牌：保持到弃牌选择结束 ---------------- */
+/* 页面层复现用户实测：火攻展示牌后，人类要选同花色手牌弃置。
+ * 旧实现固定 1100ms 收起；这里注入带 hold 的 handReveal + 一张真实的
+ * 火攻 chooseCards 请求，1.7s 后仍必须可见，回答后必须收起。 */
+async function probeFireReveal(page) {
+  const tag = '火攻展示/保持到选牌结束';
+  try {
+    await open(page, '?nofx=1&demo=1&freeze=play&mode=8p&seed=2028');
+    const ready = await waitFor(page, () => page.evaluate(() => {
+      const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+      return !!(st && st.game && st.game.started && st.game.players && st.game.players[st.game.humanSeat]);
+    }), 12000);
+    if (!ready) { fail(tag, '8p 演示对局未就绪'); return; }
+    const setup = await page.evaluate(() => {
+      const st = SGS_UI._state(), g = st.game, me = g.players[g.humanSeat];
+      const shown = g.makeCard('tao', 'heart', 5, 986001);
+      me.hand = [shown];
+      g.recent.push({
+        kind: 'handReveal', seat: me.seat,
+        card: { name: shown.name, suit: shown.suit, rank: shown.rank, color: shown.color },
+        reason: '火攻 · 展示手牌', hold: true,
+      });
+      SGS_UI.render(g);
+      const pay = g.makeCard('tao', 'heart', 6, 986002);
+      SGS_UI.request({
+        type: 'chooseCards', player: me, cards: [pay], min: 0, max: 1,
+        reason: '火攻：弃置一张红桃手牌以造成伤害（否则放弃）',
+      }, function () {});
+      return { caption: (document.querySelector('#hr-caption') || {}).textContent || '' };
+    });
+    await sleep(1700);
+    const held = await page.evaluate(() => {
+      const ov = document.querySelector('#hand-reveal');
+      const st = SGS_UI._state();
+      return {
+        on: !!(ov && ov.classList.contains('is-on')),
+        reveal: !!(ov && ov.classList.contains('is-reveal')),
+        caption: (document.querySelector('#hr-caption') || {}).textContent || '',
+        pending: !!(st.pending && st.pending.req && /火攻/.test(st.pending.req.reason || '')),
+      };
+    });
+    if (held.on && held.reveal && held.pending && /火攻/.test(held.caption)) {
+      pass(tag + ' 1.7s 后仍显示', JSON.stringify(held));
+    } else {
+      fail(tag + ' 展示过早消失/未挂到火攻请求', JSON.stringify({ setup, held }));
+    }
+    await page.evaluate(() => { if (SGS_UI.answerPending) SGS_UI.answerPending([]); });
+    await sleep(350);
+    const after = await page.evaluate(() => {
+      const ov = document.querySelector('#hand-reveal');
+      const st = SGS_UI._state();
+      return { on: !!(ov && ov.classList.contains('is-on')), pending: !!(st.pending && st.pending.req) };
+    });
+    if (!after.on) pass(tag + ' 选牌结束后收起');
+    else fail(tag + ' 选牌结束后仍遮挡', JSON.stringify(after));
+  } catch (e) {
+    fail(tag, e && e.message ? e.message : String(e));
+  }
+}
+
 /* ---------------- 内部文字扫描：菜单 / 选将卡 / 详情 / 战报 ---------------- */
 const INTERNAL_TEXT_RULES = [
   { name: 'undefined/null/NaN', re: /undefined|\bnull\b|\bNaN\b/ },
@@ -1259,6 +1319,7 @@ async function probeButtonsAndPick(page) {
     await probeTipAndCountdown(page);
     await probeButtonOrder(page);
     await probeButtonsAndPick(page);
+    await probeFireReveal(page);
     await probeInternalText(page);
 
     const p = results.filter((r) => r.level === 'PASS').length;

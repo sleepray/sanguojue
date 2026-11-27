@@ -763,6 +763,26 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     await g.resolveFireAttack(p, { id: -50, name: 'huogong', type: 'trick', suit: 'heart', color: 'red', cards: [] }, q);
     t('T62', '火攻', q.hp === 3, '展示红桃后弃同花色应造成1点火焰伤害。实际乙hp=' + q.hp + '(应3)');
   }
+  // T321 火攻展示手牌：人类有同花色可弃时 hold=true，保持到弃牌选择结束；无可弃时仍按时收起
+  {
+    const g = game([{ name: '甲', skills: [] }, { name: '乙', skills: [] }]);
+    const p = g.players[0], q = g.players[1];
+    p.isHuman = true;
+    p.hand = [C('shan', 'heart', 2)];
+    q.hand = [C('tao', 'heart', 3)];
+    g.handler = async (pl, req) => req.type === 'chooseCards' ? [req.cards[0].id] : null;
+    await g.resolveFireAttack(p, { id: -51, name: 'huogong', type: 'trick', suit: 'heart', color: 'red', cards: [] }, q);
+    const ev = (g.recent || []).filter((x) => x && x.kind === 'handReveal').pop();
+    const g2 = game([{ name: '甲', skills: [] }, { name: '乙', skills: [] }]);
+    const p2 = g2.players[0], q2 = g2.players[1];
+    p2.isHuman = true;
+    p2.hand = [C('shan', 'heart', 2)];
+    q2.hand = [C('tao', 'club', 3)];
+    g2.handler = async (pl, req) => req.type === 'chooseCards' ? [req.cards[0].id] : null;
+    await g2.resolveFireAttack(p2, { id: -52, name: 'huogong', type: 'trick', suit: 'heart', color: 'red', cards: [] }, q2);
+    const ev2 = (g2.recent || []).filter((x) => x && x.kind === 'handReveal').pop();
+    t('T324', '火攻展示手牌保持到选牌结束', !!(ev && ev.hold === true) && !!(ev2 && ev2.hold === false), '有同花色可弃 hold=' + (ev && ev.hold) + '（应true）；无同花色 hold=' + (ev2 && ev2.hold) + '（应false）');
+  }
   // T63 酒跨回合残留
   {
     const g = game([{ name: '甲', skills: [] }]);
