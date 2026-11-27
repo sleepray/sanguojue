@@ -338,7 +338,13 @@
   background: transparent !important; border: 0 !important; box-shadow: none !important;
   filter: none !important; backdrop-filter: none !important; pointer-events: auto;
 }
-#screen-game .seat-dim .seat-distance { filter: none !important; opacity: .55 !important; }
+/* U6：不可选座位上的「超距」保持原亮度：自身不透明、用更亮的字与更实的底保证对比
+   （不再随 .seat-dim 变暗；实际不透明度 = 1）。 */
+#screen-game .seat-dim .seat-distance {
+  filter: none !important; opacity: 1 !important;
+  color: #ffe6ad; background: rgba(6,8,10,.97);
+  border-color: rgba(216,179,106,.85); text-shadow: 0 1px 2px #000;
+}
 #screen-game .hand-card.is-clipped { visibility: hidden !important; }
 
 /* ===== 竖屏回退（412×915 等网页兼容）：动作栏回桌底、中央牌缩到座位之间、外挂栏移到座位上沿 ===== */

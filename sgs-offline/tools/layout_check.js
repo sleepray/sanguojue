@@ -2288,6 +2288,31 @@ function auditPage(opts) {
       if (tbr && intersects(r, tbr)) add('P1', '距离角标压顶栏', pathOf(el), 'dist∩topbar');
       if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) add('P1', '距离角标出屏', pathOf(el), JSON.stringify(r));
       Array.from(document.querySelectorAll('#seats .seat')).forEach((t) => { if (t !== s && visible(t) && intersects(r, rect(t))) add('P1', '距离角标压邻座', pathOf(el), pathOf(t)); });
+      // U6：实际不透明度 = 自身 × 所有祖先 opacity × 所有祖先 filter 的 brightness 乘积（「超距」不得随座位变暗）
+      let effOp = 1, effBright = 1;
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        const o = Number(cs.opacity);
+        if (Number.isFinite(o)) effOp *= o;
+        const f = cs.filter;
+        if (f && f !== 'none') {
+          const re = /brightness\(([^)]+)\)/g; let m;
+          while ((m = re.exec(f))) { const v = String(m[1]).trim(); effBright *= v.endsWith('%') ? parseFloat(v) / 100 : parseFloat(v); }
+        }
+      }
+      const eff = effOp * effBright;
+      if (eff < 0.85 - 0.001) add('P1', '距离角标实际不透明度<0.85', pathOf(el), eff.toFixed(3) + '（opacity=' + effOp.toFixed(2) + ' brightness=' + effBright.toFixed(2) + '）');
+      // 对比度：文字色 vs 距离角标自身背景（rgba 叠在座位底色上）
+      const parseRGB = (str) => { const m = /rgba?\(([^)]+)\)/.exec(str || ''); return m ? m[1].split(',').map((x) => parseFloat(x)) : null; };
+      const lumOf = (c) => { const v = c.slice(0, 3).map((x) => x / 255).map((x) => (x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4))); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+      const fgRGB = parseRGB(getComputedStyle(el).color), bgRGB = parseRGB(getComputedStyle(el).backgroundColor), seatRGB = parseRGB(getComputedStyle(s).backgroundColor);
+      if (fgRGB && bgRGB && seatRGB) {
+        const aBg = bgRGB.length > 3 ? bgRGB[3] : 1;
+        const comp = [0, 1, 2].map((i) => bgRGB[i] * aBg + seatRGB[i] * (1 - aBg));
+        const l1 = lumOf(comp), l2 = lumOf(fgRGB);
+        const cr = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        if (cr < 4.5) add('P1', '距离角标对比度<4.5', pathOf(el), cr.toFixed(2) + ':1');
+      }
     });
   }
 

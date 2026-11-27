@@ -3888,7 +3888,16 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   border-color: #7fe0bd;
   box-shadow: 0 0 0 3px rgba(111,191,160,.5), 0 0 34px rgba(111,191,160,.35), 0 10px 26px rgba(0,0,0,.55);
 }
-#screen-game .seat-dim { filter: brightness(.45) saturate(.55); }
+/* U6：不可选座位的变暗从「父级 filter」改到各内容层——父级 filter 无法在子元素上抵消，
+   实测会把「超距」压到 0.45×0.55=0.248，肉眼几乎看不见。距离角标不参与变暗。 */
+#screen-game .seat-dim {
+  filter: none;
+  background: #07090b;
+  border-color: rgba(216,179,106,.08);
+}
+#screen-game .seat-dim > *:not(.seat-distance):not(.seat-target-order) {
+  filter: brightness(.45) saturate(.55);
+}
 #screen-game .seat-distance {
   left: 0; right: auto; top: 0; bottom: auto; transform: none;
   font-size: 9px; padding: 0 4px; line-height: 12px; z-index: 9;
