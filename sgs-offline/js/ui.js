@@ -2604,6 +2604,22 @@
           if (hit(kr)) { s.classList.add('bead-clamp-left'); s.classList.add('bead-clamp-top'); }
         });
       });
+      // V5：外挂装备栏在座位外侧，首条正好落在骑边身份珠下方之前时会叠放
+      //（手机 bar-noshift 上移 14px、平板 bead 44px 都会触发）。按实测把栏压到珠子下沿 +2px；
+      // 每次先清内联值再按 CSS 基线重量，避免多帧累加。
+      list.forEach(function (s) {
+        const rail = s.querySelector('.seat-equip-list');
+        if (!rail || !rail.children.length) return;
+        rail.style.removeProperty('top');
+        const role = s.querySelector('.seat-role');
+        if (!role) return;
+        const rr = role.getBoundingClientRect(), lr = rail.getBoundingClientRect();
+        const hit = rr.left < lr.right - 0.5 && rr.right > lr.left + 0.5 && rr.top < lr.bottom - 0.5 && rr.bottom > lr.top + 0.5;
+        if (!hit) return;
+        const baseTop = parseFloat(getComputedStyle(rail).top) || 0;
+        const shift = (rr.bottom + 2) - lr.top;
+        if (shift > 0) rail.style.setProperty('top', (baseTop + shift).toFixed(1) + 'px', 'important');
+      });
     });
   }
   window.addEventListener('resize', clampSeatBeads);

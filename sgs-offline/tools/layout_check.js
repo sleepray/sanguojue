@@ -59,6 +59,8 @@ function args() {
 const A = args();
 const full = !A.viewport && !A.scene && !A['before-shots'] && !A['after-shots'];
 const ONLY_MODE = A.mode && ['8p','3v3','1v1','5p','2v2'].indexOf(String(A.mode)) >= 0 ? String(A.mode) : null;
+// V5：特殊场景默认人类主公（历史基线）；--role=nonlord 改为人类非主公，用于「主公/非主公各一遍」。
+const ROLE_REQ = A.role === 'nonlord' ? 'nonlord' : (A.role === 'any' ? 'any' : 'lord');
 const onlyVp = A.viewport ? VIEWPORTS.filter(v => v.id === A.viewport || String(v.width) === A.viewport) : VIEWPORTS;
 const onlyScene = A.scene && A.scene !== 'all' ? String(A.scene).split(',') : null;
 
@@ -760,7 +762,8 @@ async function runSelectScene(page, vp, animOff, opts) {
 }
 
 // E1/E8/E9：新增场景需要真实对局（等引擎把人类出牌请求送上来），不再用 demo/freeze 伪造。
-async function startRealGameForScene(page, mode, dual, seed, _attempt = 0) {
+async function startRealGameForScene(page, mode, dual, seed, _attempt = 0, roleReq) {
+  roleReq = roleReq || ROLE_REQ;
   await page.goto(BASE + '?screen=home&t=' + Date.now(), { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForFunction(() => document.getElementById('screen-menu') && document.getElementById('screen-menu').classList.contains('is-active'), { timeout: 20000 });
   await page.evaluate(({ mode, dual }) => {
@@ -773,12 +776,14 @@ async function startRealGameForScene(page, mode, dual, seed, _attempt = 0) {
     document.getElementById('btn-start').click();
   }, { mode, dual });
   await page.waitForFunction(() => document.getElementById('screen-select') && document.getElementById('screen-select').classList.contains('is-active'), { timeout: 20000 });
-  // 特殊场景要求人类主公：主公首回合，前面没有 AI 行动，避免 AI 装备/卡死干扰判定牌与体力断言
+  // 特殊场景默认要求人类主公（主公首回合，前面没有 AI 行动）；
+  // --role=nonlord 时改为要求非主公，用于 V5「修完后人类主公 / 非主公各跑一遍」。
   if (mode === '5p' || mode === '8p') {
     const role = await page.evaluate(() => { const s = SGS_UI._state(); const g = s.game; return g && g.players && g.players[g.humanSeat] && g.players[g.humanSeat].role; });
-    if (role !== 'lord') {
-      if (_attempt < 29) { await sleep(80); return startRealGameForScene(page, mode, dual, seed, _attempt + 1); }
-      throw new Error('特景开局 30 次未随机到人类主公');
+    const bad = roleReq === 'lord' ? role !== 'lord' : (roleReq === 'nonlord' ? role === 'lord' : false);
+    if (bad) {
+      if (_attempt < 29) { await sleep(80); return startRealGameForScene(page, mode, dual, seed, _attempt + 1, roleReq); }
+      throw new Error('特景开局 30 次未拿到人类 ' + roleReq + '（最后 ' + role + '）');
     }
   }
   await page.evaluate(async ({ dual }) => {
@@ -934,7 +939,7 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
   const dual = true; // 判定牌/选目标都按双将覆盖，单将由 maxhp 场景另行覆盖
   let started = false, lastErr = null;
   for (let attempt = 0; attempt < 3 && !started; attempt++) {
-    try { await startRealGameForScene(page, mode, dual, 20261126 + attempt); started = true; }
+    try { await startRealGameForScene(page, mode, dual, 20261126 + attempt, 0, ROLE_REQ); started = true; }
     catch (e) { lastErr = e; await sleep(300); }
   }
   if (!started) throw lastErr;
