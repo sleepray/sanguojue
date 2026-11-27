@@ -230,13 +230,18 @@
       }
       const pressure = this.lordPressure();
       // 8p 单将反贼 4 人、主忠 3 人：潜伏/观望期延长，给主忠方更多识别与集火时间。
+      // B8：8p 单将 normal/easy 再延长 1 回合（16/14 → 17/15），把四段平均反贼压回 55% 以内；
+      // hard 保持 R24 的 16/14（B7 要求 hard 与 R24 逐局一致）。
       const single8pWait = g.mode === '8p' && !g.dualMode;
+      const single8pWaitHard = single8pWait && this.levelName === 'hard';
+      const waitHidden = single8pWait ? (single8pWaitHard ? 16 : 17) : 10;
+      const waitWatch = single8pWait ? (single8pWaitHard ? 14 : 15) : 8;
       if (this.style === 'rebel_hidden') {
         if (pressure >= 3) return false;      // 队友已形成压制
-        return g.turnCount < (single8pWait ? 16 : 10) && lord.hp >= 3;
+        return g.turnCount < waitHidden && lord.hp >= 3;
       }
       if (pressure >= 2) return false;
-      return g.turnCount < (single8pWait ? 14 : 8) && lord.hp >= 3;
+      return g.turnCount < waitWatch && lord.hp >= 3;
     }
     // 暗忠：前两回合、主公血线安全时不主动暴露攻击性
     loyalHiddenDelay(q) {
