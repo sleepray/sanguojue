@@ -4,6 +4,7 @@
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const apkCapture = require('./apk_capture');
 const WebSocket = require(path.join(__dirname, '..', 'node_modules', 'ws'));
 const ADB = process.env.ADB || '/Users/chenlei/Library/Android/sdk/platform-tools/adb';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10');
@@ -21,7 +22,7 @@ function shot(name) { fs.writeFileSync(path.join(OUT, name), execFileSync(ADB, [
   const waitFor = async (expr, timeout = 15000) => { const end = Date.now() + timeout; while (Date.now() < end) { if (await ev(expr)) return true; await sleep(250); } return false; };
   const idle = async () => { const sels = ['.phase-banner','.flow-card','.flow-float','.flow-trail','.fx-float','.fx-ring','.toast','.aim-layer path','.chain-arc','.chain-line','.wugu-tray.is-on']; const end = Date.now() + 8000; while (Date.now() < end) { const bad = await ev(`(${JSON.stringify(sels)}).filter(s=>[...document.querySelectorAll(s)].some(el=>{const r=el.getBoundingClientRect(),c=getComputedStyle(el);return r.width>1&&r.height>1&&c.display!=='none'&&c.visibility!=='hidden'&&Number(c.opacity)>0.01}))`); if (!bad.length) return; await sleep(120); } throw new Error('空闲断言失败'); };
   const scene = () => ev(`([...document.querySelectorAll('.screen')].find(e=>e.classList.contains('is-active'))||{}).id`);
-  const shotIdle = async (name, sc) => { await idle(); const cur = await scene(); if (sc && cur !== 'screen-' + sc) throw new Error(name + ' 场景=' + cur); shot(name); };
+  const shotIdle = async (name, sc) => { await idle(); const cur = await scene(); if (sc && cur !== 'screen-' + sc) throw new Error(name + ' 场景=' + cur); const f = path.join(OUT, name); apkCapture.screencapTo(f); console.log('SHOT', name); const dv = await apkCapture.validateVisibleButtons(ev, f); if (!dv.ok) throw new Error(name + ' 像素校验失败：' + dv.results.filter(r => !r.ok).map(r => r.reason).join('；')); };
   const menu = async () => { await ev(`(()=>{try{SGS_UI.showScreen('menu')}catch(e){};return true})()`); await sleep(600); await idle(); };
 
   await ev(`(()=>{try{SGS_UI.showScreen('menu')}catch(e){};return true})()`);

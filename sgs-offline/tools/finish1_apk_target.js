@@ -7,6 +7,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const WebSocket = require(path.join(__dirname, '..', 'node_modules', 'ws'));
 const idle = require('./ui_idle');
+const apk = require('./apk_capture');
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -52,7 +53,9 @@ function connect(wsUrl) {
     while (Date.now() < end) { if (await ev(fn)) return true; await sleep(300); }
     throw new Error('超时：' + label);
   };
-  // 等原生 splash 后的菜单
+  // 等原生 splash 后的菜单；先重载回到初始状态（可能停在上一轮对局）
+  await ev('location.reload()');
+  await sleep(2500);
   await waitFor("!!(document.getElementById('screen-menu') && document.getElementById('screen-menu').classList.contains('is-active'))", 30000, '菜单');
   await ev("(()=>{document.querySelector('#seg-mode [data-mode=\"5p\"]').click();const off=document.querySelector('#seg-dual [data-dual=\"off\"]');if(off)off.click();const p=document.querySelector('#seg-pace [data-pace=\"fast\"]');if(p)p.click();document.getElementById('btn-start').click();return true})()");
   await waitFor("!!(SGS_UI._state().pending && SGS_UI._state().pending.req && SGS_UI._state().pending.req.type==='chooseGeneral')", 20000, '选将');
@@ -112,7 +115,7 @@ function connect(wsUrl) {
     const hand=document.querySelector('#screen-game .hand-wrap')||document.querySelector('#screen-game .hand');
     const handRect=hand?R(hand):null;
     const ov=btns.filter(b=>handRect&&b.rect.l<handRect.r-0.5&&b.rect.r>handRect.l+0.5&&b.rect.t<handRect.b-0.5&&b.rect.b>handRect.t+0.5).map(b=>b.text);
-    return {btns,handRect,overlap:ov,viewport:[innerWidth,innerHeight]};
+    return {btns,handRect,overlap:ov,dpr:window.devicePixelRatio||1,viewport:[innerWidth,innerHeight]};
   })()`;
   let m1 = null, m2 = null;
   for (let i = 0; i < 20; i++) {
@@ -137,13 +140,14 @@ function connect(wsUrl) {
   if (btnIssues.length) throw new Error('U9 选目标按钮断言失败：' + JSON.stringify(btnIssues));
   // U7：APK 截图前同样走公共空闲断言（选目标态允许静态目标指示）
   await idle.assertIdleCdp(ev, 'APK 选目标态', 12000, { allowAim: true });
-  await ev("document.body.classList.add('reduce-motion')");
-  await sleep(300);
-  const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
-  if (!shot.result || !shot.result.data) throw new Error('截图失败');
-  fs.mkdirSync(OUT, { recursive: true });
-  const file = path.join(OUT, '10b_apk_realtarget.png');
-  fs.writeFileSync(file, Buffer.from(shot.result.data, 'base64'));
-  console.log('APK_TARGET_OK', pid, JSON.stringify(chk), fs.statSync(file).size);
+  // V1：证据帧用 adb screencap（CDP fromSurface:true 在 Android WebView 下会丢掉动作按钮层）；
+  // 截图状态 = 断言状态，不再在断言后追加 reduce-motion。
+  const prefix = process.env.APK_SHOT_PREFIX || '10b_apk_realtarget';
+  const pngFile = path.join(OUT, prefix + '.png');
+  const sc = apk.screencapTo(pngFile);
+  const buttons = mainBtns.map((b) => ({ label: b.text, kind: b.text.indexOf('确认') >= 0 ? 'primary' : 'plain', rect: b.rect }));
+  const dv = apk.validateButtons(pngFile, path.join(OUT, prefix + '_rects.png'), (m2 && m2.dpr) || 1, buttons);
+  if (!dv.ok) throw new Error('V1 像素校验失败：' + dv.results.filter((r) => !r.ok).map((r) => r.reason).join('；'));
+  console.log('APK_TARGET_OK', pid, JSON.stringify(chk), sc.w + 'x' + sc.h, sc.bytes + 'B', JSON.stringify(dv.results.map((r) => ({ label: r.label, kind: r.kind, ok: r.ok, center: r.center }))));
   cdp.close();
 })().catch((e) => { console.error('FAILED', e.stack || e); process.exit(1); });

@@ -104,7 +104,10 @@
 
 - 全场同一人物只能出现一次：标准 / 界 / SP / 谋 / 神按人物名合并（「神·关羽」=「关羽」）；候选列表按人物去重，任一玩家选定后从其余候选剔除并补位，单将模式同样适用；同人物第二张必须置灰并可拦截点击。
 - 选将底栏必须单行：`返回 | 已选（弹性） | 体力预览 | 操作组` 四列，不换行、不挤压候选区；`.btn` 的 `display:inline-flex` 会覆盖 `[hidden]`，隐藏按钮要显式 `display:none`；放不下时缩短文案（「已选：刘备（主） / 关羽（副）」「体力预览 5」），完整公式放 `title`。
-- APK 截图保存前必须断言：场景 + 关键 DOM 内容（详情弹层 / 选将卡 / 主菜单继续按钮）；重启后等原生 splash 淡出；`adb input` 坐标乘 `devicePixelRatio`；优先 CDP `Page.captureScreenshot`（与 DOM 同源），并用 PNG 尺寸下限兜底空帧。
+- APK 截图保存前必须断言：场景 + 关键 DOM 内容（详情弹层 / 选将卡 / 主菜单继续按钮）；重启后等原生 splash 淡出；`adb input` 坐标乘 `devicePixelRatio`；并用 PNG 尺寸下限兜底空帧。
+- **APK 截图证据一律用 `adb exec-out screencap -p`**（设备真实画面），CDP 只用来驱动和断言。**禁止用 CDP `Page.captureScreenshot` 的 `fromSurface:true` 当证据**：Android WebView 下它会把动作按钮这一层画成极小/错位（U9 根因，2026-11-27 V1 实测复现；同状态 `fromSurface:false` 与 screencap 逐像素几乎一致）。确需 CDP 截图时必须 `fromSurface:false` 并附 screencap 对比。
+- APK 截图状态必须与断言状态一致：不允许断言之后再加 `reduce-motion`、改类名或注入样式；要改就在断言和截图之前做。
+- APK 截图要做**像素校验**：按断言测到的按钮矩形 × DPR 在截图帧上取色（中心及按钮内部采样，避开居中文字），确认按钮必须是金色（`is-primary`），「结束出牌」必须是暗红底（`rgba(28,12,10,.9)`）+ 红框（`rgba(178,58,50,.7)`），否则 FAIL；同时另存 `*_rects.png` 叠框图。公共实现：`tools/apk_capture.js` + `tools/png_probe.py`。
 - 显示名不得重复前缀（曾出现「SP·SP赵云」）；禁表匹配要兼容显示名的「·」（`界华雄` ↔ `界·华雄`），别让用例因显示名变化而空过。
 
 ## 收尾1续（1.1.0）新增规则

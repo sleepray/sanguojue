@@ -3,6 +3,7 @@
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const idleCore = require('./ui_idle');
+const apkCapture = require('./apk_capture');
 const path = require('path');
 const WebSocket = require('/Users/chenlei/Documents/deepseek-harness/default-workspace/sgs-offline/node_modules/ws');
 
@@ -56,7 +57,11 @@ function shot(name) {
     await idle();
     const cur = await scene();
     if (sc && cur !== 'screen-' + sc) throw new Error(name + ' 场景不符：' + cur);
-    return shot(name);
+    const file = shot(name);
+    // V1：设备真实帧落盘后，用断言时的按钮矩形做像素校验（被弹层遮住则跳过）。
+    const dv = await apkCapture.validateVisibleButtons(evalJs, file);
+    if (!dv.ok) throw new Error(name + ' 像素校验失败：' + dv.results.filter(r => !r.ok).map(r => r.reason).join('；'));
+    return file;
   };
   const settle = async () => {
     await evalJs(`(() => {

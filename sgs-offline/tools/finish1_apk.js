@@ -22,6 +22,7 @@ const path = require('path');
 const crypto = require('crypto');
 const WebSocket = require(path.join(__dirname, '..', 'node_modules', 'ws'));
 const idle = require('./ui_idle');
+const apk = require('./apk_capture');
 
 const ADB = process.env.ADB || '/Users/chenlei/Library/Android/sdk/platform-tools/adb';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
@@ -358,14 +359,27 @@ async function saveShot(name) {
   const waitGameStarted = async (tag, timeout = 30000) => {
     const end = Date.now() + timeout;
     while (Date.now() < end) {
-      const st = await ev(`(()=>{const s=SGS_UI._state(),g=s.game;return{started:!!(g&&g.started),modal:!!document.querySelector('#modal-root .modal')}})()`);
+      // 只把「可见」弹窗算阻塞：选将结束后的隐藏 .modal 节点仍留在 DOM 里，
+      // 按节点存在判断会一直点隐藏按钮，导致 waits 超时（1v1 复现）。
+      const st = await ev(`(()=>{const s=SGS_UI._state(),g=s.game;const m=document.querySelector('#modal-root .modal');let vis=false;if(m){const r=m.getBoundingClientRect(),c=getComputedStyle(m);vis=r.width>1&&r.height>1&&c.display!=='none'&&c.visibility!=='hidden'&&Number(c.opacity)>0.01;}return{started:!!(g&&g.started),modal:vis}})()`);
       if (st.started && !st.modal) return st;
-      if (st.modal) await ev(`(()=>{const b=document.querySelector('#modal-root .modal-foot .btn-primary,#modal-root .modal-foot .btn');if(b&&!b.disabled)b.click();return true})()`);
+      if (st.modal) await ev(`(()=>{const m=document.querySelector('#modal-root .modal');if(!m)return true;const btns=[...m.querySelectorAll('button')].filter(b=>!b.disabled&&b.getBoundingClientRect().width>1);const b=btns.find(x=>/确认|确定|关闭|继续|换牌|出战/.test(x.textContent))||btns.find(x=>/btn-primary/.test(x.className))||btns[btns.length-1];if(b)b.click();return true})()`);
       await sleep(250);
     }
-    throw new Error(tag + ' 等待开局超时：' + JSON.stringify(await ev(`(()=>{const s=SGS_UI._state(),g=s.game;return{started:!!(g&&g.started),modal:!!document.querySelector('#modal-root .modal')}})()`)));
+    throw new Error(tag + ' 等待开局超时：' + JSON.stringify(await ev(`(()=>{const s=SGS_UI._state(),g=s.game;const m=document.querySelector('#modal-root .modal');let vis=false;if(m){const r=m.getBoundingClientRect(),c=getComputedStyle(m);vis=r.width>1&&r.height>1&&c.display!=='none'&&c.visibility!=='hidden'&&Number(c.opacity)>0.01;}return{started:!!(g&&g.started),modal:vis,modalText:m?m.innerText.slice(0,120):null}})()`)));
   };
   let lastAction = '';
+  /* V1：动作按钮矩形（CSS px），截图后按 DPR 在设备真实帧上取色校验。 */
+  const BTN_PROBE = `(() => {
+    const R = (el) => { const r = el.getBoundingClientRect(); return { l: +r.left.toFixed(1), t: +r.top.toFixed(1), r: +r.right.toFixed(1), b: +r.bottom.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1) }; };
+    const vis = (el) => { const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; };
+    const bar = document.getElementById('action-bar');
+    const btns = bar ? [...bar.querySelectorAll('.bar-btn')].filter(vis).map((b) => {
+      const r = R(b); const hit = document.elementFromPoint((r.l + r.r) / 2, (r.t + r.b) / 2);
+      return { text: b.textContent.trim(), kind: b.classList.contains('is-primary') ? 'primary' : (b.classList.contains('is-danger') ? 'danger' : 'plain'), rect: r, hitSelf: !!(hit && (hit === b || b.contains(hit))), hit: hit ? (hit.className || hit.tagName) : null };
+    }) : [];
+    return { btns: btns, dpr: window.devicePixelRatio || 1 };
+  })()`;
   const saveAsserted = async (name, want, extraCheck, extraLabel) => {
     await idleCheck();
     await waitAnimations();
@@ -376,12 +390,27 @@ async function saveShot(name) {
       const ok = await ev(extraCheck);
       if (!ok) throw new Error(name + ' 内容断言失败：' + extraLabel);
     }
+    // V1：断言时量按钮；截图后按同一矩形取像素。被弹层遮住的按钮（hitSelf=false）不校验颜色。
+    let btnProbe = null;
+    if (want === 'game') {
+      try {
+        const bm = await ev(BTN_PROBE);
+        const list = (bm.btns || []).filter((b) => b.hitSelf && b.rect.h >= 24);
+        if (list.length) btnProbe = { dpr: bm.dpr || 1, buttons: list.map((b) => ({ label: b.text, kind: b.kind, rect: b.rect })) };
+      } catch (e) { btnProbe = null; }
+    }
     const md5 = await saveShot(name);
+    let pixelLabel = '';
+    if (btnProbe) {
+      const dv = apk.validateButtons(path.join(OUT, name), path.join(OUT, name.replace(/\.png$/, '_rects.png')), btnProbe.dpr, btnProbe.buttons);
+      if (!dv.ok) throw new Error(name + ' 像素校验失败：' + dv.results.filter((r) => !r.ok).map((r) => r.reason).join('；'));
+      pixelLabel = 'pixelOK(' + dv.results.map((r) => r.label.replace(/[0-9]+s$/, '')).join('/') + ')';
+    }
     // 像素层兜底：原生启动图 / 空白帧的 PNG 会非常小，DOM 断言看不到原生 splash
     const minBytes = want === 'menu' ? 150 * 1024 : (want === 'select' ? 300 * 1024 : 250 * 1024);
     const fsize = fs.statSync(path.join(OUT, name)).size;
     if (fsize < minBytes) { fs.unlinkSync(path.join(OUT, name)); throw new Error(name + ' 画面内容异常（PNG ' + fsize + 'B < ' + minBytes + 'B，疑似原生启动图/空白帧）'); }
-    const asserts = ['scene=' + want, 'idle', want === 'game' ? 'handStable' : '', extraLabel || '', want === 'game' && lastAction ? 'action=' + lastAction : '', 'png>=' + minBytes + 'B'].filter(Boolean).join('; ');
+    const asserts = ['scene=' + want, 'idle', want === 'game' ? 'handStable' : '', extraLabel || '', pixelLabel, want === 'game' && lastAction ? 'action=' + lastAction : '', 'png>=' + minBytes + 'B'].filter(Boolean).join('; ');
     rows.push({ file: 'out/ui/b10b/' + name, time: new Date().toISOString(), md5, bytes: fsize, scene: want, action: want === 'game' ? (lastAction || null) : null, assertions: asserts });
   };
   const menu = async () => { lastAction = ''; await ev(`(()=>{try{SGS_UI.showScreen('menu')}catch(e){};return true})()`); await sleep(700); };
