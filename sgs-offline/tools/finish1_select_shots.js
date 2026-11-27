@@ -203,10 +203,10 @@ async function captureBanReasons(page, tag) {
   const kinds = new Set(after.map((x) => x.reason));
   const f2 = path.join(OUT, '10b_select_ban_' + tag + '.jpg');
   await page.screenshot({ path: f2, type: 'jpeg', quality: 72 });
-  rows.push({ scene: 'select-ban', tag, commit: COMMIT, injected, before, after, files: [f1, f2] });
   if (![...kinds].some((x) => /^与/.test(x)) || ![...kinds].some((x) => x === '同一人物')) {
     throw new Error(tag + ' 未同时出现「与 X 禁配」「同一人物」：' + JSON.stringify(after));
   }
+  rows.push({ scene: 'select-ban', tag, commit: COMMIT, injected, before, after, files: [f1, f2] });
   console.log('BAN', tag, JSON.stringify(after));
 }
 
@@ -267,7 +267,13 @@ async function captureBanReasons(page, tag) {
       await openDualSelect(page, w, h, { anyRole: true });
       break;
     }
-    await captureBanReasons(page, w + 'x' + h);
+    // 禁配取证依赖真实候选里没有「吕布/神·吕布/张飞」已被其他玩家占用；抽到占用时换一局重来。
+    let banOK = false, banErr = null;
+    for (let attempt = 0; attempt < 6 && !banOK; attempt++) {
+      try { await captureBanReasons(page, w + 'x' + h); banOK = true; }
+      catch (e) { banErr = e; console.log('BANRETRY', w + 'x' + h, e.message.slice(0, 100)); await openDualSelect(page, w, h, { anyRole: true }); }
+    }
+    if (!banOK) throw banErr;
   }
   await browser.close();
   const idxPath = path.join(OUT, 'index-select.json');

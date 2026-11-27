@@ -29,6 +29,7 @@ const PHASE = String(argv.phase || 'before');
 const DYL = Number(argv['dy-lower'] || 0);
 const DYU = Number(argv['dy-upper'] || 0);
 const VPS = (argv.vp ? String(argv.vp) : '1280x800,1376x1032,1600x720').split(',').map((s) => s.split('x').map(Number));
+const COMMIT = (() => { try { return require('child_process').execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim(); } catch (e) { return null; } })();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -154,7 +155,6 @@ const measure = () => {
     const p = SGS_UI._state().game.players[Number(el.dataset.seat)];
     const beads = [...el.querySelectorAll('.seat-hp .bead')].map((b) => R(b));
     const rows = [];
-const COMMIT = (() => { try { return require('child_process').execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim(); } catch (e) { return null; } })();
     beads.forEach((br) => {
       const row = rows.find((x) => Math.abs(x.top - br.t) < 2.5);
       if (row) row.n++; else rows.push({ top: br.t, n: 1 });
@@ -295,11 +295,11 @@ async function runOne(browser, vp) {
   try {
     for (const vp of VPS) {
       let r = null, lastErr = null;
-      for (let attempt = 0; attempt < 30 && !r; attempt++) {
+      for (let attempt = 0; attempt < 60 && !r; attempt++) {
         try { r = await runOne(browser, vp); }
         catch (e) { lastErr = e; console.log('RETRY', vp.join('x'), e.message.slice(0, 90)); await sleep(250); }
       }
-      if (!r) throw new Error(vp.join('x') + ' 30 次失败：' + (lastErr && lastErr.message));
+      if (!r) throw new Error(vp.join('x') + ' 60 次失败：' + (lastErr && lastErr.message));
       rows.push(r);
       const vg = r.verticalGaps.filter((g) => g.gap < 40).map((g) => g.upper + '>' + g.lower + '=' + g.gap);
       const badHp = r.seats.filter((s) => s.maxHp <= 5 && s.beadsPerRow.length > 1).map((s) => s.seat + ':' + s.beadsPerRow.join('+'));
