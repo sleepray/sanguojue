@@ -2336,9 +2336,20 @@ function auditPage(opts) {
         const sr = rect(seat);
         if (innerHeight <= 640 && intersects(r, sr)) add('P1', '判定块压本座位立绘', pathOf(el), `jd=${JSON.stringify(r)} seat=${JSON.stringify(sr)}`);
         ['.seat-role', '.seat-kingdom', '.seat-distance'].forEach((sel) => { const o = seat.querySelector(sel); if (o && visible(o) && intersects(r, rect(o))) add('P1', '判定块压珠子/距离', pathOf(el), pathOf(o)); });
-        // 平板/大屏判定块按用户决定保持现状（上沿正中），只对手机档新增的「下沿/外侧」位置做邻座断言
-        if (innerHeight <= 640) Array.from(document.querySelectorAll('#seats .seat')).forEach((t) => { if (t !== seat && visible(t) && intersects(r, rect(t))) add('P1', '判定块压邻座', pathOf(el), pathOf(t)); });
+        // U4：平板/大屏同样断言判定块不与邻座（含名字条、手牌数、装备）相交；
+        // 判定块中心必须用 elementFromPoint 取到自己，不能被邻座/立绘盖住。
+        Array.from(document.querySelectorAll('#seats .seat')).forEach((t) => {
+          if (t === seat || !visible(t)) return;
+          if (intersects(r, rect(t))) add('P1', '判定块压邻座', pathOf(el), pathOf(t));
+          ['.seat-name', '.seat-hand'].forEach((sel) => {
+            const o = t.querySelector(sel);
+            if (o && visible(o) && intersects(r, rect(o))) add('P1', '判定块压邻座' + (sel === '.seat-name' ? '名字条' : '手牌数'), pathOf(el), pathOf(o));
+          });
+        });
         Array.from(document.querySelectorAll('#seats .seat .seat-equip-list .eq-bar')).forEach((o) => { if (visible(o) && o.closest('.seat') !== seat && intersects(r, rect(o))) add('P1', '判定块压邻座装备', pathOf(el), pathOf(o)); });
+        const jx = (r.left + r.right) / 2, jy = (r.top + r.bottom) / 2;
+        const jHit = document.elementFromPoint(jx, jy);
+        if (!(jHit === el || el.contains(jHit))) add('P1', '判定块被遮挡', pathOf(el), jHit ? (jHit.className || jHit.tagName) : 'null');
       }
       if (hpr && intersects(r, hpr)) add('P1', '判定块压玩家区', pathOf(el), 'jd∩human-panel');
     });
