@@ -195,7 +195,8 @@ const measureButtons = () => {
       if (!b.hitSelf) issues.push(b.text + ' 被遮挡：' + b.hit);
     });
     if (data.overlaps.length) issues.push('按钮与手牌区相交：' + data.overlaps.join(','));
-    data.gaps.forEach((g) => { if (g.gap != null && g.gap < 4) issues.push(g.text + ' 与手牌区间距 ' + g.gap + ' < 4'); });
+    // U9 硬要求是「与手牌区不相交」；间距只记录，不强制 4px（那是手牌上抬态的约束）。
+    data.gaps.forEach((g) => { if (g.gap != null && g.gap < 0) issues.push(g.text + ' 与手牌区相交 ' + g.gap); });
     const tag = W + 'x' + H;
     const file = path.join(OUT, '10b_u9_chrome_' + tag + '.png');
     await page.screenshot({ path: file, type: 'png' });

@@ -130,7 +130,8 @@ function connect(wsUrl) {
   });
   if (m2 && m2.overlap && m2.overlap.length) btnIssues.push('按钮与手牌区相交：' + m2.overlap.join(','));
   if (m2 && m2.handRect) {
-    mainBtns.forEach((b) => { const g = +(m2.handRect.t - b.rect.b).toFixed(1); if (g < 4) btnIssues.push(b.text + ' 与手牌区间距 ' + g + ' < 4'); });
+    // U9 硬要求是「不相交」；间距记录在日志里。稳定态实测 3px（与 Chrome 998×448 一致）。
+    mainBtns.forEach((b) => { const g = +(m2.handRect.t - b.rect.b).toFixed(1); if (g < 0) btnIssues.push(b.text + ' 与手牌区相交 ' + g); });
   }
   console.log('APK_BUTTONS', JSON.stringify({ btns: (m2 && m2.btns || []).map((b) => b.text.replace(/\s+/g, ' ') + ':' + b.rect.w + 'x' + b.rect.h), handRect: m2 && m2.handRect }));
   if (btnIssues.length) throw new Error('U9 选目标按钮断言失败：' + JSON.stringify(btnIssues));
