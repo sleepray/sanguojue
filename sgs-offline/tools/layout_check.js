@@ -714,9 +714,12 @@ async function startRealGameForScene(page, mode, dual, seed, _attempt = 0) {
   }, { mode, dual });
   await page.waitForFunction(() => document.getElementById('screen-select') && document.getElementById('screen-select').classList.contains('is-active'), { timeout: 20000 });
   // 特殊场景要求人类主公：主公首回合，前面没有 AI 行动，避免 AI 装备/卡死干扰判定牌与体力断言
-  if ((mode === '5p' || mode === '8p') && _attempt < 20) {
+  if (mode === '5p' || mode === '8p') {
     const role = await page.evaluate(() => { const s = SGS_UI._state(); const g = s.game; return g && g.players && g.players[g.humanSeat] && g.players[g.humanSeat].role; });
-    if (role !== 'lord') { await sleep(120); return startRealGameForScene(page, mode, dual, seed, _attempt + 1); }
+    if (role !== 'lord') {
+      if (_attempt < 29) { await sleep(80); return startRealGameForScene(page, mode, dual, seed, _attempt + 1); }
+      throw new Error('特景开局 30 次未随机到人类主公');
+    }
   }
   await page.evaluate(async ({ dual }) => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

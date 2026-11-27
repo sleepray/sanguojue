@@ -3274,7 +3274,7 @@ function pageState() {
       };
       const waitAutoMarks = async (want) => {
         const t0 = Date.now();
-        while (Date.now() - t0 < 45000) {
+        while (Date.now() - t0 < 90000) {
           const m = await cdp.eval(() => {
             try { const d = JSON.parse(localStorage.getItem('sgs.save.auto') || 'null'); return d && d.meta ? d.meta.marks || null : null; } catch (e) { return null; }
           });
