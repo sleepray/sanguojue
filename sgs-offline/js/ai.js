@@ -8,6 +8,7 @@
  *    区分抵消与反抵消，不帮敌人抵消自己的伤害牌。
  *  - 目标：身份关系 > 距离/攻击范围 > 手牌数 > 残血/威胁度。
  *  - 难度：aiLevel = easy / normal / hard，默认 normal；不改变调用方。
+ *    8p 单将不分 easy/normal（easy 在构造时等价于 normal，用户决定 2026-11-27），hard 保留差异。
  *    用法：new SGS.AI(game, seat, { level: 'hard' })（或 { aiLevel: 'hard' }）。
  *  - 决策随机数一律使用 game.rng()（随 seed 可复现）；只有动画延迟用 Math.random。
  */
@@ -31,7 +32,8 @@
   const DAMAGE_TRICKS = ['juedou', 'guohe', 'shunshou', 'lebu', 'bingliang', 'nanman', 'wanjian', 'huogong', 'jiedao'];
   const HARM_JUDGE = ['lebu', 'bingliang', 'shandian'];
 
-  // 难度参数：normal 为调优主目标；easy 削弱，hard 略增强
+  // 难度参数：normal 为调优主目标；easy 削弱，hard 略增强。
+  // 注意：8p 单将的 easy 在 AI 构造时映射为 normal（不分档），这里的 easy 参数只作用于 5p 与 8p 双将。
   const LEVELS = {
     easy: { name: 'easy', threshold: 1.1, jitter: 0.8, shaRespond: 1, shanRespond: 1, peachFriend: 1, wuxie: 1, pindian: 'random', trackThreat: false },
     normal: { name: 'normal', threshold: 0.8, jitter: 0, shaRespond: 1, shanRespond: 1, peachFriend: 1, wuxie: 1, pindian: 'high', trackThreat: true },
@@ -143,6 +145,9 @@
       this.seat = seat;
       this.speed = opts.speed == null ? 60 : opts.speed;
       this.levelName = opts.aiLevel || opts.level || 'normal';
+      // 8p 单将（用户决定 2026-11-27）：easy 与 normal 完全相同——档位参数与风格表都走 normal，
+      // 8p 单将从此不分 easy/normal；hard 保留差异，8p 双将和 5p 仍按三档区分。
+      if (game.mode === '8p' && !game.dualMode && this.levelName === 'easy') this.levelName = 'normal';
       this.level = LEVELS[this.levelName] || LEVELS.normal;
       this._guhuoName = null;
       this.style = null;        // 私有风格名（不写玩家数据；统计工具可读）
@@ -156,10 +161,6 @@
 
     async decide(req) {
       await this.delay(req.type === 'play' ? 1 : 0.55);
-      // 8p 单将 easy：4 反贼对 1 主公是非对称局，档位参数（jitter/threshold/trackThreat）
-      // 对反贼的放大远大于主忠方（实测反贼低质量决策反而让反贼更强）。作为阵营补偿，
-      // easy 下 8p 单将的反贼使用 normal 决策参数，主忠方仍保留 easy 弱化。
-      this.apply8pEasyCampComp();
       this.ensureStyle();
       this.scanPublicEvents();
       switch (req.type) {
@@ -176,14 +177,6 @@
         case 'distribute': return this.distribute(req);
         default: return null;
       }
-    }
-
-    // 8p 单将 easy 的阵营补偿：反贼回到 normal 决策参数，主忠方保持 easy。
-    apply8pEasyCampComp() {
-      if (this.game.mode !== '8p' || this.game.dualMode || this.levelName !== 'easy') return;
-      if (!this.p || this.p.role !== 'rebel') return;
-      if (this.level === LEVELS.normal) return;
-      this.level = LEVELS.normal;
     }
 
     // ---------------- 风格（AI 私有，随 seed+座位可复现） ----------------
