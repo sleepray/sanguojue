@@ -66,7 +66,8 @@ async function capture(page, name, scene) {
   console.log('SHOT', name, md5);
 }
 
-async function openDualSelect(page, w, h) {
+async function openDualSelect(page, w, h, opts) {
+  const o = opts || {};
   await page.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
   // U8：三连图固定同一局，且必须是主公两步选将（第 2 张拍第二步副将动态候选）。
   // 主公身份随机，重开直到抽到主公；mode 走 URL 参数，dual 在菜单里点开（同页启动）。
@@ -92,7 +93,10 @@ async function openDualSelect(page, w, h) {
       return { role: me.role, mode: g.mode, dual: !!g.dualMode, players: g.players.length, step: req.dualStep || '', seed: g.seed };
     });
     if (info.mode !== '5p' || !info.dual || info.players !== 5) throw new Error('选将场景模式错误：' + JSON.stringify(info));
-    if (info.role === 'lord' && info.step === 'main') return info;
+    if (o.anyRole) {
+      // 禁用原因取证需要「非主公」单请求双选：主公两步的第一步不适用
+      if (info.role !== 'lord') return info;
+    } else if (info.role === 'lord' && info.step === 'main') return info;
     console.log('REOPEN_SELECT', w + 'x' + h, 'role=' + info.role, 'step=' + info.step);
   }
   throw new Error(w + 'x' + h + ' 24 次未抽到主公两步选将');
@@ -259,9 +263,8 @@ async function captureBanReasons(page, tag) {
   for (const [w, h] of [[792, 323], [1280, 800]]) {
     // 主公两步选将的候选过滤规则不同（第二步没有主公技武将），禁用原因取证要用非主公局
     for (let attempt = 0; attempt < 10; attempt++) {
-      await openDualSelect(page, w, h);
-      const step = await page.evaluate(() => { const r = SGS_UI._state().pending && SGS_UI._state().pending.req; return r && r.dualStep; });
-      if (!step) break;
+      await openDualSelect(page, w, h, { anyRole: true });
+      break;
     }
     await captureBanReasons(page, w + 'x' + h);
   }
