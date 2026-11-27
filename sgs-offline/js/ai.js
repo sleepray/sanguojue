@@ -65,9 +65,9 @@
   // 因此 8p 单将三档统一用这一套分布，档位强弱只由 LEVELS 参数决定。
   const STYLE_TABLE_8P_SINGLE = {
     rebel: [['rebel_aggressive', 25], ['rebel_hidden', 75]],
-    loyalist: [['loyal_open', 95], ['loyal_hidden', 5]],
-    lord: [['lord_active', 90], ['lord_steady', 10]],
-    renegade: [['ren_loyal', 90], ['ren_neutral', 10]],
+    loyalist: [['loyal_open', 100]],
+    lord: [['lord_active', 100]],
+    renegade: [['ren_loyal', 100]],
   };
   // 难度/模式微调：只用于 5p（由 STYLE_MODE_OVERRIDE.easy['5p'] 接管）与 8p 双将；
   // 8p 单将改走 STYLE_TABLE_8P_SINGLE，不再按档位改分布。
@@ -191,12 +191,14 @@
         return lord.hp >= 4 && g.turnCount < 3 && this.lordPressure() < 1;
       }
       const pressure = this.lordPressure();
+      // 8p 单将反贼 4 人、主忠 3 人：潜伏/观望期延长，给主忠方更多识别与集火时间。
+      const single8pWait = g.mode === '8p' && !g.dualMode;
       if (this.style === 'rebel_hidden') {
         if (pressure >= 3) return false;      // 队友已形成压制
-        return g.turnCount < 10 && lord.hp >= 3; // 伪装上限 10 回合
+        return g.turnCount < (single8pWait ? 14 : 10) && lord.hp >= 3;
       }
       if (pressure >= 2) return false;
-      return g.turnCount < 8 && lord.hp >= 3;
+      return g.turnCount < (single8pWait ? 12 : 8) && lord.hp >= 3;
     }
     // 暗忠：前两回合、主公血线安全时不主动暴露攻击性
     loyalHiddenDelay(q) {
