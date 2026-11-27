@@ -69,8 +69,8 @@
     lord: [['lord_active', 90], ['lord_steady', 10]],
     renegade: [['ren_loyal', 90], ['ren_neutral', 10]],
   };
-  // 难度/模式微调：5p 与 8p 的反贼压力不同，只在 easy/hard 的分布上做小幅校正；
-  // 风格仍由 seed+座位确定性抽取，不读取任何隐藏信息。
+  // 难度/模式微调：只用于 5p（由 STYLE_MODE_OVERRIDE.easy['5p'] 接管）与 8p 双将；
+  // 8p 单将改走 STYLE_TABLE_8P_SINGLE，不再按档位改分布。
   const STYLE_MODE_OVERRIDE = {
     easy: {
       '5p': {
@@ -362,6 +362,8 @@
         }
         const view = this.campViewOf(known);
         if (view) { this.noteInference(actor, -sign * view * 1.2); return; }
+        // 5p 内奸：攻击“我已判定为反贼”的人，是对主公方有利的公开行为 → 记为该角色的友方信号。
+        // 均势时据此削弱推断忠臣（不改反贼/主公的既有关系）。
         if (!known && this.p.role === 'renegade' && this.game.mode === '5p' && this.game.dualMode && this.inferred(target) === 'enemy') {
           this.noteInference(actor, sign * 1.2);
         }
@@ -439,10 +441,9 @@
         return lordCamp > aliveRebels ? 'enemy' : 'neutral'; // 主忠占优时暗中削弱
       }
       if (known === 'rebel') {
-        // 5p 平衡（R1）：反贼未明显占优且主公体力健康时，内奸不主动压反
-        //（否则 2v2 里等于第二个忠臣，主公方 60%+）；反贼人数占优或主公 ≤2 时才压反。
+        // 5p：只有「存活反贼数 > 主忠人数」且「主公体力 ≤2」的危急状态才直接把反贼当敌人；
+        // 其余时候保持中立，避免内奸在 2v2 里变成第二个忠臣。
         if (this.game.mode === '5p') {
-          // R5：反贼人数占优且主公体力 ≤2 时才压反（反贼明显占优 + 主公危急）。
           if (aliveRebels > lordCamp && lordHp <= 2) return 'enemy';
           return 'neutral';
         }
@@ -455,7 +456,7 @@
       if (known == null && aliveRebels === 0 && aliveCount > 2) return 'enemy';
       const inf = this.inferred(other.seat);
       if (inf === 'enemy') {
-        // 与 known rebel 同一策略：5p 只在反贼占优/主公危急时压反，8p 保持原样。
+        // 与已公开反贼同一策略：5p 只在反贼占优且主公危急时压反，8p 保持原样。
         if (this.game.mode === '5p') {
           if (aliveRebels > lordCamp && lordHp <= 2) return 'enemy';
           return 'neutral';
@@ -654,15 +655,17 @@
       const rel = this.relation(q);
       const enemy = rel === 'enemy';
       const friend = rel === 'friend' || rel === 'self';
-      // R10（5p 双将内奸）：双将体力更高、主公续航更强（如刘备/孙权），
-      // 主忠方占优时用控制牌压制主公（不直接击杀），把长局拉回均势。单将与 8p 不受影响。
+      // 5p 内奸的「削弱领先方」：
+      //  - 主忠人数严格多于反贼、且主公 ≥3 体力时，才用控制牌压主公（不造成伤害）；
+      //  - 反贼领先（单将均势也保留低强度）时，用控制牌压已判定的反贼，不追加伤害；
+      //  - 不满足条件时不主动削弱任何一方（均势保存自己）。
       if (p.role === 'renegade' && g.mode === '5p') {
         const cnt = this.publicCounts();
         const rb = cnt ? cnt.rebels : 0;
         const lc = cnt ? (cnt.loyal + (cnt.lordAlive ? 1 : 0)) : 1;
         const lordP = g.players[g.lordSeat];
         const lordHp = lordP ? lordP.hp : 0;
-        // R10（5p 双将内奸）：双将主公续航更强，主忠占优时用控制牌压制主公。
+        // 双将：主公续航更强，主忠领先时用乐/兵/拆/顺压主公节奏。
         if (g.dualMode && q.seat === g.lordSeat && rb > 0 && this.alive.length > 2 && lc > rb && lordHp >= 3) {
           if (as === 'lebu') return 8 + this.threatOf(q) + (q.hand.length ? 1 : 0);
           if (as === 'bingliang') return 8 + this.threatOf(q);
@@ -672,11 +675,11 @@
             return 4 + this.threatOf(q) + (q.equips.weapon ? 4 : 0) + (q.equips.armor ? 3 : 0) + (as === 'shunshou' ? 1 : 0);
           }
         }
-        // R13（5p 单将内奸）：主忠占优时用【乐不思蜀】压主公节奏（轻量，不拆牌不伤害）。
+        // 单将：只用【兵粮寸断】轻量压主公节奏。
         if (!g.dualMode && q.seat === g.lordSeat && rb > 0 && this.alive.length > 2 && lc > rb && lordHp >= 3) {
           if (as === 'bingliang') return 8 + this.threatOf(q);
         }
-        // R11（5p 内奸）：反贼人数占优时用控制牌压反（不浪杀），避免反贼滚雪球。
+        // 反贼领先时用控制牌压反（不浪杀），避免滚雪球；单将均势也保留低强度控反。
         if ((rb > lc || (!g.dualMode && rb === lc)) && q.seat !== g.lordSeat && !enemy) {
           const knownRebel = this.knownRole(q) === 'rebel';
           const infRebel = this.inferred(q.seat) === 'enemy';
@@ -819,6 +822,8 @@
     scoreAoe(asName, color) {
       const g = this.game, p = this.p;
       if (this.rebelLordWait()) return 0; // 潜伏/观望中的反贼不参与集火主公的 AOE
+      // 5p 内奸：主忠人数多于反贼时，对主公只能控制、不能造成伤害，
+      // 因此不用会波及主公的群体锦囊（判定区免疫的情况除外）。
       if (p.role === 'renegade' && g.mode === '5p') {
         const cnt = this.publicCounts();
         const rb = cnt ? cnt.rebels : 0;
