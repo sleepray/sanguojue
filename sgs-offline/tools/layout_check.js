@@ -40,7 +40,7 @@ const HIGH_RES_IDS = ['1067x480', '1280x576', '1600x720'];
 const MOBILE_LANDSCAPE = OLD_MOBILE_IDS.concat(HIGH_RES_IDS);
 const FULL_MODES = ['8p', '3v3'];
 const MINI_MODES = ['1v1', '5p', '2v2'];
-const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'skill4', 'dead', 'realtarget', 'judges', 'maxhp'];
+const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'skill4', 'dead', 'realtarget', 'judges', 'maxhp', 'hpwrap'];
 const MINI_SCENES = ['play5', 'target', 'dual', 'skill4', 'dead']; // realtarget/judges/maxhp 只适用于 5p/8p 身份局
 const SELECTOR_TEXT = '.seat-name,.seat-role,.seat-hand,.seat-hp,.seat-distance,.tb-item,.tb-btn,.bar-title,.bar-sub,.skill-btn,.equip-slot,.gc-name,.gc-skill,.gc-skill-descs,.gc-pack,.modal-title,.modal-reason,.modal-body,.modal-foot,.option-btn,.rp-name,.rp-info,.rp-role,.result-title,.result-sub,.log-line,.wugu-card,.judge-card,.judge-meta,.pindian-card,.rescue-banner,.hand-reveal,#skill-banner,.select-title,.select-meta,.menu-label';
 const SELECTOR_INTERACTIVE = 'button,.btn,.tb-btn,.skill-btn,.equip-slot,.hand-card,.seat,.gc-skill,.role-mark-btn';
@@ -771,7 +771,7 @@ async function startRealGameForScene(page, mode, dual, seed, _attempt = 0) {
 }
 
 async function runSpecialScene(page, vp, mode, scene, whitelist) {
-  if ((scene === 'realtarget' || scene === 'judges') && mode !== '5p' && mode !== '8p') return { issues: [], beadAudit: [], idle: { idle: true, residue: [] } };
+  if ((scene === 'realtarget' || scene === 'judges' || scene === 'hpwrap') && mode !== '5p' && mode !== '8p') return { issues: [], beadAudit: [], idle: { idle: true, residue: [] } };
   const dual = true; // 判定牌/选目标都按双将覆盖，单将由 maxhp 场景另行覆盖
   let started = false, lastErr = null;
   for (let attempt = 0; attempt < 3 && !started; attempt++) {
@@ -800,6 +800,12 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       g.players.forEach((q) => { q.maxHp = 10; q.hp = 10; });
       SGS_UI.render(g);
       await sleep(300);
+    } else if (scene === 'hpwrap') {
+      // U5：覆盖 5～10 体力上限，验证「≤5 单行、换行末行 ≥floor(n/2)」
+      const caps = [5, 6, 7, 8, 9, 10];
+      g.players.forEach((q, i) => { q.maxHp = caps[i % caps.length]; q.hp = q.maxHp; });
+      SGS_UI.render(g);
+      await sleep(300);
     }
   }, scene);
   await sleep(350);
@@ -810,7 +816,7 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
 
 async function runScene(page, vp, mode, scene, whitelist) {
   const animOff = A.anim === 'off' || A['no-anim'];
-  if (scene === 'realtarget' || scene === 'judges' || scene === 'maxhp') {
+  if (scene === 'realtarget' || scene === 'judges' || scene === 'maxhp' || scene === 'hpwrap') {
     return runSpecialScene(page, vp, mode, scene, whitelist);
   }
   // 选将场景独立于对局流程，直接 ?screen=select；原先 select 场景没有接进 runScene（死代码）
@@ -2347,6 +2353,18 @@ function auditPage(opts) {
           });
         });
         Array.from(document.querySelectorAll('#seats .seat .seat-equip-list .eq-bar')).forEach((o) => { if (visible(o) && o.closest('.seat') !== seat && intersects(r, rect(o))) add('P1', '判定块压邻座装备', pathOf(el), pathOf(o)); });
+        // U5：平板档体力 ≤5 的勾玉必须一行（普通 8p 双将局面 maxHp=5）
+        if (innerHeight > 640) {
+          const hpEl = seat.querySelector('.seat-hp');
+          if (hpEl) {
+            const bs = Array.from(hpEl.querySelectorAll('.bead')).filter(visible);
+            if (bs.length && bs.length <= 5) {
+              const rowsSet = [];
+              bs.forEach((b) => { const br = rect(b); const row = rowsSet.find((x) => Math.abs(x.top - br.top) < 2.5); if (row) row.n++; else rowsSet.push({ top: br.top, n: 1 }); });
+              if (rowsSet.length !== 1) add('P1', '平板体力≤5勾玉不是一行', pathOf(hpEl), `n=${bs.length} rows=${rowsSet.map((x) => x.n).join('+')}`);
+            }
+          }
+        }
         const jx = (r.left + r.right) / 2, jy = (r.top + r.bottom) / 2;
         const jHit = document.elementFromPoint(jx, jy);
         if (!(jHit === el || el.contains(jHit))) add('P1', '判定块被遮挡', pathOf(el), jHit ? (jHit.className || jHit.tagName) : 'null');
@@ -2364,7 +2382,7 @@ function auditPage(opts) {
   }
 
   // E9：平板最大体力上限（9）勾玉排必须完全在座位内，直径 ≥8，不压名字/手牌
-  if (opts.scene === 'maxhp' && innerHeight > 640) {
+  if ((opts.scene === 'maxhp' || opts.scene === 'hpwrap') && innerHeight > 640) {
     Array.from(document.querySelectorAll('#seats .seat')).filter(visible).forEach((s) => {
       const hp = s.querySelector('.seat-hp'), name = s.querySelector('.seat-name'), hand = s.querySelector('.seat-hand');
       if (!hp) return;
@@ -2372,6 +2390,13 @@ function auditPage(opts) {
       const beads = Array.from(hp.querySelectorAll('.bead')).filter(visible);
       const maxHp = (() => { const ss = SGS_UI._state(); const p = ss.game.players[Number(s.dataset.seat)]; return p ? p.maxHp : beads.length; })();
       if (beads.length !== maxHp) add('P1', '勾玉数量≠体力上限', pathOf(hp), `beads=${beads.length} maxHp=${maxHp}`);
+      // U5：≤5 必须一行；>5 换行后末行不少于 floor(n/2)（9 颗必须 5+4，不能 4+1）
+      const rows = [];
+      beads.forEach((b) => { const br = rect(b); const row = rows.find((x) => Math.abs(x.top - br.top) < 2.5); if (row) row.n++; else rows.push({ top: br.top, n: 1 }); });
+      rows.sort((a, b) => a.top - b.top);
+      const rowTxt = rows.map((r) => r.n).join('+');
+      if (maxHp <= 5 && rows.length !== 1) add('P1', '平板体力≤5勾玉不是一行', pathOf(hp), `maxHp=${maxHp} rows=${rowTxt}`);
+      if (maxHp > 5 && rows.length > 1 && rows[rows.length - 1].n < Math.floor(maxHp / 2)) add('P1', '勾玉换行末行过少', pathOf(hp), `maxHp=${maxHp} rows=${rowTxt}`);
       beads.forEach((b) => {
         const br = rect(b);
         if (br.width < 7.9 || br.height < 7.9) add('P1', '勾玉直径<8px', pathOf(b), `${br.width.toFixed(1)}x${br.height.toFixed(1)}`);

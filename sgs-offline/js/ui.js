@@ -2773,6 +2773,17 @@
       }
       const seatHpNum = hpUseNumber(p.maxHp);
       setHTML(ref.hp, seatHpNum ? hpNumHTML(p.hp, p.maxHp) : beadsHTML(Math.max(0, p.hp), p.maxHp, ''));
+      // U5：平板勾玉按「均衡换行」定每行颗数：n≤5 一行；n>5 先按最多 5 颗分行再均分
+      // （9 颗 → 5+4，不能 4+1；6 颗 → 3+3）。CSS 用 --hp-cols 换算 max-width。
+      if (seatHpNum) {
+        ref.hp.removeAttribute('data-cols');
+        ref.hp.style.removeProperty('--hp-cols');
+      } else {
+        const hpTotal = Math.max(1, p.maxHp || 1);
+        const hpCols = hpTotal <= 5 ? hpTotal : Math.ceil(hpTotal / Math.ceil(hpTotal / 5));
+        ref.hp.dataset.cols = String(hpCols);
+        ref.hp.style.setProperty('--hp-cols', String(hpCols));
+      }
       const mainName = displayName(p);
       let nameHTML = esc(mainName);
       if (p.secondGeneral) {

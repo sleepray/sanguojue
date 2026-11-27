@@ -4472,13 +4472,15 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
     /* 复核2：8px 起排在 eq-left 座位会与左下角手牌数徽标重叠（1600×720 实测）；
        手牌数占左 0～29px，勾玉排从 34px 起，仍在色边右侧、座位内。 */
     left: 34px;
-    max-width: 44px; /* 与右下角手牌数徽标留 2px：手牌数在 seat 左 80px 起 */
+    /* U5：按 JS 算出的均衡列数限制宽度（每颗 8+1px，n 颗 = 9n−1）；5 颗正好 44px，
+       与原上限一致，不与右下角手牌数徽标相撞。 */
+    max-width: calc(var(--hp-cols, 5) * 9px - 1px);
     z-index: 7;
   }
   #screen-game .seat .seat-hp .beads {
     flex-wrap: wrap;
     max-width: 100%;
-    gap: 2px;
+    gap: 1px;
     row-gap: 2px;
   }
   #screen-game .seat .seat-hp .bead {
