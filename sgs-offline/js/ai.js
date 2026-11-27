@@ -351,7 +351,10 @@
           return;
         }
         const view = this.campViewOf(known);
-        if (view) this.noteInference(actor, -sign * view * 1.2);
+        if (view) { this.noteInference(actor, -sign * view * 1.2); return; }
+        if (!known && this.p.role === 'renegade' && this.game.mode === '5p' && this.game.dualMode && this.inferred(target) === 'enemy') {
+          this.noteInference(actor, sign * 1.2);
+        }
       };
       if (ev.kind === 'use' && Array.isArray(ev.targets)) {
         const isHarm = harmful.indexOf(ev.card) >= 0;
@@ -647,8 +650,10 @@
         const cnt = this.publicCounts();
         const rb = cnt ? cnt.rebels : 0;
         const lc = cnt ? (cnt.loyal + (cnt.lordAlive ? 1 : 0)) : 1;
+        const lordP = g.players[g.lordSeat];
+        const lordHp = lordP ? lordP.hp : 0;
         // R10（5p 双将内奸）：双将主公续航更强，主忠占优时用控制牌压制主公。
-        if (g.dualMode && q.seat === g.lordSeat && rb > 0 && this.alive.length > 2 && lc >= rb) {
+        if (g.dualMode && q.seat === g.lordSeat && rb > 0 && this.alive.length > 2 && lc > rb && lordHp >= 3) {
           if (as === 'lebu') return 8 + this.threatOf(q) + (q.hand.length ? 1 : 0);
           if (as === 'bingliang') return 8 + this.threatOf(q);
           if (as === 'guohe' || as === 'shunshou') {
@@ -658,11 +663,11 @@
           }
         }
         // R13（5p 单将内奸）：主忠占优时用【乐不思蜀】压主公节奏（轻量，不拆牌不伤害）。
-        if (!g.dualMode && q.seat === g.lordSeat && rb > 0 && this.alive.length > 2 && lc >= rb) {
+        if (!g.dualMode && q.seat === g.lordSeat && rb > 0 && this.alive.length > 2 && lc > rb && lordHp >= 3) {
           if (as === 'bingliang') return 8 + this.threatOf(q);
         }
         // R11（5p 内奸）：反贼人数占优时用控制牌压反（不浪杀），避免反贼滚雪球。
-        if (rb >= lc && q.seat !== g.lordSeat && !enemy) {
+        if ((rb > lc || (!g.dualMode && rb === lc)) && q.seat !== g.lordSeat && !enemy) {
           const knownRebel = this.knownRole(q) === 'rebel';
           const infRebel = this.inferred(q.seat) === 'enemy';
           if (knownRebel || infRebel) {
@@ -804,6 +809,21 @@
     scoreAoe(asName, color) {
       const g = this.game, p = this.p;
       if (this.rebelLordWait()) return 0; // 潜伏/观望中的反贼不参与集火主公的 AOE
+      if (p.role === 'renegade' && g.mode === '5p') {
+        const cnt = this.publicCounts();
+        const rb = cnt ? cnt.rebels : 0;
+        const lc = cnt ? (cnt.loyal + (cnt.lordAlive ? 1 : 0)) : 1;
+        const lordP = g.players[g.lordSeat];
+        if (rb > 0 && lc > rb && lordP && lordP.alive) {
+          const armor = lordP.equips && lordP.equips.armor;
+          const immune = armor && armor.name === 'tengjia'
+            ? true
+            : (asName === 'nanman'
+              ? (lordP.skills.includes('juxiang') || lordP.skills.includes('huoshou'))
+              : (lordP.skills.includes('weimu') && color === 'black'));
+          if (!immune) return 0;
+        }
+      }
       let s = 0, enemies = 0;
       for (const q of g.alivePlayers) {
         if (q.seat === p.seat) continue;

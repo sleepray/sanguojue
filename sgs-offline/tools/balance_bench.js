@@ -39,15 +39,29 @@ const PLAYER_ROLE = flags['player-role'] || flags.playerRole || null;
 if (PLAYER_ROLE && !['lord','loyalist','rebel','renegade'].includes(PLAYER_ROLE)) { console.error('player-role 必须是 lord/loyalist/rebel/renegade'); process.exit(2); }
 const PROXY_LEVEL = flags.proxy || 'easy';
 const DUAL = flags.dual === '1' || flags.dual === 'true' || flags.dual === true;
+const WORKTREE_AI = path.join(base, 'ai.js');
+const AI_FILE = flags.ai ? path.resolve(flags.ai) : WORKTREE_AI;
+// commit 字段口径（B3）：统计时 js/ai.js 有未提交改动 → <hash>+dirty；
+// 用 --ai=外部文件测变体 → <hash>+alt（提醒该结果不来自这个 commit 的代码）。
 let COMMIT = flags.commit ? String(flags.commit) : null;
 if (!COMMIT) {
+  let head = 'unknown';
   try {
-    COMMIT = require('child_process').execSync('git rev-parse --short HEAD', {
+    head = require('child_process').execSync('git rev-parse --short HEAD', {
       cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'ignore'],
     }).toString().trim();
-  } catch (e) { COMMIT = 'unknown'; }
+  } catch (e) { head = 'unknown'; }
+  let suffix = '';
+  if (AI_FILE !== WORKTREE_AI) suffix = '+alt';
+  else {
+    try {
+      require('child_process').execSync('git diff --quiet HEAD -- js/ai.js', {
+        cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    } catch (e) { suffix = '+dirty'; }
+  }
+  COMMIT = head + suffix;
 }
-const AI_FILE = flags.ai ? path.resolve(flags.ai) : path.join(base, 'ai.js');
 require(AI_FILE);
 const AI_HASH = crypto.createHash('sha256').update(fs.readFileSync(AI_FILE)).digest('hex');
 const TAG = flags.tag ? String(flags.tag).replace(/[^a-zA-Z0-9_-]/g, '') + '_' : '';
@@ -62,7 +76,27 @@ const HARM_SKILL = new Set(['qiangxi', 'tiaoxin', 'lijian', 'quhu', 'j_quhu', 'l
 const DAMAGE_AS = new Set(['sha', 'huosha', 'leisha', 'juedou', 'huogong']);
 const WEAKEN_AS = new Set(['guohe', 'shunshou', 'lebu', 'bingliang']);
 const DAMAGE_SKILL = new Set(['qiangxi', 'tiaoxin', 'lijian', 'quhu', 'j_quhu', 'luanwu', 'luanji', 'nanman', 'wanjian']);
+// B1 硬要求口径：内奸对主公的「单体敌意行为」
+const LORD_HOSTILE_CARD = new Set(['sha', 'huosha', 'leisha', 'juedou', 'huogong', 'guohe', 'shunshou', 'lebu', 'bingliang', 'jiedao']);
+const LORD_HOSTILE_SKILL = new Set(['qiangxi', 'tiaoxin', 'quhu', 'j_quhu', 'lijian']);
+const LORD_DAMAGE_CARD = new Set(['sha', 'huosha', 'leisha', 'juedou', 'huogong', 'jiedao']);
+const LORD_DAMAGE_SKILL = new Set(['qiangxi', 'tiaoxin', 'lijian', 'quhu', 'j_quhu']);
+// 群体锦囊/群体技能：要求 1 明确不算单体敌意，但必须单独计数
+const GROUP_AOE = new Set(['nanman', 'wanjian', 'luanji', 'luanwu', 'shen_shenfen']);
+const JUDGE_HARM = new Set(['lebu', 'bingliang', 'shandian']);
 function aliveRebels(g) { let n = 0; for (const p of g.players) if (p.role === 'rebel' && p.alive) n++; return n; }
+// 真实存活人数（统计工具允许读真实身份；AI 代码仍只读公开信息）
+function aliveByRole(g, roles) {
+  let n = 0;
+  for (const p of g.players) if (p.alive && p.role && roles.indexOf(p.role) >= 0) n++;
+  return n;
+}
+function aoeHitsLord(lordP, name, color) {
+  if (!lordP) return false;
+  if (name === 'nanman') return !lordP.skills.includes('juxiang') && !lordP.skills.includes('huoshou') && !(lordP.equips.armor && lordP.equips.armor.name === 'tengjia');
+  if (name === 'wanjian') return !(lordP.equips.armor && lordP.equips.armor.name === 'tengjia') && !(lordP.skills.includes('weimu') && color === 'black');
+  return true; // 乱击=万箭、乱武=强制杀、神愤=AOE，均可能波及主公
+}
 function hasTao(p) {
   if (!p) return false;
   const all = [...(p.hand || []), ...Object.values(p.equips || {}).filter(Boolean)];
@@ -162,6 +196,11 @@ Game.prototype.executeAction = async function (p, act) {
           let rel = 'neutral';
           try { rel = ai && ai.relation ? ai.relation(q) : 'neutral'; } catch (e) { rel = 'neutral'; }
           if (rel === 'enemy') onAnyEnemy = true;
+          if (q.role === 'loyalist') {
+            b.ren.loyalTargets++;
+            if (rel === 'enemy') b.ren.loyalEnemyTargets++;
+            try { if (ai && ai.inferred && ai.inferred(q.seat) === 'friend') b.ren.loyalInferredFriendTargets++; } catch (e) { /* ignore */ }
+          }
           if (q.role === 'rebel') {
             onTrueRebel = true;
             let infRebel = false;
@@ -188,6 +227,76 @@ Game.prototype.executeAction = async function (p, act) {
             rn.firstTurnSum += this.turnCount;
             rn.firstTurnCount++;
           }
+        }
+      }
+    }
+    // ---- B1 硬要求：反贼清空前，内奸对主公的单体敌意行为（要求 1、2 必须 0 违规） ----
+    if (p.role === 'renegade' && this.players[this.lordSeat]) {
+      const lordP = this.players[this.lordSeat];
+      const rb = aliveByRole(this, ['rebel']);
+      const lc = aliveByRole(this, ['lord', 'loyalist']);
+      const cardT = act.kind === 'card' ? (act.as || '') : null;
+      const skillT = act.kind === 'skill' ? (act.skill || '') : null;
+      const name = cardT || skillT || '';
+      const targets = Array.isArray(act.targets) ? act.targets : [];
+      const hitsLord = targets.indexOf(this.lordSeat) >= 0;
+      const hostile = (cardT && LORD_HOSTILE_CARD.has(cardT)) || (skillT && LORD_HOSTILE_SKILL.has(skillT));
+      const groupAoe = GROUP_AOE.has(name);
+      const rl = b.renLord;
+      // 拆/顺若是在帮主公拆判定区的乐/兵/闪电，属于协助（AI 取牌逻辑会拿走判定牌），
+      // 单独计数后从敌意口径排除；即使随后被无懈抵消，也按同一意图处理。
+      const cleanupIntent = hostile && hitsLord && (cardT === 'guohe' || cardT === 'shunshou') &&
+        Array.isArray(lordP.judges) && lordP.judges.some((c) => c && JUDGE_HARM.has(c.name));
+      if (cleanupIntent) rl.judgeCleanup++;
+      if (lordP && lordP.alive && rb > 0 && !cleanupIntent) {
+        if (lordP.hp > 2 && lc <= rb) {
+          // 要求 1：主公体力 >2 且主忠人数不多于反贼 → 不得有任何单体敌意行为
+          if (groupAoe) {
+            rl.req1Aoe++;
+            const sid = (act.subcards || [])[0];
+            const used = sid == null ? null : ((p.hand || []).find((c) => c && c.id === sid) || Object.values(p.equips || {}).find((c) => c && c.id === sid));
+            if (aoeHitsLord(lordP, name, used ? used.color : null)) rl.req1AoeHitLord++;
+          } else if (hitsLord && hostile) {
+            rl.req1Violations++;
+            if (rl.req1Seeds.length < 20) rl.req1Seeds.push({ seed: b.seed, turn: this.turnCount, action: name, lordHp: lordP.hp, lc, rb });
+          }
+        } else if (lc > rb) {
+          // 要求 2：主忠人数多于反贼 → 只能控制、不能伤害，且主公体力 ≥3
+          if (groupAoe) {
+            rl.req2Aoe++;
+            const sid2 = (act.subcards || [])[0];
+            const used2 = sid2 == null ? null : ((p.hand || []).find((c) => c && c.id === sid2) || Object.values(p.equips || {}).find((c) => c && c.id === sid2));
+            if (aoeHitsLord(lordP, name, used2 ? used2.color : null)) rl.req2AoeHitLord++;
+          }
+          if (hitsLord && hostile) {
+            rl.req2Actions++;
+            const dmg = (cardT && LORD_DAMAGE_CARD.has(cardT)) || (skillT && LORD_DAMAGE_SKILL.has(skillT));
+            if (dmg) {
+              rl.req2DamageViolations++;
+              if (rl.req2Seeds.length < 20) rl.req2Seeds.push({ seed: b.seed, turn: this.turnCount, action: name, kind: 'damage', lordHp: lordP.hp, lc, rb });
+            } else if (lordP.hp >= 3) rl.req2Control++;
+            else {
+              rl.req2LowHpViolations++;
+              if (rl.req2Seeds.length < 20) rl.req2Seeds.push({ seed: b.seed, turn: this.turnCount, action: name, kind: 'control_lowhp', lordHp: lordP.hp, lc, rb });
+            }
+          }
+        } else if (hitsLord && hostile && !groupAoe) {
+          // 其余窗口（主公 ≤2 血且主忠不占优）：不属 B1 两条，单独记录便于报告解释
+          rl.otherLordHostile++;
+        }
+      }
+    }
+    // 补充：反贼清空前，主公 AI 对内奸实际做出的敌意行动（玩家视角的“被怀疑”）
+    if (p.role === 'lord' && this.players[this.lordSeat] && aliveRebels(this) > 0) {
+      const renP = this.players.find((x) => x.alive && x.role === 'renegade');
+      if (renP) {
+        const cardT = act.kind === 'card' ? (act.as || '') : null;
+        const skillT = act.kind === 'skill' ? (act.skill || '') : null;
+        const targets = Array.isArray(act.targets) ? act.targets : [];
+        const hostile = (cardT && LORD_HOSTILE_CARD.has(cardT)) || (skillT && LORD_HOSTILE_SKILL.has(skillT));
+        if (hostile && targets.indexOf(renP.seat) >= 0) {
+          b.renLord.lordHostileOnRen++;
+          if (b.renLord.lordHostileOnRen === 1) b.renLord.lordHostileOnRenGames++;
         }
       }
     }
@@ -301,6 +410,7 @@ Game.prototype.kill = async function (p, source) {
 const origTakeTurn = Game.prototype.takeTurn;
 Game.prototype.takeTurn = async function () {
   const b = this._balance;
+  const turnBefore = this.turnCount;
   if (b) {
     const p = this.players[this.currentSeat];
     if (p && p.alive && p.role === 'renegade' && aliveRebels(this) > 0) {
@@ -309,9 +419,39 @@ Game.prototype.takeTurn = async function () {
     }
   }
   const r = await origTakeTurn.call(this);
-  if (b && !this.over) sampleInference(this);
+  if (b && !this.over) {
+    sampleInference(this);
+    sampleLordJudge(this, turnBefore);
+  }
   return r;
 };
+
+// B1 要求 3：反贼清空之前，主公 AI 把内奸判 enemy 的回合占比 / 首次判 enemy 回合。
+// 只在主公自己的回合真正执行后采样（跳回合/阵亡不算），relation 与 inferred 分开记录。
+function sampleLordJudge(g, turnBefore) {
+  const b = g._balance;
+  if (!b) return;
+  if (g.turnCount === turnBefore) return; // 本回合被跳过（翻面/已阵亡）
+  const lord = g.players[g.lordSeat];
+  if (!lord || !lord.alive || lord.role !== 'lord') return;
+  if (aliveRebels(g) <= 0) return;
+  const ren = g.players.find((x) => x.alive && x.role === 'renegade');
+  const ai = g.agents && g.agents[lord.seat];
+  if (!ren || !ai) return;
+  const rl = b.renLord;
+  rl.lordTurns++;
+  let rel = 'neutral', inf = 'neutral';
+  try { rel = ai.relation ? ai.relation(ren) : 'neutral'; } catch (e) { rel = 'neutral'; }
+  try { inf = ai.inferred ? ai.inferred(ren.seat) : 'neutral'; } catch (e) { inf = 'neutral'; }
+  if (rel === 'enemy') {
+    rl.lordEnemyTurns++;
+    if (rl.lordFirstEnemyTurn == null) rl.lordFirstEnemyTurn = g.turnCount;
+  }
+  if (inf === 'enemy') {
+    rl.lordInferEnemyTurns++;
+    if (rl.lordFirstInferEnemyTurn == null) rl.lordFirstInferEnemyTurn = g.turnCount;
+  }
+}
 
 function sampleInference(g) {
   const b = g._balance;
@@ -360,6 +500,16 @@ function newBench(mode, seed) {
       firstTurn: null, firstTurnSum: 0, firstTurnCount: 0,
       firstRebelTurn: null, firstRebelTurnSum: 0, firstRebelTurnCount: 0,
       firstAction: null, firstActionSum: 0, firstActionCount: 0,
+      loyalTargets: 0, loyalEnemyTargets: 0, loyalInferredFriendTargets: 0,
+    },
+    // B1 硬要求：内奸→主公 / 主公判内奸
+    renLord: {
+      req1Violations: 0, req1Seeds: [], req1Aoe: 0, req1AoeHitLord: 0, judgeCleanup: 0, req2Aoe: 0, req2AoeHitLord: 0,
+      req2Actions: 0, req2Control: 0, req2DamageViolations: 0, req2LowHpViolations: 0, req2Seeds: [],
+      otherLordHostile: 0,
+      lordTurns: 0, lordEnemyTurns: 0, lordFirstEnemyTurn: null,
+      lordInferEnemyTurns: 0, lordFirstInferEnemyTurn: null,
+      lordHostileOnRen: 0, lordHostileOnRenGames: 0,
     },
     _curEp: null,
   };
@@ -472,6 +622,16 @@ function summarize() {
     firstTurnSum: 0, firstTurnCount: 0,
     firstRebelTurnSum: 0, firstRebelTurnCount: 0,
     firstActionSum: 0, firstActionCount: 0,
+    loyalTargets: 0, loyalEnemyTargets: 0, loyalInferredFriendTargets: 0,
+  };
+  const renLord = {
+    req1Violations: 0, req1Aoe: 0, req1AoeHitLord: 0, req1Seeds: [], judgeCleanup: 0, req2Aoe: 0, req2AoeHitLord: 0,
+    req2Actions: 0, req2Control: 0, req2DamageViolations: 0, req2LowHpViolations: 0, req2Seeds: [],
+    otherLordHostile: 0,
+    lordTurns: 0, lordEnemyTurns: 0,
+    lordFirstEnemySum: 0, lordFirstEnemyGames: 0,
+    lordInferEnemyTurns: 0, lordFirstInferEnemySum: 0, lordFirstInferEnemyGames: 0,
+    lordHostileOnRen: 0, lordHostileOnRenGames: 0,
   };
   for (const r of results) {
     if (r.winner === 'lord' || r.winner === 'rebel' || r.winner === 'renegade') wins[r.winner]++; else wins.draw++;
@@ -520,6 +680,19 @@ function summarize() {
     ren.inferredRebelActions += rn.inferredRebelActions || 0;
     ren.enemyActions += rn.enemyActions || 0;
     ren.otherEnemyActions += rn.otherEnemyActions || 0;
+    ren.loyalTargets += rn.loyalTargets || 0;
+    ren.loyalEnemyTargets += rn.loyalEnemyTargets || 0;
+    ren.loyalInferredFriendTargets += rn.loyalInferredFriendTargets || 0;
+    // B1
+    const rl = b.renLord || {};
+    for (const k of ['req1Violations', 'req1Aoe', 'req1AoeHitLord', 'judgeCleanup', 'req2Aoe', 'req2AoeHitLord', 'req2Actions', 'req2Control', 'req2DamageViolations', 'req2LowHpViolations', 'otherLordHostile', 'lordTurns', 'lordEnemyTurns', 'lordInferEnemyTurns', 'lordHostileOnRen', 'lordHostileOnRenGames']) {
+      renLord[k] += rl[k] || 0;
+    }
+    for (const key of ['req1Seeds', 'req2Seeds']) {
+      if (Array.isArray(rl[key]) && rl[key].length && renLord[key].length < 30) renLord[key].push(...rl[key].slice(0, 3));
+    }
+    if (rl.lordFirstEnemyTurn != null) { renLord.lordFirstEnemySum += rl.lordFirstEnemyTurn; renLord.lordFirstEnemyGames++; }
+    if (rl.lordFirstInferEnemyTurn != null) { renLord.lordFirstInferEnemySum += rl.lordFirstInferEnemyTurn; renLord.lordFirstInferEnemyGames++; }
   }
   const avg = arr => arr.length ? +(arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(2) : null;
   const lordHist = {};
@@ -565,6 +738,35 @@ function summarize() {
       firstRebelTurnGames: ren.firstRebelTurnCount,
       firstActionAvg: ren.firstActionCount ? +(ren.firstActionSum / ren.firstActionCount).toFixed(2) : null,
       firstActionGames: ren.firstActionCount,
+      loyalTargets: ren.loyalTargets,
+      loyalEnemyTargets: ren.loyalEnemyTargets,
+      loyalInferredFriendTargets: ren.loyalInferredFriendTargets,
+    },
+    renLord: {
+      req1Violations: renLord.req1Violations,
+      req1Aoe: renLord.req1Aoe,
+      req1AoeHitLord: renLord.req1AoeHitLord,
+      judgeCleanup: renLord.judgeCleanup,
+      req2Aoe: renLord.req2Aoe,
+      req2AoeHitLord: renLord.req2AoeHitLord,
+      req1Seeds: renLord.req1Seeds,
+      req2Actions: renLord.req2Actions,
+      req2Control: renLord.req2Control,
+      req2DamageViolations: renLord.req2DamageViolations,
+      req2LowHpViolations: renLord.req2LowHpViolations,
+      req2Seeds: renLord.req2Seeds,
+      otherLordHostile: renLord.otherLordHostile,
+      lordTurns: renLord.lordTurns,
+      lordEnemyTurns: renLord.lordEnemyTurns,
+      lordEnemyRate: pct(renLord.lordEnemyTurns, renLord.lordTurns),
+      lordFirstEnemyTurnAvg: renLord.lordFirstEnemyGames ? +(renLord.lordFirstEnemySum / renLord.lordFirstEnemyGames).toFixed(2) : null,
+      lordFirstEnemyGames: renLord.lordFirstEnemyGames,
+      lordInferEnemyTurns: renLord.lordInferEnemyTurns,
+      lordInferEnemyRate: pct(renLord.lordInferEnemyTurns, renLord.lordTurns),
+      lordFirstInferEnemyTurnAvg: renLord.lordFirstInferEnemyGames ? +(renLord.lordFirstInferEnemySum / renLord.lordFirstInferEnemyGames).toFixed(2) : null,
+      lordFirstInferEnemyGames: renLord.lordFirstInferEnemyGames,
+      lordHostileOnRen: renLord.lordHostileOnRen,
+      lordHostileOnRenGames: renLord.lordHostileOnRenGames,
     },
     inference: { accuracy: pct(inferCorrect, inferTotal), correct: inferCorrect, total: inferTotal, byCamp: Object.fromEntries(Object.entries(inferByCamp).map(([k, v]) => [k, { accuracy: pct(v.correct, v.total), correct: v.correct, total: v.total }])) },
     renegadeLastTwo: { rate: pct(renegadeLastTwo, n), count: renegadeLastTwo },
@@ -593,6 +795,10 @@ if (JSON_OUT) {
   const rc = s.rescueClass;
   console.log(`救主分类：机会 ${rc.opportunities}（内奸有桃且场上>2人）= 救起 ${rc.saved} / 类2先被救 ${rc.cat2} / 类3违规 ${rc.cat3} / 类4其他 ${rc.cat4} ${JSON.stringify(rc.cat4Reasons)}；类1仅剩2人 ${rc.cat1}，内奸无桃 ${rc.skippedNoTao}，内奸已死 ${rc.skippedRenDead}；被询问>2人 ${rc.asksGt2} 次（出桃 ${rc.asksGt2Saved}/未出 ${rc.asksGt2Passed}），≤2人 ${rc.asksLe2} 次（出桃 ${rc.asksLe2Saved}）`);
   console.log(`内奸压反：每回合 ${s.ren.perTurn} 次（伤害 ${s.ren.damagePerTurn} / 削弱 ${s.ren.weakenPerTurn}；推断反贼 ${s.ren.inferredRebelPerTurn}；真反贼 ${s.ren.trueRebelPerTurn}），首次出手第 ${s.ren.firstTurnAvg} 回合，首次主动出手第 ${s.ren.firstActionAvg} 回合，首次压反第 ${s.ren.firstRebelTurnAvg} 回合，有出手 ${s.ren.gamesWithAction}/${s.games}`);
+  console.log(`内奸削弱忠臣：对真忠臣出手 ${s.ren.loyalTargets} 次（其中关系=enemy ${s.ren.loyalEnemyTargets}，推断 friend ${s.ren.loyalInferredFriendTargets}）`);
+  const lr = s.renLord;
+  console.log(`B1 内奸→主公：要求1 违规 ${lr.req1Violations} 次（窗口=主公>2血且主忠≤反贼；群体锦囊 ${lr.req1Aoe} 次，其中命中主公 ${lr.req1AoeHitLord}；协助拆判定 ${lr.judgeCleanup} 次已排除）；要求2 控制 ${lr.req2Control} 次 / 伤害违规 ${lr.req2DamageViolations} / 低血违规 ${lr.req2LowHpViolations} / 群体锦囊 ${lr.req2Aoe} 次（命中 ${lr.req2AoeHitLord}）；其余窗口 ${lr.otherLordHostile}`);
+  console.log(`B1 主公判内奸：判 enemy ${lr.lordEnemyTurns}/${lr.lordTurns} 回合 (${lr.lordEnemyRate}%)，首次第 ${lr.lordFirstEnemyTurnAvg} 回合（${lr.lordFirstEnemyGames} 局）；推断 enemy ${lr.lordInferEnemyTurns}/${lr.lordTurns} (${lr.lordInferEnemyRate}%)，首次第 ${lr.lordFirstInferEnemyTurnAvg} 回合（${lr.lordFirstInferEnemyGames} 局）；主公对内奸敌意行动 ${lr.lordHostileOnRen} 次 / ${lr.lordHostileOnRenGames} 局`);
   console.log(`推断：${s.inference.accuracy}% (${s.inference.correct}/${s.inference.total})，按阵营 ${JSON.stringify(s.inference.byCamp)}`);
   console.log(`内奸最后两人存活：${s.renegadeLastTwo.rate}% (${s.renegadeLastTwo.count}/${s.games})，平均名次 ${s.renegadeRank.avg}`);
   console.log(`首次推断：平均第 ${s.firstJudge.avgTurn} 回合，分布 ${JSON.stringify(s.firstJudge.histogram)}，按阵营 ${JSON.stringify(s.firstJudge.byCampAvg)}`);
