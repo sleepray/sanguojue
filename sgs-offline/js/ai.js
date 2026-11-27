@@ -207,10 +207,10 @@
       const single8pWait = g.mode === '8p' && !g.dualMode;
       if (this.style === 'rebel_hidden') {
         if (pressure >= 3) return false;      // 队友已形成压制
-        return g.turnCount < (single8pWait ? 14 : 10) && lord.hp >= 3;
+        return g.turnCount < (single8pWait ? 16 : 10) && lord.hp >= 3;
       }
       if (pressure >= 2) return false;
-      return g.turnCount < (single8pWait ? 12 : 8) && lord.hp >= 3;
+      return g.turnCount < (single8pWait ? 14 : 8) && lord.hp >= 3;
     }
     // 暗忠：前两回合、主公血线安全时不主动暴露攻击性
     loyalHiddenDelay(q) {
