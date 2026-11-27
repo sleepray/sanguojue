@@ -60,6 +60,15 @@
       renegade: [['ren_loyal', 45], ['ren_neutral', 55]],
     },
   };
+  // 8p 单将专用风格分布：8p 是 4 反贼对 1 主公的非对称局，
+  // 若三档使用不同的风格分布，会改变阵营偏向（实测 hard 的反贼 50% 潜伏比 normal 低 1~2pp 主公方胜率）。
+  // 因此 8p 单将三档统一用这一套分布，档位强弱只由 LEVELS 参数决定。
+  const STYLE_TABLE_8P_SINGLE = {
+    rebel: [['rebel_aggressive', 25], ['rebel_hidden', 75]],
+    loyalist: [['loyal_open', 95], ['loyal_hidden', 5]],
+    lord: [['lord_active', 90], ['lord_steady', 10]],
+    renegade: [['ren_loyal', 90], ['ren_neutral', 10]],
+  };
   // 难度/模式微调：5p 与 8p 的反贼压力不同，只在 easy/hard 的分布上做小幅校正；
   // 风格仍由 seed+座位确定性抽取，不读取任何隐藏信息。
   const STYLE_MODE_OVERRIDE = {
@@ -137,8 +146,9 @@
       if (this.style) return this.style;
       const p = this.p;
       if (!p || !p.role) return 'default';
-      const table = STYLE_TABLE[this.levelName] || STYLE_TABLE.normal;
-      const ov = STYLE_MODE_OVERRIDE[this.levelName] && STYLE_MODE_OVERRIDE[this.levelName][this.game.mode];
+      const single8p = this.game.mode === '8p' && !this.game.dualMode;
+      const table = single8p ? STYLE_TABLE_8P_SINGLE : (STYLE_TABLE[this.levelName] || STYLE_TABLE.normal);
+      const ov = single8p ? null : (STYLE_MODE_OVERRIDE[this.levelName] && STYLE_MODE_OVERRIDE[this.levelName][this.game.mode]);
       const list = (ov && ov[p.role]) || table[p.role];
       if (!list || !list.length) { this.style = 'default'; return this.style; }
       const roll = styleHash(this.game.seed, this.seat, p.role) % 100;
