@@ -22,6 +22,7 @@
  *   B14 推断忠臣必须有公开行为证据（无证据不削弱）
  *   B15 均势时保存自己：实力接近时对忠臣/反贼都不用控制牌
  *   B16 推断忠臣门槛单将比双将更严（2 次 vs 3 次打已判定反贼）
+ *   B17 B5 口径：要求 1 窗口内主公判定区没有乐/兵/闪电时不对主公拆/顺，有则优先取判定牌
  *
  * 用例全部通过真实引擎对象 + AI 公开信息接口构造，不注入未公开身份给 AI；
  * 统计口径允许读真实 role，但 AI 代码路径只调用 relation()/targetValue()/choosePeachResponse()。
@@ -323,6 +324,30 @@ function lebuCtx(g) {
   const sInf = s.ai.inferredLoyalist(s.loyal);
   t('B16', '推断忠臣门槛单将比双将更严（2 次打已判定反贼：双将算、单将不算）', dInf === true && sInf === false,
     `2 次打已判定反贼 → 双将推断忠臣=${dInf}（门槛 2），单将推断忠臣=${sInf}（门槛 3）`);
+}
+
+// ---------- B17 B5 口径：拆/顺对主公只能拿判定区的牌 ----------
+{
+  const g = mkGame('5p', 7016);
+  const lord = g.players.find((p) => p.role === 'lord');
+  const ren = g.players.find((p) => p.role === 'renegade');
+  lord.hp = 4; // 要求 1 窗口：主公 >2 血、2 对 2
+  lord.judges = [];
+  const ai = new SGS.AI(g, ren.seat, { speed: 0 });
+  const guoheCtx = { card: g.makeCard('guohe', 'spade', 3, ++cardId), color: 'black', nature: 'normal', a: {} };
+  const vNoJudge = ai.targetValue(lord, 'guohe', guoheCtx);
+  const lebuCard = g.makeCard('lebu', 'spade', 6, ++cardId);
+  lebuCard.type = 'delayed';
+  lord.judges = [lebuCard];
+  const vJudge = ai.targetValue(lord, 'guohe', guoheCtx);
+  const pick = ai.chooseCardFrom({
+    type: 'chooseCardFrom', player: g.players[ren.seat], target: lord,
+    choices: [{ zone: 'hand', count: 2 }, { zone: 'judge', card: lebuCard }],
+    reason: '过河拆桥：选择弃置一张牌',
+  });
+  t('B17', 'B5 口径：判定区没有乐/兵/闪电时不对主公拆/顺，有则优先取判定牌',
+    vNoJudge <= 0 && vJudge > 0 && !!pick && pick.zone === 'judge',
+    `判定区空：拆价值=${vNoJudge}（应<=0）；判定区有乐：拆价值=${vJudge}（应>0），实际取牌区域=${pick && pick.zone}`);
 }
 
 // ---------- 汇总 ----------
