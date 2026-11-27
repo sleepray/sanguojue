@@ -10,9 +10,14 @@
  *   B4 主忠占优时，5p 内奸不再一律压反
  *   B5 反贼清空后，内奸不攻击主公
  *   B6 只剩主公和内奸时，内奸全力攻击主公
- * 附加护栏：
- *   B7 8p 内奸对反贼仍一律压反（本轮不改 8p）
- *   B8 5p 双将内奸用控制牌压制主公（双将专属策略）
+ * 附加护栏（1.1.0 平衡第二轮）：
+ *   B7 8p 内奸对反贼仍一律压反
+ *   B8 硬要求 1：5p 均势（主公 >2 血）时，内奸不得对主公使用杀/乐/兵/拆/顺/决斗
+ *   B9 硬要求 2：主忠领先且主公 ≥3 血只能控制、主公 ≤2 血连控制也不行、任何窗口不造成伤害
+ *   B10 主忠领先时，内奸会削弱“救过主公”的推断忠臣（公开信息推断）
+ *   B11 硬要求 2：5p 内奸在主忠领先时不使用会波及主公的群体锦囊
+ *   B12 8p 单将三档使用同一套专用风格分布（不再按难度改阵营偏向）
+ *   B13 8p 双将仍走原难度风格表（专用表不误伤双将）
  *
  * 用例全部通过真实引擎对象 + AI 公开信息接口构造，不注入未公开身份给 AI；
  * 统计口径允许读真实 role，但 AI 代码路径只调用 relation()/targetValue()/choosePeachResponse()。
@@ -144,17 +149,125 @@ function lebuCtx(g) {
   t('B7', '8p 内奸对反贼仍一律压反（本轮不改 8p）', rel === 'enemy' && vSha > 0, `关系=${rel}，杀价值=${vSha}`);
 }
 
-// ---------- B8 5p 双将：内奸用控制牌压制主公 ----------
+// ---------- B8 硬要求 1：5p 均势（2v2、主公 >2 血）不碰主公 ----------
 {
-  const g = mkGame('5p', 7006, true);
+  const g = mkGame('5p', 7007);
   const lord = g.players.find((p) => p.role === 'lord');
   const ren = g.players.find((p) => p.role === 'renegade');
+  lord.hp = 4; // 主公体力 >2，且 5p 开局就是 2 对 2
+  lord.judges = [];
+  const ai = new SGS.AI(g, ren.seat, { speed: 0 });
+  const vals = {
+    sha: ai.targetValue(lord, 'sha', shaCtx(g)),
+    juedou: ai.targetValue(lord, 'juedou', { card: g.makeCard('juedou', 'spade', 1, ++cardId), color: 'black', nature: 'normal', a: {} }),
+    bingliang: ai.targetValue(lord, 'bingliang', { card: g.makeCard('bingliang', 'spade', 10, ++cardId), color: 'black', nature: 'normal', a: {} }),
+    lebu: ai.targetValue(lord, 'lebu', lebuCtx(g)),
+    guohe: ai.targetValue(lord, 'guohe', { card: g.makeCard('guohe', 'spade', 3, ++cardId), color: 'black', nature: 'normal', a: {} }),
+    shunshou: ai.targetValue(lord, 'shunshou', { card: g.makeCard('shunshou', 'spade', 3, ++cardId), color: 'black', nature: 'normal', a: {} }),
+  };
+  const ok = Object.values(vals).every((v) => v <= 0);
+  t('B8', '硬要求1：5p 均势（主公>2血）内奸不对主公出手', ok,
+    `主公4血/2对2：${JSON.stringify(vals)}（全部必须 <=0）`);
+}
+
+// ---------- B9 硬要求 2：主忠领先时的控制/伤害边界 ----------
+{
+  const g = mkGame('5p', 7008, true);
+  const lord = g.players.find((p) => p.role === 'lord');
+  const rebels = g.players.filter((p) => p.role === 'rebel');
+  const ren = g.players.find((p) => p.role === 'renegade');
+  rebels[1].alive = false; rebels[1].revealed = true; // 反贼剩1 / 主忠2 → 主忠领先
+  lord.judges = [];
+  const ai = new SGS.AI(g, ren.seat, { speed: 0 });
+  lord.hp = 4;
+  const atkHigh = {
+    sha: ai.targetValue(lord, 'sha', shaCtx(g)),
+    juedou: ai.targetValue(lord, 'juedou', { card: g.makeCard('juedou', 'spade', 1, ++cardId), color: 'black', nature: 'normal', a: {} }),
+  };
+  const ctrlHigh = {
+    lebu: ai.targetValue(lord, 'lebu', lebuCtx(g)),
+    bingliang: ai.targetValue(lord, 'bingliang', { card: g.makeCard('bingliang', 'spade', 10, ++cardId), color: 'black', nature: 'normal', a: {} }),
+  };
+  lord.hp = 2;
+  const ctrlLow = {
+    lebu: ai.targetValue(lord, 'lebu', lebuCtx(g)),
+    bingliang: ai.targetValue(lord, 'bingliang', { card: g.makeCard('bingliang', 'spade', 10, ++cardId), color: 'black', nature: 'normal', a: {} }),
+    guohe: ai.targetValue(lord, 'guohe', { card: g.makeCard('guohe', 'spade', 3, ++cardId), color: 'black', nature: 'normal', a: {} }),
+  };
+  const ok = atkHigh.sha <= 0 && atkHigh.juedou <= 0 && ctrlHigh.lebu > 0 && ctrlHigh.bingliang > 0
+    && ctrlLow.lebu <= 0 && ctrlLow.bingliang <= 0 && ctrlLow.guohe <= 0;
+  t('B9', '硬要求2：主忠领先只能控制、主公≤2血不控制、从不伤害', ok,
+    `主公4血 攻击=${JSON.stringify(atkHigh)} 控制=${JSON.stringify(ctrlHigh)}；主公2血 控制=${JSON.stringify(ctrlLow)}`);
+}
+
+// ---------- B10 主忠领先时削弱推断忠臣 ----------
+{
+  const g = mkGame('5p', 7009);
+  const lord = g.players.find((p) => p.role === 'lord');
+  const loyal = g.players.find((p) => p.role === 'loyalist');
+  const rebels = g.players.filter((p) => p.role === 'rebel');
+  const ren = g.players.find((p) => p.role === 'renegade');
+  rebels[1].alive = false; rebels[1].revealed = true; // 主忠 2 / 反贼 1，主忠领先
   lord.hp = 4;
   const ai = new SGS.AI(g, ren.seat, { speed: 0 });
-  const vLebu = ai.targetValue(lord, 'lebu', lebuCtx(g));
-  const vBing = ai.targetValue(lord, 'bingliang', { card: g.makeCard('bingliang', 'spade', 10, ++cardId), color: 'black', nature: 'normal', a: {} });
-  const vSha = ai.targetValue(lord, 'sha', shaCtx(g));
-  t('B8', '5p 双将内奸用控制牌压制主公（不直接击杀）', vLebu > 0 && vBing > 0 && vSha <= 0, `对主：乐=${vLebu}，兵粮=${vBing}，杀=${vSha}`);
+  // 只通过公开事件（忠臣救主公）让内奸推断出忠臣，不直接读身份
+  ai.observePublicEvent({ kind: 'rescue', seat: loyal.seat, dyingSeat: lord.seat, phase: 'save' });
+  ai.observePublicEvent({ kind: 'rescue', seat: loyal.seat, dyingSeat: lord.seat, phase: 'save' });
+  const inf = ai.inferred(loyal.seat);
+  const rel = ai.relation(loyal);
+  const vSha = ai.targetValue(loyal, 'sha', shaCtx(g));
+  t('B10', '主忠领先时内奸削弱推断忠臣', inf === 'friend' && rel === 'enemy' && vSha > 0,
+    `公开救主两次 → 推断=${inf}，关系=${rel}，杀价值=${vSha}`);
+}
+
+// ---------- B11 硬要求 2：主忠领先时不放波及主公的 AOE ----------
+{
+  const g = mkGame('5p', 7010);
+  const lord = g.players.find((p) => p.role === 'lord');
+  const rebels = g.players.filter((p) => p.role === 'rebel');
+  const ren = g.players.find((p) => p.role === 'renegade');
+  rebels[1].alive = false; rebels[1].revealed = true;
+  lord.hp = 4; lord.judges = [];
+  const ai = new SGS.AI(g, ren.seat, { speed: 0 });
+  const vNanman = ai.scoreAoe('nanman', 'black');
+  const vWanjian = ai.scoreAoe('wanjian', 'red');
+  t('B11', '硬要求2：主忠领先时内奸不放会波及主公的 AOE', vNanman === 0 && vWanjian === 0,
+    `南蛮=${vNanman}，万箭=${vWanjian}（均应为 0）`);
+}
+
+// ---------- B12 8p 单将专用风格分布 ----------
+{
+  const allowed = {
+    rebel: ['rebel_aggressive', 'rebel_hidden'],
+    loyalist: ['loyal_open', 'loyal_hidden'],
+    lord: ['lord_active', 'lord_steady'],
+    renegade: ['ren_loyal', 'ren_neutral'],
+  };
+  const bad = [];
+  let ok = true;
+  for (const level of ['easy', 'normal', 'hard']) {
+    const g = mkGame('8p', 7011);
+    g.players.forEach((p, i) => {
+      const ai = new SGS.AI(g, i, { speed: 0, level });
+      const st = ai.ensureStyle();
+      if (!allowed[p.role] || allowed[p.role].indexOf(st) < 0) { ok = false; bad.push(`${level}:${p.role}=${st}`); }
+    });
+  }
+  t('B12', '8p 单将三档使用同一套专用风格分布', ok, ok ? '三档抽取到的风格都在专用表内（无反贼 watch）' : bad.join(','));
+}
+
+// ---------- B13 8p 双将仍走原难度风格表 ----------
+{
+  let sawWatch = false;
+  for (let seed = 7012; seed < 7072 && !sawWatch; seed++) {
+    const g = mkGame('8p', seed, true);
+    g.players.forEach((p, i) => {
+      if (p.role !== 'rebel') return;
+      const ai = new SGS.AI(g, i, { speed: 0, level: 'easy' });
+      if (ai.ensureStyle() === 'rebel_watch') sawWatch = true;
+    });
+  }
+  t('B13', '8p 双将仍按难度抽取风格（专用表不误伤双将）', sawWatch, sawWatch ? '双将 easy 反贼抽到了 rebel_watch' : '60 个 seed 内未抽到 rebel_watch');
 }
 
 // ---------- 汇总 ----------
