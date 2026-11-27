@@ -3898,6 +3898,11 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 #screen-game .seat-dim > *:not(.seat-distance):not(.seat-target-order) {
   filter: brightness(.45) saturate(.55);
 }
+/* V8：不可选座位变暗只作用内容层，身份珠/势力珠/热区保持原色（任务 6 规则） */
+#screen-game .seat-dim > .seat-role,
+#screen-game .seat-dim > .seat-kingdom,
+#screen-game .seat-dim > .role-hit,
+#screen-game .seat-dim .seat-role .role-hit { filter: none !important; }
 #screen-game .seat-distance {
   left: 0; right: auto; top: 0; bottom: auto; transform: none;
   font-size: 9px; padding: 0 4px; line-height: 12px; z-index: 9;
@@ -4515,7 +4520,7 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
    被选中时隐藏，把座位中心让给目标序号。 */
 @media (max-height: 640px) {
   #screen-game .seat .seat-distance {
-    left: -2px; right: auto; top: 50%; bottom: auto;
+    left: -2px; right: auto; top: calc(50% - 8px); bottom: auto;
     transform: translateY(-50%);
     writing-mode: vertical-rl; text-orientation: upright;
     width: 12px; height: auto; max-width: none;

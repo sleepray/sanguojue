@@ -934,6 +934,97 @@ async function runSkillMatrixScene(page, vp, mode, scene, whitelist) {
   return { issues: issues, beadAudit: [], idle: { idle: true, residue: [] }, skillMatrix: matrix };
 }
 
+/* V8（复核3）：选目标态瞄准线断言。
+ * - 序号圆中心 elementFromPoint 必须命中序号自己；
+ * - 瞄准线（贝塞尔采样 80 点）不得穿过目标名字条 / 目标序号圆 / 任一武将脸；
+ * - picked/hover/candidate 外线必须有箭头；手机线宽约 5px、序号 20px；
+ * - 起点在自己立绘上边缘中点；借刀两目标必须同时选中。
+ */
+function auditAimState(opts) {
+  const out = [];
+  const R = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+  const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; };
+  const inter = (a, b) => a && b && a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5;
+  const layer = document.getElementById('aim-layer');
+  if (!layer) return [['P1', '瞄准线层缺失', '#aim-layer', '']];
+  const lr = layer.getBoundingClientRect();
+  const paths = Array.from(layer.querySelectorAll('path'));
+  const picked = Array.from(document.querySelectorAll('#seats .seat.seat-picked'));
+  const allSeats = Array.from(document.querySelectorAll('#seats .seat')).filter(vis);
+  picked.forEach((seat) => {
+    const order = seat.querySelector('.seat-target-order');
+    if (!order || !vis(order)) { out.push(['P1', '选目标态序号不可见', '#seats .seat-target-order', 'seat=' + seat.dataset.seat + ' phase=' + opts.phase]); return; }
+    const or = R(order), cx = (or.l + or.r) / 2, cy = (or.t + or.b) / 2;
+    const hit = document.elementFromPoint(cx, cy);
+    if (!(hit && (hit === order || order.contains(hit)))) out.push(['P1', '目标序号中心被遮挡', '#seats .seat[data-seat="' + seat.dataset.seat + '"] .seat-target-order', 'hit=' + (hit ? (hit.className || hit.tagName) : 'null') + ' phase=' + opts.phase]);
+    const name = seat.querySelector('.seat-name');
+    if (name && vis(name) && inter(or, R(name))) out.push(['P1', '目标序号压名字条', '#seats .seat[data-seat="' + seat.dataset.seat + '"]', 'phase=' + opts.phase]);
+    if (innerHeight <= 640) {
+      const sr = R(seat);
+      const face = { l: sr.l + sr.w * 0.2, r: sr.l + sr.w * 0.8, t: sr.t + sr.h * 0.15, b: sr.t + sr.h * 0.7 };
+      if (inter(or, face)) out.push(['P1', '手机目标序号压立绘', '#seats .seat[data-seat="' + seat.dataset.seat + '"]', 'phase=' + opts.phase + ' order=' + JSON.stringify(or)]);
+      if (or.w < 18 || or.w > 22) out.push(['P2', '手机目标序号尺寸非 20px', '#seats .seat-target-order', or.w.toFixed(1) + 'px phase=' + opts.phase]);
+    }
+  });
+  const samplesOf = (d) => {
+    const m = /^M\s*(-?[\d.]+)\s+(-?[\d.]+)\s+Q\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)$/.exec(String(d || '').trim());
+    if (!m) return null;
+    const v = m.slice(1).map(Number);
+    const pts = [];
+    for (let i = 0; i <= 80; i++) { const t = i / 80, mt = 1 - t; pts.push([mt * mt * v[0] + 2 * mt * t * v[2] + t * t * v[4], mt * mt * v[1] + 2 * mt * t * v[3] + t * t * v[5]]); }
+    return pts;
+  };
+  paths.forEach((p) => {
+    const cls = String(p.getAttribute('class') || '');
+    const local = samplesOf(p.getAttribute('d'));
+    if (!local) return;
+    const vpts = local.map((xy) => [lr.left + xy[0], lr.top + xy[1]]);
+    // 终点所属座位 = 该路径自己的目标座位；只对它判「脸 / 名字条 / 序号」。
+    // 线层 z-index 低于座位，路径经过其他座位时视觉上被座位盖住（不可见），不作为穿脸。
+    const end = vpts[vpts.length - 1];
+    const targetSeat = allSeats.find((seat) => {
+      const sr = R(seat);
+      return end[0] > sr.l - 8 && end[0] < sr.r + 8 && end[1] > sr.t - 8 && end[1] < sr.b + 8;
+    });
+    if (targetSeat) {
+      const name = targetSeat.querySelector('.seat-name'), order = targetSeat.querySelector('.seat-target-order');
+      [['名字条', name], ['序号', order]].forEach((pair) => {
+        const el = pair[1];
+        if (!el || !vis(el)) return;
+        const rr = R(el);
+        const hit = vpts.some((xy) => xy[0] > rr.l + 0.5 && xy[0] < rr.r - 0.5 && xy[1] > rr.t + 0.5 && xy[1] < rr.b - 0.5);
+        if (hit) out.push(['P1', '瞄准线穿过目标' + pair[0], '#screen-game .aim-layer path', cls + ' seat=' + targetSeat.dataset.seat + ' phase=' + opts.phase]);
+      });
+      const sr = R(targetSeat);
+      const face = { l: sr.l + sr.w * 0.2, r: sr.l + sr.w * 0.8, t: sr.t + sr.h * 0.15, b: sr.t + sr.h * 0.7 };
+      const hitFace = vpts.some((xy) => xy[0] > face.l && xy[0] < face.r && xy[1] > face.t && xy[1] < face.b);
+      if (hitFace) out.push(['P1', '瞄准线穿过目标武将脸', '#screen-game .aim-layer path', cls + ' seat=' + targetSeat.dataset.seat + ' phase=' + opts.phase]);
+    }
+    if (/(^|\s)(is-picked|is-hover|is-candidate)(\s|$)/.test(cls) && !p.getAttribute('marker-end')) {
+      out.push(['P1', '瞄准线缺少箭头', '#screen-game .aim-layer path', cls + ' phase=' + opts.phase]);
+    }
+    if (innerHeight <= 640 && /(^|\s)is-picked(\s|$)/.test(cls)) {
+      const sw = parseFloat(getComputedStyle(p).strokeWidth) || 0;
+      if (sw > 7 || sw < 4) out.push(['P2', '手机瞄准线宽非约 5px', '#screen-game .aim-layer path', sw.toFixed(1) + 'px phase=' + opts.phase]);
+    }
+  });
+  const pf = document.getElementById('me-portrait');
+  if (pf) {
+    const pr = R(pf);
+    const first = paths.find((p) => /(^|\s)is-picked(\s|$)/.test(String(p.getAttribute('class') || '')));
+    if (first) {
+      const pts = samplesOf(first.getAttribute('d'));
+      if (pts) {
+        const vx = lr.left + pts[0][0], vy = lr.top + pts[0][1];
+        if (Math.abs(vx - (pr.l + pr.r) / 2) > 4 || Math.abs(vy - pr.t) > 4) out.push(['P2', '瞄准线起点不在立绘上沿', '#screen-game .aim-layer path', 'start=' + Math.round(vx) + ',' + Math.round(vy) + ' portraitTop=' + Math.round(pr.l + pr.w / 2) + ',' + Math.round(pr.t) + ' phase=' + opts.phase]);
+      }
+    }
+  }
+  if (opts.phase === 'single' && picked.length < 1) out.push(['P1', '单目标未选中', '#seats .seat-picked', 'picked=0']);
+  if (opts.phase === 'jiedao' && picked.length < 2) out.push(['P1', '借刀两目标未同时选中', '#seats .seat-picked', 'picked=' + picked.length]);
+  return out;
+}
+
 async function runSpecialScene(page, vp, mode, scene, whitelist) {
   if ((scene === 'realtarget' || scene === 'judges' || scene === 'hpwrap') && mode !== '5p' && mode !== '8p') return { issues: [], beadAudit: [], idle: { idle: true, residue: [] } };
   const dual = true; // 判定牌/选目标都按双将覆盖，单将由 maxhp 场景另行覆盖
@@ -943,17 +1034,27 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
     catch (e) { lastErr = e; await sleep(300); }
   }
   if (!started) throw lastErr;
-  await page.evaluate(async (scene) => {
+  await page.evaluate(async (arg) => {
+    const scene = arg.scene, mode = arg.mode;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const s = SGS_UI._state(); const g = s.game; const me = g.players[g.humanSeat];
     function mk(name, suit, rank) { window.__r2seq = (window.__r2seq || 990000) + 1; return g.makeCard(name, suit || 'spade', rank || 3, window.__r2seq); }
     if (scene === 'realtarget') {
+      // 注入的【杀】不在开局 req.actions 里会被判 is-unusable；同步补一条与引擎同构的 card 动作
+      //（targetCandidates 按当前局面真实计算，保持历史「距离 1 内目标」场景）。这是布局 fixture，
+      // 不伪造请求类型；无合法目标时不补动作（8p 人类主公首回合常常距离不够，维持原基线）。
       const sha = mk('sha', 'spade', 7);
       me.hand.push(sha);
+      const req = s.pending && s.pending.req;
+      const cands = g.players.filter((q) => q.seat !== me.seat && q.alive && g.distance(me, q) <= g.attackRange(me)).map((q) => q.seat);
+      if (mode === '5p' && req && Array.isArray(req.actions) && cands.length) {
+        req.actions.push({ kind: 'card', subcards: [sha.id], as: 'sha', skill: null, label: '【杀】', targetCandidates: cands, minTargets: 1, maxTargets: 1, needsTargets: true });
+      }
       SGS_UI.render(g);
       await sleep(150);
       const el = document.querySelector('.hand-card[data-cid="' + sha.id + '"]');
-      if (el) el.click();
+      if (el) { el.click(); window.__aimDbg = { found: true, cls: el.className, vis: getComputedStyle(el).visibility }; }
+      else window.__aimDbg = { found: false, hand: me.hand.length, cards: document.querySelectorAll('.hand-card').length };
       await sleep(250);
     } else if (scene === 'judges') {
       const js = [mk('lebu', 'spade', 3), mk('bingliang', 'club', 4), mk('shandian', 'spade', 5)];
@@ -971,10 +1072,60 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       SGS_UI.render(g);
       await sleep(300);
     }
-  }, scene);
+  }, { scene: scene, mode: mode });
   await sleep(350);
   const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
   found.idle = { idle: true, residue: [] };
+  if (scene === 'realtarget' && mode === '5p') {
+    const aimIssues = [];
+    const aimDbg = () => page.evaluate(() => ({ picked: document.querySelectorAll('#seats .seat-picked').length, orders: Array.from(document.querySelectorAll('#seats .seat-target-order')).filter((e) => Number(getComputedStyle(e).opacity) > 0.5).length, paths: document.querySelectorAll('#aim-layer path').length, markers: document.querySelectorAll('#aim-layer path[marker-end]').length }));
+    const pushAim = (arr) => arr.forEach((it) => aimIssues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3], rect: null }));
+    const clickTargetable = () => page.evaluate(() => { const el = document.querySelector('#seats .seat.seat-targetable'); if (!el) return false; el.click(); return true; });
+    pushAim(await page.evaluate(auditAimState, { phase: 'candidate' }));
+    console.log('AIM_STATE candidate', vp.id, JSON.stringify(await aimDbg()));
+    if (await clickTargetable()) {
+      await sleep(340);
+      pushAim(await page.evaluate(auditAimState, { phase: 'single' }));
+      console.log('AIM_STATE single', vp.id, JSON.stringify(await aimDbg()));
+    } else {
+      const dbg = await page.evaluate(() => { const s = SGS_UI._state(); return { sel: !!(s.sel && s.sel.action), as: s.sel && s.sel.action && s.sel.action.as, req: s.pending && s.pending.req && s.pending.req.type, actions: (s.pending && s.pending.req && (s.pending.req.actions || []).length) || 0, targetable: document.querySelectorAll('#seats .seat-targetable').length, pickedCards: (s.sel && s.sel.cards || []).length, mode: s.game && s.game.mode, dbg: window.__aimDbg }; });
+      aimIssues.push({ level: 'P1', type: '选目标态没有可点候选座位', selector: '#seats .seat-targetable', measure: 'phase=single ' + JSON.stringify(dbg), rect: null });
+    }
+    // 借刀两目标：给一名 AI 真实武器 + 人类手牌加借刀
+    await page.evaluate(() => { const b = document.querySelector('#action-bar [data-act="play-cancel"]'); if (b) b.click(); });
+    await sleep(300);
+    const jdSetup = await page.evaluate(() => {
+      const s = SGS_UI._state(), g = s.game, me = g.players[g.humanSeat];
+      const foe = g.players.find((q) => q.seat !== me.seat && q.alive);
+      if (!foe) return false;
+      foe.equips = foe.equips || {};
+      if (!foe.equips.weapon) foe.equips.weapon = g.makeCard('qinglong', 'spade', 5, 992301);
+      const jd = g.makeCard('jiedao', 'club', 4, 992302);
+      me.hand.push(jd);
+      const req = s.pending && s.pending.req;
+      const holders = g.players.filter((q) => q.seat !== me.seat && q.alive && q.equips && q.equips.weapon).map((q) => q.seat);
+      if (req && Array.isArray(req.actions)) {
+        req.actions.push({ kind: 'card', subcards: [jd.id], as: 'jiedao', skill: null, label: '借刀杀人：先选持武器者，再选被杀目标', targetCandidates: holders, minTargets: 2, maxTargets: 2, needsTargets: true, secondStage: 'jiedao' });
+      }
+      SGS_UI.render(g);
+      const el = document.querySelector('.hand-card[data-cid="' + jd.id + '"]');
+      if (!el) return false;
+      el.click();
+      return true;
+    });
+    await sleep(420);
+    if (jdSetup) {
+      const h1 = await clickTargetable();
+      await sleep(360);
+      const h2 = h1 ? await clickTargetable() : false;
+      await sleep(360);
+      if (h2) { pushAim(await page.evaluate(auditAimState, { phase: 'jiedao' })); console.log('AIM_STATE jiedao', vp.id, JSON.stringify(await aimDbg())); }
+      else aimIssues.push({ level: 'P1', type: '借刀两目标未取到', selector: '#seats .seat-targetable', measure: 'first=' + h1 + ' second=' + h2, rect: null });
+    } else {
+      aimIssues.push({ level: 'P1', type: '借刀场景构造失败', selector: '#hand', measure: 'weapon/jiedao 注入失败', rect: null });
+    }
+    aimIssues.forEach((it) => found.issues.push(it));
+  }
   return found;
 }
 
@@ -2476,7 +2627,7 @@ function auditPage(opts) {
       if (!txt) add('P1', '距离角标空白', pathOf(el), 'text empty');
       if (el.scrollWidth > el.clientWidth + 1 || /…/.test(txt)) add('P1', '距离角标文字被截断', pathOf(el), `text=${txt} scroll=${el.scrollWidth}/${el.clientWidth}`);
       ['.seat-role', '.seat-kingdom', '.seat-hp', '.seat-hand', '.seat-name', '.seat-equip-list'].forEach((sel) => {
-        const o = s.querySelector(sel); if (o && visible(o) && intersects(r, rect(o))) add('P1', '距离角标压座位元素', pathOf(el), pathOf(o));
+        const o = s.querySelector(sel); if (o && visible(o) && intersects(r, rect(o))) add('P1', '距离角标压座位元素', pathOf(el), pathOf(o) + ' dist=' + JSON.stringify(r) + ' other=' + JSON.stringify(rect(o)));
       });
       Array.from(s.querySelectorAll('.jd-dot,.judge-chip')).filter(visible).forEach((o) => { if (intersects(r, rect(o))) add('P1', '距离角标压判定牌', pathOf(el), pathOf(o)); });
       const face = { left: sr.left + sr.width * 0.2, right: sr.left + sr.width * 0.8, top: sr.top + sr.height * 0.15, bottom: sr.top + sr.height * 0.7 };

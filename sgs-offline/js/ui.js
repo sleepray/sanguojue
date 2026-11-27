@@ -2305,12 +2305,28 @@
     return { x: r.left - layerRect.left + r.width / 2, y: r.top - layerRect.top + r.height * 0.40 };
   }
 
-  function seatAimPoint(seat) {
+  // V8：起点 = 自己立绘上边缘中点（不再从立绘内部 12px 起）。
+  function ownAimStart(lr) {
+    const pr = els.mePortrait.getBoundingClientRect();
+    return { x: pr.left - lr.left + pr.width / 2, y: pr.top - lr.top };
+  }
+  // V8：终点 = 目标座位边缘向外 pad px（箭头落在这里），不再指向座位中心 42% 的脸。
+  // 用「座位中心 → 来向」射线与座位矩形求交，再沿射线外推 pad；目标座位/名字条/序号都不会被线穿过。
+  function seatEdgePoint(seat, fromX, fromY, pad) {
     const root = seatEls.get(seat);
     if (!root) return null;
     const r = root.getBoundingClientRect();
     const lr = els.aim ? els.aim.getBoundingClientRect() : { left: 0, top: 0 };
-    return { x: r.left - lr.left + r.width / 2, y: r.top - lr.top + r.height * 0.42 };
+    const cx = r.left - lr.left + r.width / 2;
+    const cy = r.top - lr.top + r.height / 2;
+    let dx = fromX - cx, dy = fromY - cy;
+    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+    dx /= dist; dy /= dist;
+    const p = pad == null ? 6 : pad;
+    const tx = Math.abs(dx) > 1e-6 ? (r.width / 2 + p) / Math.abs(dx) : Infinity;
+    const ty = Math.abs(dy) > 1e-6 ? (r.height / 2 + p) / Math.abs(dy) : Infinity;
+    const t = Math.min(tx, ty);
+    return { x: cx + dx * t, y: cy + dy * t };
   }
 
   function flashArrows(fromSeat, toSeats) {
@@ -2340,7 +2356,7 @@
 
   function aimDefs() {
     return '<defs>' +
-      '<marker id="aimArrowGold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="rgba(255,214,110,.95)"/></marker>' +
+      '<marker id="aimArrowGold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="rgba(255,214,110,.95)"/></marker>' +
       '<marker id="aimArrowWhite" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="rgba(255,250,220,.95)"/></marker>' +
       '</defs>';
   }
@@ -2371,65 +2387,57 @@
       els.aim.innerHTML = html;
       return;
     }
-      const pr = els.mePortrait.getBoundingClientRect();
-      const sx = pr.left - lr.left + pr.width / 2;
-      const sy = pr.top - lr.top + 12;
+      const start = ownAimStart(lr);
+      const sx = start.x, sy = start.y;
+      const arrow = 'aimArrowGold';
       if (sel.action && sel.action.as === 'jiedao' && sel.targets.length >= 1) {
-        // 借刀：人类 → 持武器者，持武器者 → 被杀者/候选
+        // 借刀：人类 → 持武器者，持武器者 → 被杀者/候选；两段都收到座位边缘
         const holder = sel.targets[0];
-        const hp = seatAimPoint(holder);
-        if (!hp) {
-          // 保底：座位尚未渲染时仍走普通线
-        } else {
-          html += aimPath(sx, sy, hp.x, hp.y, 0, 'is-picked', null);
+        const hp = seatEdgePoint(holder, sx, sy, 6);
+        if (hp) {
+          html += aimPath(sx, sy, hp.x, hp.y, 0, 'is-picked', arrow);
           html += aimPath(sx, sy, hp.x, hp.y, 0, 'is-core', null);
           const second = sel.targets[1] != null ? sel.targets[1] : null;
-          const secondPoint = second != null ? seatAimPoint(second) : null;
+          const secondPoint = second != null ? seatEdgePoint(second, hp.x, hp.y, 6) : null;
           if (secondPoint) {
-            html += aimPath(hp.x, hp.y, secondPoint.x, secondPoint.y, 0, 'is-picked', null);
+            html += aimPath(hp.x, hp.y, secondPoint.x, secondPoint.y, 0, 'is-picked', arrow);
             html += aimPath(hp.x, hp.y, secondPoint.x, secondPoint.y, 0, 'is-core', null);
           } else {
             const cands = targetCandidates();
             const hover = (hoverSeat != null && cands.indexOf(hoverSeat) >= 0 && hoverSeat !== holder) ? hoverSeat : null;
             cands.forEach(function (seat) {
               if (seat === holder || seat === hover) return;
-              const pt = seatAimPoint(seat); if (!pt) return;
-              html += aimPath(hp.x, hp.y, pt.x, pt.y, 0, 'is-candidate', null);
+              const pt = seatEdgePoint(seat, hp.x, hp.y, 6); if (!pt) return;
+              html += aimPath(hp.x, hp.y, pt.x, pt.y, 0, 'is-candidate', arrow);
             });
             if (hover != null) {
-              const pt = seatAimPoint(hover);
+              const pt = seatEdgePoint(hover, hp.x, hp.y, 6);
               if (pt) {
-                html += aimPath(hp.x, hp.y, pt.x, pt.y, 0, 'is-hover', null);
+                html += aimPath(hp.x, hp.y, pt.x, pt.y, 0, 'is-hover', arrow);
                 html += aimPath(hp.x, hp.y, pt.x, pt.y, 0, 'is-core', null);
               }
             }
           }
         }
       } else {
-      const pr = els.mePortrait.getBoundingClientRect();
-      const sx = pr.left - lr.left + pr.width / 2;
-      const sy = pr.top - lr.top + 12;
       const cands = targetCandidates();
       const picked = sel.targets.slice();
       const hover = (hoverSeat != null && cands.indexOf(hoverSeat) >= 0 && picked.indexOf(hoverSeat) < 0) ? hoverSeat : null;
       cands.forEach(function (seat) {
         if (picked.indexOf(seat) >= 0 || seat === hover) return;
-        const root = seatEls.get(seat); if (!root) return;
-        const r = root.getBoundingClientRect();
-        html += aimPath(sx, sy, r.left - lr.left + r.width / 2, r.top - lr.top + r.height * 0.42, 0, 'is-candidate', null);
+        const pt = seatEdgePoint(seat, sx, sy, 6); if (!pt) return;
+        html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-candidate', arrow);
       });
       picked.forEach(function (seat) {
-        const root = seatEls.get(seat); if (!root) return;
-        const r = root.getBoundingClientRect();
-        html += aimPath(sx, sy, r.left - lr.left + r.width / 2, r.top - lr.top + r.height * 0.42, 0, 'is-picked', null);
-        html += aimPath(sx, sy, r.left - lr.left + r.width / 2, r.top - lr.top + r.height * 0.42, 0, 'is-core', null);
+        const pt = seatEdgePoint(seat, sx, sy, 6); if (!pt) return;
+        html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-picked', arrow);
+        html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-core', null);
       });
       if (hover != null) {
-        const root = seatEls.get(hover);
-        if (root) {
-          const r = root.getBoundingClientRect();
-          html += aimPath(sx, sy, r.left - lr.left + r.width / 2, r.top - lr.top + r.height * 0.42, 0, 'is-hover', null);
-          html += aimPath(sx, sy, r.left - lr.left + r.width / 2, r.top - lr.top + r.height * 0.42, 0, 'is-core', null);
+        const pt = seatEdgePoint(hover, sx, sy, 6);
+        if (pt) {
+          html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-hover', arrow);
+          html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-core', null);
         }
       }
       }
@@ -2895,7 +2903,7 @@
         ref.dist.setAttribute('data-tip', reject.text || '无法指定该角色为目标');
         ref.dist.classList.add('is-warn');
       } else {
-        ref.dist.textContent = isCand ? '距 ' + g.distance(g.players[humanSeat], p) : '';
+        ref.dist.textContent = isCand ? '距' + g.distance(g.players[humanSeat], p) : '';
         ref.dist.title = '';
         ref.dist.removeAttribute('data-tip');
         ref.dist.classList.remove('is-warn');
