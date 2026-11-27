@@ -82,8 +82,8 @@ async function capture(page, name, mode, dualOn, w, h, scrollEvidence) {
   await sleep(120);
   const cur = await sceneOf(page);
   if (cur !== 'menu') throw new Error(name + ' 场景不符：期望 menu，实际 ' + cur);
-  const idle = await waitMenuIdle(page);
-  if (!idle.idle) throw new Error(name + ' 空闲断言失败：' + JSON.stringify(idle.residue));
+  const idleRes = await waitMenuIdle(page);
+  if (!idleRes.idle) throw new Error(name + ' 空闲断言失败：' + JSON.stringify(idleRes.residue));
   const st = await assertMenuState(page, mode, dualOn);
   if (!st.summaryVisible || !st.startVisible) throw new Error(name + ' 主按钮/摘要不可见：' + JSON.stringify(st));
   if (st.summary.indexOf(MODE_NAME[mode]) < 0) throw new Error(name + ' 摘要与模式不符：' + JSON.stringify(st.summary));
@@ -311,8 +311,8 @@ async function assertScrollReachable(page, name, opts) {
       return !!row && !row.classList.contains('is-hidden');
     }, { timeout: 3000 });
     const scroll = await assertScrollReachable(page, '10b_menu_dual_scroll_792x323.jpg', { requireScroll: true, needGodRow: true });
-    const idle = await waitMenuIdle(page);
-    if (!idle.idle) throw new Error('滚动图空闲断言失败：' + JSON.stringify(idle.residue));
+    const idleRes = await waitMenuIdle(page);
+    if (!idleRes.idle) throw new Error('滚动图空闲断言失败：' + JSON.stringify(idleRes.residue));
     const file = path.join(OUT, '10b_menu_dual_scroll_792x323.jpg');
     await idle.assertIdle(page, '10b_menu_dual_scroll_792x323.jpg', 10000);
     await page.screenshot({ path: file, type: 'jpeg', quality: 70 });

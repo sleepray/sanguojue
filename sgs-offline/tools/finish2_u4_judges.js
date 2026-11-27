@@ -223,7 +223,7 @@ async function runOne(browser, vp) {
     // U5-A：普通 8p 双将局面（maxHp=5）——体力 ≤5 必须一行
     const natural = await page.evaluate(measure);
     const hp5File = path.join(OUT, 'u5_hp5_' + tag + '.jpg');
-    await page.screenshot({ path: hp5File, type: 'jpeg', quality: 78 });
+    await idle.shot(page, hp5File, { label: 'U5 体力≤5 ' + tag, type: 'jpeg', quality: 78 });
     // U4：每个座位挂满三张判定
     await page.evaluate(() => {
       const s = SGS_UI._state(); const g = s.game; let seq = 880000;
@@ -235,7 +235,7 @@ async function runOne(browser, vp) {
     await waitShotIdle(page);
     const data = await page.evaluate(measure);
     const file = path.join(OUT, 'u4_' + PHASE + '_' + tag + '.jpg');
-    await page.screenshot({ path: file, type: 'jpeg', quality: 78 });
+    await idle.shot(page, file, { label: 'U4 判定牌 ' + tag, type: 'jpeg', quality: 78 });
     // U5-B：注入 5～10 体力上限，验证换行均衡
     const hpWrap = await page.evaluate(() => {
       const s = SGS_UI._state(); const g = s.game;
@@ -266,8 +266,16 @@ async function runOne(browser, vp) {
         }));
       }, 380));
     });
+    // V3：注入体力上限会产生「+N」回血浮字（.fx-float.is-heal），必须在浮字消失后再拍。
+    // IDLE_SELFTEST=1 时先故意不等，验证公共断言确实能拦下这类浮字（预期 FAIL）。
+    if (process.env.IDLE_SELFTEST) {
+      let caught = false, msg = '';
+      try { await idle.assertIdle(page, 'HP 浮字自检', 600); } catch (e) { caught = /\.fx-float/.test(e.message); msg = e.message; }
+      console.log('IDLE_SELFTEST', caught ? 'PASS' : 'FAIL', msg.slice(0, 180));
+      if (!caught) throw new Error('IDLE_SELFTEST FAIL：注入体力上限后公共断言未拦到 .fx-float');
+    }
     const hpwrapFile = path.join(OUT, 'u5_hpwrap_' + tag + '.jpg');
-    await page.screenshot({ path: hpwrapFile, type: 'jpeg', quality: 78 });
+    await idle.shot(page, hpwrapFile, { label: 'U5 体力上限换行 ' + tag, type: 'jpeg', quality: 78 });
     const hpIssues = [];
     hpWrap.forEach((x) => {
       if (x.maxHp <= 5 && x.rows.length !== 1) hpIssues.push('seat' + x.seat + ' maxHp=' + x.maxHp + ' rows=' + x.rows.join('+'));
