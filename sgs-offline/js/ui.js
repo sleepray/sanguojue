@@ -4415,9 +4415,9 @@
       '</span>' +
       '<span class="gc-title">' + esc(titleParts.join(' · ')) + '</span>' +
       '<span class="gc-skills">' + descHTML + '</span>' +
+      // V4：角标 / 禁用原因占卡内独立底行，绝不覆盖技能描述；行高计入 --desc-lines 的可用高度
+      '<span class="gc-tags"><span class="gc-picked-mark">已选择</span><span class="gc-disabled-reason" hidden></span></span>' +
       '</span>' +
-      '<span class="gc-picked-mark">已选择</span>' +
-      '<span class="gc-disabled-reason" hidden></span>' +
       '</button>';
   }
 
@@ -4464,8 +4464,10 @@
       const padB = mcs ? parseFloat(mcs.paddingBottom) || 0 : 7;
       const headH = head ? head.offsetHeight : 18;
       const titleH = title ? title.offsetHeight : 15;
+      const tags = first.querySelector('.gc-tags');
+      const tagsH = tags ? tags.offsetHeight + 2 : 0;
       const lh = sk ? (parseFloat(global.getComputedStyle(sk).lineHeight) || 16.08) : 16.08;
-      const avail = cardH - padT - padB - headH - titleH - 4;
+      const avail = cardH - padT - padB - headH - titleH - tagsH - 4;
       lines = Math.max(1, Math.floor(avail / lh));
     }
     grid.style.setProperty('--desc-lines', String(Math.min(lines, 9)));

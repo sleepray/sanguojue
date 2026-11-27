@@ -40,7 +40,7 @@ const HIGH_RES_IDS = ['1067x480', '1280x576', '1600x720'];
 const MOBILE_LANDSCAPE = OLD_MOBILE_IDS.concat(HIGH_RES_IDS);
 const FULL_MODES = ['8p', '3v3'];
 const MINI_MODES = ['1v1', '5p', '2v2'];
-const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'skill4', 'skills', 'dead', 'realtarget', 'judges', 'maxhp', 'hpwrap'];
+const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'skill4', 'skills', 'select', 'dead', 'realtarget', 'judges', 'maxhp', 'hpwrap'];
 const MINI_SCENES = ['play5', 'target', 'dual', 'skill4', 'dead']; // realtarget/judges/maxhp 只适用于 5p/8p 身份局
 const SELECTOR_TEXT = '.seat-name,.seat-role,.seat-hand,.seat-hp,.seat-distance,.tb-item,.tb-btn,.bar-title,.bar-sub,.skill-btn,.equip-slot,.gc-name,.gc-skill,.gc-skill-descs,.gc-pack,.modal-title,.modal-reason,.modal-body,.modal-foot,.option-btn,.rp-name,.rp-info,.rp-role,.result-title,.result-sub,.log-line,.wugu-card,.judge-card,.judge-meta,.pindian-card,.rescue-banner,.hand-reveal,#skill-banner,.select-title,.select-meta,.menu-label';
 const SELECTOR_INTERACTIVE = 'button,.btn,.tb-btn,.skill-btn,.equip-slot,.hand-card,.seat,.gc-skill,.role-mark-btn';
@@ -697,10 +697,66 @@ async function runSelectScene(page, vp, animOff, opts) {
   });
 
   r.issues.forEach(([level, type, sel, measure]) => push(level, type, sel, measure));
+  // V4（复核3）：角标/禁用原因矩形 vs 技能描述各行（Range.getClientRects），7 视口都跑。
+  // 用 SGS_UI.request 注入一组真实武将（刘备 / 神关羽 / 陆逊 / 关羽）分别制造
+  // 「主将角标」「副将角标」「神将只能做副将」「与刘备禁配」四种标签。
+  const auditTagRects = () => {
+    const out = [];
+    const cards = Array.from(document.querySelectorAll('#general-row .gcard'));
+    let tagCount = 0;
+    cards.forEach((c, i) => {
+      const cr = c.getBoundingClientRect();
+      const tags = Array.from(c.querySelectorAll('.gc-picked-mark,.gc-disabled-reason')).filter((t) => {
+        const cs = getComputedStyle(t), tr = t.getBoundingClientRect();
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.01 && tr.width > 1 && tr.height > 1;
+      });
+      tagCount += tags.length;
+      let lines = [];
+      const desc = c.querySelector('.gc-skills');
+      if (desc) {
+        const range = document.createRange();
+        range.selectNodeContents(desc);
+        const box = desc.getBoundingClientRect();
+        // -webkit-line-clamp 只裁显示，Range 仍会返回被裁掉的行框；只取完全落在描述可见框内的行，
+        // 否则会把「标签下方被裁掉的隐藏行」当成可见描述，误报标签压字。
+        lines = Array.from(range.getClientRects()).filter((x) => x.width > 1 && x.height > 1 &&
+          x.top >= box.top - 0.5 && x.bottom <= box.bottom + 0.5);
+      }
+      tags.forEach((t) => {
+        const tr = t.getBoundingClientRect();
+        const label = String(t.textContent || '').trim().slice(0, 12);
+        const fmt = (x) => [x.left, x.top, x.right, x.bottom].map((v) => Math.round(v)).join(',');
+        if (tr.left < cr.left - 0.5 || tr.right > cr.right + 0.5 || tr.top < cr.top - 0.5 || tr.bottom > cr.bottom + 0.5) {
+          out.push(['P1', '角标/禁用原因超出卡片', '.gcard#' + i, label + ' tag=' + fmt(tr) + ' card=' + fmt(cr)]);
+        }
+        const hit = lines.find((lr) => tr.left < lr.right - 0.5 && tr.right > lr.left + 0.5 && tr.top < lr.bottom - 0.5 && tr.bottom > lr.top + 0.5);
+        if (hit) out.push(['P1', '角标/禁用原因压技能描述', '.gcard#' + i, label + ' tag=' + fmt(tr) + ' line=' + fmt(hit)]);
+      });
+    });
+    return { issues: out, cards: cards.length, tags: tagCount };
+  };
+  await page.evaluate(() => {
+    const s = SGS_UI._state(); const g = s.game; const me = g.players[g.humanSeat];
+    const all = Object.keys(SGS_DATA.GENERALS || {}).map((k) => SGS_DATA.GENERALS[k]).filter((x) => x && x.name && Array.isArray(x.skills));
+    const by = (n) => all.find((x) => x.name === n);
+    const cands = [by('刘备'), by('神关羽') || by('神吕布'), by('陆逊'), by('关羽')].filter(Boolean);
+    SGS_UI.request({ type: 'chooseGeneral', player: me, candidates: cands, dual: true, count: 2, reason: 'V4 布局自检' }, function () {});
+  });
+  await sleep(320);
+  const v4a = await page.evaluate(auditTagRects);
+  await page.evaluate(() => { const c = document.querySelectorAll('#general-row .gcard')[0]; if (c) c.click(); });
+  await sleep(240);
+  const v4b = await page.evaluate(auditTagRects);
+  await page.evaluate(() => { const cs = document.querySelectorAll('#general-row .gcard'); if (cs[3]) cs[3].click(); });
+  await sleep(240);
+  const v4c = await page.evaluate(auditTagRects);
+  [v4a, v4b, v4c].forEach((x, idx) => x.issues.forEach(([level, type, sel, measure]) => push(level, type, sel, 'phase=' + 'ABC'[idx] + ' ' + measure)));
+  if (!v4a.tags && !v4b.tags && !v4c.tags) push('P1', 'V4 取证未出现角标/禁用原因', '#general-row', 'A/B/C 三态均无可见标签');
+  console.log('SELECT_V4', vp.id, JSON.stringify({ cards: v4a.cards, tags: [v4a.tags, v4b.tags, v4c.tags] }));
   // 7.3 场景自检：种子必须落在主公身份，候选数量不能退化成普通 5 张
   if (opts.lord && !/主公/.test(r.role || '')) push('P1', '选将场景不是主公', '#select-role', String(r.role || '').trim());
   if (opts.expectMin && r.cards < opts.expectMin) push('P1', '主公候选数不足', '#general-row', 'cards=' + r.cards);
-  return { issues, idle, select: { cards: r.cards, role: String(r.role || '').trim(), more: r.more, cardsNotIn: r.cardsNotIn, tabletVertical: r.tabletVertical } };
+  return { issues, idle, select: { cards: r.cards, role: String(r.role || '').trim(), more: r.more, cardsNotIn: r.cardsNotIn, tabletVertical: r.tabletVertical, v4Tags: [v4a.tags, v4b.tags, v4c.tags] } };
 }
 
 // E1/E8/E9：新增场景需要真实对局（等引擎把人类出牌请求送上来），不再用 demo/freeze 伪造。

@@ -902,3 +902,41 @@
   #screen-select .sel-picked { font-size: 12px !important; letter-spacing: 0; }
   #screen-select .sel-actions { gap: 5px; }
 }
+
+/* ===== V4（复核3）：选将卡角标 / 禁用原因占卡内独立底行，不压技能描述 =====
+ * 旧实现把两者绝对定位在卡片底部（主将 right/bottom、原因 left/bottom），
+ * 短横屏描述最后一行正好落在同一位置。现在统一放进 .gc-tags 常规流底行：
+ *   - layoutSelectCards() 从 --desc-lines 的可用高度里扣掉该行（描述自动少一行，不重叠）；
+ *   - 主将/副将角标和禁用原因并排，标签完整落在卡片内；
+ *   - 沿用原颜色/圆角/字号，不新建组件。
+ */
+#screen-select .gc-tags {
+  display: flex; align-items: center; gap: 4px;
+  min-height: 20px; flex: 0 0 auto; min-width: 0;
+  margin-top: 2px; overflow: hidden;
+}
+#screen-select .sel-grid .gcard .gc-tags > .gc-picked-mark {
+  position: static; left: auto; top: auto; right: auto; bottom: auto; transform: none;
+  display: inline-flex; align-items: center; flex: 0 0 auto;
+  width: auto; height: 18px; max-width: none;
+  padding: 0 7px; border-radius: 3px;
+  font-size: 12px; line-height: 16px; letter-spacing: .06em;
+  color: #ffe8b8; background: rgba(8, 11, 13, .86);
+  border: 1px solid rgba(216, 179, 106, .62);
+  box-shadow: none; opacity: 0; transition: opacity .16s ease;
+}
+#screen-select .sel-grid .gcard.is-picked .gc-tags > .gc-picked-mark { opacity: 1; }
+#screen-select .sel-grid .gcard.is-dual-main .gc-tags > .gc-picked-mark,
+#screen-select .sel-grid .gcard.is-dual-sub .gc-tags > .gc-picked-mark { opacity: 1; }
+#screen-select .sel-grid .gcard .gc-tags > .gc-disabled-reason {
+  position: static; left: auto; top: auto; right: auto; bottom: auto;
+  flex: 0 1 auto; min-width: 0; max-width: 100%; margin: 0;
+  height: 18px; padding: 0 6px; border-radius: 3px;
+  font-size: 12px; line-height: 16px; font-weight: 600;
+  color: #fff1e6; background: rgba(42, 10, 7, .96);
+  border: 1px solid rgba(255, 132, 108, .8);
+  box-shadow: none; text-shadow: 0 1px 2px #000;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  pointer-events: none;
+}
+#screen-select .sel-grid .gcard .gc-tags > .gc-disabled-reason[hidden] { display: none !important; }
