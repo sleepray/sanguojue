@@ -123,6 +123,10 @@
 
     async decide(req) {
       await this.delay(req.type === 'play' ? 1 : 0.55);
+      // 8p 单将 easy：4 反贼对 1 主公是非对称局，档位参数（jitter/threshold/trackThreat）
+      // 对反贼的放大远大于主忠方（实测反贼低质量决策反而让反贼更强）。作为阵营补偿，
+      // easy 下 8p 单将的反贼使用 normal 决策参数，主忠方仍保留 easy 弱化。
+      this.apply8pEasyCampComp();
       this.ensureStyle();
       this.scanPublicEvents();
       switch (req.type) {
@@ -139,6 +143,14 @@
         case 'distribute': return this.distribute(req);
         default: return null;
       }
+    }
+
+    // 8p 单将 easy 的阵营补偿：反贼回到 normal 决策参数，主忠方保持 easy。
+    apply8pEasyCampComp() {
+      if (this.game.mode !== '8p' || this.game.dualMode || this.levelName !== 'easy') return;
+      if (!this.p || this.p.role !== 'rebel') return;
+      if (this.level === LEVELS.normal) return;
+      this.level = LEVELS.normal;
     }
 
     // ---------------- 风格（AI 私有，随 seed+座位可复现） ----------------
