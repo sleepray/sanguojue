@@ -24,6 +24,7 @@ const argv = Object.fromEntries(process.argv.slice(2).map((a) => { const m = /^-
 const PHASE = String(argv.phase || 'after');
 const BASE = String(argv.base || process.env.BASE || 'http://127.0.0.1:8899/');
 const VPS = [[792, 323], [998, 448], [1280, 800]];
+const COMMIT = (() => { try { return require('child_process').execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim(); } catch (e) { return null; } })();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -120,7 +121,7 @@ async function selectTarget(page) {
         } catch (e) { lastErr = e; console.log('RETRY', vp.join('x'), e.message.slice(0, 120)); await sleep(300); }
       }
       if (!got) throw new Error(vp.join('x') + ' 失败：' + (lastErr && lastErr.message));
-      rows.push({ phase: PHASE, base: BASE, viewport: got.vp, human: got.info.human, humanRole: got.info.humanRole, humanSeat: got.info.humanSeat, target: got.info.target, targetName: got.info.targetName, targetRole: got.info.targetRole, targetGeneral: got.info.targetGeneral, orderVisible: got.info.orderVisible, paths: got.info.paths, markers: got.info.markers, file: path.relative(ROOT, got.file) });
+      rows.push({ phase: PHASE, base: BASE, codeCommit: COMMIT, viewport: got.vp, human: got.info.human, humanRole: got.info.humanRole, humanSeat: got.info.humanSeat, target: got.info.target, targetName: got.info.targetName, targetRole: got.info.targetRole, targetGeneral: got.info.targetGeneral, orderVisible: got.info.orderVisible, paths: got.info.paths, markers: got.info.markers, file: path.relative(ROOT, got.file) });
       console.log('V8_SHOT', PHASE, got.vp, JSON.stringify({ target: got.info.targetGeneral, role: got.info.targetRole, paths: got.info.paths, markers: got.info.markers }), path.relative(ROOT, got.file));
     }
   } finally { await browser.close(); }

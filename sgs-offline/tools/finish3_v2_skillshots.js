@@ -26,6 +26,7 @@ const argv = Object.fromEntries(process.argv.slice(2).map((a) => { const m = /^-
 const PHASE = String(argv.phase || 'after');
 const BASE = String(argv.base || process.env.BASE || 'http://127.0.0.1:8899/');
 const VPS = [[1280, 576], [1600, 720], [1067, 480]];
+const COMMIT = (() => { try { return require('child_process').execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim(); } catch (e) { return null; } })();
 const FIXTURES = [
   { key: 'single', dual: false, main: '董卓', label: '单将 董卓（4 技能）' },
   { key: 'dual', dual: true, main: '刘禅', sub: '马超', label: '双将 刘禅/马超（5 技能）' },
@@ -155,7 +156,7 @@ async function measure(page) {
         if (!m.more && m.rows.length !== got.info.total) bad.push('技能数不符：total=' + got.info.total + ' rows=' + m.rows.length);
         if (bad.length) throw new Error(vp.join('x') + ' ' + fx.key + ' 断言失败：' + bad.join('；') + ' ' + JSON.stringify(m));
         const rel = path.relative(ROOT, got.file);
-        rows.push({ phase: PHASE, base: BASE, viewport: vp.join('x'), kind: fx.key, fixture: fx.label, names: got.info.names, total: got.info.total, shown: m.rows.length, rowTexts: m.rows.map((r) => r.text), heights: m.rows.map((r) => +r.rect.h.toFixed(1)), more: m.more, compact: m.compact, panel: m.panel, block: m.block, file: rel });
+        rows.push({ phase: PHASE, base: BASE, commit: COMMIT, viewport: vp.join('x'), kind: fx.key, fixture: fx.label, names: got.info.names, total: got.info.total, shown: m.rows.length, rowTexts: m.rows.map((r) => r.text), heights: m.rows.map((r) => +r.rect.h.toFixed(1)), more: m.more, compact: m.compact, panel: m.panel, block: m.block, file: rel });
         console.log('V2_SHOT', PHASE, vp.join('x'), fx.key, 'total=' + got.info.total, 'shown=' + m.rows.length, 'more=' + m.more, rel);
       }
     }

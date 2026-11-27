@@ -154,6 +154,7 @@ const measure = () => {
     const p = SGS_UI._state().game.players[Number(el.dataset.seat)];
     const beads = [...el.querySelectorAll('.seat-hp .bead')].map((b) => R(b));
     const rows = [];
+const COMMIT = (() => { try { return require('child_process').execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim(); } catch (e) { return null; } })();
     beads.forEach((br) => {
       const row = rows.find((x) => Math.abs(x.top - br.t) < 2.5);
       if (row) row.n++; else rows.push({ top: br.t, n: 1 });
@@ -283,7 +284,7 @@ async function runOne(browser, vp) {
       if (x.beadW != null && x.beadW < 7.9) hpIssues.push('seat' + x.seat + ' beadW=' + x.beadW);
       if (x.intersectsName || x.intersectsHand || x.outOfSeat) hpIssues.push('seat' + x.seat + ' hp 越界/压名字手牌');
     });
-    return { vp: tag, phase: PHASE, shift: { lower: DYL, upper: DYU }, shifted, info, natural, hpWrap, hpIssues, ...data,
+    return { vp: tag, phase: PHASE, commit: COMMIT, shift: { lower: DYL, upper: DYU }, shifted, info, natural, hpWrap, hpIssues, ...data,
       file: path.relative(ROOT, file), hp5File: path.relative(ROOT, hp5File), hpwrapFile: path.relative(ROOT, hpwrapFile) };
   } finally { await page.close(); }
 }

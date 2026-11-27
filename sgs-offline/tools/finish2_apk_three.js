@@ -152,7 +152,7 @@ const BTN_PROBE = `(() => {
   const at = new Date().toISOString();
   [gameShot, targetShot, judgeShot].forEach((s) => {
     const rel = path.relative(path.join(__dirname, '..'), s.file);
-    const row = { file: rel, time: at, prefix: PREFIX, viewport: [gm.viewport[0], gm.viewport[1]], dpr: gm.dpr, bytes: s.info.bytes, rects: s.rectsFile ? path.relative(path.join(__dirname, '..'), s.rectsFile) : null, buttons: s.buttons ? s.buttons.results.map((r) => ({ label: r.label, kind: r.kind, ok: r.ok, center: r.center })) : [] };
+    const row = { file: rel, time: at, commit: COMMIT, prefix: PREFIX, viewport: [gm.viewport[0], gm.viewport[1]], dpr: gm.dpr, bytes: s.info.bytes, rects: s.rectsFile ? path.relative(path.join(__dirname, '..'), s.rectsFile) : null, buttons: s.buttons ? s.buttons.results.map((r) => ({ label: r.label, kind: r.kind, ok: r.ok, center: r.center })) : [] };
     const i = old.findIndex((x) => x.file === rel);
     if (i >= 0) old[i] = row; else old.push(row);
   });

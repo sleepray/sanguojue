@@ -31,6 +31,7 @@ const PKG = 'io.sanguoduel.offline';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(OUT, { recursive: true });
 const rows = [];
+const COMMIT = (() => { try { return require('child_process').execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim(); } catch (e) { return null; } })();
 let adb = (...a) => execFileSync(ADB, a, { encoding: 'utf8', maxBuffer: 40 * 1024 * 1024 });
 const adbBin = (...a) => execFileSync(ADB, a, { maxBuffer: 40 * 1024 * 1024 });
 
@@ -411,7 +412,7 @@ async function saveShot(name) {
     const fsize = fs.statSync(path.join(OUT, name)).size;
     if (fsize < minBytes) { fs.unlinkSync(path.join(OUT, name)); throw new Error(name + ' 画面内容异常（PNG ' + fsize + 'B < ' + minBytes + 'B，疑似原生启动图/空白帧）'); }
     const asserts = ['scene=' + want, 'idle', want === 'game' ? 'handStable' : '', extraLabel || '', pixelLabel, want === 'game' && lastAction ? 'action=' + lastAction : '', 'png>=' + minBytes + 'B'].filter(Boolean).join('; ');
-    rows.push({ file: 'out/ui/b10b/' + name, time: new Date().toISOString(), md5, bytes: fsize, scene: want, action: want === 'game' ? (lastAction || null) : null, assertions: asserts });
+    rows.push({ file: 'out/ui/b10b/' + name, time: new Date().toISOString(), commit: COMMIT, md5, bytes: fsize, scene: want, action: want === 'game' ? (lastAction || null) : null, assertions: asserts });
   };
   const menu = async () => { lastAction = ''; await ev(`(()=>{try{SGS_UI.showScreen('menu')}catch(e){};return true})()`); await sleep(700); };
 

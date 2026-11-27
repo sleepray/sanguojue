@@ -30,6 +30,7 @@ const IDLE = [
   '.skill-line', '.phase-banner.is-on', '.aim-layer path', '.wugu-tray.is-on', '.wugu-tray.is-picking',
 ];
 const rows = [];
+const COMMIT = (() => { try { return require('child_process').execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim(); } catch (e) { return null; } })();
 const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').split('=')[1] || '';
 
 async function waitIdle(page) {
@@ -62,7 +63,7 @@ async function capture(page, name, scene) {
   const file = path.join(OUT, name);
   await page.screenshot({ path: file, type: 'jpeg', quality: 72 });
   const md5 = crypto.createHash('md5').update(fs.readFileSync(file)).digest('hex');
-  rows.push({ file: 'out/ui/b10b/' + name, time: new Date().toISOString(), md5, assertions: 'scene=select; idle; cards>0; footVisible' });
+  rows.push({ file: 'out/ui/b10b/' + name, time: new Date().toISOString(), commit: COMMIT, md5, assertions: 'scene=select; idle; cards>0; footVisible' });
   console.log('SHOT', name, md5);
 }
 
@@ -202,7 +203,7 @@ async function captureBanReasons(page, tag) {
   const kinds = new Set(after.map((x) => x.reason));
   const f2 = path.join(OUT, '10b_select_ban_' + tag + '.jpg');
   await page.screenshot({ path: f2, type: 'jpeg', quality: 72 });
-  rows.push({ scene: 'select-ban', tag, injected, before, after, files: [f1, f2] });
+  rows.push({ scene: 'select-ban', tag, commit: COMMIT, injected, before, after, files: [f1, f2] });
   if (![...kinds].some((x) => /^与/.test(x)) || ![...kinds].some((x) => x === '同一人物')) {
     throw new Error(tag + ' 未同时出现「与 X 禁配」「同一人物」：' + JSON.stringify(after));
   }
@@ -257,7 +258,7 @@ async function captureBanReasons(page, tag) {
     if (!st2.cands.length) throw new Error(tag + ' 第二步候选为空');
     await capture(page, '10b_select_dual_2_' + tag + '.jpg', 'select');
     await assertFootOneRow(page, '10b_select_dual_2_' + tag + '.jpg', w);
-    rows.push({ scene: 'select-trio-same-game', tag, seed: info.seed, states: [st0, st1, st2], files: ['10b_select_dual_0_' + tag + '.jpg', '10b_select_dual_1_' + tag + '.jpg', '10b_select_dual_2_' + tag + '.jpg'] });
+    rows.push({ scene: 'select-trio-same-game', tag, commit: COMMIT, seed: info.seed, states: [st0, st1, st2], files: ['10b_select_dual_0_' + tag + '.jpg', '10b_select_dual_1_' + tag + '.jpg', '10b_select_dual_2_' + tag + '.jpg'] });
     console.log('TRIO', tag, 'seed=' + info.seed, 'main=' + mainPerson, 'subCands=' + st2.cands.length);
   }
   for (const [w, h] of [[792, 323], [1280, 800]]) {
