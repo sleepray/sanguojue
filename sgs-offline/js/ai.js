@@ -397,6 +397,8 @@
       const aliveRebels = counts ? counts.rebels : 0;
       const lordCamp = counts ? (counts.loyal + (counts.lordAlive ? 1 : 0)) : 1;
       const aliveCount = this.alive.length;
+      const lordP = this.game.players[this.game.lordSeat];
+      const lordHp = lordP ? lordP.hp : 0;
       if (me.role === 'lord' || me.role === 'loyalist') {
         if (known === 'lord' || known === 'loyalist') return 'friend';
         if (known === 'rebel' || known === 'renegade') return 'enemy';
@@ -424,9 +426,15 @@
         return lordCamp > aliveRebels ? 'enemy' : 'neutral'; // 主忠占优时暗中削弱
       }
       if (known === 'rebel') {
-        // 反贼未清空前必须压反保主公：主公一死内奸直接判负，5p 也不能装死
-        // （旧逻辑 5p 返回 neutral，导致内奸开局长期不攻击、只给主公桃）
-        if (this.game.mode === '5p' || this.game.mode === '8p') return 'enemy';
+        // 5p 平衡（R1）：反贼未明显占优且主公体力健康时，内奸不主动压反
+        //（否则 2v2 里等于第二个忠臣，主公方 60%+）；反贼人数占优或主公 ≤2 时才压反。
+        if (this.game.mode === '5p') {
+          // R5：反贼人数占优且主公体力 ≤2 时才压反（反贼明显占优 + 主公危急）。
+          if (aliveRebels > lordCamp && lordHp <= 2) return 'enemy';
+          return 'neutral';
+        }
+        // 8p 保持原逻辑：反贼未清空前必须压反（4v3，不压反主公被集火）
+        if (this.game.mode === '8p') return 'enemy';
         if (aliveRebels > lordCamp) return 'enemy';
         return 'neutral';
       }
@@ -434,9 +442,12 @@
       if (known == null && aliveRebels === 0 && aliveCount > 2) return 'enemy';
       const inf = this.inferred(other.seat);
       if (inf === 'enemy') {
-        // 反贼未清空前必须压反保主公：主公一死内奸直接判负，5p 也不能装死
-        // （旧逻辑 5p 返回 neutral，导致内奸开局长期不攻击、只给主公桃）
-        if (this.game.mode === '5p' || this.game.mode === '8p') return 'enemy';
+        // 与 known rebel 同一策略：5p 只在反贼占优/主公危急时压反，8p 保持原样。
+        if (this.game.mode === '5p') {
+          if (aliveRebels > lordCamp && lordHp <= 2) return 'enemy';
+          return 'neutral';
+        }
+        if (this.game.mode === '8p') return 'enemy';
         if (aliveRebels > lordCamp) return 'enemy';
         return 'neutral';
       }
@@ -630,6 +641,41 @@
       const rel = this.relation(q);
       const enemy = rel === 'enemy';
       const friend = rel === 'friend' || rel === 'self';
+      // R10（5p 双将内奸）：双将体力更高、主公续航更强（如刘备/孙权），
+      // 主忠方占优时用控制牌压制主公（不直接击杀），把长局拉回均势。单将与 8p 不受影响。
+      if (p.role === 'renegade' && g.mode === '5p') {
+        const cnt = this.publicCounts();
+        const rb = cnt ? cnt.rebels : 0;
+        const lc = cnt ? (cnt.loyal + (cnt.lordAlive ? 1 : 0)) : 1;
+        // R10（5p 双将内奸）：双将主公续航更强，主忠占优时用控制牌压制主公。
+        if (g.dualMode && q.seat === g.lordSeat && rb > 0 && this.alive.length > 2 && lc >= rb) {
+          if (as === 'lebu') return 8 + this.threatOf(q) + (q.hand.length ? 1 : 0);
+          if (as === 'bingliang') return 8 + this.threatOf(q);
+          if (as === 'guohe' || as === 'shunshou') {
+            const ev = Object.values(q.equips).filter(Boolean).reduce((sum, c) => sum + (EQUIP_VALUE[c.name] || 4), 0);
+            if (!q.hand.length && !ev) return -100;
+            return 4 + this.threatOf(q) + (q.equips.weapon ? 4 : 0) + (q.equips.armor ? 3 : 0) + (as === 'shunshou' ? 1 : 0);
+          }
+        }
+        // R13（5p 单将内奸）：主忠占优时用【乐不思蜀】压主公节奏（轻量，不拆牌不伤害）。
+        if (!g.dualMode && q.seat === g.lordSeat && rb > 0 && this.alive.length > 2 && lc >= rb) {
+          if (as === 'bingliang') return 8 + this.threatOf(q);
+        }
+        // R11（5p 内奸）：反贼人数占优时用控制牌压反（不浪杀），避免反贼滚雪球。
+        if (rb >= lc && q.seat !== g.lordSeat && !enemy) {
+          const knownRebel = this.knownRole(q) === 'rebel';
+          const infRebel = this.inferred(q.seat) === 'enemy';
+          if (knownRebel || infRebel) {
+            if (as === 'lebu') return 9 + this.threatOf(q);
+            if (as === 'bingliang') return 8 + this.threatOf(q);
+            if (as === 'guohe' || as === 'shunshou') {
+              const ev = Object.values(q.equips).filter(Boolean).reduce((sum, c) => sum + (EQUIP_VALUE[c.name] || 4), 0);
+              if (!q.hand.length && !ev) return -100;
+              return 5 + this.threatOf(q) + (q.equips.weapon ? 2 : 0) + (as === 'shunshou' ? 1 : 0);
+            }
+          }
+        }
+      }
       // 8p 主公方火力优先：对已判定敌人优先出伤害牌，减少无中/装备/控制抢节奏
       const campDamageBonus = (enemy && g.mode === '8p' && (p.role === 'lord' || p.role === 'loyalist' || p.role === 'renegade')) ? 3 : 0;
       // 内奸风格差异：早装忠对反贼更主动；中立保留资源（同样压反，但不额外加权）
