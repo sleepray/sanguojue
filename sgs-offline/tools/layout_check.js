@@ -2427,6 +2427,27 @@ function auditPage(opts) {
     if (block2 && block2.scrollHeight > block2.clientHeight + 2) add('P1', '技能列被裁切（需要滚动）', pathOf(block2), 'scroll=' + block2.scrollHeight + ' client=' + block2.clientHeight + ' fixture=' + fx2.label);
   }
 
+  // V9（复核3 回归）：技能列/技能行横向不得溢出玩家区（997×448 8p 非主公 realtarget 曾 right=1001 > 997）。
+  if (context === 'game') {
+    const hpEl = document.getElementById('human-panel');
+    const hpr = hpEl ? rect(hpEl) : null;
+    if (hpr) {
+      const blk = document.querySelector('#human-panel .me-skills-block');
+      if (blk && visible(blk)) {
+        const br = rect(blk);
+        if (br.right > hpr.right + 0.5 || br.left < hpr.left - 0.5 || br.right > innerWidth + 0.5) {
+          add('P1', '技能列横向溢出玩家区', pathOf(blk), 'block=' + JSON.stringify(br) + ' panel=' + JSON.stringify(hpr));
+        }
+      }
+      Array.from(document.querySelectorAll('#me-skills .skill-row')).filter(visible).forEach((n) => {
+        const r = rect(n);
+        if (r.right > hpr.right + 0.5 || r.left < hpr.left - 0.5 || r.right > innerWidth + 0.5) {
+          add('P1', '技能按钮横向溢出玩家区', pathOf(n), 'row=' + JSON.stringify(r) + ' panel=' + JSON.stringify(hpr) + ' text=' + String((n.textContent || '').trim().slice(0, 8)));
+        }
+      });
+    }
+  }
+
   // A7：势力色边必须和座位立绘左缘 8px 的平均色拉开亮度（≥25%），否则「群体暗金细线」
   if (context === 'game' && !fullOverlayOpen) {
     const lumOf = (r, g, b) => {

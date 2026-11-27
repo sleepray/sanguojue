@@ -1007,3 +1007,20 @@
     box-shadow: 0 0 0 3px rgba(216,179,106,.18), 0 3px 8px rgba(0,0,0,.5);
   }
 }
+
+/* ===== V9（复核3 回归）：技能列横向不得溢出玩家区 =====
+ * 997×448 8p 非主公 realtarget 曾报 `.skill-row` right=1001 > #human-panel right=997。
+ * 这里不依赖某个断点恰好算出 92px，而是把技能块/列表/行都钉在列宽内：
+ * 内容盒按 border-box、max-width:100%，横向溢出裁掉；不改变任何高度。
+ */
+@media (orientation: landscape) and (max-height: 640px) and (max-width: 1400px) {
+  #screen-game .me-skills-block,
+  #screen-game .me-skills-block .skill-list,
+  #screen-game .me-skills-block .skill-row,
+  #screen-game .me-skills-block .skill-more {
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+  #screen-game .me-skills-block { overflow-x: hidden !important; }
+  #screen-game .me-skills-block .skill-row { width: 100% !important; }
+}
