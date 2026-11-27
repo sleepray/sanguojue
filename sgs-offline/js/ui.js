@@ -2955,22 +2955,27 @@
     flat.inactive.forEach(function (x) { items.push({ kind: 'inactive', info: x }); });
     const block = els.meSkills.closest ? els.meSkills.closest('.me-skills-block') : null;
     const panel = document.getElementById('human-panel');
-    // 技能块下方的装备/判定区高度要预留，否则分组展开会把它们顶出玩家区
-    let reserveH = 0;
-    if (block && innerWidth >= 1100) {
+    // 只预留「技能块下方且与技能块同列」的兄弟高度。宽而矮视口（1280×576 / 1067×480）里
+    // 装备区、判定区是与技能列并列的网格列，旧实现把它们的高度也算成垂直预留，于是
+    // 第 1 行技能永远放不下，循环一路裁到 0 行只剩「更多技能」（V2 根因）。
+    const verticalReserve = function () {
+      if (!block) return 0;
+      const bb = block.getBoundingClientRect();
+      let h = 0;
       let sib = block.nextElementSibling;
       while (sib) {
-        const h = sib.getBoundingClientRect ? sib.getBoundingClientRect().height : 0;
-        if (h > 0) reserveH += h + 4;
+        const r = sib.getBoundingClientRect ? sib.getBoundingClientRect() : null;
+        if (r && r.height > 0 && r.top >= bb.top + 4 && r.left < bb.right - 1 && r.right > bb.left + 1) h += r.height + 4;
         sib = sib.nextElementSibling;
       }
-    }
+      return h;
+    };
     const fits = function () {
       if (!block) return true;
       if (block.scrollHeight > block.clientHeight + 2) return false;
       if (panel) {
         const bb = block.getBoundingClientRect(), pb = panel.getBoundingClientRect();
-        if (bb.bottom > pb.bottom - 2 - reserveH) return false;
+        if (bb.bottom > pb.bottom - 2 - verticalReserve()) return false;
       }
       return true;
     };
@@ -2983,15 +2988,25 @@
       else if (skillsExpanded && totalSkills > 4) html += '<div class="skill-more" data-more-skills="1">收起技能</div>';
       els.meSkills.innerHTML = html;
     };
-    if (skillsExpanded) { paint(items, 0); return; }
-    // 从完整列表往下裁，直到不溢出玩家区；组标题不单独保留
-    for (let n = items.length; n >= 0; n--) {
-      const list = items.slice(0, n);
-      const shownSkills = list.length;
-      const hidden = totalSkills - shownSkills;
-      paint(list, hidden);
-      if (fits()) return;
-    }
+    if (block) block.classList.remove('is-skill-min1');
+    if (skillsExpanded) { if (panel) panel.classList.remove('is-skill-compact'); paint(items, 0); return; }
+    // 从完整列表往下裁，但至少保留首行（和手机档一致）；
+    // 放不下时先压缩装备区 / 空判定区，绝不压缩技能按钮高度。
+    const tryFit = function (compact) {
+      if (panel) panel.classList.toggle('is-skill-compact', !!compact);
+      for (let n = items.length; n >= 1; n--) {
+        paint(items.slice(0, n), totalSkills - n);
+        if (fits()) return n;
+      }
+      return 0;
+    };
+    if (tryFit(false) > 0) return;
+    if (tryFit(true) > 0) return;
+    // 兜底：任何视口都必须有技能按钮（≥1 行）。极端情况下让技能块自身滚动，
+    // 不再出现「有技能但一个按钮都没有、下方留一大块空白」。
+    if (panel) panel.classList.add('is-skill-compact');
+    paint(items.slice(0, 1), totalSkills - 1);
+    if (block) block.classList.add('is-skill-min1');
   }
 
   function renderMe(g) {
@@ -3137,6 +3152,8 @@
     const jdSig = (me.judges || []).map(function (c) { return c.id; }).join(',');
     if (jdSig !== last.judgeSig) {
       last.judgeSig = jdSig;
+      const judgeBlock = els.meJudges.closest ? els.meJudges.closest('.me-block') : null;
+      if (judgeBlock) judgeBlock.classList.toggle('is-judge-empty', !(me.judges || []).length);
       if (!(me.judges || []).length) {
         els.meJudges.innerHTML = '<span class="judge-empty">无</span>';
       } else {

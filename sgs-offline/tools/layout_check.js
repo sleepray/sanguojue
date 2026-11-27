@@ -40,7 +40,7 @@ const HIGH_RES_IDS = ['1067x480', '1280x576', '1600x720'];
 const MOBILE_LANDSCAPE = OLD_MOBILE_IDS.concat(HIGH_RES_IDS);
 const FULL_MODES = ['8p', '3v3'];
 const MINI_MODES = ['1v1', '5p', '2v2'];
-const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'skill4', 'dead', 'realtarget', 'judges', 'maxhp', 'hpwrap'];
+const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'skill4', 'skills', 'dead', 'realtarget', 'judges', 'maxhp', 'hpwrap'];
 const MINI_SCENES = ['play5', 'target', 'dual', 'skill4', 'dead']; // realtarget/judges/maxhp 只适用于 5p/8p 身份局
 const SELECTOR_TEXT = '.seat-name,.seat-role,.seat-hand,.seat-hp,.seat-distance,.tb-item,.tb-btn,.bar-title,.bar-sub,.skill-btn,.equip-slot,.gc-name,.gc-skill,.gc-skill-descs,.gc-pack,.modal-title,.modal-reason,.modal-body,.modal-foot,.option-btn,.rp-name,.rp-info,.rp-role,.result-title,.result-sub,.log-line,.wugu-card,.judge-card,.judge-meta,.pindian-card,.rescue-banner,.hand-reveal,#skill-banner,.select-title,.select-meta,.menu-label';
 const SELECTOR_INTERACTIVE = 'button,.btn,.tb-btn,.skill-btn,.equip-slot,.hand-card,.seat,.gc-skill,.role-mark-btn';
@@ -254,7 +254,7 @@ async function main() {
   });
   let page = await browser.newPage();
   page.on('pageerror', e => console.error('PAGEERROR', e.message));
-  let report = { generated: new Date().toISOString(), viewports: [], issues: [], notes: [], audits: [], seatmax: [], highres: [], judgeShots: [], shots8: [], judgeGeo: [] };
+  let report = { generated: new Date().toISOString(), viewports: [], issues: [], notes: [], audits: [], seatmax: [], highres: [], judgeShots: [], shots8: [], judgeGeo: [], skillMatrix: [] };
   if (!full) {
     try {
       const old = JSON.parse(fs.readFileSync(path.join(LATEST, 'layout-report.json'), 'utf8'));
@@ -274,6 +274,7 @@ async function main() {
             if (Array.isArray(a.viewport)) a.viewport = a.viewport[0] + 'x' + a.viewport[1];
             return a;
           }).filter(a => !ids.has(a.viewport)),
+          skillMatrix: (old.skillMatrix || []).filter(a => !ids.has(a.viewport)),
         };
       }
     } catch (e) { /* first incremental run */ }
@@ -482,6 +483,9 @@ async function main() {
         if (one.judgeGeo) {
           runJudgeVps.add(vp.id);
           report.judgeGeo.push(Object.assign({}, one.judgeGeo, { viewport: vp.id, mode: mode, scene: scene }));
+        }
+        if (one.skillMatrix && one.skillMatrix.length) {
+          one.skillMatrix.forEach((m) => report.skillMatrix.push(Object.assign({}, m, { viewport: vp.id, mode: mode })));
         }
         if (!vpShot && !A['no-shot']) {
           try {
@@ -773,6 +777,102 @@ async function startRealGameForScene(page, mode, dual, seed, _attempt = 0) {
   throw new Error('等待真实人类出牌超时：' + JSON.stringify(last));
 }
 
+/* V2：技能列矩阵场景。真实 5p 双将开局后，用真实武将逐组替换人类武将
+ * （单将 3/4 技能；双将 3/4/5/6 技能；单将真实数据最大 4 技能，5/6 只能双将覆盖），
+ * 每组重渲染并跑一次 auditPage（scene='skills'），断言「有技能就至少显示首行」。 */
+async function startAnyRealGame(page, mode, dual, seed) {
+  await page.goto(BASE + '?screen=home&t=' + Date.now(), { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForFunction(() => document.getElementById('screen-menu') && document.getElementById('screen-menu').classList.contains('is-active'), { timeout: 20000 });
+  await page.evaluate(({ mode, dual }) => {
+    const m = document.querySelector('#seg-mode [data-mode="' + mode + '"]');
+    if (m) m.click();
+    const d = document.querySelector('#seg-dual [data-dual="' + (dual ? 'on' : 'off') + '"]');
+    if (dual && d && !d.classList.contains('is-on')) d.click();
+    const pace = document.querySelector('#seg-pace [data-pace="fast"]');
+    if (pace) pace.click();
+    document.getElementById('btn-start').click();
+  }, { mode, dual });
+  await page.waitForFunction(() => document.getElementById('screen-select') && document.getElementById('screen-select').classList.contains('is-active'), { timeout: 20000 });
+  await page.evaluate(async ({ dual }) => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    for (let i = 0; i < 240; i++) {
+      const s = SGS_UI._state();
+      if (s.game && s.game.started && document.getElementById('screen-game').classList.contains('is-active')) return;
+      const req = s.pending && s.pending.req;
+      if (req && req.type === 'chooseGeneral') {
+        const need = req.dualStep ? 1 : (req.dual ? (dual ? 2 : 1) : 1);
+        for (let k = 0; k < need; k++) {
+          const c = [...document.querySelectorAll('#general-row .gcard')].find((x) => x.getAttribute('aria-disabled') !== 'true' && !x.classList.contains('is-picked'));
+          if (c) c.click();
+          await sleep(80);
+        }
+        const b = document.getElementById('btn-general-confirm');
+        if (b && !b.disabled) b.click();
+        await sleep(120);
+        continue;
+      }
+      const o = document.querySelectorAll('#modal-root .option-btn');
+      if (o.length) { o[o.length - 1].click(); await sleep(120); continue; }
+      await sleep(120);
+    }
+    throw new Error('选将/开局超时');
+  }, { dual });
+  await page.waitForFunction(() => { const s = SGS_UI._state(); return s.game && s.game.started; }, { timeout: 20000 });
+  await page.evaluate(() => { const g = SGS_UI._state().game; if (g) { g.paceFactor = 0; g.pause = () => Promise.resolve(); } });
+}
+
+const SKILL_FIXTURES = [
+  { label: 'single-3', dual: false, main: '张角' },
+  { label: 'single-4', dual: false, main: '董卓' },
+  { label: 'dual-3', dual: true, main: '刘备', sub: '关羽' },
+  { label: 'dual-4', dual: true, main: '刘备', sub: '诸葛亮' },
+  { label: 'dual-5', dual: true, main: '刘备', sub: '张角' },
+  { label: 'dual-6', dual: true, main: '张角', sub: '卧龙诸葛亮' },
+];
+
+async function runSkillMatrixScene(page, vp, mode, scene, whitelist) {
+  if (mode !== '5p') return { issues: [], beadAudit: [], idle: { idle: true, residue: [] }, skillMatrix: [] };
+  let started = false, lastErr = null;
+  for (let attempt = 0; attempt < 3 && !started; attempt++) {
+    try { await startAnyRealGame(page, '5p', true, 20261127 + attempt); started = true; }
+    catch (e) { lastErr = e; await sleep(300); }
+  }
+  if (!started) throw lastErr;
+  const issues = [], matrix = [];
+  for (const fx of SKILL_FIXTURES) {
+    const meta = await page.evaluate(({ fx }) => {
+      const s = SGS_UI._state(), g = s.game, me = g.players[g.humanSeat];
+      const all = Object.keys(SGS_DATA.GENERALS || {}).map((k) => SGS_DATA.GENERALS[k]).filter((x) => x && x.name && Array.isArray(x.skills));
+      const byName = (n) => all.find((x) => x.name === n);
+      const a = byName(fx.main), b = fx.dual ? byName(fx.sub) : null;
+      if (!a || (fx.dual && !b)) return { error: 'fixture 武将不存在：' + fx.main + (fx.dual ? '/' + fx.sub : '') };
+      me.general = Object.assign({}, a); me.general.skills = (a.skills || []).slice();
+      me.name = a.name; me.skills = (a.skills || []).slice();
+      me.secondGeneral = null; me.dualInactiveSkills = [];
+      if (b && g.mergeSecondGeneral) g.mergeSecondGeneral(me, Object.assign({}, b, { skills: (b.skills || []).slice() }));
+      if (g.grantSkills) g.grantSkills(me);
+      SGS_UI.render(g);
+      return { total: (me.skills || []).length + (me.dualInactiveSkills || []).length, names: me.name + (me.secondGeneral ? '/' + me.secondGeneral.name : ''), skills: (me.skills || []).slice() };
+    }, { fx });
+    if (meta.error) throw new Error(meta.error);
+    await sleep(260);
+    const geo = await page.evaluate(() => {
+      const R = (el) => { const r = el.getBoundingClientRect(); return { l: +r.left.toFixed(1), t: +r.top.toFixed(1), r: +r.right.toFixed(1), b: +r.bottom.toFixed(1), h: +r.height.toFixed(1) }; };
+      const vis = (el) => { const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; };
+      const rows = Array.from(document.querySelectorAll('#me-skills .skill-row')).filter(vis).map((e) => ({ text: e.textContent.trim().slice(0, 8), rect: R(e) }));
+      const more = document.querySelector('#me-skills .skill-more');
+      const block = document.querySelector('.me-skills-block');
+      const panel = document.getElementById('human-panel');
+      return { rows: rows, more: more ? more.textContent.trim() : null, block: block ? R(block) : null, panel: panel ? R(panel) : null, compact: panel ? panel.classList.contains('is-skill-compact') : null, clipped: block ? block.scrollHeight > block.clientHeight + 2 : false };
+    });
+    const opts2 = { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene: 'skills', mode, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height }, fixture: { label: fx.label, total: meta.total, dual: !!fx.dual, names: meta.names } };
+    const found = await page.evaluate(auditPage, opts2);
+    found.issues.forEach((i) => { i.skillFixture = fx.label; issues.push(i); });
+    matrix.push({ fixture: fx.label, total: meta.total, names: meta.names, shown: geo.rows.length, heights: geo.rows.map((r) => +r.rect.h.toFixed(1)), more: geo.more, compact: geo.compact, clipped: geo.clipped, block: geo.block, panel: geo.panel });
+  }
+  return { issues: issues, beadAudit: [], idle: { idle: true, residue: [] }, skillMatrix: matrix };
+}
+
 async function runSpecialScene(page, vp, mode, scene, whitelist) {
   if ((scene === 'realtarget' || scene === 'judges' || scene === 'hpwrap') && mode !== '5p' && mode !== '8p') return { issues: [], beadAudit: [], idle: { idle: true, residue: [] } };
   const dual = true; // 判定牌/选目标都按双将覆盖，单将由 maxhp 场景另行覆盖
@@ -819,6 +919,7 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
 
 async function runScene(page, vp, mode, scene, whitelist) {
   const animOff = A.anim === 'off' || A['no-anim'];
+  if (scene === 'skills') return runSkillMatrixScene(page, vp, mode, scene, whitelist);
   if (scene === 'realtarget' || scene === 'judges' || scene === 'maxhp' || scene === 'hpwrap') {
     return runSpecialScene(page, vp, mode, scene, whitelist);
   }
@@ -2089,6 +2190,31 @@ function auditPage(opts) {
       }
     }
   }
+  // V2（复核3）：技能列矩阵——有技能就至少显示首行；技能按钮完整在玩家区内、不被裁切。
+  // 宽而矮视口装备/判定与技能列并排时，旧 reserveH 把并列高度当垂直预留，会一路裁到 0 行。
+  if (context === 'game' && opts.scene === 'skills') {
+    const fx2 = opts.fixture || {};
+    const rows2 = Array.from(document.querySelectorAll('#me-skills .skill-row')).filter(visible);
+    const more2 = document.querySelector('#me-skills .skill-more');
+    const block2 = document.querySelector('.me-skills-block');
+    const panel2 = document.getElementById('human-panel');
+    const pr2 = panel2 ? rect(panel2) : null;
+    if ((fx2.total || 0) > 0 && rows2.length === 0) {
+      add('P1', '有技能但一个技能按钮都没显示', '#me-skills',
+        'fixture=' + fx2.label + ' total=' + fx2.total + ' more=' + (more2 ? String(more2.textContent || '').trim() : 'none'));
+    }
+    const tablet2 = innerWidth >= 1101 && innerHeight > 640;
+    rows2.forEach((n) => {
+      const r = rect(n);
+      if (tablet2 && r.height + 0.5 < 44) add('P1', '平板技能按钮高度<44', pathOf(n), r.height.toFixed(1) + 'px fixture=' + fx2.label);
+      if (!tablet2 && r.height + 0.5 < 29) add('P1', '手机技能按钮高度<30', pathOf(n), r.height.toFixed(1) + 'px fixture=' + fx2.label);
+      if (pr2 && (r.top < pr2.top - 1 || r.bottom > pr2.bottom + 1 || r.left < pr2.left - 1 || r.right > pr2.right + 1)) {
+        add('P1', '技能按钮超出玩家区', pathOf(n), 'row=' + JSON.stringify(r) + ' panel=' + JSON.stringify(pr2) + ' fixture=' + fx2.label);
+      }
+    });
+    if (block2 && block2.scrollHeight > block2.clientHeight + 2) add('P1', '技能列被裁切（需要滚动）', pathOf(block2), 'scroll=' + block2.scrollHeight + ' client=' + block2.clientHeight + ' fixture=' + fx2.label);
+  }
+
   // A7：势力色边必须和座位立绘左缘 8px 的平均色拉开亮度（≥25%），否则「群体暗金细线」
   if (context === 'game' && !fullOverlayOpen) {
     const lumOf = (r, g, b) => {

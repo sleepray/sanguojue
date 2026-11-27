@@ -973,3 +973,17 @@
   #screen-game .human-right .judge-chip .jd-ico { width: 14px; height: 20px; }
   #screen-game .human-right .judge-chip .jd-name { font-size: 11px !important; }
 }
+
+/* ===== V2（复核3）：技能列空间不足时，只压缩装备区 / 空判定区，不压技能按钮 =====
+ * 由 js/ui.js renderSkillList 在「保留首行仍放不下」时给 #human-panel 加 .is-skill-compact：
+ *   - 隐藏装备区小标题、槽高 38/44 → 34（手机档 ≤640 不套用，保留既有 30px 技能行设计）
+ *   - 隐藏空判定区（.is-judge-empty）；有判定牌时保持原样
+ * 技能按钮高度不在任何情况下压缩：现有手机档 30px / 平板档 44px 的规则继续生效。
+ */
+@media (min-height: 641px) {
+  #screen-game #human-panel.is-skill-compact .human-right .me-block:nth-of-type(2) .mini-title { display: none !important; }
+  #screen-game #human-panel.is-skill-compact .human-right .me-block:nth-of-type(2) .equip-grid { gap: 3px !important; }
+  #screen-game #human-panel.is-skill-compact .human-right .me-block:nth-of-type(2) .equip-slot { height: 34px !important; min-height: 34px !important; }
+  #screen-game #human-panel.is-skill-compact .human-right .me-block.is-judge-empty { display: none !important; }
+}
+#screen-game .me-skills-block.is-skill-min1 { overflow-y: auto !important; }
