@@ -756,7 +756,11 @@ async function startRealGameForScene(page, mode, dual, seed, _attempt = 0) {
     if (st.resume) { await page.evaluate(() => { const b = document.getElementById('btn-resume'); if (b) b.click(); }); await sleep(250); continue; }
     if (st.paused) { await page.evaluate(() => { try { SGS_UI._state().game.setPaused(false); } catch (e) {} }); await sleep(120); continue; }
     if (st.over) throw new Error('对局在等待出牌前结束');
-    if (st.type === 'play' && st.human && /轮到你出牌/.test(st.prompt)) return;
+    if (st.type === 'play' && st.human) {
+      // 人类出牌请求只等阶段大字消失，绝不能 answerPending —— 否则会把人类回合直接过掉。
+      if (/轮到你出牌/.test(st.prompt)) return;
+      await sleep(300); continue;
+    }
     if (st.type && st.human) {
       await page.evaluate(() => { const s = SGS_UI._state(), r = s.pending && s.pending.req; if (r && r.type === 'chooseOption') { const o = r.options || []; const l = o[o.length - 1]; try { SGS_UI.answerPending(l && l.id != null ? l.id : null); } catch (e) { try { SGS_UI.answerPending(null); } catch (e2) {} } } else { try { SGS_UI.answerPending(null); } catch (e) {} } });
       await sleep(220); continue;
