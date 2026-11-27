@@ -152,10 +152,124 @@ function ci(k, n) { const [a, b] = wilson(k, n); return { low: +(a * 100).toFixe
 function pct(k, n) { return n ? +(100 * k / n).toFixed(1) : null; }
 
 // ---- 全局钩子：误伤、救援、身份推断、内奸压反活跃度 ----
+// B5：内奸拆/顺是否属于「协助拆判定」必须看引擎实际取走的牌（zone === 'judge' 且是乐/兵/闪电），
+// 而不是只看主公判定区里有没有牌。包装 pickCardFrom 记录「谁从谁的哪个区域拿了什么」；
+// 延时锦囊放置后按实体牌 id 给判定区的牌对象打 _placedBy（拿不到来源记 null，不伪造）。
+const origPickCardFrom = Game.prototype.pickCardFrom;
+Game.prototype.pickCardFrom = async function (target, chooser, opts) {
+  const b = this._balance;
+  const judgeIds = target && Array.isArray(target.judges) ? new Set(target.judges.map((c) => c && c.id)) : null;
+  const handIds = target && Array.isArray(target.hand) ? new Set(target.hand.map((c) => c && c.id)) : null;
+  const equipIds = target && target.equips ? new Set(Object.values(target.equips).filter(Boolean).map((c) => c.id)) : null;
+  const card = await origPickCardFrom.call(this, target, chooser, opts);
+  const stack = b && b._actionStack;
+  if (card && target && chooser && Array.isArray(stack) && stack.length) {
+    let zone = null;
+    if (judgeIds && judgeIds.has(card.id)) zone = 'judge';
+    else if (handIds && handIds.has(card.id)) zone = 'hand';
+    else if (equipIds && equipIds.has(card.id)) zone = 'equip';
+    stack[stack.length - 1].picks.push({
+      chooser: chooser.seat, target: target.seat, zone,
+      name: card.name, placedBy: card._placedBy == null ? null : card._placedBy,
+    });
+  }
+  return card;
+};
+
+function markJudgePlacer(g, p, act) {
+  if (!p || !act || act.kind !== 'card') return;
+  if (!JUDGE_HARM.has(act.as || '')) return;
+  const ids = new Set((act.subcards || []).filter((x) => x != null));
+  if (!ids.size) return;
+  const targets = Array.isArray(act.targets) && act.targets.length ? act.targets : [p.seat];
+  for (const s of targets) {
+    const q = g.players[s];
+    if (!q || !Array.isArray(q.judges)) continue;
+    for (const c of q.judges) if (c && ids.has(c.id) && c._placedBy == null) c._placedBy = p.seat;
+  }
+}
+
+// 拆/顺在动作结算后才能判定是否协助：实际取走的是判定区的乐/兵/闪电才算协助。
+// 口径（B5，效果口径）：违规只算「实际对主公产生了该窗口禁止的效果」——
+//   取走判定区乐/兵/闪电 → 协助，不计敌意；
+//   取走手牌/装备 → 敌意效果，按窗口计违规；
+//   一张都没取到（被无懈抵消 / 无牌可取）→ 对主公没有任何效果，单列 judgeCleanupNullified，
+//   既不计协助也不计违规（否则无懈由别人决定，违规数永远不可能为 0）。
+function classifyLordAction(b, g, p, item, picks) {
+  const rl = b.renLord;
+  const onLord = (picks || []).filter((k) => k && k.chooser === p.seat && k.target === g.lordSeat);
+  const judgePick = onLord.find((k) => k.zone === 'judge' && JUDGE_HARM.has(k.name)) || null;
+  const actualCleanup = !!judgePick;
+  const noEffect = !onLord.length;
+  if (item.isSplit) {
+    const wkey = item.win || 'none';
+    if (item.oldCleanupIntent) {
+      rl.judgeCleanupOld++;
+      if (actualCleanup) {
+        rl.judgeCleanupOldActualJudge++;
+        rl.judgeCleanupOldActualJudgeWin[wkey] = (rl.judgeCleanupOldActualJudgeWin[wkey] || 0) + 1;
+      } else if (onLord.length) {
+        rl.judgeCleanupOldActualOther++;
+        rl.judgeCleanupOldActualOtherWin[wkey] = (rl.judgeCleanupOldActualOtherWin[wkey] || 0) + 1;
+        const k = onLord[0];
+        const key = (k.zone || 'unknown') + ':' + (k.name || '?');
+        rl.judgeCleanupOldOtherZones[key] = (rl.judgeCleanupOldOtherZones[key] || 0) + 1;
+      } else {
+        rl.judgeCleanupOldNoPick++;
+        rl.judgeCleanupOldNoPickWin[wkey] = (rl.judgeCleanupOldNoPickWin[wkey] || 0) + 1;
+      }
+    }
+    if (actualCleanup) {
+      rl.judgeCleanup++;
+      if (judgePick.placedBy === p.seat) rl.judgeCleanupSelf++;
+      else if (judgePick.placedBy == null) rl.judgeCleanupUnknown++;
+      else rl.judgeCleanupOther++;
+      if (!item.oldCleanupIntent) rl.judgeCleanupNewOnly++;
+    }
+    if (noEffect) {
+      rl.judgeCleanupNullified++;
+      rl.judgeCleanupNullifiedWin[wkey] = (rl.judgeCleanupNullifiedWin[wkey] || 0) + 1;
+      if (!item.oldCleanupIntent && rl.judgeCleanupNullifiedSeeds.length < 10) {
+        rl.judgeCleanupNullifiedSeeds.push({
+          seed: b.seed, turn: g.turnCount, action: item.name, win: wkey,
+          lordHp: item.lordHp, lc: item.lc, rb: item.rb,
+          lordJudges: (g.players[g.lordSeat] && g.players[g.lordSeat].judges || []).map((c) => c && c.name).join(','),
+        });
+      }
+      return; // 对主公没有任何效果，不按窗口计违规
+    }
+  }
+  if (actualCleanup) return; // 协助拆判定，不计入敌意口径
+  if (item.win === 'req1') {
+    rl.req1Violations++;
+    if (rl.req1Seeds.length < 20) {
+      rl.req1Seeds.push({
+        seed: b.seed, turn: g.turnCount, action: item.name, lordHp: item.lordHp, lc: item.lc, rb: item.rb,
+        pick: onLord.length ? (onLord[0].zone + ':' + onLord[0].name) : 'none',
+      });
+    }
+  } else if (item.win === 'req2') {
+    rl.req2Actions++;
+    if (item.dmg) {
+      rl.req2DamageViolations++;
+      if (rl.req2Seeds.length < 20) rl.req2Seeds.push({ seed: b.seed, turn: g.turnCount, action: item.name, kind: 'damage', lordHp: item.lordHp, lc: item.lc, rb: item.rb });
+    } else if (item.lordHp >= 3) rl.req2Control++;
+    else {
+      rl.req2LowHpViolations++;
+      if (rl.req2Seeds.length < 20) rl.req2Seeds.push({ seed: b.seed, turn: g.turnCount, action: item.name, kind: 'control_lowhp', lordHp: item.lordHp, lc: item.lc, rb: item.rb });
+    }
+  } else if (item.win === 'other') {
+    rl.otherLordHostile++;
+  }
+}
+
 const origExecute = Game.prototype.executeAction;
 Game.prototype.executeAction = async function (p, act) {
   const b = this._balance;
-  if (b && act && p && p.role) {
+  if (!b || !act || !p || !p.role) return origExecute.call(this, p, act);
+  // 需要按「实际取走的牌」判定的条目，动作结算后再分类（见 classifyLordAction）
+  const pending = [];
+  {
     const t = (act.kind === 'card' ? act.as : act.skill) || '';
     const harm = (act.kind === 'card' && HARM_AS.has(t)) || (act.kind === 'skill' && HARM_SKILL.has(t));
     if (harm) {
@@ -243,44 +357,48 @@ Game.prototype.executeAction = async function (p, act) {
       const hostile = (cardT && LORD_HOSTILE_CARD.has(cardT)) || (skillT && LORD_HOSTILE_SKILL.has(skillT));
       const groupAoe = GROUP_AOE.has(name);
       const rl = b.renLord;
-      // 拆/顺若是在帮主公拆判定区的乐/兵/闪电，属于协助（AI 取牌逻辑会拿走判定牌），
-      // 单独计数后从敌意口径排除；即使随后被无懈抵消，也按同一意图处理。
-      const cleanupIntent = hostile && hitsLord && (cardT === 'guohe' || cardT === 'shunshou') &&
-        Array.isArray(lordP.judges) && lordP.judges.some((c) => c && JUDGE_HARM.has(c.name));
-      if (cleanupIntent) rl.judgeCleanup++;
-      if (lordP && lordP.alive && rb > 0 && !cleanupIntent) {
-        if (lordP.hp > 2 && lc <= rb) {
-          // 要求 1：主公体力 >2 且主忠人数不多于反贼 → 不得有任何单体敌意行为
-          if (groupAoe) {
-            rl.req1Aoe++;
-            const sid = (act.subcards || [])[0];
-            const used = sid == null ? null : ((p.hand || []).find((c) => c && c.id === sid) || Object.values(p.equips || {}).find((c) => c && c.id === sid));
-            if (aoeHitsLord(lordP, name, used ? used.color : null)) rl.req1AoeHitLord++;
-          } else if (hitsLord && hostile) {
-            rl.req1Violations++;
-            if (rl.req1Seeds.length < 20) rl.req1Seeds.push({ seed: b.seed, turn: this.turnCount, action: name, lordHp: lordP.hp, lc, rb });
+      const isSplit = cardT === 'guohe' || cardT === 'shunshou';
+      // 旧口径（意图）：只看主公判定区当时有没有乐/兵/闪电。保留用于「修正前后对比」。
+      const oldCleanupIntent = !!(hostile && hitsLord && isSplit &&
+        Array.isArray(lordP.judges) && lordP.judges.some((c) => c && JUDGE_HARM.has(c.name)));
+      // 动作发起时的窗口（结算后的血量/人数变化不影响口径判定）
+      let win = 'none';
+      if (lordP && lordP.alive && rb > 0) {
+        if (lordP.hp > 2 && lc <= rb) win = 'req1';
+        else if (lc > rb) win = 'req2';
+        else win = 'other';
+      }
+      const dmg = (cardT && LORD_DAMAGE_CARD.has(cardT)) || (skillT && LORD_DAMAGE_SKILL.has(skillT));
+      if (win === 'req1' && groupAoe) {
+        // 要求 1：主公体力 >2 且主忠人数不多于反贼 → 不得有任何单体敌意行为（群体锦囊单列）
+        rl.req1Aoe++;
+        const sid = (act.subcards || [])[0];
+        const used = sid == null ? null : ((p.hand || []).find((c) => c && c.id === sid) || Object.values(p.equips || {}).find((c) => c && c.id === sid));
+        if (aoeHitsLord(lordP, name, used ? used.color : null)) rl.req1AoeHitLord++;
+      } else if (win === 'req2' && groupAoe) {
+        rl.req2Aoe++;
+        const sid2 = (act.subcards || [])[0];
+        const used2 = sid2 == null ? null : ((p.hand || []).find((c) => c && c.id === sid2) || Object.values(p.equips || {}).find((c) => c && c.id === sid2));
+        if (aoeHitsLord(lordP, name, used2 ? used2.color : null)) rl.req2AoeHitLord++;
+      }
+      if (hitsLord && hostile && !groupAoe) {
+        if (isSplit) {
+          // 拆/顺：是否协助要看实际取走的牌 → 结算后分类
+          pending.push({ isSplit: true, oldCleanupIntent, win, name, lordHp: lordP ? lordP.hp : 0, lc, rb, dmg: false });
+        } else if (win === 'req1') {
+          rl.req1Violations++;
+          if (rl.req1Seeds.length < 20) rl.req1Seeds.push({ seed: b.seed, turn: this.turnCount, action: name, lordHp: lordP.hp, lc, rb });
+        } else if (win === 'req2') {
+          rl.req2Actions++;
+          if (dmg) {
+            rl.req2DamageViolations++;
+            if (rl.req2Seeds.length < 20) rl.req2Seeds.push({ seed: b.seed, turn: this.turnCount, action: name, kind: 'damage', lordHp: lordP.hp, lc, rb });
+          } else if (lordP.hp >= 3) rl.req2Control++;
+          else {
+            rl.req2LowHpViolations++;
+            if (rl.req2Seeds.length < 20) rl.req2Seeds.push({ seed: b.seed, turn: this.turnCount, action: name, kind: 'control_lowhp', lordHp: lordP.hp, lc, rb });
           }
-        } else if (lc > rb) {
-          // 要求 2：主忠人数多于反贼 → 只能控制、不能伤害，且主公体力 ≥3
-          if (groupAoe) {
-            rl.req2Aoe++;
-            const sid2 = (act.subcards || [])[0];
-            const used2 = sid2 == null ? null : ((p.hand || []).find((c) => c && c.id === sid2) || Object.values(p.equips || {}).find((c) => c && c.id === sid2));
-            if (aoeHitsLord(lordP, name, used2 ? used2.color : null)) rl.req2AoeHitLord++;
-          }
-          if (hitsLord && hostile) {
-            rl.req2Actions++;
-            const dmg = (cardT && LORD_DAMAGE_CARD.has(cardT)) || (skillT && LORD_DAMAGE_SKILL.has(skillT));
-            if (dmg) {
-              rl.req2DamageViolations++;
-              if (rl.req2Seeds.length < 20) rl.req2Seeds.push({ seed: b.seed, turn: this.turnCount, action: name, kind: 'damage', lordHp: lordP.hp, lc, rb });
-            } else if (lordP.hp >= 3) rl.req2Control++;
-            else {
-              rl.req2LowHpViolations++;
-              if (rl.req2Seeds.length < 20) rl.req2Seeds.push({ seed: b.seed, turn: this.turnCount, action: name, kind: 'control_lowhp', lordHp: lordP.hp, lc, rb });
-            }
-          }
-        } else if (hitsLord && hostile && !groupAoe) {
+        } else if (win === 'other') {
           // 其余窗口（主公 ≤2 血且主忠不占优）：不属 B1 两条，单独记录便于报告解释
           rl.otherLordHostile++;
         }
@@ -301,7 +419,19 @@ Game.prototype.executeAction = async function (p, act) {
       }
     }
   }
-  return origExecute.call(this, p, act);
+  const entry = { seat: p.seat, picks: [] };
+  b._actionStack.push(entry);
+  let ret;
+  try {
+    ret = await origExecute.call(this, p, act);
+  } finally {
+    b._actionStack.pop();
+  }
+  // 判定牌放置者：延时锦囊结算后按实体牌 id 标记（拿不到来源记 null，不伪造）
+  markJudgePlacer(this, p, act);
+  // 拆/顺按实际取牌结果分类（协助拆判定 / 违规）
+  for (const item of pending) classifyLordAction(b, this, p, item, entry.picks);
+  return ret;
 };
 
 const origPeach = Game.prototype.askForPeach;
@@ -504,13 +634,24 @@ function newBench(mode, seed) {
     },
     // B1 硬要求：内奸→主公 / 主公判内奸
     renLord: {
-      req1Violations: 0, req1Seeds: [], req1Aoe: 0, req1AoeHitLord: 0, judgeCleanup: 0, req2Aoe: 0, req2AoeHitLord: 0,
+      req1Violations: 0, req1Seeds: [], req1Aoe: 0, req1AoeHitLord: 0,
+      // B5：协助拆判定分「旧口径（意图）」与「新口径（实际取走的牌）」两套计数
+      judgeCleanup: 0, judgeCleanupOld: 0, judgeCleanupSelf: 0, judgeCleanupOther: 0,
+      judgeCleanupUnknown: 0, judgeCleanupNewOnly: 0,
+      judgeCleanupOldActualJudge: 0, judgeCleanupOldActualOther: 0, judgeCleanupOldNoPick: 0,
+      judgeCleanupNullified: 0, judgeCleanupOldOtherZones: {},
+    judgeCleanupOldActualJudgeWin: {}, judgeCleanupOldActualOtherWin: {},
+    judgeCleanupOldNoPickWin: {}, judgeCleanupNullifiedWin: {}, judgeCleanupNullifiedSeeds: [],
+      judgeCleanupOldActualJudgeWin: {}, judgeCleanupOldActualOtherWin: {},
+      judgeCleanupOldNoPickWin: {}, judgeCleanupNullifiedWin: {}, judgeCleanupNullifiedSeeds: [],
+      req2Aoe: 0, req2AoeHitLord: 0,
       req2Actions: 0, req2Control: 0, req2DamageViolations: 0, req2LowHpViolations: 0, req2Seeds: [],
       otherLordHostile: 0,
       lordTurns: 0, lordEnemyTurns: 0, lordFirstEnemyTurn: null,
       lordInferEnemyTurns: 0, lordFirstInferEnemyTurn: null,
       lordHostileOnRen: 0, lordHostileOnRenGames: 0,
     },
+    _actionStack: [],
     _curEp: null,
   };
 }
@@ -625,7 +766,16 @@ function summarize() {
     loyalTargets: 0, loyalEnemyTargets: 0, loyalInferredFriendTargets: 0,
   };
   const renLord = {
-    req1Violations: 0, req1Aoe: 0, req1AoeHitLord: 0, req1Seeds: [], judgeCleanup: 0, req2Aoe: 0, req2AoeHitLord: 0,
+    req1Violations: 0, req1Aoe: 0, req1AoeHitLord: 0, req1Seeds: [],
+    judgeCleanup: 0, judgeCleanupOld: 0, judgeCleanupSelf: 0, judgeCleanupOther: 0,
+    judgeCleanupUnknown: 0, judgeCleanupNewOnly: 0,
+    judgeCleanupOldActualJudge: 0, judgeCleanupOldActualOther: 0, judgeCleanupOldNoPick: 0,
+    judgeCleanupNullified: 0, judgeCleanupOldOtherZones: {},
+    judgeCleanupOldActualJudgeWin: {}, judgeCleanupOldActualOtherWin: {},
+    judgeCleanupOldNoPickWin: {}, judgeCleanupNullifiedWin: {}, judgeCleanupNullifiedSeeds: [],
+      judgeCleanupOldActualJudgeWin: {}, judgeCleanupOldActualOtherWin: {},
+      judgeCleanupOldNoPickWin: {}, judgeCleanupNullifiedWin: {}, judgeCleanupNullifiedSeeds: [],
+    req2Aoe: 0, req2AoeHitLord: 0,
     req2Actions: 0, req2Control: 0, req2DamageViolations: 0, req2LowHpViolations: 0, req2Seeds: [],
     otherLordHostile: 0,
     lordTurns: 0, lordEnemyTurns: 0,
@@ -685,8 +835,17 @@ function summarize() {
     ren.loyalInferredFriendTargets += rn.loyalInferredFriendTargets || 0;
     // B1
     const rl = b.renLord || {};
-    for (const k of ['req1Violations', 'req1Aoe', 'req1AoeHitLord', 'judgeCleanup', 'req2Aoe', 'req2AoeHitLord', 'req2Actions', 'req2Control', 'req2DamageViolations', 'req2LowHpViolations', 'otherLordHostile', 'lordTurns', 'lordEnemyTurns', 'lordInferEnemyTurns', 'lordHostileOnRen', 'lordHostileOnRenGames']) {
+    for (const k of ['req1Violations', 'req1Aoe', 'req1AoeHitLord', 'judgeCleanup', 'judgeCleanupOld', 'judgeCleanupSelf', 'judgeCleanupOther', 'judgeCleanupUnknown', 'judgeCleanupNewOnly', 'judgeCleanupOldActualJudge', 'judgeCleanupOldActualOther', 'judgeCleanupOldNoPick', 'judgeCleanupNullified', 'req2Aoe', 'req2AoeHitLord', 'req2Actions', 'req2Control', 'req2DamageViolations', 'req2LowHpViolations', 'otherLordHostile', 'lordTurns', 'lordEnemyTurns', 'lordInferEnemyTurns', 'lordHostileOnRen', 'lordHostileOnRenGames']) {
       renLord[k] += rl[k] || 0;
+    }
+    for (const [k, v] of Object.entries(rl.judgeCleanupOldOtherZones || {})) {
+      renLord.judgeCleanupOldOtherZones[k] = (renLord.judgeCleanupOldOtherZones[k] || 0) + v;
+    }
+    for (const fld of ['judgeCleanupOldActualJudgeWin', 'judgeCleanupOldActualOtherWin', 'judgeCleanupOldNoPickWin', 'judgeCleanupNullifiedWin']) {
+      for (const [k, v] of Object.entries(rl[fld] || {})) renLord[fld][k] = (renLord[fld][k] || 0) + v;
+    }
+    if (Array.isArray(rl.judgeCleanupNullifiedSeeds) && rl.judgeCleanupNullifiedSeeds.length && renLord.judgeCleanupNullifiedSeeds.length < 10) {
+      renLord.judgeCleanupNullifiedSeeds.push(...rl.judgeCleanupNullifiedSeeds.slice(0, 3));
     }
     for (const key of ['req1Seeds', 'req2Seeds']) {
       if (Array.isArray(rl[key]) && rl[key].length && renLord[key].length < 30) renLord[key].push(...rl[key].slice(0, 3));
@@ -747,6 +906,21 @@ function summarize() {
       req1Aoe: renLord.req1Aoe,
       req1AoeHitLord: renLord.req1AoeHitLord,
       judgeCleanup: renLord.judgeCleanup,
+      judgeCleanupOld: renLord.judgeCleanupOld,
+      judgeCleanupSelf: renLord.judgeCleanupSelf,
+      judgeCleanupOther: renLord.judgeCleanupOther,
+      judgeCleanupUnknown: renLord.judgeCleanupUnknown,
+      judgeCleanupNewOnly: renLord.judgeCleanupNewOnly,
+      judgeCleanupOldActualJudge: renLord.judgeCleanupOldActualJudge,
+      judgeCleanupOldActualOther: renLord.judgeCleanupOldActualOther,
+      judgeCleanupOldNoPick: renLord.judgeCleanupOldNoPick,
+      judgeCleanupNullified: renLord.judgeCleanupNullified,
+      judgeCleanupOldActualJudgeWin: renLord.judgeCleanupOldActualJudgeWin,
+      judgeCleanupOldActualOtherWin: renLord.judgeCleanupOldActualOtherWin,
+      judgeCleanupOldNoPickWin: renLord.judgeCleanupOldNoPickWin,
+      judgeCleanupNullifiedWin: renLord.judgeCleanupNullifiedWin,
+      judgeCleanupNullifiedSeeds: renLord.judgeCleanupNullifiedSeeds,
+      judgeCleanupOldOtherZones: renLord.judgeCleanupOldOtherZones,
       req2Aoe: renLord.req2Aoe,
       req2AoeHitLord: renLord.req2AoeHitLord,
       req1Seeds: renLord.req1Seeds,
@@ -797,7 +971,10 @@ if (JSON_OUT) {
   console.log(`内奸压反：每回合 ${s.ren.perTurn} 次（伤害 ${s.ren.damagePerTurn} / 削弱 ${s.ren.weakenPerTurn}；推断反贼 ${s.ren.inferredRebelPerTurn}；真反贼 ${s.ren.trueRebelPerTurn}），首次出手第 ${s.ren.firstTurnAvg} 回合，首次主动出手第 ${s.ren.firstActionAvg} 回合，首次压反第 ${s.ren.firstRebelTurnAvg} 回合，有出手 ${s.ren.gamesWithAction}/${s.games}`);
   console.log(`内奸削弱忠臣：对真忠臣出手 ${s.ren.loyalTargets} 次（其中关系=enemy ${s.ren.loyalEnemyTargets}，推断 friend ${s.ren.loyalInferredFriendTargets}）`);
   const lr = s.renLord;
-  console.log(`B1 内奸→主公：要求1 违规 ${lr.req1Violations} 次（窗口=主公>2血且主忠≤反贼；群体锦囊 ${lr.req1Aoe} 次，其中命中主公 ${lr.req1AoeHitLord}；协助拆判定 ${lr.judgeCleanup} 次已排除）；要求2 控制 ${lr.req2Control} 次 / 伤害违规 ${lr.req2DamageViolations} / 低血违规 ${lr.req2LowHpViolations} / 群体锦囊 ${lr.req2Aoe} 次（命中 ${lr.req2AoeHitLord}）；其余窗口 ${lr.otherLordHostile}`);
+  console.log(`B1 内奸→主公：要求1 违规 ${lr.req1Violations} 次（窗口=主公>2血且主忠≤反贼；群体锦囊 ${lr.req1Aoe} 次，其中命中主公 ${lr.req1AoeHitLord}）；要求2 控制 ${lr.req2Control} 次 / 伤害违规 ${lr.req2DamageViolations} / 低血违规 ${lr.req2LowHpViolations} / 群体锦囊 ${lr.req2Aoe} 次（命中 ${lr.req2AoeHitLord}）；其余窗口 ${lr.otherLordHostile}`);
+  console.log(`B5 协助拆判定：新口径（实际取走判定区乐/兵/闪电）${lr.judgeCleanup} 次（自己放的 ${lr.judgeCleanupSelf} / 别人放的 ${lr.judgeCleanupOther} / 来源未知 ${lr.judgeCleanupUnknown}；旧口径未计入 ${lr.judgeCleanupNewOnly}）；旧口径（意图）${lr.judgeCleanupOld} 次 → 实际判定牌 ${lr.judgeCleanupOldActualJudge} / 实际非判定牌 ${lr.judgeCleanupOldActualOther} ${JSON.stringify(lr.judgeCleanupOldOtherZones)} / 无取牌(被无懈等) ${lr.judgeCleanupOldNoPick}`);
+  console.log(`B5 无效果拆/顺（被无懈抵消或无牌可取，不计违规也不计协助）：${lr.judgeCleanupNullified} 次，按窗口 ${JSON.stringify(lr.judgeCleanupNullifiedWin)}`);
+  console.log(`B5 旧口径排除按窗口：实际判定牌 ${JSON.stringify(lr.judgeCleanupOldActualJudgeWin)}；实际非判定牌 ${JSON.stringify(lr.judgeCleanupOldActualOtherWin)}；无取牌 ${JSON.stringify(lr.judgeCleanupOldNoPickWin)}`);
   console.log(`B1 主公判内奸：判 enemy ${lr.lordEnemyTurns}/${lr.lordTurns} 回合 (${lr.lordEnemyRate}%)，首次第 ${lr.lordFirstEnemyTurnAvg} 回合（${lr.lordFirstEnemyGames} 局）；推断 enemy ${lr.lordInferEnemyTurns}/${lr.lordTurns} (${lr.lordInferEnemyRate}%)，首次第 ${lr.lordFirstInferEnemyTurnAvg} 回合（${lr.lordFirstInferEnemyGames} 局）；主公对内奸敌意行动 ${lr.lordHostileOnRen} 次 / ${lr.lordHostileOnRenGames} 局`);
   console.log(`推断：${s.inference.accuracy}% (${s.inference.correct}/${s.inference.total})，按阵营 ${JSON.stringify(s.inference.byCamp)}`);
   console.log(`内奸最后两人存活：${s.renegadeLastTwo.rate}% (${s.renegadeLastTwo.count}/${s.games})，平均名次 ${s.renegadeRank.avg}`);
