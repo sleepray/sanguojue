@@ -165,3 +165,9 @@
 - **B1 统计口径**：要求 1/2 窗口按 `balance_bench.js`；群体锦囊单列；拆/顺只有实际取走主公判定区的乐/兵/闪电（`zone==='judge'`）才算协助；无取牌不计敌意/协助。改内奸策略必须重跑 `balance_cases`。
 - **8p 单将**：专用风格表三档统一；easy=normal（构造时 `levelName` 映射 normal），hard 保留差异；normal/easy 反贼潜伏 17/15，hard 16/14。改这张表或等待期必须同时跑 8p 单三档 + 8p 双将逐局一致；hard 必须继续与 R24 逐局一致。
 - **验收粒度**：5p 双将 2000 局；8p 单将四段 seed 各 1000 局取平均；留出 >5pp 先多段复核，不按单段留出调参。
+
+## 复核3 后续（1.1.0，2026-11-28 用户实测）
+
+- 手机短横屏技能列默认 3 行 +「更多技能」；展开后必须在技能块自身 106/136px 高度内 `overflow-y:auto` 滚动，全部技能和「收起技能」可达。禁止用 `overflow:visible` 让后续行伸出屏幕外，也不靠压缩 30px 技能按钮来塞下 5 行。`layout_check` 的 `dual`/`skill4` 必须真实点击「更多技能」并逐行滚动断言；只数 DOM 行数不算通过。
+- 火攻展示手牌：人类火攻且有同花色可弃时 `handReveal.hold=true`，保持到弃牌 `chooseCards` 回答，由 `resolveAnswer()` 收起；无同花色或 AI 火攻仍 1.1s。新增 `handReveal` 必须明确 `hold`，不得用统一延长所有展示代替。
+- APK 交互证据要包含真实 `adb shell input swipe`（不能只改 `scrollTop`）；本轮 v18 截图/索引见 `docs/1.1.0-收尾1报告.md` V10/V11 节。
