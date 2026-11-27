@@ -93,6 +93,39 @@
     },
   };
   const ROLE_CODE = { lord: 1, loyalist: 2, rebel: 3, renegade: 4 };
+  // 5p 内奸统一规则（B6，用户决定 2026-11-27）：
+  //   反贼清空前绝不碰主公（要求 2 允许的控制除外）；谁领先就削弱谁——
+  //   主忠领先削弱推断忠臣（以控制牌为主），反贼领先压反贼，均势以保存自己为主。
+  //   单将、双将共用这一套规则，只允许下面的强度参数不同（对主公/忠臣/反贼可用的控制牌）。
+  const REN_5P = {
+    // 「领先」用公开信息估算实力：存活角色 + 体力 + 手牌数 + 装备数（主公额外加权）。
+    // 这些全部是公开可见信息，不读取任何人的真实身份。
+    strength: { player: 3, hp: 1, hand: 0.4, equip: 0.6, lord: 1.5 },
+    // 实力差超过该阈值才算「领先」，否则按均势处理（保存自己）。
+    leadMargin: 1.5,
+    // 推断忠臣门槛（公开行为）：给主公出过桃/无懈，或打过至少 N 次已判定反贼。
+    // 单将只有 1 名忠臣、误判代价更高，门槛更严。
+    loyalSignal: { saves: 1, rebelHits: { single: 3, dual: 2 } },
+    // 强度参数：只允许这里不同。
+    mode: {
+      // loyalDamageMax：对推断忠臣补刀的血线上限（0 = 不补刀，只用控制牌）。
+      // rebelDamage：反贼领先时是否允许对已判定反贼补刀（单将人数少，需要更主动）。
+      single: {
+        lordControl: ['bingliang'],
+        loyalControl: ['lebu', 'bingliang', 'guohe', 'shunshou'],
+        rebelControl: ['lebu', 'bingliang', 'guohe', 'shunshou'],
+        loyalDamageMax: 0,
+        rebelDamage: true,
+      },
+      dual: {
+        lordControl: ['lebu', 'bingliang', 'guohe', 'shunshou'],
+        loyalControl: ['lebu', 'bingliang', 'guohe', 'shunshou'],
+        rebelControl: ['lebu', 'bingliang', 'guohe', 'shunshou'],
+        loyalDamageMax: 3,
+        rebelDamage: false,
+      },
+    },
+  };
   function styleHash(seed, seat, role) {
     let h = ((Number(seed) >>> 0) ^ Math.imul((seat | 0) + 1, 0x9e3779b1) ^ Math.imul(ROLE_CODE[role] || 7, 0x85ebca6b)) >>> 0;
     h ^= h >>> 16; h = Math.imul(h, 0x7feb352d) >>> 0;
@@ -315,6 +348,94 @@
       if (sc <= -t) return 'enemy';
       return 'neutral';
     }
+    // ---------------- 5p 内奸：公开信息实力估算 / 推断忠臣（B6） ----------------
+    renMode() { return this.game.dualMode ? 'dual' : 'single'; }
+    renParams() { return REN_5P.mode[this.renMode()] || REN_5P.mode.dual; }
+    // 单名角色的公开实力：存活 + 体力 + 手牌数 + 装备数（主公额外加权）。
+    publicWeight(q) {
+      if (!q || !q.alive) return 0;
+      const w = REN_5P.strength;
+      const equips = Object.values(q.equips || {}).filter(Boolean).length;
+      return w.player + (q.hp || 0) * w.hp + (q.hand ? q.hand.length : 0) * w.hand +
+        equips * w.equip + (q.seat === this.game.lordSeat ? w.lord : 0);
+    }
+    // 阵营实力：已公开身份的成员按实际公开数据累加；身份未公开者按公开人数缺口分摊平均权重。
+    campStrength(camp) {
+      const cnt = this.publicCounts();
+      if (!cnt) return 0;
+      const g = this.game, me = this.p;
+      let known = 0, knownCount = 0;
+      const unknown = [];
+      for (const q of g.alivePlayers) {
+        if (!q || q.seat === me.seat) continue;
+        const kr = this.knownRole(q);
+        const w = this.publicWeight(q);
+        if (kr === 'lord' || kr === 'loyalist') {
+          if (camp === 'lord') { known += w; knownCount++; }
+        } else if (kr === 'rebel') {
+          if (camp === 'rebel') { known += w; knownCount++; }
+        } else unknown.push(w);
+      }
+      const remaining = camp === 'lord' ? (cnt.loyal + (cnt.lordAlive ? 1 : 0)) : cnt.rebels;
+      const missing = Math.max(0, remaining - knownCount);
+      if (missing > 0 && unknown.length) {
+        const avg = unknown.reduce((a, b) => a + b, 0) / unknown.length;
+        known += avg * Math.min(missing, unknown.length);
+      }
+      return known;
+    }
+    // 领先方：'lord' / 'rebel' / 'even'（均势时保存自己）
+    renLead() {
+      const sl = this.campStrength('lord');
+      const sr = this.campStrength('rebel');
+      if (sl - sr > REN_5P.leadMargin) return 'lord';
+      if (sr - sl > REN_5P.leadMargin) return 'rebel';
+      return 'even';
+    }
+    renSignals(seat) {
+      if (!this._renSignals) this._renSignals = {};
+      return this._renSignals[seat] || (this._renSignals[seat] = { lordSaves: 0, rebelHits: 0 });
+    }
+    // 推断忠臣：必须有公开行为证据（救过主公 / 打过已判定反贼），且不能已被判为反贼。
+    inferredLoyalist(q) {
+      if (!q || !q.alive || q.seat === this.seat || q.seat === this.game.lordSeat) return false;
+      const kr = this.knownRole(q);
+      if (kr === 'lord' || kr === 'loyalist') return true;
+      if (kr === 'rebel') return false;
+      if (this.inferred(q.seat) === 'enemy') return false;
+      const sig = this._renSignals && this._renSignals[q.seat];
+      if (!sig) return false;
+      const need = REN_5P.loyalSignal.rebelHits[this.renMode()] || 2;
+      return sig.lordSaves >= REN_5P.loyalSignal.saves || sig.rebelHits >= need;
+    }
+    // 内奸的公开行为信号：谁救过主公（桃/无懈）、谁打过已判定反贼。只读 recent，不读身份。
+    noteRenPublicSignal(ev) {
+      const prev = this._renPrevEvent;
+      this._renPrevEvent = ev;
+      if (ev.seat == null || ev.seat === this.seat) return;
+      const sig = this.renSignals(ev.seat);
+      if (ev.kind === 'rescue' && ev.phase === 'save') {
+        if (ev.dyingSeat === this.game.lordSeat) sig.lordSaves++;
+        return;
+      }
+      if (ev.kind !== 'use') return;
+      const harmful = ['sha', 'huosha', 'leisha', 'juedou', 'guohe', 'shunshou', 'huogong', 'jiedao', 'nanman', 'wanjian', 'lebu', 'bingliang', 'shandian'];
+      if (ev.card === 'wuxie') {
+        // 无懈保护主公：目标含主公，且紧挨着的前一条事件是对主公的伤害/控制牌
+        const onLord = Array.isArray(ev.targets) && ev.targets.indexOf(this.game.lordSeat) >= 0;
+        const prevHarm = !!(prev && prev.kind === 'use' && harmful.indexOf(prev.card) >= 0 &&
+          Array.isArray(prev.targets) && prev.targets.indexOf(this.game.lordSeat) >= 0);
+        if (onLord && prevHarm) sig.lordSaves++;
+        return;
+      }
+      if (harmful.indexOf(ev.card) < 0 || !Array.isArray(ev.targets)) return;
+      for (const s of ev.targets) {
+        if (s === this.seat || s === this.game.lordSeat) continue;
+        const q = this.game.players[s];
+        if (!q || !q.alive) continue;
+        if (this.knownRole(q) === 'rebel' || this.inferred(s) === 'enemy') { sig.rebelHits++; return; }
+      }
+    }
     noteInference(seat, delta) {
       if (seat == null || seat === this.seat || !delta) return;
       if (!this.infer) this.infer = { scores: {}, tail: null };
@@ -363,6 +484,8 @@
     observePublicEvent(ev) {
       if (!ev) return;
       const me = this.p;
+      // 5p 内奸：先记录公开行为信号（救主 / 打过已判定反贼），推断忠臣必须有这类证据。
+      if (me.role === 'renegade' && this.game.mode === '5p') this.noteRenPublicSignal(ev);
       const harmful = ['sha', 'huosha', 'leisha', 'juedou', 'guohe', 'shunshou', 'huogong', 'jiedao', 'nanman', 'wanjian', 'lebu', 'bingliang', 'shandian'];
       const helpful = ['tao', 'wuzhong', 'taoyuan', 'wugu', 'wuxie'];
       const evaluate = (actor, target, sign) => {
@@ -377,8 +500,8 @@
         const view = this.campViewOf(known);
         if (view) { this.noteInference(actor, -sign * view * 1.2); return; }
         // 5p 内奸：攻击“我已判定为反贼”的人，是对主公方有利的公开行为 → 记为该角色的友方信号。
-        // 均势时据此削弱推断忠臣（不改反贼/主公的既有关系）。
-        if (!known && this.p.role === 'renegade' && this.game.mode === '5p' && this.game.dualMode && this.inferred(target) === 'enemy') {
+        // 单将、双将同一套规则（B6）；是否真的去削弱还要过推断忠臣门槛 + 实力领先判定。
+        if (!known && this.p.role === 'renegade' && this.game.mode === '5p' && this.inferred(target) === 'enemy') {
           this.noteInference(actor, sign * 1.2);
         }
       };
@@ -452,7 +575,11 @@
       }
       if (known === 'loyalist') {
         if (aliveRebels === 0) return 'enemy';
-        return lordCamp > aliveRebels ? 'enemy' : 'neutral'; // 主忠占优时暗中削弱
+        // 5p 统一规则（B6）：主忠领先时削弱推断忠臣，但以控制牌为主——
+        // 关系保持 neutral，控制牌在 targetValue 里单独加权，避免 AI 对忠臣用杀/决斗。
+        // 8p 保持第二轮行为（主忠占优时暗中削弱）。
+        if (this.game.mode === '5p') return 'neutral';
+        return lordCamp > aliveRebels ? 'enemy' : 'neutral';
       }
       if (known === 'rebel') {
         // 5p：只有「存活反贼数 > 主忠人数」且「主公体力 ≤2」的危急状态才直接把反贼当敌人；
@@ -480,8 +607,8 @@
         return 'neutral';
       }
       if (inf === 'friend') {
-        // 5p 均势：主公的支援者（忠臣）是未来单挑的障碍，暗中削弱以维持均势
-        if (this.game.mode === '5p' && aliveRebels > 0 && lordCamp >= aliveRebels && aliveCount > 2) return 'enemy';
+        // 5p 统一规则（B6）：推断忠臣只作为控制目标（targetValue 单独加权），不当作伤害敌人。
+        if (this.game.mode === '5p' && aliveRebels > 0 && aliveCount > 2) return 'neutral';
         return 'friend';
       }
       return inf;
@@ -669,42 +796,77 @@
       const rel = this.relation(q);
       const enemy = rel === 'enemy';
       const friend = rel === 'friend' || rel === 'self';
-      // 5p 内奸的「削弱领先方」：
-      //  - 主忠人数严格多于反贼、且主公 ≥3 体力时，才用控制牌压主公（不造成伤害）；
-      //  - 反贼领先（单将均势也保留低强度）时，用控制牌压已判定的反贼，不追加伤害；
-      //  - 不满足条件时不主动削弱任何一方（均势保存自己）。
+      // 5p 内奸统一规则（B6，单将/双将同一套）：
+      //  - 反贼清空前不碰主公；只有主忠领先（实力估算）且主公 ≥3 体力时，才用允许的控制牌压主公节奏；
+      //  - 主忠领先：削弱推断忠臣，以控制牌为主，不追加伤害；
+      //  - 反贼领先：用控制牌压已判定的反贼，不追加伤害；
+      //  - 均势：不主动削弱任何一方，保存自己。
       if (p.role === 'renegade' && g.mode === '5p') {
         const cnt = this.publicCounts();
         const rb = cnt ? cnt.rebels : 0;
         const lc = cnt ? (cnt.loyal + (cnt.lordAlive ? 1 : 0)) : 1;
         const lordP = g.players[g.lordSeat];
         const lordHp = lordP ? lordP.hp : 0;
-        // 双将：主公续航更强，主忠领先时用乐/兵/拆/顺压主公节奏。
-        if (g.dualMode && q.seat === g.lordSeat && rb > 0 && this.alive.length > 2 && lc > rb && lordHp >= 3) {
-          if (as === 'lebu') return 8 + this.threatOf(q) + (q.hand.length ? 1 : 0);
-          if (as === 'bingliang') return 8 + this.threatOf(q);
-          if (as === 'guohe' || as === 'shunshou') {
-            const ev = Object.values(q.equips).filter(Boolean).reduce((sum, c) => sum + (EQUIP_VALUE[c.name] || 4), 0);
-            if (!q.hand.length && !ev) return -100;
-            return 4 + this.threatOf(q) + (q.equips.weapon ? 4 : 0) + (q.equips.armor ? 3 : 0) + (as === 'shunshou' ? 1 : 0);
+        const par = this.renParams();
+        const lead = this.renLead();
+        const equipValue = (x) => Object.values(x.equips || {}).filter(Boolean).reduce((sum, c) => sum + (EQUIP_VALUE[c.name] || 4), 0);
+        // (1) 要求 2 窗口：主忠人数领先（lc>rb）且实力领先、主公 ≥3 血，才允许对主公使用控制牌。
+        if (q.seat === g.lordSeat && rb > 0 && this.alive.length > 2 && lc > rb && lordHp >= 3 && lead === 'lord') {
+          if (par.lordControl.indexOf(as) >= 0) {
+            if (as === 'lebu') return 8 + this.threatOf(q) + (q.hand.length ? 1 : 0);
+            if (as === 'bingliang') return 8 + this.threatOf(q);
+            if (as === 'guohe' || as === 'shunshou') {
+              if (!q.hand.length && !equipValue(q)) return -100;
+              return 4 + this.threatOf(q) + (q.equips.weapon ? 4 : 0) + (q.equips.armor ? 3 : 0) + (as === 'shunshou' ? 1 : 0);
+            }
           }
         }
-        // 单将：只用【兵粮寸断】轻量压主公节奏。
-        if (!g.dualMode && q.seat === g.lordSeat && rb > 0 && this.alive.length > 2 && lc > rb && lordHp >= 3) {
-          if (as === 'bingliang') return 8 + this.threatOf(q);
-        }
-        // 反贼领先时用控制牌压反（不浪杀），避免滚雪球；单将均势也保留低强度控反。
-        if ((rb > lc || (!g.dualMode && rb === lc)) && q.seat !== g.lordSeat && !enemy) {
+        // (2) 反贼领先：压已判定的反贼。控制牌为主；单将人数少、需要更主动，允许补刀（强度参数）。
+        if (lead === 'rebel' && rb > 0 && q.seat !== g.lordSeat && !enemy) {
           const knownRebel = this.knownRole(q) === 'rebel';
           const infRebel = this.inferred(q.seat) === 'enemy';
           if (knownRebel || infRebel) {
-            if (as === 'lebu') return 9 + this.threatOf(q);
-            if (as === 'bingliang') return 8 + this.threatOf(q);
-            if (as === 'guohe' || as === 'shunshou') {
-              const ev = Object.values(q.equips).filter(Boolean).reduce((sum, c) => sum + (EQUIP_VALUE[c.name] || 4), 0);
-              if (!q.hand.length && !ev) return -100;
-              return 5 + this.threatOf(q) + (q.equips.weapon ? 2 : 0) + (as === 'shunshou' ? 1 : 0);
+            if (par.rebelControl.indexOf(as) >= 0) {
+              if (as === 'lebu') return 9 + this.threatOf(q);
+              if (as === 'bingliang') return 8 + this.threatOf(q);
+              if (as === 'guohe' || as === 'shunshou') {
+                if (!q.hand.length && !equipValue(q)) return -100;
+                return 5 + this.threatOf(q) + (q.equips.weapon ? 2 : 0) + (as === 'shunshou' ? 1 : 0);
+              }
             }
+            if (par.rebelDamage) {
+              const armor = q.equips.armor;
+              if (as === 'sha' || as === 'huosha' || as === 'leisha') {
+                if (q.skills.includes('kongcheng') && !q.hand.length) return -100;
+                if (armor && armor.name === 'renwang' && (ctx.color === 'black')) return -100;
+                if (armor && armor.name === 'tengjia' && (ctx.nature || 'normal') === 'normal') return -100;
+                return 6 + this.threatOf(q) + (q.hp <= 2 ? 4 : 0) + (q.hp <= 1 ? 4 : 0);
+              }
+              if (as === 'juedou') return 4 + (q.hp <= 1 ? 5 : 0);
+            }
+          }
+        }
+        // (3) 主忠领先：削弱推断忠臣（过门槛才打）。控制牌为主；补刀只在残血（强度参数）。
+        if (lead === 'lord' && rb > 0 && this.alive.length > 2 && this.inferredLoyalist(q)) {
+          if (par.loyalControl.indexOf(as) >= 0) {
+            if (as === 'lebu') return 12 + this.threatOf(q);
+            if (as === 'bingliang') return 11 + this.threatOf(q);
+            if (as === 'guohe' || as === 'shunshou') {
+              if (!q.hand.length && !equipValue(q)) return -100;
+              return 9 + this.threatOf(q) + (q.equips.weapon ? 2 : 0) + (as === 'shunshou' ? 1 : 0);
+            }
+          }
+          // 以控制牌为主：手里还有控制牌时优先用控制牌，伤害只在没有控制牌可选时补刀。
+          const hasControl = (this.p.hand || []).some((c) => c && par.loyalControl.indexOf(c.name) >= 0);
+          if (par.loyalDamageMax && !hasControl && q.hp <= par.loyalDamageMax) {
+            const armor = q.equips.armor;
+            if (as === 'sha' || as === 'huosha' || as === 'leisha') {
+              if (q.skills.includes('kongcheng') && !q.hand.length) return -100;
+              if (armor && armor.name === 'renwang' && (ctx.color === 'black')) return -100;
+              if (armor && armor.name === 'tengjia' && (ctx.nature || 'normal') === 'normal') return -100;
+              return 2 + (q.hp <= 1 ? 6 : 0);
+            }
+            if (as === 'juedou') return 1 + (q.hp <= 1 ? 6 : 0);
           }
         }
       }

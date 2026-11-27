@@ -14,10 +14,14 @@
  *   B7 8p 内奸对反贼仍一律压反
  *   B8 硬要求 1：5p 均势（主公 >2 血）时，内奸不得对主公使用杀/乐/兵/拆/顺/决斗
  *   B9 硬要求 2：主忠领先且主公 ≥3 血只能控制、主公 ≤2 血连控制也不行、任何窗口不造成伤害
- *   B10 主忠领先时，内奸会削弱“救过主公”的推断忠臣（公开信息推断）
+ *   B10 主忠领先时，内奸会削弱“救过主公”的推断忠臣，但只用控制牌、不用伤害（B6）
  *   B11 硬要求 2：5p 内奸在主忠领先时不使用会波及主公的群体锦囊
  *   B12 8p 单将三档使用同一套专用风格分布（不再按难度改阵营偏向）
  *   B13 8p 双将仍走原难度风格表（专用表不误伤双将）
+ * 平衡第三轮（B6 统一 5p 内奸规则）新增：
+ *   B14 推断忠臣必须有公开行为证据（无证据不削弱）
+ *   B15 均势时保存自己：实力接近时对忠臣/反贼都不用控制牌
+ *   B16 推断忠臣门槛单将比双将更严（2 次 vs 3 次打已判定反贼）
  *
  * 用例全部通过真实引擎对象 + AI 公开信息接口构造，不注入未公开身份给 AI；
  * 统计口径允许读真实 role，但 AI 代码路径只调用 relation()/targetValue()/choosePeachResponse()。
@@ -98,8 +102,8 @@ function lebuCtx(g) {
   const vShaCalm = ai.targetValue(rebels[0], 'sha', shaCtx(g));
   const vLebuCalm = ai.targetValue(rebels[0], 'lebu', lebuCtx(g));
   t('B3', '反贼占优时 5p 内奸压反',
-    relEmergency === 'enemy' && vShaEmergency > 0 && relCalm === 'neutral' && vShaCalm <= 0 && vLebuCalm > 0,
-    `主公2血：关系=${relEmergency}，杀价值=${vShaEmergency}；主公4血：关系=${relCalm}，杀价值=${vShaCalm}，乐价值=${vLebuCalm}`);
+    relEmergency === 'enemy' && vShaEmergency > 0 && relCalm === 'neutral' && vLebuCalm > 0,
+    `主公2血：关系=${relEmergency}，杀价值=${vShaEmergency}；主公4血：关系=${relCalm}，杀价值=${vShaCalm}（单将强度参数允许补刀），乐价值=${vLebuCalm}`);
 }
 
 // ---------- B4 主忠占优：5p 内奸不再一律压反 ----------
@@ -216,8 +220,9 @@ function lebuCtx(g) {
   const inf = ai.inferred(loyal.seat);
   const rel = ai.relation(loyal);
   const vSha = ai.targetValue(loyal, 'sha', shaCtx(g));
-  t('B10', '主忠领先时内奸削弱推断忠臣', inf === 'friend' && rel === 'enemy' && vSha > 0,
-    `公开救主两次 → 推断=${inf}，关系=${rel}，杀价值=${vSha}`);
+  const vLebu = ai.targetValue(loyal, 'lebu', lebuCtx(g));
+  t('B10', '主忠领先时内奸用控制牌削弱推断忠臣、不用伤害', inf === 'friend' && rel === 'neutral' && vSha <= 0 && vLebu > 0,
+    `公开救主两次 → 推断=${inf}，关系=${rel}，杀价值=${vSha}（应<=0），乐价值=${vLebu}（应>0）`);
 }
 
 // ---------- B11 硬要求 2：主忠领先时不放波及主公的 AOE ----------
@@ -268,6 +273,56 @@ function lebuCtx(g) {
     });
   }
   t('B13', '8p 双将仍按难度抽取风格（专用表不误伤双将）', sawWatch, sawWatch ? '双将 easy 反贼抽到了 rebel_watch' : '60 个 seed 内未抽到 rebel_watch');
+}
+
+// ---------- B14 推断忠臣必须有公开行为证据 ----------
+{
+  const g = mkGame('5p', 7013, true);
+  const lord = g.players.find((p) => p.role === 'lord');
+  const loyal = g.players.find((p) => p.role === 'loyalist');
+  const ren = g.players.find((p) => p.role === 'renegade');
+  const ai = new SGS.AI(g, ren.seat, { speed: 0 });
+  const before = ai.inferredLoyalist(loyal);
+  ai.observePublicEvent({ kind: 'rescue', seat: loyal.seat, dyingSeat: lord.seat, phase: 'save' });
+  const after = ai.inferredLoyalist(loyal);
+  t('B14', '推断忠臣必须有公开行为证据（救主/打过已判定反贼）', before === false && after === true,
+    `无证据=${before}，救主一次后=${after}`);
+}
+
+// ---------- B15 均势时保存自己 ----------
+{
+  const g = mkGame('5p', 7014);
+  const lord = g.players.find((p) => p.role === 'lord');
+  const loyal = g.players.find((p) => p.role === 'loyalist');
+  const rebels = g.players.filter((p) => p.role === 'rebel');
+  const ren = g.players.find((p) => p.role === 'renegade');
+  rebels[0].revealed = true;
+  const ai = new SGS.AI(g, ren.seat, { speed: 0 });
+  const lead = ai.renLead();
+  ai.observePublicEvent({ kind: 'rescue', seat: loyal.seat, dyingSeat: lord.seat, phase: 'save' });
+  const vLoyal = ai.targetValue(loyal, 'lebu', lebuCtx(g));
+  const vRebel = ai.targetValue(rebels[0], 'lebu', lebuCtx(g));
+  t('B15', '均势时保存自己：不主动削弱任何一方', lead === 'even' && vLoyal <= 0 && vRebel <= 0,
+    `实力判定=${lead}；对推断忠臣乐价值=${vLoyal}，对反贼乐价值=${vRebel}（均应<=0）`);
+}
+
+// ---------- B16 推断忠臣门槛单将更严 ----------
+{
+  function probe(dual) {
+    const g = mkGame('5p', 7015, dual);
+    const loyal = g.players.find((p) => p.role === 'loyalist');
+    const rebels = g.players.filter((p) => p.role === 'rebel');
+    const ren = g.players.find((p) => p.role === 'renegade');
+    rebels[0].revealed = true;
+    const ai = new SGS.AI(g, ren.seat, { speed: 0 });
+    for (let i = 0; i < 2; i++) ai.noteRenPublicSignal({ kind: 'use', card: 'sha', targets: [rebels[0].seat], seat: loyal.seat });
+    return { ai, loyal };
+  }
+  const d = probe(true), s = probe(false);
+  const dInf = d.ai.inferredLoyalist(d.loyal);
+  const sInf = s.ai.inferredLoyalist(s.loyal);
+  t('B16', '推断忠臣门槛单将比双将更严（2 次打已判定反贼：双将算、单将不算）', dInf === true && sInf === false,
+    `2 次打已判定反贼 → 双将推断忠臣=${dInf}（门槛 2），单将推断忠臣=${sInf}（门槛 3）`);
 }
 
 // ---------- 汇总 ----------

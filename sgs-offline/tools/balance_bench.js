@@ -296,6 +296,8 @@ Game.prototype.executeAction = async function (p, act) {
       const skillT = act.kind === 'skill' ? (act.skill || '') : null;
       const isDamage = (cardT && (DAMAGE_AS.has(cardT) || cardT === 'nanman' || cardT === 'wanjian')) || (skillT && DAMAGE_SKILL.has(skillT));
       const isWeaken = !!(cardT && WEAKEN_AS.has(cardT));
+      // B6：区分「直接打忠臣」与「群体锦囊波及」；直接伤害再区分是否被判定为推断忠臣
+      const isAoe = !!(GROUP_AOE.has(cardT || skillT || '') || (skillT && (skillT === 'luanji' || skillT === 'nanman' || skillT === 'wanjian')));
       if (isDamage || isWeaken) {
         const ai = this.agents && this.agents[p.seat];
         if (b.ren.firstAction == null) {
@@ -304,6 +306,10 @@ Game.prototype.executeAction = async function (p, act) {
           b.ren.firstActionCount++;
         }
         let onTrueRebel = false, onInferredEnemy = false, onAnyEnemy = false;
+        try {
+          const ld = ai && ai.renLead ? ai.renLead() : 'even';
+          if (ld === 'lord') b.ren.leadLord++; else if (ld === 'rebel') b.ren.leadRebel++; else b.ren.leadEven++;
+        } catch (e) { /* ignore */ }
         for (const s of targets) {
           const q = this.players[s];
           if (!q || q.seat === p.seat || !q.role) continue;
@@ -312,14 +318,38 @@ Game.prototype.executeAction = async function (p, act) {
           if (rel === 'enemy') onAnyEnemy = true;
           if (q.role === 'loyalist') {
             b.ren.loyalTargets++;
+            if (isDamage) {
+              b.ren.loyalDamage++;
+              if (isAoe) b.ren.loyalDamageAoe++;
+              else {
+                b.ren.loyalDamageDirect++;
+                let infL0 = false;
+                try { infL0 = !!(ai && ai.inferredLoyalist && ai.inferredLoyalist(q)); } catch (e) { infL0 = false; }
+                if (infL0) b.ren.loyalDamageInferred++; else b.ren.loyalDamageNonInferred++;
+              }
+            } else {
+              b.ren.loyalControl++;
+              if (isAoe) b.ren.loyalControlAoe++;
+            }
             if (rel === 'enemy') b.ren.loyalEnemyTargets++;
             try { if (ai && ai.inferred && ai.inferred(q.seat) === 'friend') b.ren.loyalInferredFriendTargets++; } catch (e) { /* ignore */ }
           }
           if (q.role === 'rebel') {
             onTrueRebel = true;
+            if (isDamage) b.ren.rebelDamage++; else b.ren.rebelControl++;
             let infRebel = false;
             try { infRebel = !!(ai && ai.inferred && ai.inferred(q.seat) === 'enemy'); } catch (e) { infRebel = false; }
             if (rel === 'enemy' || infRebel) onInferredEnemy = true;
+          }
+          // B6：内奸按「推断忠臣」打击的目标，与真实身份比对算误判率
+          let infLoyal = false;
+          try { infLoyal = !!(ai && ai.inferredLoyalist && ai.inferredLoyalist(q)); } catch (e) { infLoyal = false; }
+          if (infLoyal) {
+            b.ren.inferredLoyalTargets++;
+            if (isDamage) b.ren.inferredLoyalDamage++; else b.ren.inferredLoyalControl++;
+            if (q.role === 'rebel') b.ren.inferredLoyalOnRebel++;
+            else if (q.role === 'loyalist') b.ren.inferredLoyalOnLoyal++;
+            else b.ren.inferredLoyalOnOther++;
           }
         }
         if (onTrueRebel || onAnyEnemy) {
@@ -631,6 +661,11 @@ function newBench(mode, seed) {
       firstRebelTurn: null, firstRebelTurnSum: 0, firstRebelTurnCount: 0,
       firstAction: null, firstActionSum: 0, firstActionCount: 0,
       loyalTargets: 0, loyalEnemyTargets: 0, loyalInferredFriendTargets: 0,
+      loyalControl: 0, loyalDamage: 0, loyalControlAoe: 0, loyalDamageAoe: 0, loyalDamageDirect: 0,
+      loyalDamageInferred: 0, loyalDamageNonInferred: 0, rebelControl: 0, rebelDamage: 0,
+      inferredLoyalTargets: 0, inferredLoyalControl: 0, inferredLoyalDamage: 0,
+      inferredLoyalOnRebel: 0, inferredLoyalOnLoyal: 0, inferredLoyalOnOther: 0,
+      leadLord: 0, leadRebel: 0, leadEven: 0,
     },
     // B1 硬要求：内奸→主公 / 主公判内奸
     renLord: {
@@ -764,6 +799,11 @@ function summarize() {
     firstRebelTurnSum: 0, firstRebelTurnCount: 0,
     firstActionSum: 0, firstActionCount: 0,
     loyalTargets: 0, loyalEnemyTargets: 0, loyalInferredFriendTargets: 0,
+    loyalControl: 0, loyalDamage: 0, loyalControlAoe: 0, loyalDamageAoe: 0, loyalDamageDirect: 0,
+    loyalDamageInferred: 0, loyalDamageNonInferred: 0, rebelControl: 0, rebelDamage: 0,
+    inferredLoyalTargets: 0, inferredLoyalControl: 0, inferredLoyalDamage: 0,
+    inferredLoyalOnRebel: 0, inferredLoyalOnLoyal: 0, inferredLoyalOnOther: 0,
+    leadLord: 0, leadRebel: 0, leadEven: 0,
   };
   const renLord = {
     req1Violations: 0, req1Aoe: 0, req1AoeHitLord: 0, req1Seeds: [],
@@ -833,6 +873,9 @@ function summarize() {
     ren.loyalTargets += rn.loyalTargets || 0;
     ren.loyalEnemyTargets += rn.loyalEnemyTargets || 0;
     ren.loyalInferredFriendTargets += rn.loyalInferredFriendTargets || 0;
+    for (const k of ['loyalControl', 'loyalDamage', 'loyalControlAoe', 'loyalDamageAoe', 'loyalDamageDirect', 'loyalDamageInferred', 'loyalDamageNonInferred', 'rebelControl', 'rebelDamage', 'inferredLoyalTargets', 'inferredLoyalControl', 'inferredLoyalDamage', 'inferredLoyalOnRebel', 'inferredLoyalOnLoyal', 'inferredLoyalOnOther', 'leadLord', 'leadRebel', 'leadEven']) {
+      ren[k] += rn[k] || 0;
+    }
     // B1
     const rl = b.renLord || {};
     for (const k of ['req1Violations', 'req1Aoe', 'req1AoeHitLord', 'judgeCleanup', 'judgeCleanupOld', 'judgeCleanupSelf', 'judgeCleanupOther', 'judgeCleanupUnknown', 'judgeCleanupNewOnly', 'judgeCleanupOldActualJudge', 'judgeCleanupOldActualOther', 'judgeCleanupOldNoPick', 'judgeCleanupNullified', 'req2Aoe', 'req2AoeHitLord', 'req2Actions', 'req2Control', 'req2DamageViolations', 'req2LowHpViolations', 'otherLordHostile', 'lordTurns', 'lordEnemyTurns', 'lordInferEnemyTurns', 'lordHostileOnRen', 'lordHostileOnRenGames']) {
@@ -900,6 +943,16 @@ function summarize() {
       loyalTargets: ren.loyalTargets,
       loyalEnemyTargets: ren.loyalEnemyTargets,
       loyalInferredFriendTargets: ren.loyalInferredFriendTargets,
+      loyalControl: ren.loyalControl, loyalDamage: ren.loyalDamage,
+      loyalControlAoe: ren.loyalControlAoe, loyalDamageAoe: ren.loyalDamageAoe, loyalDamageDirect: ren.loyalDamageDirect,
+      loyalDamageInferred: ren.loyalDamageInferred, loyalDamageNonInferred: ren.loyalDamageNonInferred,
+      rebelControl: ren.rebelControl, rebelDamage: ren.rebelDamage,
+      inferredLoyalTargets: ren.inferredLoyalTargets,
+      inferredLoyalControl: ren.inferredLoyalControl, inferredLoyalDamage: ren.inferredLoyalDamage,
+      inferredLoyalOnRebel: ren.inferredLoyalOnRebel, inferredLoyalOnLoyal: ren.inferredLoyalOnLoyal,
+      inferredLoyalOnOther: ren.inferredLoyalOnOther,
+      inferredLoyalMisjudgeRate: pct(ren.inferredLoyalOnRebel, ren.inferredLoyalTargets),
+      lead: { lord: ren.leadLord, rebel: ren.leadRebel, even: ren.leadEven },
     },
     renLord: {
       req1Violations: renLord.req1Violations,
@@ -969,7 +1022,8 @@ if (JSON_OUT) {
   const rc = s.rescueClass;
   console.log(`救主分类：机会 ${rc.opportunities}（内奸有桃且场上>2人）= 救起 ${rc.saved} / 类2先被救 ${rc.cat2} / 类3违规 ${rc.cat3} / 类4其他 ${rc.cat4} ${JSON.stringify(rc.cat4Reasons)}；类1仅剩2人 ${rc.cat1}，内奸无桃 ${rc.skippedNoTao}，内奸已死 ${rc.skippedRenDead}；被询问>2人 ${rc.asksGt2} 次（出桃 ${rc.asksGt2Saved}/未出 ${rc.asksGt2Passed}），≤2人 ${rc.asksLe2} 次（出桃 ${rc.asksLe2Saved}）`);
   console.log(`内奸压反：每回合 ${s.ren.perTurn} 次（伤害 ${s.ren.damagePerTurn} / 削弱 ${s.ren.weakenPerTurn}；推断反贼 ${s.ren.inferredRebelPerTurn}；真反贼 ${s.ren.trueRebelPerTurn}），首次出手第 ${s.ren.firstTurnAvg} 回合，首次主动出手第 ${s.ren.firstActionAvg} 回合，首次压反第 ${s.ren.firstRebelTurnAvg} 回合，有出手 ${s.ren.gamesWithAction}/${s.games}`);
-  console.log(`内奸削弱忠臣：对真忠臣出手 ${s.ren.loyalTargets} 次（其中关系=enemy ${s.ren.loyalEnemyTargets}，推断 friend ${s.ren.loyalInferredFriendTargets}）`);
+  console.log(`内奸削弱忠臣：对真忠臣出手 ${s.ren.loyalTargets} 次（控制 ${s.ren.loyalControl} / 伤害 ${s.ren.loyalDamage}；伤害拆分：直接 ${s.ren.loyalDamageDirect}（推断忠臣 ${s.ren.loyalDamageInferred} / 非推断 ${s.ren.loyalDamageNonInferred}）、AOE 波及 ${s.ren.loyalDamageAoe}；关系=enemy ${s.ren.loyalEnemyTargets}）`);
+  console.log(`内奸对推断忠臣出手 ${s.ren.inferredLoyalTargets} 次（控制 ${s.ren.inferredLoyalControl} / 伤害 ${s.ren.inferredLoyalDamage}）；其中实际忠臣 ${s.ren.inferredLoyalOnLoyal}、实际反贼 ${s.ren.inferredLoyalOnRebel}、其他 ${s.ren.inferredLoyalOnOther}，误判率 ${s.ren.inferredLoyalMisjudgeRate}%；对真反贼控制 ${s.ren.rebelControl} / 伤害 ${s.ren.rebelDamage}；行动时领先方 ${JSON.stringify(s.ren.lead)}`);
   const lr = s.renLord;
   console.log(`B1 内奸→主公：要求1 违规 ${lr.req1Violations} 次（窗口=主公>2血且主忠≤反贼；群体锦囊 ${lr.req1Aoe} 次，其中命中主公 ${lr.req1AoeHitLord}）；要求2 控制 ${lr.req2Control} 次 / 伤害违规 ${lr.req2DamageViolations} / 低血违规 ${lr.req2LowHpViolations} / 群体锦囊 ${lr.req2Aoe} 次（命中 ${lr.req2AoeHitLord}）；其余窗口 ${lr.otherLordHostile}`);
   console.log(`B5 协助拆判定：新口径（实际取走判定区乐/兵/闪电）${lr.judgeCleanup} 次（自己放的 ${lr.judgeCleanupSelf} / 别人放的 ${lr.judgeCleanupOther} / 来源未知 ${lr.judgeCleanupUnknown}；旧口径未计入 ${lr.judgeCleanupNewOnly}）；旧口径（意图）${lr.judgeCleanupOld} 次 → 实际判定牌 ${lr.judgeCleanupOldActualJudge} / 实际非判定牌 ${lr.judgeCleanupOldActualOther} ${JSON.stringify(lr.judgeCleanupOldOtherZones)} / 无取牌(被无懈等) ${lr.judgeCleanupOldNoPick}`);
