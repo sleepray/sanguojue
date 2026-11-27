@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
@@ -42,18 +43,8 @@ async function waitHumanPlay(page, timeout = 30000) {
 
 async function waitShotIdle(page) {
   await page.mouse.move(2, 2).catch(() => {});
-  for (let i = 0; i < 40; i++) {
-    const bad = await page.evaluate(() => {
-      const vis = (sel) => [...document.querySelectorAll(sel)].some((el) => {
-        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
-        return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.05;
-      });
-      return { toast: vis('.toast,#autosave-toast'), float: vis('.flow-float,.fx-float'), tip: vis('.sgs-tooltip.is-on'), banner: vis('.phase-banner') };
-    });
-    if (!bad.toast && !bad.float && !bad.tip && !bad.banner) return;
-    await sleep(220);
-  }
-  throw new Error('截图空闲断言超时');
+  // U7：统一空闲断言；选目标态允许静态目标指示（CLAUDE 允许，需在证据里记录）。
+  await idle.assertIdle(page, '距离角标截图', 30000, { allowAim: true });
 }
 
 async function runOne(browser, vp, before, seed) {

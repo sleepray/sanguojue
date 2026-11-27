@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'out', 'ui', 'b10b');
@@ -36,22 +37,8 @@ const IDLE = [
   '.seat-hit', '.portrait-frame.is-hit',
 ];
 async function waitIdle(page, timeout = 20000) {
-  const end = Date.now() + timeout;
-  let bad = [];
-  while (Date.now() < end) {
-    bad = await page.evaluate((sels) => {
-      const out = [];
-      sels.forEach((sel) => document.querySelectorAll(sel).forEach((el) => {
-        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
-        if (r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01 && out.indexOf(sel) < 0) out.push(sel);
-      }));
-      return out;
-    }, IDLE).catch(() => ['<evaluate failed>']);
-    bad = bad.filter((x) => x !== '.aim-layer path');
-    if (!bad.length) return;
-    await sleep(120);
-  }
-  throw new Error('空闲断言超时：' + bad.join(','));
+  // U7：统一空闲断言；选目标态允许静态目标指示
+  await idle.assertIdle(page, 'U6 距离截图', timeout, { allowAim: true });
 }
 
 async function waitHumanPlay(page, timeout = 60000) {

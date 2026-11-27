@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b9c');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -76,7 +77,7 @@ async function waitPlay(page) {
       console.log(w + 'x' + h, JSON.stringify({ ...info, ...sel, ...geo }));
       if (info.n < 8 || !geo.selected || geo.gap == null || geo.gap < 0) throw new Error(w + ' 提升条选中/间距断言失败：' + JSON.stringify(geo));
       const bad = await page.evaluate(() => ['#aim-layer path', '.phase-banner', '.flow-card', '.toast'].filter((s) => [...document.querySelectorAll(s)].some((el) => { const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; })));
-      if (bad.length) throw new Error(w + ' 空闲断言失败 ' + bad.join(','));
+      await idle.assertIdle(page, '提升条截图', 15000);
       const file = path.join(OUT, '9f_liftbar_' + w + 'x' + h + '.jpg');
       await page.screenshot({ path: file, type: 'jpeg', quality: 74 });
       console.log('SHOT', path.relative(path.join(__dirname, '..'), file));

@@ -15,6 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'out', 'ui', 'b10b');
@@ -37,22 +38,9 @@ const IDLE_SELECTORS = [
   '.pindian-overlay.is-on', '.rescue-banner.is-on', '.hand-reveal.is-on', '.wugu-tray.is-on', '.wugu-tray.is-picking',
   '.aim-layer path', '.skill-line', '.chain-arc', '.chain-line',
 ];
-async function waitShotIdle(page, timeout = 30000) {
-  const end = Date.now() + timeout;
-  let residue = [];
-  while (Date.now() < end) {
-    residue = await page.evaluate((sels) => {
-      const out = [];
-      sels.forEach((sel) => document.querySelectorAll(sel).forEach((el) => {
-        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
-        if (r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01 && out.indexOf(sel) < 0) out.push(sel);
-      }));
-      return out;
-    }, IDLE_SELECTORS).catch(() => ['<evaluate failed>']);
-    if (!residue.length) return;
-    await sleep(120);
-  }
-  throw new Error('截图空闲断言超时：' + residue.join(','));
+async function waitShotIdle(page) {
+  // U7：统一空闲断言
+  await idle.assertIdle(page, 'U4 判定牌截图', 20000);
 }
 
 async function waitHumanPlay(page, timeout = 60000) {

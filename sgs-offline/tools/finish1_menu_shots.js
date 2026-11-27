@@ -27,6 +27,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
@@ -92,6 +93,7 @@ async function capture(page, name, mode, dualOn, w, h, scrollEvidence) {
   if (st.box && st.box.scrollTop !== 0) throw new Error(name + ' 截图前未滚回顶部：' + JSON.stringify(st.box));
 
   const file = path.join(OUT, name);
+  await idle.assertIdle(page, name, 10000);
   await page.screenshot({ path: file, type: 'jpeg', quality: 70 });
   const bytes = fs.statSync(file).size;
   if (bytes < 15 * 1024) {
@@ -312,6 +314,7 @@ async function assertScrollReachable(page, name, opts) {
     const idle = await waitMenuIdle(page);
     if (!idle.idle) throw new Error('滚动图空闲断言失败：' + JSON.stringify(idle.residue));
     const file = path.join(OUT, '10b_menu_dual_scroll_792x323.jpg');
+    await idle.assertIdle(page, '10b_menu_dual_scroll_792x323.jpg', 10000);
     await page.screenshot({ path: file, type: 'jpeg', quality: 70 });
     const bytes = fs.statSync(file).size;
     if (bytes < 15 * 1024) { fs.unlinkSync(file); throw new Error('滚动图异常（JPEG ' + bytes + 'B）'); }

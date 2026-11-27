@@ -21,6 +21,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const WebSocket = require(path.join(__dirname, '..', 'node_modules', 'ws'));
+const idle = require('./ui_idle');
 
 const ADB = process.env.ADB || '/Users/chenlei/Library/Android/sdk/platform-tools/adb';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
@@ -141,25 +142,9 @@ async function saveShot(name) {
   // 3.3 空闲断言：阶段大字 / 飞行牌 / 浮字 / 瞄准线 / 五谷 / toast / 全屏结算层 / 技能线。
   // 手牌在 DOM 里是 .hand-card，代码中没有 `.hand .card.is-dealt` 这类发牌动画类，
   // 所以「手牌未排好」改用 waitHandStable() 的几何稳定断言兜底，不写不存在的选择器。
-  const IDLE = [
-    '.phase-banner', '.phase-banner.is-on',
-    '.flow-card', '.flow-float', '.flow-trail',
-    '.fx-float', '.fx-ring',
-    '.toast', '.aim-layer path',
-    '.chain-arc', '.chain-line', '.skill-line',
-    '.wugu-tray.is-on', '.wugu-tray.is-picking',
-    '.reveal-box.is-on', '.judge-overlay.is-on', '.pindian-overlay.is-on',
-    '.rescue-banner.is-on', '.hand-reveal.is-on',
-  ];
+  // U7：空闲断言统一走 tools/ui_idle.js（APK 侧用 CDP 求值）
   const idleCheck = async () => {
-    const end = Date.now() + 10000;
-    let bad = [];
-    while (Date.now() < end) {
-      bad = await ev(`(${JSON.stringify(IDLE)}).filter(s=>[...document.querySelectorAll(s)].some(el=>{const r=el.getBoundingClientRect(),c=getComputedStyle(el);return r.width>1&&r.height>1&&c.display!=='none'&&c.visibility!=='hidden'&&Number(c.opacity)>0.01}))`);
-      if (!Array.isArray(bad) || !bad.length) return;
-      await sleep(150);
-    }
-    throw new Error('空闲断言失败：' + JSON.stringify(bad));
+    await idle.assertIdleCdp(ev, 'APK 截图', 12000);
   };
   const scene = () => ev(`([...document.querySelectorAll('.screen')].find(e=>e.classList.contains('is-active'))||{}).id`);
   const waitAnimations = async () => {

@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'out', 'ui', 'b10b');
@@ -58,22 +59,10 @@ const IDLE_SELECTORS = [
   '.chain-arc', '.chain-line', '.seat-hit', '.portrait-frame.is-hit',
 ];
 async function waitShotIdle(page, timeout = 30000, opts = {}) {
-  const end = Date.now() + timeout;
-  let residue = [];
-  while (Date.now() < end) {
-    residue = await page.evaluate((sels) => {
-      const out = [];
-      sels.forEach((sel) => document.querySelectorAll(sel).forEach((el) => {
-        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
-        if (r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01 && out.indexOf(sel) < 0) out.push(sel);
-      }));
-      return out;
-    }, IDLE_SELECTORS).catch(() => ['<evaluate failed>']);
-    if (opts.allowAim) residue = residue.filter((x) => x !== '.aim-layer path');
-    if (!residue.length) return;
-    await sleep(120);
-  }
-  throw new Error('截图空闲断言超时：' + residue.join(','));
+  // U7：统一空闲断言；选目标态允许静态目标指示，并记录瞄准线数量。
+  const aimCount = await page.evaluate(() => document.querySelectorAll('.aim-layer path').length).catch(() => 0);
+  await idle.assertIdle(page, 'U1 选目标态截图', timeout, { allowAim: !!(opts.allowAim) });
+  return { aimCount };
 }
 
 async function waitHumanPlay(page, timeout = 60000) {

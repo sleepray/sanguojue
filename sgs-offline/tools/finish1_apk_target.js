@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const WebSocket = require(path.join(__dirname, '..', 'node_modules', 'ws'));
+const idle = require('./ui_idle');
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -102,6 +103,39 @@ function connect(wsUrl) {
     return {count:ds.length, texts:ds.map(d=>d.textContent.trim()), faceOK, selected:!!document.querySelector('.seat.is-selected,.seat.seat-targeted,.seat.seat-picked')};
   })()`);
   if (!chk.count || !chk.faceOK) throw new Error('距离角标断言失败 ' + JSON.stringify(chk));
+  // U9：等「取消 / 确认」按钮位移动画结束（两次采样矩形一致），再断言高度 ≥32、不压手牌。
+  const measureBtns = `(()=>{
+    const R=(el)=>{const r=el.getBoundingClientRect();return {l:+r.left.toFixed(1),t:+r.top.toFixed(1),r:+r.right.toFixed(1),b:+r.bottom.toFixed(1),w:+r.width.toFixed(1),h:+r.height.toFixed(1)}};
+    const vis=(el)=>{const r=el.getBoundingClientRect(),c=getComputedStyle(el);return r.width>1&&r.height>1&&c.display!=='none'&&c.visibility!=='hidden'&&Number(c.opacity)>0.01};
+    const bar=document.getElementById('action-bar');
+    const btns=bar?[...bar.querySelectorAll('.bar-btn')].filter(vis).map(b=>{const r=R(b);const cx=(r.l+r.r)/2,cy=(r.t+r.b)/2;const hit=document.elementFromPoint(cx,cy);return {text:b.textContent.trim(),rect:r,hitSelf:!!(hit&&(hit===b||b.contains(hit))),hit:hit?(hit.className||hit.tagName):null}}):[];
+    const hand=document.querySelector('#screen-game .hand-wrap')||document.querySelector('#screen-game .hand');
+    const handRect=hand?R(hand):null;
+    const ov=btns.filter(b=>handRect&&b.rect.l<handRect.r-0.5&&b.rect.r>handRect.l+0.5&&b.rect.t<handRect.b-0.5&&b.rect.b>handRect.t+0.5).map(b=>b.text);
+    return {btns,handRect,overlap:ov,viewport:[innerWidth,innerHeight]};
+  })()`;
+  let m1 = null, m2 = null;
+  for (let i = 0; i < 20; i++) {
+    m1 = await ev(measureBtns);
+    await sleep(260);
+    m2 = await ev(measureBtns);
+    if (m1 && m2 && m1.btns.length && JSON.stringify(m1.btns.map((b) => b.rect)) === JSON.stringify(m2.btns.map((b) => b.rect))) break;
+  }
+  const mainBtns = (m2 && m2.btns || []).filter((b) => /取消|确认/.test(b.text));
+  const btnIssues = [];
+  if (mainBtns.length < 2) btnIssues.push('未找到取消/确认按钮：' + JSON.stringify((m2 && m2.btns || []).map((b) => b.text)));
+  mainBtns.forEach((b) => {
+    if (b.rect.h < 32) btnIssues.push(b.text + ' 高 ' + b.rect.h + ' < 32');
+    if (!b.hitSelf) btnIssues.push(b.text + ' 被遮挡：' + b.hit);
+  });
+  if (m2 && m2.overlap && m2.overlap.length) btnIssues.push('按钮与手牌区相交：' + m2.overlap.join(','));
+  if (m2 && m2.handRect) {
+    mainBtns.forEach((b) => { const g = +(m2.handRect.t - b.rect.b).toFixed(1); if (g < 4) btnIssues.push(b.text + ' 与手牌区间距 ' + g + ' < 4'); });
+  }
+  console.log('APK_BUTTONS', JSON.stringify({ btns: (m2 && m2.btns || []).map((b) => b.text.replace(/\s+/g, ' ') + ':' + b.rect.w + 'x' + b.rect.h), handRect: m2 && m2.handRect }));
+  if (btnIssues.length) throw new Error('U9 选目标按钮断言失败：' + JSON.stringify(btnIssues));
+  // U7：APK 截图前同样走公共空闲断言（选目标态允许静态目标指示）
+  await idle.assertIdleCdp(ev, 'APK 选目标态', 12000, { allowAim: true });
   await ev("document.body.classList.add('reduce-motion')");
   await sleep(300);
   const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });

@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
@@ -76,6 +77,7 @@ async function waitPlay(page, timeout = 30000) {
         return out;
       });
       if (!crops.marked || !crops.unknown) throw new Error('未找到珠子');
+      await idle.assertIdle(page, '标记珠2x截图', 15000);
       await page.screenshot({ path: path.join(OUT, '_mark_full2x.png'), type: 'png' });
       const full = path.join(OUT, '_mark_full2x.png');
       const { execFileSync } = require('child_process');

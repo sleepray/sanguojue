@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
@@ -31,22 +32,10 @@ const IDLE = [
 const rows = [];
 const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').split('=')[1] || '';
 
-async function waitIdle(page, timeout = 8000) {
-  const end = Date.now() + timeout;
-  let residue = [];
-  while (Date.now() < end) {
-    residue = await page.evaluate((sels) => {
-      const out = [];
-      sels.forEach((s) => document.querySelectorAll(s).forEach((el) => {
-        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
-        if (r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01 && out.indexOf(s) < 0) out.push(s);
-      }));
-      return out;
-    }, IDLE).catch(() => ['<evaluate failed>']);
-    if (!residue.length) return { idle: true, residue: [] };
-    await sleep(100);
-  }
-  return { idle: false, residue };
+async function waitIdle(page) {
+  // U7：统一空闲断言（选将页；阶段 orbit 在 #screen-game 内不可见）
+  await idle.assertIdle(page, '选将截图', 20000);
+  return { idle: true, residue: [] };
 }
 
 async function sceneOf(page) {
@@ -79,16 +68,52 @@ async function capture(page, name, scene) {
 
 async function openDualSelect(page, w, h) {
   await page.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
-  await page.goto(BASE + '?mode=5p&seed=9&screen=home', { waitUntil: 'load' });
-  await sleep(600);
-  await page.evaluate(() => {
-    const d = document.querySelector('#seg-dual [data-dual="on"]');
-    if (d && !d.classList.contains('is-on')) d.click();
-    const s = document.getElementById('btn-start');
-    if (s) s.click();
+  // U8：三连图固定同一局，且必须是主公两步选将（第 2 张拍第二步副将动态候选）。
+  // 主公身份随机，重开直到抽到主公；mode 走 URL 参数，dual 在菜单里点开（同页启动）。
+  for (let attempt = 0; attempt < 24; attempt++) {
+    await page.goto(BASE + '?screen=home&t=' + Date.now(), { waitUntil: 'load' });
+    await sleep(450);
+    await page.evaluate(() => {
+      // ?screen=home 会在 readParams 之前 return，URL 的 mode 不生效；必须在菜单里点 5p。
+      const m = document.querySelector('#seg-mode [data-mode="5p"]'); if (m) m.click();
+    });
+    await sleep(120);
+    await page.evaluate(() => {
+      const d = document.querySelector('#seg-dual [data-dual="on"]');
+      if (d && !d.classList.contains('is-on')) d.click();
+      const s = document.getElementById('btn-start');
+      if (s) s.click();
+    });
+    await page.waitForFunction(() => globalThis.SGS_UI && SGS_UI._state().pending && SGS_UI._state().pending.req.type === 'chooseGeneral', { timeout: 12000 });
+    await sleep(320);
+    const info = await page.evaluate(() => {
+      const s = SGS_UI._state(); const g = s.game; const req = s.pending.req;
+      const me = g.players[g.humanSeat];
+      return { role: me.role, mode: g.mode, dual: !!g.dualMode, players: g.players.length, step: req.dualStep || '', seed: g.seed };
+    });
+    if (info.mode !== '5p' || !info.dual || info.players !== 5) throw new Error('选将场景模式错误：' + JSON.stringify(info));
+    if (info.role === 'lord' && info.step === 'main') return info;
+    console.log('REOPEN_SELECT', w + 'x' + h, 'role=' + info.role, 'step=' + info.step);
+  }
+  throw new Error(w + 'x' + h + ' 24 次未抽到主公两步选将');
+}
+
+async function snapSelect(page) {
+  return page.evaluate(() => {
+    const s = SGS_UI._state(); const g = s.game; const req = s.pending && s.pending.req;
+    const me = g.players[g.humanSeat];
+    const all = Object.keys(SGS_DATA.GENERALS).map((k) => SGS_DATA.GENERALS[k]);
+    const byId = (id) => all.find((x) => x.id === id);
+    const cands = (req && req.candidates || []).map((x) => ({ id: x.id, name: x.name, label: SGS_DATA.generalLabel(x), hp: x.hp, lordSkill: (x.skills || []).some((sk) => SGS_DATA.SKILLS[sk] && SGS_DATA.SKILLS[sk].lord) }));
+    const picked = [...document.querySelectorAll('#general-row .gcard.is-picked')].map((c) => c.dataset.index);
+    return {
+      seed: g.seed, mode: g.mode, dual: !!g.dualMode, role: me.role,
+      step: req && req.dualStep || '', stepIndex: req && req.dualStepIndex || 0, stepTotal: req && req.dualStepTotal || 0,
+      reason: req && req.reason || '', picked: picked.map(Number), cands,
+      title: (document.getElementById('select-title') || {}).textContent || '',
+      hint: (document.getElementById('select-hint') || {}).textContent || '',
+    };
   });
-  await page.waitForFunction(() => globalThis.SGS_UI && SGS_UI._state().pending && SGS_UI._state().pending.req.type === 'chooseGeneral', { timeout: 12000 });
-  await sleep(350);
 }
 
 // 底栏单行断言：所有可见直接子元素垂直中心落在同一行，且都在 .sel-foot 内
@@ -107,9 +132,10 @@ async function assertPickedMarks(page, name) {
     });
     return { count: cards.length, marks: out };
   });
-  if (m.count !== 2) throw new Error(name + ' 选中卡片数=' + m.count);
+  const expect = arguments[3] || { count: 2, texts: '主将/副将' };
+  if (m.count !== expect.count) throw new Error(name + ' 选中卡片数=' + m.count + '（期望 ' + expect.count + '）');
   const texts = m.marks.map((x) => x.text).sort().join('/');
-  if (texts !== '主将/副将') throw new Error(name + ' 主副角标文本异常：' + JSON.stringify(m.marks));
+  if (texts !== expect.texts) throw new Error(name + ' 主副角标文本异常：' + JSON.stringify(m.marks));
   if (!m.marks.every((x) => x.visible && x.inside)) throw new Error(name + ' 主副角标不可见或越界：' + JSON.stringify(m.marks));
   return m;
 }
@@ -184,46 +210,51 @@ async function captureBanReasons(page, tag) {
   const page = await browser.newPage();
   for (const [w, h] of VIEWPORTS) {
     if (ONLY && ONLY !== w + 'x' + h) continue;
-    await openDualSelect(page, w, h);
-    for (const n of [0, 1, 2]) {
-      const name = '10b_select_dual_' + n + '_' + w + 'x' + h + '.jpg';
-      if (n > 0) {
-        let picked = 0;
-        for (let attempt = 0; attempt < 3 && picked !== n; attempt++) {
-          // 每档从零开始：先取消上一档已选的卡
-          await page.evaluate(() => {
-            [...document.querySelectorAll('#general-row .gcard.is-picked')].forEach((c) => c.click());
-          });
-          await sleep(260);
-          for (let k = 0; k < n; k++) {
-            const idxs = await page.evaluate(() => [...document.querySelectorAll('#general-row .gcard')]
-              .filter((c) => c.getAttribute('aria-disabled') !== 'true' && !c.classList.contains('is-picked'))
-              .map((c) => c.dataset.index));
-            for (const idx of idxs) {
-              await page.evaluate((i) => {
-                const c = document.querySelector('#general-row .gcard[data-index="' + i + '"]');
-                if (c) c.click();
-              }, idx);
-              await sleep(320);
-              picked = await page.evaluate(() => document.querySelectorAll('#general-row .gcard.is-picked').length);
-              if (picked === k + 1) break;
-            }
-            if (picked !== k + 1) break;
-          }
-          if (picked !== n) {
-            console.log('RETRY_SELECT', name, 'attempt=' + (attempt + 1), 'picked=' + picked);
-            await openDualSelect(page, w, h);
-          }
-        }
-        if (picked !== n) throw new Error(name + ' 选卡失败：期望 ' + n + '，实际 ' + picked);
-      }
-      await capture(page, name, 'select');
-      await assertFootOneRow(page, name, w);
-      if (n === 2) {
-        const mk = await assertPickedMarks(page, name);
-        rows.push({ check: 'picked-marks', name, marks: mk.marks });
-      }
-    }
+    const info = await openDualSelect(page, w, h);
+    const tag = w + 'x' + h;
+    // 同一局连续三个状态：
+    //   _0 = 第一步（选主将）未选
+    //   _1 = 第一步已选 1 张主将（确认按钮可用）
+    //   _2 = 第二步（选副将）动态普通候选、未选
+    const st0 = await snapSelect(page);
+    await capture(page, '10b_select_dual_0_' + tag + '.jpg', 'select');
+    await assertFootOneRow(page, '10b_select_dual_0_' + tag + '.jpg', w);
+    if (st0.step !== 'main' || st0.picked.length !== 0) throw new Error(tag + ' 第 1 状态不是主公第一步未选：' + JSON.stringify(st0));
+
+    // 选第一张合法主将
+    await page.evaluate(() => {
+      const c = [...document.querySelectorAll('#general-row .gcard')].find((x) => x.getAttribute('aria-disabled') !== 'true' && !x.classList.contains('is-picked'));
+      if (c) c.click();
+    });
+    await sleep(300);
+    const st1 = await snapSelect(page);
+    if (st1.step !== 'main' || st1.picked.length !== 1) throw new Error(tag + ' 第 2 状态不是第一步已选 1 张：' + JSON.stringify(st1));
+    await capture(page, '10b_select_dual_1_' + tag + '.jpg', 'select');
+    await assertFootOneRow(page, '10b_select_dual_1_' + tag + '.jpg', w);
+    await assertPickedMarks(page, '10b_select_dual_1_' + tag + '.jpg', w, { count: 1, texts: '主将' });
+
+    // 确认主将 → 第二步副将动态候选
+    const confirmed = await page.evaluate(() => {
+      const b = document.getElementById('btn-general-confirm');
+      if (b && !b.disabled) { b.click(); return true; }
+      return false;
+    });
+    if (!confirmed) throw new Error(tag + ' 第一步确认按钮不可用');
+    await page.waitForFunction(() => {
+      const s = SGS_UI._state(); const req = s.pending && s.pending.req;
+      return !!(req && req.type === 'chooseGeneral' && req.dualStep === 'sub');
+    }, { timeout: 8000 });
+    await sleep(300);
+    const st2 = await snapSelect(page);
+    if (st2.step !== 'sub' || st2.picked.length !== 0) throw new Error(tag + ' 第 3 状态不是第二步副将未选：' + JSON.stringify(st2));
+    if (st2.cands.some((c) => c.lordSkill)) throw new Error(tag + ' 第二步候选含主公技武将：' + JSON.stringify(st2.cands.filter((c) => c.lordSkill)));
+    const mainPerson = st1.cands[st1.picked[0]] && st1.cands[st1.picked[0]].name;
+    if (st2.cands.some((c) => c.name === mainPerson)) throw new Error(tag + ' 第二步候选含主将同人物：' + mainPerson);
+    if (!st2.cands.length) throw new Error(tag + ' 第二步候选为空');
+    await capture(page, '10b_select_dual_2_' + tag + '.jpg', 'select');
+    await assertFootOneRow(page, '10b_select_dual_2_' + tag + '.jpg', w);
+    rows.push({ scene: 'select-trio-same-game', tag, seed: info.seed, states: [st0, st1, st2], files: ['10b_select_dual_0_' + tag + '.jpg', '10b_select_dual_1_' + tag + '.jpg', '10b_select_dual_2_' + tag + '.jpg'] });
+    console.log('TRIO', tag, 'seed=' + info.seed, 'main=' + mainPerson, 'subCands=' + st2.cands.length);
   }
   for (const [w, h] of [[792, 323], [1280, 800]]) {
     // 主公两步选将的候选过滤规则不同（第二步没有主公技武将），禁用原因取证要用非主公局

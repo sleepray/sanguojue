@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE_BEFORE = process.env.BASE_BEFORE || 'http://127.0.0.1:8898/';
 const BASE_AFTER = process.env.BASE || 'http://127.0.0.1:8899/';
@@ -71,7 +72,8 @@ async function capture(browser, vp, base, phase) {
       res({ dots: dots.length, dot: dots[0], chips: chips.length, chip: chips[0] });
     }, 500));
   });
-  await page.mouse.move(2, 2); await sleep(900);
+  await page.mouse.move(2, 2);
+  await idle.assertIdle(page, '判定牌截图 ' + phase + ' ' + vp.join('x'), 20000);
   const file = path.join(OUT, '10b_judges_' + phase + '_' + vp[0] + 'x' + vp[1] + '.jpg');
   await page.screenshot({ path: file, type: 'jpeg', quality: 78 });
   await page.close();

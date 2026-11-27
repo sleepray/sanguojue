@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
@@ -34,7 +35,11 @@ async function waitPlay(page, timeout = 35000) {
       return { over: !!(s.game && s.game.over), type: req && req.type, human: !!(req && req.player && req.player.isHuman), prompt: (document.getElementById('tb-prompt') || {}).textContent || '', opts: document.querySelectorAll('#modal-root .option-btn').length };
     });
     if (st.over) throw new Error('对局结束');
-    if (st.type === 'play' && st.human && /轮到你出牌/.test(st.prompt)) return;
+    if (st.type === 'play' && st.human) {
+      const b = await page.evaluate(() => { const x = document.getElementById('phase-banner'); return !!(x && Number(getComputedStyle(x).opacity) > 0.01); }).catch(() => false);
+      if (/轮到你出牌/.test(st.prompt) && !b) return;
+      await sleep(300); continue;
+    }
     if (st.opts > 0) { await page.evaluate(() => { const o = document.querySelectorAll('#modal-root .option-btn'); o[o.length - 1].click(); }); await sleep(250); continue; }
     if (st.type && st.human) { await page.evaluate(() => { try { SGS_UI.answerPending(null); } catch (e) {} }); await sleep(200); continue; }
     await sleep(600);
@@ -97,7 +102,8 @@ async function capture(browser, w, h) {
   if (!/副将主公技不生效/.test(chk.note)) problems.push(tag + ' 缺少「副将主公技不生效」note');
   if (!/line-through/.test(chk.strike)) problems.push(tag + ' 副将主公技未划线');
   if (!chk.unique) problems.push(tag + ' 人物重复：' + chk.persons.join(','));
-  await page.mouse.move(2, 2); await sleep(400);
+  await page.mouse.move(2, 2);
+  await idle.assertIdle(page, tag + ' 副将主公技主界面', 30000);
   await page.screenshot({ path: path.join(OUT, '10b_sub_lord_skill_' + tag + '.jpg'), type: 'jpeg', quality: 76 });
   const pr = await page.evaluate(() => { const r = document.getElementById('me-portrait').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
   await page.mouse.move(pr.x, pr.y); await page.mouse.down(); await sleep(750); await page.mouse.up(); await sleep(350);
@@ -135,8 +141,10 @@ async function capture(browser, w, h) {
     for (const [w, h] of VPS) {
       let r = null;
       for (let k = 0; k < 8 && !r; k++) {
-        try { r = await capture(browser, w, h); }
-        catch (e) { console.log('RETRY', w + 'x' + h, e.message.slice(0, 70)); await sleep(400); }
+        try {
+          r = await capture(browser, w, h);
+          if (r.problems.length) { console.log('RETRY_PROBLEMS', w + 'x' + h, r.problems.join(' | ').slice(0, 90)); r = null; }
+        } catch (e) { console.log('RETRY', w + 'x' + h, e.message.slice(0, 70)); await sleep(400); }
       }
       if (!r) throw new Error(w + 'x' + h + ' 8 次失败');
       rows.push(r); problems.push(...r.problems);

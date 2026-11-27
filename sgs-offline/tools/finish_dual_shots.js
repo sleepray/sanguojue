@@ -4,20 +4,15 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const idleMod = require('./ui_idle');
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const rows = [];
 async function idle(page, timeout = 8000) {
-  const sels = ['.phase-banner', '.flow-card', '.flow-float', '.flow-trail', '.fx-float', '.fx-ring', '.toast', '.aim-layer path', '.chain-arc', '.chain-line', '.wugu-tray.is-on'];
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    const bad = await page.evaluate((sels) => sels.filter((s) => [...document.querySelectorAll(s)].some((el) => { const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; })), sels);
-    if (!bad.length) return;
-    await sleep(120);
-  }
-  throw new Error('空闲断言失败：' + JSON.stringify(bad));
+  // U7：统一空闲断言
+  await idleMod.assertIdle(page, '双将截图', timeout);
 }
 async function scene(page, want) {
   const cur = await page.evaluate(() => ([...document.querySelectorAll('.screen')].find((e) => e.classList.contains('is-active')) || {}).id);

@@ -9,6 +9,7 @@ if (process.env.SHOT_PORTRAIT !== '1') {
 }
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b9c');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -51,7 +52,7 @@ const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Conte
       await sleep(200);
     }
     const bad = await p.evaluate(() => ['#aim-layer path', '.phase-banner', '.flow-card', '.toast'].filter((s) => [...document.querySelectorAll(s)].some((el) => { const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; })));
-    if (bad.length) throw new Error('空闲断言失败 ' + bad.join(','));
+    await idle.assertIdle(p, '取牌截图', 15000);
     const file = path.join(OUT, '9f_pick_mobile_412x915.jpg');
     await p.screenshot({ path: file, type: 'jpeg', quality: 74 });
     console.log('SHOT', path.relative(path.join(__dirname, '..'), file));

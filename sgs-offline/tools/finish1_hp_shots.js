@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
@@ -17,20 +18,9 @@ const VIEWPORTS = [[1280, 800], [1600, 720], [792, 323], [720, 619]];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(OUT, { recursive: true });
 
-async function waitIdle(page, timeout = 8000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    const bad = await page.evaluate(() => {
-      const sels = ['.phase-banner', '.flow-card', '.flow-float', '.flow-trail', '.fx-float', '.fx-ring', '.toast', '.sgs-tooltip.is-on', '.aim-layer path', '.wugu-tray.is-on'];
-      return sels.filter((s) => [...document.querySelectorAll(s)].some((el) => {
-        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
-        return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01;
-      }));
-    });
-    if (!bad.length) return true;
-    await sleep(200);
-  }
-  throw new Error('空闲断言超时');
+async function waitIdle(page) {
+  // U7：统一空闲断言
+  await idle.assertIdle(page, '体力截图', 20000);
 }
 
 (async () => {

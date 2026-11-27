@@ -20,121 +20,46 @@
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const IDLE_SELECTORS = [
-  '.flow-card', '.flow-trail', '.fx-card', '.fx-ring',
-  '.flow-float', '.fx-float',
-  '.phase-banner.is-on', '.skill-banner.is-on',
-  '.reveal-box.is-on', '.pindian-overlay.is-on', '.rescue-banner.is-on',
-  '.hand-reveal.is-on', '.wugu-tray.is-on',
-  '.chain-arc', '.chain-line', '.skill-line', '.seat-hit', '.portrait-frame.is-hit',
-];
-const JUDGE_SELECTOR = '.judge-overlay.is-on';
-const TOAST_SELECTOR = '.toast-root .toast';
+// U7：空闲断言的唯一实现在 tools/ui_idle.js（含 autosave toast / 阶段 orbit / 浮层完整清单）。
+// 本文件保留旧 API（waitIdle / idleResidue / capture）供 shots_finish5 系列继续使用，内部改为委托。
+const core = require('./ui_idle');
+const IDLE_SELECTORS = core.IDLE_SELECTORS;
 
-/** 元素是否可见（尺寸 >1px、display/visibility/opacity 正常） */
-function isVisibleScript() {
-  // 该函数体在页面里执行，不能引用外部变量
-  const visible = (el) => {
-    if (!el) return false;
-    const r = el.getBoundingClientRect();
-    const c = getComputedStyle(el);
-    return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01;
-  };
-  const aimPaths = Array.prototype.slice.call(document.querySelectorAll('#aim-layer path'))
-    .filter((p) => p.getAttribute('class') || (p.parentNode && p.parentNode.tagName === 'svg' && !/defs/i.test(p.parentNode.className.baseVal || '')));
-  return { visible: visible, aimPaths: aimPaths };
-}
-
-/**
- * 读取当前“非空闲”残留。
- * @param {object} opts { allowSelectionAim, allowJudge }
- * @returns {Promise<{residue:string[], aim:string[], detail:object}>}
- */
 async function idleResidue(page, opts) {
   const o = opts || {};
-  return page.evaluate((arg) => {
+  const residue = await core.residue(page);
+  const detail = await page.evaluate(() => {
     const visible = (el) => {
       if (!el) return false;
       const r = el.getBoundingClientRect();
       const c = getComputedStyle(el);
       return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01;
     };
-    const residue = [];
-    const detail = {};
-    arg.sels.forEach((sel) => {
-      const hits = Array.prototype.slice.call(document.querySelectorAll(sel)).filter(visible);
-      if (hits.length) {
-        residue.push(sel + (hits.length > 1 ? ' ×' + hits.length : ''));
-        detail[sel] = hits.length;
-      }
-    });
-    const toasts = Array.prototype.slice.call(document.querySelectorAll(arg.toastSel)).filter(visible);
-    if (toasts.length) {
-      residue.push('toast: ' + toasts.map((t) => t.textContent).join(' | '));
-      detail.toast = toasts.map((t) => t.textContent);
-    }
-    if (!arg.allowJudge && visible(document.querySelector(arg.judgeSel))) residue.push('judge-overlay');
-    // 瞄准线：忽略 <defs> 里的 marker 路径（无 class），只看有 class 的可见路径
     const aim = Array.prototype.slice.call(document.querySelectorAll('#aim-layer path'))
       .filter((p) => p.getAttribute('class') && visible(p))
       .map((p) => p.getAttribute('class'));
-    const transient = aim.filter((c) => /is-transient|is-hover/.test(c));
-    const allowedSelection = arg.allowSelectionAim
-      ? aim.filter((c) => /is-candidate|is-picked|is-core/.test(c))
-      : [];
-    const forbiddenAim = aim.filter((c) => transient.indexOf(c) >= 0 || allowedSelection.indexOf(c) < 0);
-    if (forbiddenAim.length) {
-      residue.push('aim: ' + forbiddenAim.join(','));
-    }
-    detail.aim = aim;
-    detail.aimAllowed = allowedSelection;
-    detail.aimForbidden = forbiddenAim;
-    detail.phaseBanner = visible(document.querySelector('#phase-banner.is-on'));
-    detail.screen = (function () {
-      const act = Array.prototype.slice.call(document.querySelectorAll('.screen.is-active')).map((e) => e.id);
-      return act;
-    })();
-    return { residue: residue, detail: detail };
-  }, {
-    sels: IDLE_SELECTORS,
-    toastSel: TOAST_SELECTOR,
-    judgeSel: JUDGE_SELECTOR,
-    allowJudge: !!o.allowJudge,
-    allowSelectionAim: !!o.allowSelectionAim,
-  });
+    return { aim: aim, phaseBanner: visible(document.querySelector('#phase-banner.is-on')) };
+  }).catch(() => ({ aim: [] }));
+  const residue2 = residue.slice();
+  if (o.allowSelectionAim) {
+    const allowed = detail.aim.filter((c) => /is-candidate|is-picked|is-core/.test(c));
+    if (allowed.length && residue2.indexOf('.aim-layer path') >= 0) residue2.splice(residue2.indexOf('.aim-layer path'), 1);
+  }
+  if (o.allowJudge && residue2.indexOf('.judge-overlay.is-on') >= 0) residue2.splice(residue2.indexOf('.judge-overlay.is-on'), 1);
+  return { residue: residue2, detail: detail };
 }
 
 /**
- * 等待页面回到空闲态。默认最多 15s，每 100ms 复查一次；超时返回 ok:false 与残留列表。
- * @param {import('puppeteer-core').Page} page
- * @param {object} opts { timeoutMs=15000, allowSelectionAim=false, allowJudge=false, pollMs=100 }
- * @returns {Promise<{ok:boolean, waitedMs:number, residue:string[], detail:object, allowed:object}>}
+ * 等待页面回到空闲态（委托 ui_idle；兼容旧参数 timeoutMs / allowSelectionAim / allowJudge）。
  */
 async function waitIdle(page, opts) {
   const o = opts || {};
   const timeout = o.timeoutMs == null ? 15000 : o.timeoutMs;
-  const poll = o.pollMs == null ? 100 : o.pollMs;
   const t0 = Date.now();
-  let last = { residue: ['<no sample>'], detail: {} };
-  while (Date.now() - t0 <= timeout) {
-    try {
-      last = await idleResidue(page, o);
-    } catch (e) {
-      last = { residue: ['<evaluate failed: ' + (e && e.message) + '>'], detail: {} };
-    }
-    if (!last.residue.length) {
-      return {
-        ok: true, waitedMs: Date.now() - t0, residue: [], detail: last.detail,
-        allowed: { selectionAim: !!o.allowSelectionAim, judge: !!o.allowJudge },
-        timeoutMs: timeout,
-      };
-    }
-    await sleep(poll);
-  }
+  const res = await core.waitForIdle(page, timeout, { allowAim: !!o.allowSelectionAim, allowJudge: !!o.allowJudge });
   return {
-    ok: false, waitedMs: Date.now() - t0, residue: last.residue, detail: last.detail,
-    allowed: { selectionAim: !!o.allowSelectionAim, judge: !!o.allowJudge },
-    timeoutMs: timeout,
+    ok: res.idle, waitedMs: Date.now() - t0, residue: res.residue, detail: {},
+    allowed: { selectionAim: !!o.allowSelectionAim, judge: !!o.allowJudge }, timeoutMs: timeout,
   };
 }
 

@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -105,7 +106,7 @@ const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Conte
         if (!bad.length) break;
         await sleep(200);
       }
-      if (bad.length) throw new Error(id + ' 空闲断言失败 ' + bad.join(','));
+      await idle.assertIdle(page, '神将截图', 15000);
       const file = path.join(OUT, '10c_god_' + id + '_1376x1032.jpg');
       await page.screenshot({ path: file, type: 'jpeg', quality: 74 });
       console.log('SHOT', path.relative(path.join(__dirname, '..'), file), JSON.stringify({ name: info.name, hp: info.hp, stars: info.stars, baonu: info.baonu, skills: info.skills, more: info.more }));

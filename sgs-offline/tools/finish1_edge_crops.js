@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const BASE = process.env.BASE || 'http://127.0.0.1:8899/';
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
@@ -64,11 +65,13 @@ async function capture(browser, vp) {
   if (!rect) throw new Error('NO_DUAL_SEAT');
   const clip = { x: Math.max(0, rect.x - 4), y: Math.max(0, rect.y - 4), width: Math.min(vp[0], rect.w + 8), height: Math.min(vp[1], rect.h + 8) };
   const after = path.join(OUT, '10b_edge_after_' + vp[0] + 'x' + vp[1] + '.png');
+  await idle.assertIdle(page, '色边截图 after', 15000);
   await page.screenshot({ path: after, type: 'png', clip });
   // 注入旧 E7 样式：色边回到立绘之上（inset shadow），立绘铺满座位
   await page.addStyleTag({ content: '#screen-game .seat .seat-art{left:0!important} #screen-game .seat .seat-veil{border-left:0!important;box-shadow:inset 5px 0 0 var(--k,#6b6250)!important} @media(max-height:640px){#screen-game .seat .seat-veil{box-shadow:inset 3.5px 0 0 var(--k,#6b6250)!important}}' });
   await sleep(350);
   const before = path.join(OUT, '10b_edge_before_' + vp[0] + 'x' + vp[1] + '.png');
+  await idle.assertIdle(page, '色边截图 before', 15000);
   await page.screenshot({ path: before, type: 'png', clip });
   await page.close();
   return { after, before, rect };

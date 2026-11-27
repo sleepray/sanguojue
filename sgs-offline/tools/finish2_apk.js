@@ -2,6 +2,7 @@
 'use strict';
 const { execFileSync } = require('child_process');
 const fs = require('fs');
+const idleCore = require('./ui_idle');
 const path = require('path');
 const WebSocket = require('/Users/chenlei/Documents/deepseek-harness/default-workspace/sgs-offline/node_modules/ws');
 
@@ -47,15 +48,8 @@ function shot(name) {
 
 
   const idle = async (timeout) => {
-    const sels = ['.flow-card','.flow-float','.flow-trail','.fx-float','.fx-ring','.fx-card','.toast','.phase-banner',
-      '.judge-overlay.is-on','.reveal-box.is-on','.rescue-banner.is-on','.chain-arc','.chain-line','#aim-layer path','.wugu-tray.is-on'];
-    const end = Date.now() + (timeout || 8000);
-    while (Date.now() < end) {
-      const bad = await evalJs(`(${JSON.stringify(sels)}).filter(s => [...document.querySelectorAll(s)].some(el => { const r=el.getBoundingClientRect(), c=getComputedStyle(el); return r.width>1 && r.height>1 && c.display!=='none' && c.visibility!=='hidden' && Number(c.opacity)>0.01; }))`);
-      if (!bad.length) return;
-      await sleep(120);
-    }
-    throw new Error('APK 截图空闲断言失败：' + JSON.stringify(bad));
+    // U7：APK 截图空闲断言统一走 tools/ui_idle.js（CDP 求值）
+    await idleCore.assertIdleCdp((expr) => evalJs(expr), 'APK 截图', timeout || 8000);
   };
   const scene = () => evalJs(`([...document.querySelectorAll('.screen')].find(e=>e.classList.contains('is-active'))||{}).id`);
   const shotIdle = async (name, sc) => {

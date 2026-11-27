@@ -6,6 +6,7 @@
 // - E3：全部等真实人类出牌，不再 SGS_UI.freeze 伪造请求；副将主公技 fixture 已删除（见 finish1_sub_lord_skill_shots.js）
 // 用法：node tools/finish1_seatmark_shots.js [--only=792x323] [--skip=ddz,lordstep,fixture]
 const puppeteer = require('puppeteer-core');
+const idle = require('./ui_idle');
 const fs = require('fs');
 const path = require('path');
 
@@ -25,51 +26,21 @@ const argOf = (name) => {
 
 async function waitIdle(page, label) {
   await page.mouse.move(2, 2).catch(() => {});
-  let lastIdle = null;
-  for (let i = 0; i < 40; i++) {
-    const idle = await page.evaluate(() => {
-      const vis = (sel) => Array.from(document.querySelectorAll(sel)).filter((e) => {
-        const c = getComputedStyle(e), r = e.getBoundingClientRect();
-        return c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.05 && r.width > 2 && r.height > 2;
-      });
-      return {
-        screen: document.querySelector('.screen.is-active') && document.querySelector('.screen.is-active').id,
-        banner: vis('.phase-banner,.skill-banner').length,
-        float: vis('.flow-float,.fx-float').length,
-        flow: vis('.flow-card,.fx-card,.aim-layer path').length,
-        toast: vis('.toast').length,
-        tip: vis('.sgs-tooltip.is-on').length,
-        overlay: vis('.reveal-box.is-on,.judge-overlay.is-on,.pindian-overlay.is-on,.rescue-banner.is-on,.hand-reveal.is-on,.wugu-tray.is-on,.wugu-tray.is-picking').length,
-        prompt: (document.querySelector('#tb-prompt') || {}).textContent || '',
-        pending: (() => { const s = SGS_UI._state(); return s.pending && s.pending.req && s.pending.req.type; })(),
-        autosave: vis('#autosave-toast').length,
-        orbit: (() => {
-          const o = document.querySelector('.phase-orbit .orbit-phase, .phase-orbit .orbit-sub');
-          if (!o) return '';
-          const c = getComputedStyle(o);
-          if (c.display === 'none' || c.visibility === 'hidden' || Number(c.opacity) <= 0.05) return '';
-          return String(o.textContent || '').trim();
-        })(),
-        humanName: (() => {
-          const s = SGS_UI._state(); const g = s.game; if (!g) return '';
-          const me = g.players[g.humanSeat]; const gen = me && me.general;
-          return gen ? (SGS_DATA.generalLabel ? SGS_DATA.generalLabel(gen) : gen.name) : '';
-        })(),
-        otherNames: (() => {
-          const s = SGS_UI._state(); const g = s.game; if (!g) return [];
-          return g.players.filter((p) => p.seat !== g.humanSeat && p.general).map((p) => (SGS_DATA.generalLabel ? SGS_DATA.generalLabel(p.general) : p.general.name));
-        })(),
-      };
-    });
-    lastIdle = idle;
-    // 中央阶段文字只能是通用阶段名（如「出牌阶段」）或指向人类；出现其他玩家名 = 仍是别人的回合
-    const orbitOther = (idle.otherNames || []).some((n) => n && idle.orbit.indexOf(n) >= 0);
-    const orbitOk = !idle.orbit || !orbitOther || idle.orbit.indexOf('你') >= 0 || (idle.humanName && idle.orbit.indexOf(idle.humanName) >= 0);
-    if (idle.screen === 'screen-game' && !idle.banner && !idle.float && !idle.flow && !idle.toast && !idle.tip && !idle.overlay && !idle.autosave && orbitOk &&
-        idle.pending === 'play' && /轮到你出牌/.test(idle.prompt)) return idle;
-    await sleep(150);
-  }
-  throw new Error(label + ' 未进入空闲出牌态：' + JSON.stringify(lastIdle));
+  // U7：空闲断言统一走 tools/ui_idle.js；这里额外要求「对局页 + 人类 play 请求 + 顶栏轮到你出牌」。
+  const res = await idle.waitForIdle(page, 20000, {
+    extra: () => {
+      const out = [];
+      const scr = document.querySelector('.screen.is-active');
+      if (!scr || scr.id !== 'screen-game') out.push('screen:' + (scr ? scr.id : 'none'));
+      const s = SGS_UI._state(); const req = s.pending && s.pending.req;
+      if (!(req && req.type === 'play' && req.player && req.player.isHuman)) out.push('pending:' + (req && req.type));
+      const prompt = (document.getElementById('tb-prompt') || {}).textContent || '';
+      if (!/轮到你出牌/.test(prompt)) out.push('prompt:' + prompt);
+      return out;
+    },
+  });
+  if (!res.idle) throw new Error(label + ' 未进入空闲出牌态：' + res.residue.join(','));
+  return { idle: true, residue: [] };
 }
 
 // E3：不再用 SGS_UI.freeze 伪造出牌请求。让对局自然推进，等引擎真正把人类出牌请求送上来；
@@ -102,6 +73,7 @@ async function waitHumanPlay(page, label, timeout) {
     if (st.over) throw new Error(label + ' 对局已结束');
     if (st.started) {
       if (st.type === 'play' && st.human && !st.bannerOn) return st;
+      if (st.type === 'play' && st.human) { await sleep(300); continue; }
       if (st.type === 'chooseGeneral' && st.human) {
         // 主公两步第二步 / 斗地主地主第二将：选第一张合法卡并确定
         await page.evaluate(() => {
