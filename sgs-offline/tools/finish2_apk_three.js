@@ -23,6 +23,7 @@ const apk = require('./apk_capture');
 
 const OUT = path.join(__dirname, '..', 'out', 'ui', 'b10b');
 const PREFIX = process.env.APK_SHOT_PREFIX || '10b_apk16_';
+const COMMIT = (() => { try { return require('child_process').execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim(); } catch (e) { return null; } })();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const adb = (...a) => execFileSync(apk.ADB, a, { encoding: 'utf8', maxBuffer: 40 * 1024 * 1024 });
 
@@ -70,7 +71,8 @@ const BTN_PROBE = `(() => {
     const file = path.join(OUT, PREFIX + base);
     const info = apk.screencapTo(file);
     const rectsFile = file.replace(/\.png$/, '_rects.png');
-    const btnResults = buttons && buttons.length ? apk.validateButtons(file, rectsFile, opts.dpr || 1, buttons) : null;
+    const list = (buttons || []).map((b) => ({ label: b.label || b.text || '按钮', kind: b.kind, rect: b.rect }));
+    const btnResults = list.length ? apk.validateButtons(file, rectsFile, opts.dpr || 1, list) : null;
     if (btnResults && !btnResults.ok) {
       throw new Error(base + ' 像素校验失败：' + btnResults.results.filter((r) => !r.ok).map((r) => r.reason).join('；'));
     }

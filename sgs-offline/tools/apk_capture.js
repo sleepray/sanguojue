@@ -158,7 +158,7 @@ function checkButtonPixels(file, dpr, btn) {
 /* 一次校验多个按钮 + 生成叠框图。返回 { ok, results, rectsFile }。 */
 function validateButtons(pngFile, outRectsFile, dpr, buttons, opts) {
   opts = opts || {};
-  const results = buttons.map((b) => checkButtonPixels(pngFile, dpr, b));
+  const results = buttons.map((b) => Object.assign(checkButtonPixels(pngFile, dpr, b), { label: b.label }));
   const rects = buttons.map((b, i) => {
     const res = results[i];
     const p = (v) => Math.round(v * dpr);
