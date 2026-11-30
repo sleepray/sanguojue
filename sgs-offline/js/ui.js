@@ -1812,8 +1812,17 @@
           if (!p.general) return false;
           return p.general.name === casterName || labelOfGeneral(p.general) === casterName;
         }) : null;
-        // 无懈音频以战报为准：自用/对人用都走这里，避免 recent 路径漏播
-        try { sfx('playCard', 'wuxie', caster ? caster.gender : undefined); } catch (e) { /* ignore */ }
+        // 无懈音频以战报为准：自用/对人用都走这里，避免 recent 路径漏播。
+        // 看破等转化出牌时，技能语音已在 announceSkill 战报里播过，这里不再叠卡牌语音；
+        // 没有技能语音素材时仍退回「无懈可击」卡牌语音。
+        const recentWuxie = (game && game.recent ? game.recent : []).slice().reverse().find(function (ev) {
+          return ev && ev.kind === 'use' && ev.card === 'wuxie' && (!caster || ev.seat === caster.seat);
+        });
+        const wPlayer = caster || (recentWuxie && game && game.players ? game.players[recentWuxie.seat] : null);
+        const wInfo = recentWuxie && recentWuxie.skill && wPlayer ? skillVoiceTarget(wPlayer, recentWuxie.skill) : null;
+        if (!wInfo || !skillVoiceAvailable(wInfo)) {
+          try { sfx('playCard', 'wuxie', caster ? caster.gender : undefined); } catch (e) { /* ignore */ }
+        }
         queueReveal({
           title: '无懈可击',
           sub: arrow + m[2] + ' ' + (victim ? victim.label : cardText),
@@ -2115,6 +2124,28 @@
         if (judgeShowing) { judgeShowing = false; showNextJudge(); }
       }, 180);
     }, 1500);
+  }
+
+  // 技能语音归属（复核4）：双将按技能在 p.skills 里的真实归属选主将/副将；
+  // 变体武将（界/SP 等）通过 D.skillVoiceInfo 回落到 baseGeneral + 原版技能 key，
+  // 因为 audio_index 只按原版 1～57 号武将建索引。映射表唯一一份在 js/data.js。
+  function skillVoiceTarget(p, skillId) {
+    if (!p || !skillId) return null;
+    const alt = D.skillVoiceInfo ? D.skillVoiceInfo(skillId) : null;
+    if (alt && alt.generalId && alt.skillKey) return alt;
+    const main = p.general;
+    if (main && (main.skills || []).indexOf(skillId) >= 0) return { generalId: main.id, skillKey: skillId };
+    const sub = p.secondGeneral;
+    if (sub && (sub.skills || []).indexOf(skillId) >= 0) return { generalId: sub.id, skillKey: skillId };
+    return main ? { generalId: main.id, skillKey: skillId } : null;
+  }
+  // 有技能语音时只播技能语音；没有（素材缺失/武将无该技能音）时退回卡牌语音。
+  // 索引尚未加载时 hasGeneralSkill 返回 null，按“有”处理，避免两条语音叠在一起。
+  function skillVoiceAvailable(info) {
+    if (!info || info.generalId == null) return false;
+    const A = audioApi();
+    if (!A || typeof A.hasGeneralSkill !== 'function') return false;
+    return A.hasGeneralSkill(info.generalId, info.skillKey) !== false;
   }
 
   function showSkillBanner(text) {
@@ -5643,7 +5674,9 @@
       if (!owner || !owner.general) continue;
       const ownKey = (owner.skills || []).find(function (id) { return D.SKILLS[id] && D.SKILLS[id].name === skillName; });
       if (!ownKey) continue;
-      sfx('playGeneral', owner.general.id, 'skill', ownKey);
+      const vinfo = skillVoiceTarget(owner, ownKey);
+      if (!vinfo) continue;
+      sfx('playGeneral', vinfo.generalId, 'skill', vinfo.skillKey);
     }
     last.sfxLogLen = logs.length;
     last.sfxLogTail = logs.length ? logs[logs.length - 1] : null;
@@ -5690,7 +5723,13 @@
       if (ev.kind === 'wuguEnd') { clearWugu(); continue; }
       if (ev.kind === 'rescue') { showRescue(ev); continue; }
       if (ev.kind === 'use') {
-        if (ev.card !== 'wuxie') sfx('playCard', ev.card, ev.gender || (g.players[ev.seat] && g.players[ev.seat].gender));
+        // 转化出牌（武圣/龙胆/奇袭/国色……）：有技能语音时只播技能语音；
+        // 素材缺失时退回该牌名的卡牌语音，避免彻底没声。
+        const evPlayer = g.players[ev.seat];
+        const evInfo = ev.skill ? skillVoiceTarget(evPlayer, ev.skill) : null;
+        if (ev.card !== 'wuxie' && (!evInfo || !skillVoiceAvailable(evInfo))) {
+          sfx('playCard', ev.card, ev.gender || (evPlayer && evPlayer.gender));
+        }
         if (ev.card !== 'wuxie') lastTrick = { card: ev.card, seat: ev.seat, targets: (ev.targets || []).slice() };
         if (ev.card === 'tiesuo') chainFx(ev.targets);
         // 借刀杀人：两段指向（人→持刀者→被杀者）已由 submitPlay 的 transientAim 绘制，

@@ -56,6 +56,24 @@ function t(id, name, cond, detail) {
   console.log((cond ? 'PASS ' : 'FAIL ') + id + ' ' + name + ' :: ' + detail);
 }
 const logHas = (g, re) => (g.logs || []).some((l) => re.test(l.text || ''));
+// ---- 技能语音（1.1.0 复核4）：真实武将 + 真实入口 ----
+const realGeneralById = (id) => {
+  const pool = [].concat(D.EXTRA_GENERALS || [], D.GENERALS || [], D.GOD_GENERALS || []);
+  const g = pool.find((x) => x && x.id === id);
+  return g ? JSON.parse(JSON.stringify(g)) : null;
+};
+const adoptGeneral = (p, id) => {
+  const gen = realGeneralById(id);
+  if (!gen) return null;
+  p.general = gen;
+  p.skills = (gen.skills || []).slice();
+  p.kingdom = gen.kingdom || p.kingdom;
+  p.gender = gen.gender || p.gender;
+  p.maxHp = gen.hp || p.maxHp;
+  p.hp = Math.min(p.hp, p.maxHp);
+  return gen;
+};
+const skillLogs = (g, name) => (g.logs || []).filter((l) => l.type === 'skill' && new RegExp('发动【' + name + '】').test(l.text || ''));
 
 (async () => {
   // L1 连营：无懈可击打出最后一张手牌
@@ -544,7 +562,6 @@ const logHas = (g, re) => (g.logs || []).some((l) => re.test(l.text || ''));
       `生效=${ok} 手牌=${p.hand.length} 日志=${(g.logs || []).map((l) => l.text).slice(-4).join('|')}`);
   }
 
-  const fails = results.filter((r) => !r.pass);
   // L-D1 双将：副将技能连营与主将技能合并后，最后一张无懈仍触发
   {
     const g = game([{ name: '陆逊', skills: ['lianying', 'rende'], hp: 3 }, { name: '甲', hp: 4 }]);
@@ -574,6 +591,83 @@ const logHas = (g, re) => (g.logs || []).some((l) => re.test(l.text || ''));
     t('L-D2', '双将：集智+火计合并触发', logHas(g, /集智/), `集智=${logHas(g, /集智/)}`);
   }
 
+  // ================= 技能语音（1.1.0 复核4，真实入口，不直接调技能函数）=================
+  // S1 看破当无懈：isNullified（无懈路径）
+  {
+    const g = game([{ name: '卧龙', skills: ['huoji', 'kanpo'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    adoptGeneral(p, 37);
+    const black = C('sha', 'spade', 7);
+    p.hand = [black];
+    g.deck = [C('tao', 'club', 2)];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'wuxie')
+      ? (req.options || []).find((o) => o.skill === 'kanpo') : null;
+    await g.isNullified({ name: 'wanjian', type: 'trick', suit: 'heart', rank: 7, color: 'red', cards: [] }, p, q);
+    const hits = skillLogs(g, '看破');
+    const rec = (g.recent || []).filter((r) => r.kind === 'use' && r.card === 'wuxie').pop();
+    t('S1', '看破当无懈：恰好 1 条技能战报 + recent.skill', hits.length === 1 && hits[0].text.indexOf(g.nameOf(p) + ' 发动【看破】') === 0 && !!(rec && rec.skill === 'kanpo'),
+      `命中=${hits.length} 文本=${hits.map((h) => h.text).join('|') || '无'} recent.skill=${rec && rec.skill}`);
+  }
+  // S2 武圣当杀：useVirtualCard（使用转化路径，界关羽）
+  {
+    const g = game([{ name: '关羽', skills: ['j_wusheng', 'j_yijue'], hp: 4 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    adoptGeneral(p, 300);
+    const red = C('tao', 'heart', 8);
+    p.hand = [red];
+    g.deck = [C('tao', 'club', 2), C('tao', 'club', 3)];
+    await g.useVirtualCard(p, [red], 'sha', 'j_wusheng', [q]);
+    const hits = skillLogs(g, '武圣');
+    const rec = (g.recent || []).filter((r) => r.kind === 'use' && r.card === 'sha').pop();
+    t('S2', '武圣当杀：恰好 1 条技能战报 + recent.skill', hits.length === 1 && !!(rec && rec.skill === 'j_wusheng'),
+      `命中=${hits.length} 文本=${hits.map((h) => h.text).join('|') || '无'} recent.skill=${rec && rec.skill}`);
+  }
+  // S3 倾国当闪：askForShan（打出响应路径，副将甄姬）
+  {
+    const g = game([{ name: '刘备', skills: ['rende', 'jijiang'], hp: 4 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0];
+    adoptGeneral(p, 1);
+    p.secondGeneral = realGeneralById(21);
+    p.skills = ['rende', 'jijiang', 'qingguo', 'luoshen'];
+    const black = C('sha', 'spade', 7);
+    p.hand = [black];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'shan')
+      ? (req.options || []).find((o) => o.skill === 'qingguo') : null;
+    const ok = await g.askForShan(p, {});
+    const hits = skillLogs(g, '倾国');
+    const rec = (g.recent || []).filter((r) => r.kind === 'use' && r.card === 'shan').pop();
+    t('S3', '倾国当闪：恰好 1 条技能战报 + recent.skill', ok === true && hits.length === 1 && !!(rec && rec.skill === 'qingguo'),
+      `ok=${ok} 命中=${hits.length} recent.skill=${rec && rec.skill}`);
+  }
+  // S4 急救救人：askForPeach（求桃路径）
+  {
+    const g = game([{ name: '华佗', skills: ['jijiu', 'qingnang'], hp: 3 }, { name: '甲', hp: 4 }], { currentSeat: 1 });
+    const p = g.players[0], q = g.players[1];
+    adoptGeneral(p, 22);
+    p.hand = [C('shan', 'heart', 2)];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'tao')
+      ? (req.options || []).find((o) => o.skill === 'jijiu') : null;
+    const saved = await g.askForPeach(p, q);
+    const hits = skillLogs(g, '急救');
+    t('S4', '急救救人：恰好 1 条技能战报', !!saved && hits.length === 1,
+      `saved=${!!saved} 命中=${hits.length} 文本=${hits.map((h) => h.text).join('|') || '无'}`);
+  }
+  // S5 国色当乐不思蜀：useVirtualCard（延时锦囊转化路径）
+  {
+    const g = game([{ name: '大乔', skills: ['guose', 'liuli'], hp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    adoptGeneral(p, 13);
+    const dia = C('sha', 'diamond', 7);
+    p.hand = [dia];
+    await g.useVirtualCard(p, [dia], 'lebu', 'guose', [q]);
+    const hits = skillLogs(g, '国色');
+    const rec = (g.recent || []).filter((r) => r.kind === 'use' && r.card === 'lebu').pop();
+    t('S5', '国色当乐不思蜀：恰好 1 条技能战报 + recent.skill', hits.length === 1 && !!(rec && rec.skill === 'guose'),
+      `命中=${hits.length} recent.skill=${rec && rec.skill}`);
+  }
+
+  // 汇总必须在全部用例之后计算（L-D1/L-D2 与技能语音 S 用例同样计入退出码）
+  const fails = results.filter((r) => !r.pass);
   console.log(`\nSUMMARY pass=${results.length - fails.length} fail=${fails.length} total=${results.length}`);
   if (fails.length) console.log('FAILED: ' + fails.map((r) => r.id).join(','));
   process.exit(fails.length ? 1 : 0);

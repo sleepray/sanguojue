@@ -39,6 +39,7 @@ function parseArgs(argv) {
   for (let i = 2; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--float-check') out.floatCheck = true;
+    else if (a === '--voice-check') out.voiceCheck = true;
     else if (a === '--base-url') out.baseUrl = argv[++i];
     else if (a.indexOf('--base-url=') === 0) out.baseUrl = a.slice('--base-url='.length);
     else if (a === '--chrome') out.chrome = argv[++i];
@@ -1034,6 +1035,76 @@ async function probeFireReveal(page) {
   }
 }
 
+/* ---------------- 技能语音：主将 / 副将 / 变体归属 ---------------- */
+async function probeSkillVoice(page) {
+  const tag = '技能语音';
+  try {
+    await open(page, '?nofx=1&demo=1&freeze=play&mode=8p&seed=2029');
+    const ready = await waitFor(page, () => page.evaluate(() => {
+      const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+      return !!(st && st.game && st.game.started && st.game.players && st.game.players[st.game.humanSeat]);
+    }), 12000);
+    if (!ready) { fail(tag, '8p 演示对局未就绪'); return; }
+    await page.evaluate(() => {
+      window.__voiceCalls = [];
+      window.__cardCalls = [];
+      const A = window.SGS_AUDIO;
+      if (!A) throw new Error('SGS_AUDIO 缺失');
+      A.playGeneral = function (id, kind, key) { window.__voiceCalls.push({ id: id, kind: kind, key: key }); };
+      A.playCard = function (name, gender) { window.__cardCalls.push({ name: name, gender: gender }); };
+      A.hasGeneralSkill = function () { return true; };
+    });
+    const genById = (id) => page.evaluate((gid) => {
+      const all = SGS_DATA.GENERALS.concat(SGS_DATA.EXTRA_GENERALS || [], SGS_DATA.GOD_GENERALS || []);
+      const g = all.find((x) => x.id === gid);
+      return g ? { id: g.id, name: g.name, label: SGS_DATA.generalLabel(g), skills: g.skills.slice() } : null;
+    }, id);
+    const cases = [
+      { name: '看破当无懈', gen: 37, second: null, skills: ['kanpo', 'huoji', 'bazhen'], skill: 'kanpo', recent: { card: 'wuxie', skill: 'kanpo' }, want: { id: 37, key: 'kanpo' } },
+      { name: '武圣当杀', gen: 2, second: null, skills: ['wusheng'], skill: 'wusheng', recent: { card: 'sha', skill: 'wusheng' }, want: { id: 2, key: 'wusheng' } },
+      { name: '倾国当闪（副将甄姬）', gen: 1, second: 21, skills: ['rende', 'qingguo'], skill: 'qingguo', recent: { card: 'shan', skill: 'qingguo' }, want: { id: 21, key: 'qingguo' } },
+      { name: '急救救人', gen: 22, second: null, skills: ['jijiu', 'qingnang'], skill: 'jijiu', recent: null, want: { id: 22, key: 'jijiu' } },
+      { name: '界关羽武圣借用原版', gen: 300, second: null, skills: ['j_wusheng', 'j_yijue'], skill: 'j_wusheng', recent: { card: 'sha', skill: 'j_wusheng' }, want: { id: 2, key: 'wusheng' } },
+    ];
+    for (const cs of cases) {
+      const g1 = await genById(cs.gen);
+      const g2 = cs.second ? await genById(cs.second) : null;
+      if (!g1 || (cs.second && !g2)) { fail(tag + ' ' + cs.name, '武将数据缺失 ' + cs.gen + '/' + cs.second); continue; }
+      const got = await page.evaluate((arg) => {
+        const st = SGS_UI._state(), g = st.game, me = g.players[g.humanSeat];
+        const all = SGS_DATA.GENERALS.concat(SGS_DATA.EXTRA_GENERALS || [], SGS_DATA.GOD_GENERALS || []);
+        const find = (id) => all.find((x) => x.id === id) || null;
+        me.general = find(arg.gen);
+        me.secondGeneral = arg.second ? find(arg.second) : null;
+        me.skills = arg.skills.slice();
+        me.dualInactiveSkills = [];
+        g.logs.length = 0;
+        g.recent.length = 0;
+        window.__voiceCalls.length = 0;
+        window.__cardCalls.length = 0;
+        g.announceSkill(me, arg.skill);
+        if (arg.recent) g.recent.push(Object.assign({ kind: 'use', seat: me.seat, gender: me.gender }, arg.recent));
+        g.emit();
+        return { name: g.nameOf(me), logs: g.logs.map((l) => l.text), calls: window.__voiceCalls.slice(), cards: window.__cardCalls.slice() };
+      }, cs);
+      await sleep(180);
+      const after = await page.evaluate(() => ({
+        calls: window.__voiceCalls.slice(),
+        cards: window.__cardCalls.slice(),
+        banner: Array.from(document.querySelectorAll('.skill-line')).map((e) => String(e.textContent || '').trim()),
+      }));
+      const calls = after.calls;
+      const one = calls.length === 1 && Number(calls[0].id) === cs.want.id && calls[0].kind === 'skill' && calls[0].key === cs.want.key;
+      const bannerOK = after.banner.some((t) => t.indexOf(cs.skill === 'j_wusheng' ? '武圣' : '') >= 0 || t.length > 0);
+      const noCard = cs.recent ? !after.cards.some((c) => c.name === cs.recent.card) : true;
+      if (one && bannerOK && noCard) pass(tag + ' ' + cs.name, JSON.stringify({ want: cs.want, got: calls[0], cards: after.cards.length }));
+      else fail(tag + ' ' + cs.name, JSON.stringify({ want: cs.want, got: calls, cards: after.cards, banner: after.banner, logs: got.logs }));
+    }
+  } catch (e) {
+    fail(tag, e && e.message ? e.message : String(e));
+  }
+}
+
 /* ---------------- 内部文字扫描：菜单 / 选将卡 / 详情 / 战报 ---------------- */
 const INTERNAL_TEXT_RULES = [
   { name: 'undefined/null/NaN', re: /undefined|\bnull\b|\bNaN\b/ },
@@ -1309,6 +1380,7 @@ async function probeButtonsAndPick(page) {
     }
 
     if (args.floatCheck) { await probeFloat(page); const p = results.filter(r => r.level === 'PASS').length; const f = results.filter(r => r.level === 'FAIL').length; console.log('FLOAT_SUMMARY', JSON.stringify({ PASS: p, FAIL: f, results })); await browser.close(); process.exit(f ? 1 : 0); }
+    if (args.voiceCheck) { await probeSkillVoice(page); const p = results.filter(r => r.level === 'PASS').length; const f = results.filter(r => r.level === 'FAIL').length; console.log('VOICE_SUMMARY', JSON.stringify({ PASS: p, FAIL: f, results })); await browser.close(); process.exit(f ? 1 : 0); }
     await probeBack(page);
     await probePause(page);
     await probeMute(page);
@@ -1320,6 +1392,7 @@ async function probeButtonsAndPick(page) {
     await probeButtonOrder(page);
     await probeButtonsAndPick(page);
     await probeFireReveal(page);
+    await probeSkillVoice(page);
     await probeInternalText(page);
 
     const p = results.filter((r) => r.level === 'PASS').length;

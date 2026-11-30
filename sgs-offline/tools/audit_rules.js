@@ -61,6 +61,52 @@ function t(id, name, cond, detail) { results.push({ id, name, pass: !!cond, deta
 function skip(id, name, detail) { skips.push({ id, name, detail }); console.log('SKIP ' + id + ' ' + name + ' :: ' + detail); }
 const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',');
 
+// ---- 技能语音矩阵公共工具（1.1.0 复核4）----
+// 用 SGS_DATA 里真正拥有该技能的武将整张武将牌构场（不改名、不注入别人的技能）。
+function realGeneralById(id) {
+  const pool = [].concat(D.EXTRA_GENERALS || [], D.GENERALS || [], D.GOD_GENERALS || []);
+  const g = pool.find((x) => x && x.id === id);
+  return g ? JSON.parse(JSON.stringify(g)) : null;
+}
+function voiceGame(specs, opt) {
+  const built = specs.map((sp) => {
+    const gen = sp.gid ? realGeneralById(sp.gid) : null;
+    return {
+      name: gen ? gen.name : sp.name,
+      role: sp.role,
+      kingdom: gen ? gen.kingdom : sp.kingdom,
+      gender: gen ? gen.gender : sp.gender,
+      hp: sp.hp == null && gen ? gen.hp : sp.hp,
+      maxHp: sp.maxHp == null && gen ? gen.hp : sp.maxHp,
+      skills: sp.skills || (gen ? gen.skills : []),
+    };
+  });
+  const g = game(built, opt || {});
+  g.players.forEach((p, i) => {
+    const sp = specs[i];
+    const gen = sp.gid ? realGeneralById(sp.gid) : null;
+    if (gen) { p.general = gen; p.skills = (gen.skills || []).slice(); }
+    if (sp.secondGid) { const sg = realGeneralById(sp.secondGid); if (sg) p.secondGeneral = sg; }
+  });
+  return g;
+}
+function voiceReports(g, name) {
+  const re = new RegExp('发动【' + name + '】');
+  return (g.logs || []).filter((l) => l.type === 'skill' && re.test(l.text || ''));
+}
+// 断言恰好 1 条「X 发动【技能名】」的 skill 战报，且发动者正确
+function checkVoice(id, g, name, owner, detail) {
+  const hits = voiceReports(g, name);
+  const prefix = owner ? (g.nameOf(owner) + ' 发动【' + name + '】') : null;
+  const ok = hits.length === 1 && (!prefix || String(hits[0].text).indexOf(prefix) === 0);
+  t(id, (detail || name) + '：恰好 1 条技能战报且发动者正确', ok,
+    '命中=' + hits.length + ' 文本=' + (hits.map((h) => h.text).join('|') || '无') + (prefix ? ' 期望前缀=' + prefix : ''));
+  return hits;
+}
+function lastUseRecent(g, card) {
+  return (g.recent || []).filter((r) => r.kind === 'use' && (!card || r.card === card)).pop() || null;
+}
+
 (async () => {
   // T1 再起：红桃应弃、非红桃应获得
   {
@@ -4703,7 +4749,8 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     g2.deck = [C('sha', 'club', 8), C('shan', 'club', 9), C('tao', 'club', 10)];
     const a2 = (g2.buildPlayActions(p2) || []).find((a) => a.skill === 'j_zhiheng');
     await g2.executeAction(p2, Object.assign({}, a2, { cards: p2.hand.map((c) => c.id) }));
-    if (!(g2.logs || []).some((l) => /制衡（界）.*摸 3 张/.test(l.text || ''))) bad.push('界制衡弃光手牌未额外摸 1');
+    // 战报已统一走 announceSkill（统一入口），技能名按技能表规范化为【制衡】，仍校验额外摸 3 张
+    if (!(g2.logs || []).some((l) => l.type === 'skill' && /发动【制衡】.*摸 3 张/.test(l.text || ''))) bad.push('界制衡弃光手牌未额外摸 1');
     t('T280', '制衡只弃手牌/装备，判定牌被拒绝', bad.length === 0,
       bad.length ? JSON.stringify(bad) : '手牌+装备正常弃置；提交判定牌被忽略且不发动；界制衡弃光手牌摸 3');
   }
@@ -5483,6 +5530,170 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
     await g.useVirtualCard(p, [nm], 'nanman', null, []);
     t('T323', '巨象：获得结算后的南蛮', r.hand.some((c) => c.name === 'nanman') || g.discardPile.some((c) => c.name === 'nanman') === false,
       '祝融手牌=' + r.hand.map((c) => c.name).join(',') + '，弃牌堆南蛮=' + g.discardPile.filter((c) => c.name === 'nanman').length);
+  }
+
+  /* ================= 技能语音矩阵（1.1.0 复核4） =================
+   * 目标：所有「发动【X】」播报都走 Game.announceSkill，同一次发动恰好 1 条 skill 战报，
+   * 发动者正确；转化出牌的 recent use 事件带 skill，供 UI 抑制卡牌语音。
+   * 覆盖路径：无懈 / 使用转化 / 打出响应 / 求桃 / 主动技 / 被动触发 / 延时锦囊转化。
+   * 每个用例都用真正拥有该技能的武将（realGeneralById），不注入别人的技能。
+   */
+  // V1 看破当无懈（卧龙诸葛亮，无懈路径）
+  {
+    const gid = D.GENERALS.find((x) => x.skills && x.skills.includes('kanpo')).id;
+    const g = voiceGame([{ gid }, { name: '甲' }]);
+    const p = g.players[0], q = g.players[1];
+    const black = C('sha', 'spade', 7);
+    p.hand = [black];
+    g.deck = [C('tao', 'club', 2)];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'wuxie')
+      ? (req.options || []).find((o) => o.skill === 'kanpo') : null;
+    await g.isNullified({ name: 'wanjian', type: 'trick', suit: 'heart', rank: 7, color: 'red', cards: [] }, p, q);
+    checkVoice('V1', g, '看破', p, '看破当无懈');
+    const rec = lastUseRecent(g, 'wuxie');
+    t('V1r', '看破：无懈 recent 带 skill', !!(rec && rec.skill === 'kanpo'), 'recent.skill=' + (rec && rec.skill));
+  }
+
+  // V2 武圣当杀（界关羽，使用转化路径 + 变体语音映射）
+  {
+    const g = voiceGame([{ gid: 300 }, { name: '甲' }]);
+    const p = g.players[0], q = g.players[1];
+    const red = C('tao', 'heart', 8);
+    p.hand = [red];
+    g.deck = [C('tao', 'club', 2), C('tao', 'club', 3)];
+    g.handler = async () => null;
+    await g.useVirtualCard(p, [red], 'sha', 'j_wusheng', [q]);
+    checkVoice('V2', g, '武圣', p, '武圣当杀（界关羽）');
+    const rec = lastUseRecent(g, 'sha');
+    t('V2r', '武圣：转化 use recent 带 skill', !!(rec && rec.skill === 'j_wusheng'), 'recent.skill=' + (rec && rec.skill));
+    const info = typeof D.skillVoiceInfo === 'function' ? D.skillVoiceInfo('j_wusheng') : null;
+    t('V2m', '变体语音映射 j_wusheng→原版', !!(info && info.generalId === 2 && info.skillKey === 'wusheng'), 'info=' + JSON.stringify(info));
+  }
+
+  // V2n 同名同 id 的变体技能（SP赵云 龙胆）也要回落到原版武将 5
+  {
+    const info = typeof D.skillVoiceInfo === 'function' ? D.skillVoiceInfo('longdan') : null;
+    t('V2n', '同名同 id 变体语音映射 longdan→赵云(5)', !!(info && info.generalId === 5 && info.skillKey === 'longdan'), 'info=' + JSON.stringify(info));
+  }
+
+  // V3 倾国当闪（双将副将甄姬，打出响应路径）
+  {
+    const g = voiceGame([{ gid: 1 }, { name: '甲' }]); // 主将刘备，副将甄姬
+    const p = g.players[0];
+    p.secondGeneral = realGeneralById(21);
+    p.skills = ['rende', 'jijiang', 'qingguo', 'luoshen'];
+    const black = C('sha', 'spade', 7);
+    p.hand = [black];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'shan')
+      ? (req.options || []).find((o) => o.skill === 'qingguo') : null;
+    const ok = await g.askForShan(p, {});
+    checkVoice('V3', g, '倾国', p, '倾国当闪（副将甄姬）');
+    const rec = lastUseRecent(g, 'shan');
+    t('V3r', '倾国：响应 recent 带 skill', ok === true && !!(rec && rec.skill === 'qingguo'),
+      'ok=' + ok + ' recent.skill=' + (rec && rec.skill));
+  }
+
+  // V4 急救救人（华佗，求桃路径）
+  {
+    const g = voiceGame([{ gid: 22 }, { name: '甲' }]);
+    const p = g.players[0], q = g.players[1];
+    g.currentSeat = 1; // 回合外才能发动急救
+    const red = C('shan', 'heart', 2);
+    p.hand = [red];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'tao')
+      ? (req.options || []).find((o) => o.skill === 'jijiu') : null;
+    const saved = await g.askForPeach(p, q);
+    checkVoice('V4', g, '急救', p, '急救救人');
+    const rec = lastUseRecent(g, 'shan');
+    t('V4r', '急救：求桃 recent 带 skill', !!saved && !!(rec && rec.skill === 'jijiu'),
+      'saved=' + !!saved + ' recent.skill=' + (rec && rec.skill));
+  }
+
+  // V5 主动技：制衡（孙权）
+  {
+    const g = voiceGame([{ gid: 8 }, { name: '甲' }]);
+    const p = g.players[0];
+    const c1 = C('sha', 'spade', 7), c2 = C('shan', 'heart', 2);
+    p.hand = [c1, c2];
+    g.deck = [C('tao', 'club', 2), C('tao', 'club', 3)];
+    g.handler = async () => null;
+    await g.useSkillAction(p, { kind: 'skill', skill: 'zhiheng', cards: [c1.id, c2.id] });
+    checkVoice('V5', g, '制衡', p, '主动技制衡');
+  }
+
+  // V6 被动触发：洛神（甄姬，准备阶段真实入口）
+  {
+    const g = voiceGame([{ gid: 21 }, { name: '甲' }]);
+    const p = g.players[0];
+    g.deck = [C('tao', 'heart', 2), C('sha', 'spade', 7)]; // 牌堆顶为黑桃
+    g.handler = async (pl, req) => (req.type === 'chooseOption' && /继续发动【洛神】/.test(req.reason || '')) ? 'no' : null;
+    await g.phaseStart(p);
+    checkVoice('V6', g, '洛神', p, '被动触发洛神');
+  }
+
+  // V7 被动触发：遗计（郭嘉，受伤后真实入口）
+  {
+    const g = voiceGame([{ gid: 20 }, { name: '甲' }]);
+    const p = g.players[0], q = g.players[1];
+    g.deck = [C('tao', 'club', 2), C('tao', 'club', 3)];
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /遗计/.test(req.reason || '')) return 'yes';
+      if (req.type === 'chooseCards') return [];
+      return null;
+    };
+    await g.damage({ source: q, target: p, amount: 1, reason: '测试伤害' });
+    checkVoice('V7', g, '遗计', p, '被动触发遗计');
+  }
+
+  // V8 被动触发：反馈（司马懿，受伤后真实入口）
+  {
+    const g = voiceGame([{ gid: 16 }, { name: '甲' }]);
+    const p = g.players[0], q = g.players[1];
+    q.hand = [C('shan', 'heart', 2)];
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /反馈/.test(req.reason || '')) return 'yes';
+      if (req.type === 'chooseCardFrom') return { zone: 'hand' };
+      return null;
+    };
+    await g.damage({ source: q, target: p, amount: 1, reason: '测试伤害' });
+    checkVoice('V8', g, '反馈', p, '被动触发反馈');
+  }
+
+  // V9 龙胆当闪（赵云，打出响应路径，基础技能）
+  {
+    const g = voiceGame([{ gid: 5 }, { name: '甲' }]);
+    const p = g.players[0];
+    const sha = C('sha', 'spade', 7);
+    p.hand = [sha];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'shan')
+      ? (req.options || []).find((o) => o.skill === 'longdan') : null;
+    await g.askForShan(p, {});
+    checkVoice('V9', g, '龙胆', p, '龙胆当闪（响应打出）');
+  }
+
+  // V10 奇袭转化（甘宁，黑色牌当【过河拆桥】使用）
+  {
+    const g = voiceGame([{ gid: 9 }, { name: '甲' }]);
+    const p = g.players[0], q = g.players[1];
+    const black = C('sha', 'spade', 7);
+    p.hand = [black];
+    q.hand = [C('tao', 'heart', 2)];
+    g.handler = async (pl, req) => (req.type === 'chooseCardFrom' ? { zone: 'hand' } : null);
+    await g.useVirtualCard(p, [black], 'guohe', 'qixi', [q]);
+    checkVoice('V10', g, '奇袭', p, '奇袭当过河拆桥');
+  }
+
+  // V11 国色转化（大乔，方块牌当【乐不思蜀】使用，延时锦囊路径）
+  {
+    const g = voiceGame([{ gid: 13 }, { name: '甲' }]);
+    const p = g.players[0], q = g.players[1];
+    const dia = C('sha', 'diamond', 7);
+    p.hand = [dia];
+    g.handler = async () => null;
+    await g.useVirtualCard(p, [dia], 'lebu', 'guose', [q]);
+    checkVoice('V11', g, '国色', p, '国色当乐不思蜀');
+    const rec = lastUseRecent(g, 'lebu');
+    t('V11r', '国色：延时锦囊 recent 带 skill', !!(rec && rec.skill === 'guose'), 'recent.skill=' + (rec && rec.skill));
   }
 
   const pass = results.filter((r) => r.pass).length;

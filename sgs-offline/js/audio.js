@@ -328,6 +328,19 @@
       });
     },
 
+    /** 查询某武将是否真的配了该技能语音（audio_index.generalSkills）。
+     *  返回 true/false；索引尚未加载时返回 null（调用方按“可能有”处理，避免卡牌语音先响）。 */
+    hasGeneralSkill: function (id, skillKey) {
+      if (!skillKey) return false;
+      var gidPad = normalizeGeneralId(id);
+      var gidKey = gidPad ? String(parseInt(gidPad, 10)) : null;
+      if (!gidKey) return false;
+      if (!state.index) return null;
+      var sm = state.index.generalSkills && state.index.generalSkills[gidKey];
+      var sl = sm && sm[skillKey];
+      return !!(sl && sl.length);
+    },
+
     /** 播放内置界面音效：click / back / card_play / card_draw / card_flip /
      *  slash / kill / damage / armor / game_start / turn_end / win / lose / draw */
     play: function (key) {

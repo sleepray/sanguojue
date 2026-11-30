@@ -75,7 +75,7 @@
       gained += 1;
     }
     p.flipped = !p.flipped;
-    game.log(`${game.nameOf(p)} 发动【归心】获得 ${gained} 张牌，然后翻面${p.flipped ? '（背面朝上，将跳过下个回合）' : ''}`, 'skill');
+    game.announceSkill(p, '归心', `获得 ${gained} 张牌，然后翻面${p.flipped ? '（背面朝上，将跳过下个回合）' : ''}`);
     game.emit();
   }
 
@@ -132,7 +132,7 @@
     // 该角色的防具无效直到回合结束：标记 + 在防具结算点临时隐藏装备区里的防具
     t.flags = t.flags || {};
     t.flags.armorDisabledTurn = game.turnCount;
-    game.log(`${game.nameOf(p)} 发动【无前】：弃置 2 枚「暴怒」（剩余 ${p.marks[MARKS]}），本回合拥有【无双】，${game.nameOf(t)} 的防具无效`, 'skill');
+    game.announceSkill(p, '无前', `：弃置 2 枚「暴怒」（剩余 ${p.marks[MARKS]}），本回合拥有【无双】，${game.nameOf(t)} 的防具无效`);
     game.emit();
   }
 
@@ -261,7 +261,7 @@
     }
     p.marks[MARKS] -= 6;
     p.used.shen_shenfen = true;
-    game.log(`${game.nameOf(p)} 发动【神愤】：弃置 6 枚「暴怒」（剩余 ${p.marks[MARKS]}）`, 'skill');
+    game.announceSkill(p, '神愤', `：弃置 6 枚「暴怒」（剩余 ${p.marks[MARKS]}）`);
     game.emit();
     const others = livePlayers(game).filter((q) => q.seat !== p.seat).slice();
     // 1) 对所有其他角色各造成 1 点伤害

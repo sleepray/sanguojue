@@ -60,7 +60,7 @@
         if (q.hp >= q.maxHp) continue;
         if (await this.recover(q, 1, p, '琴音')) n += 1;
       }
-      this.log(`${this.nameOf(p)} 发动【琴音】：所有角色各回复 1 点体力（实际回复 ${n} 名角色）`, 'skill');
+      this.announceSkill(p, '琴音', `：所有角色各回复 1 点体力（实际回复 ${n} 名角色）`);
     } else {
       // 「失去体力」用 loseHp，不是 damage：不触发伤害/防具/狂风大雾等结算
       let n = 0;
@@ -70,7 +70,7 @@
         await this.loseHp(q, 1, '琴音');
         n += 1;
       }
-      this.log(`${this.nameOf(p)} 发动【琴音】：所有角色各失去 1 点体力（${n} 名角色）`, 'skill');
+      this.announceSkill(p, '琴音', `：所有角色各失去 1 点体力（${n} 名角色）`);
     }
     this.emit();
     return true;
@@ -196,14 +196,14 @@
     if (needCost) {
       const moved = this.removeFromHand(p, cost.map((c) => c.id));
       this.toDiscard(moved);
-      this.log(`${this.nameOf(p)} 发动【业炎】：弃置 4 张不同花色的手牌（${moved.map((c) => this.cardText(c)).join('、')}）`, 'skill');
+      this.announceSkill(p, '业炎', `：弃置 4 张不同花色的手牌（${moved.map((c) => this.cardText(c)).join('、')}）`);
       // 弃 4 张手牌走失去钩子（连营等仍触发；琴音只在弃牌阶段结束时结算）
       await this.afterLoseCards(p, moved, true);
       if (this.over) { this.emit(); return; }
       if (p.alive) await this.loseHp(p, 3, '业炎');
       if (this.over) { this.emit(); return; }
     } else {
-      this.log(`${this.nameOf(p)} 发动【业炎】：向 ${chosen.length} 名角色分配共 ${total} 点火焰伤害`, 'skill');
+      this.announceSkill(p, '业炎', `：向 ${chosen.length} 名角色分配共 ${total} 点火焰伤害`);
     }
 
     for (let i = 0; i < chosen.length; i++) {
@@ -255,7 +255,7 @@
       const cards = this.deck.splice(this.deck.length - n, n);
       p.marks.stars = cards;
       inited += 1;
-      this.log(`${this.nameOf(p)} 发动【七星】：将牌堆顶 ${cards.length} 张牌扣置于武将牌上，称为「星」`, 'skill');
+      this.announceSkill(p, '七星', `：将牌堆顶 ${cards.length} 张牌扣置于武将牌上，称为「星」`);
     }
     if (inited) this.emit();
   };
@@ -319,7 +319,7 @@
     const taken = stars.splice(0, handCards.length);
     for (const c of handCards) stars.push(c);
     for (const c of taken) p.hand.push(c);
-    this.log(`${this.nameOf(p)} 发动【七星】：以 ${handCards.length} 张手牌替换 ${taken.length} 张「星」`, 'skill');
+    this.announceSkill(p, '七星', `：以 ${handCards.length} 张手牌替换 ${taken.length} 张「星」`);
     this.emit();
   };
 
@@ -375,7 +375,7 @@
     q.marks.kuangfeng = 1;
     q.marks.kuangfengFromSeat = p.seat;
       q.marks.kuangfengFromTurn = this.turnCount;
-    this.log(`${this.nameOf(p)} 发动【狂风】：将一张「星」置入弃牌堆，令 ${this.nameOf(q)} 获得「狂风」标记（受到火焰伤害 +1，直到其下回合结束）`, 'skill');
+    this.announceSkill(p, '狂风', `：将一张「星」置入弃牌堆，令 ${this.nameOf(q)} 获得「狂风」标记（受到火焰伤害 +1，直到其下回合结束）`);
     this.emit();
   };
 
@@ -418,7 +418,7 @@
       q.marks.dawuFromTurn = this.turnCount;
       names.push(this.nameOf(q));
     }
-    this.log(`${this.nameOf(p)} 发动【大雾】：将 ${cost.length} 张「星」置入弃牌堆，令 ${names.join('、')} 获得「大雾」标记（受到非雷电伤害时防止此伤害，直到你的下个回合开始）`, 'skill');
+    this.announceSkill(p, '大雾', `：将 ${cost.length} 张「星」置入弃牌堆，令 ${names.join('、')} 获得「大雾」标记（受到非雷电伤害时防止此伤害，直到你的下个回合开始）`);
     this.emit();
   };
 

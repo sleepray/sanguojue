@@ -527,6 +527,97 @@
     return '';
   };
 
+  /* 变体武将技能借用原版语音（1.1.0 复核4，全仓唯一一份映射）。
+   * 背景：assets/audio_index.json 的 generalSkills 只按原版武将 id（1～57）建索引；
+   * 界/SP/Po 等变体武将（GENERALS/EXTRA_GENERALS 里带 baseGeneral 的 27 人）没有条目。
+   * 规则：只映射「变体武将技能的中文名 == 该变体 baseGeneral 某个技能的中文名」的条目；
+   * 新增技能、或名字不同/效果已改的技能不映射，保持安静，绝不随机播别的技能语音。
+   * 收录两类：① 同名不同 id（j_wusheng → wusheng）；② 同名同 id（SP赵云 longdan 等），
+   * ② 看似恒等，但 skillVoiceInfo 需要它把「变体武将 id」回落到 baseGeneral 的原版武将。
+   * 语音播放还需把武将 id 回落到 general.baseGeneral（原版语音挂在原版武将名下），
+   * 本表负责技能 key，skillVoiceInfo 负责 { generalId, skillKey }。
+   * 依据（变体 id/显示名 → baseGeneral id/名 → 技能中文名）：
+   *   61 黄忠→26 黄忠 烈弓；299 刘备→1 刘备 仁德/激将；300 关羽→2 关羽 武圣；
+   *   301 张飞→3 张飞 咆哮；302 赵云→5 赵云 龙胆；303 马超→6 马超 铁骑；
+   *   307 黄盖→11 黄盖 苦肉；308 周瑜→12 周瑜 英姿/反间；309 大乔→13 大乔 国色；
+   *   310 陆逊→14 陆逊 谦逊/连营；311 曹操→15 曹操 奸雄/护驾；312 司马懿→16 司马懿 反馈/鬼才；
+   *   313 夏侯惇→17 夏侯惇 刚烈；314 张辽→18 张辽 突袭；315 许褚→19 许褚 裸衣；
+   *   316 郭嘉→20 郭嘉 遗计；440 诸葛亮→4 诸葛亮 观星；441 黄月英→7 黄月英 集智/奇才；
+   *   442 孙权→8 孙权 制衡/救援；443 孙尚香→25 孙尚香 结姻；444 甄姬→21 甄姬 洛神；
+   *   445 貂蝉→24 貂蝉 闭月。
+   * 未收录（新增技能或名字不同）：j_yijue/j_tishen/j_yajiao/j_fenwei/j_qinxue/j_zhaxiang/
+   *   j_chuli/j_liyu/j_chongzhen/j_qingjian/j_yaowu/j_xijue/j_shidu/j_yimie/j_tairan/
+   *   j_choufa/j_yanxi/j_sanchen/j_huishi（以及 304 徐庶等无 baseGeneral 的变体）。
+   */
+  const SKILL_VOICE_BASE = Object.freeze({
+    j_liegong: 'liegong',   // 61 黄忠 → 26 黄忠 烈弓
+    j_rende: 'rende',       // 299 刘备 → 1 刘备 仁德
+    j_jijiang: 'jijiang',   // 299 刘备 → 1 刘备 激将
+    j_wusheng: 'wusheng',   // 300 关羽 → 2 关羽 武圣
+    j_paoxiao: 'paoxiao',   // 301 张飞 → 3 张飞 咆哮
+    j_longdan: 'longdan',   // 302 赵云 → 5 赵云 龙胆
+    j_tieji: 'tieji',       // 303 马超 → 6 马超 铁骑
+    j_kurou: 'kurou',       // 307 黄盖 → 11 黄盖 苦肉
+    j_yingzi: 'yingzi',     // 308 周瑜 → 12 周瑜 英姿
+    j_fanjian: 'fanjian',   // 308 周瑜 → 12 周瑜 反间
+    j_guose: 'guose',       // 309 大乔 → 13 大乔 国色
+    j_qianxun: 'qianxun',   // 310 陆逊 → 14 陆逊 谦逊
+    j_lianying: 'lianying', // 310 陆逊 → 14 陆逊 连营
+    j_jianxiong: 'jianxiong', // 311 曹操 → 15 曹操 奸雄
+    j_hujia: 'hujia',       // 311 曹操 → 15 曹操 护驾
+    j_fankui: 'fankui',     // 312 司马懿 → 16 司马懿 反馈
+    j_guicai: 'guicai',     // 312 司马懿 → 16 司马懿 鬼才
+    j_ganglie: 'ganglie',   // 313 夏侯惇 → 17 夏侯惇 刚烈
+    j_tuxi: 'tuxi',         // 314 张辽 → 18 张辽 突袭
+    j_luoyi: 'luoyi',       // 315 许褚 → 19 许褚 裸衣
+    j_yiji: 'yiji',         // 316 郭嘉 → 20 郭嘉 遗计
+    j_guanxing: 'guanxing', // 440 诸葛亮 → 4 诸葛亮 观星
+    j_jizhi: 'jizhi',       // 441 黄月英 → 7 黄月英 集智
+    j_qicai: 'qicai',       // 441 黄月英 → 7 黄月英 奇才
+    j_zhiheng: 'zhiheng',   // 442 孙权 → 8 孙权 制衡
+    j_jiuyuan: 'jiuyuan',   // 442 孙权 → 8 孙权 救援
+    j_jieyin: 'jieyin',     // 443 孙尚香 → 25 孙尚香 结姻
+    j_luoshen: 'luoshen',   // 444 甄姬 → 21 甄姬 洛神
+    j_biyue: 'biyue',       // 445 貂蝉 → 24 貂蝉 闭月
+    // 同名同 id（技能 id 与原版相同，仍需把变体武将 id 回落到 baseGeneral）
+    longdan: 'longdan',     // 108 SP赵云 → 5 赵云 龙胆
+    mashu: 'mashu',         // 303 马超 → 6 马超 马术
+    qixi: 'qixi',           // 305 甘宁 → 9 甘宁 奇袭
+    keji: 'keji',           // 306 吕蒙 → 10 吕蒙 克己
+    liuli: 'liuli',         // 309 大乔 → 13 大乔 流离
+    tiandu: 'tiandu',       // 316 郭嘉 → 20 郭嘉 天妒
+    jijiu: 'jijiu',         // 318 华佗 → 22 华佗 急救
+    wushuang: 'wushuang',   // 319 吕布 → 23 吕布 无双
+    kongcheng: 'kongcheng', // 440 诸葛亮 → 4 诸葛亮 空城
+    xiaoji: 'xiaoji',       // 443 孙尚香 → 25 孙尚香 枭姬
+    qingguo: 'qingguo',     // 444 甄姬 → 21 甄姬 倾国
+    lijian: 'lijian',       // 445 貂蝉 → 24 貂蝉 离间
+  });
+  // 只读查询：变体技能 id → 原版技能 id；无映射返回空字符串（调用方应保持安静）。
+  const skillVoiceBase = (id) => (id && SKILL_VOICE_BASE[id]) || '';
+
+  // 变体技能 → 「原版武将 id + 原版技能 key」。UI 播技能语音时要把变体武将的语音
+  // 回落到 baseGeneral 名下（audio_index 的 generalSkills 只按原版武将建索引）。
+  // 例：SGS_DATA.skillVoiceInfo('j_wusheng') === { generalId: 2, skillKey: 'wusheng' }。
+  const SKILL_VOICE_INFO = (function () {
+    const owner = {};
+    const pool = [].concat(GENERALS, EXTRA_GENERALS, GOD_GENERALS);
+    for (const g of pool) {
+      if (!g || !g.baseGeneral || !Array.isArray(g.skills)) continue;
+      for (const sid of g.skills) {
+        if (SKILL_VOICE_BASE[sid] && !owner[sid]) {
+          owner[sid] = Object.freeze({ generalId: g.baseGeneral, skillKey: SKILL_VOICE_BASE[sid] });
+        }
+      }
+    }
+    return owner;
+  })();
+  // 只读查询：变体技能 id → { generalId, skillKey }；无映射（含新增技能、不同名技能）返回 null。
+  const skillVoiceInfo = (id) => {
+    const info = id && SKILL_VOICE_INFO[id];
+    return info ? { generalId: info.generalId, skillKey: info.skillKey } : null;
+  };
+
   const DUEL_POOL = ['黄月英','孙权','黄盖','周瑜','陆逊','吕布','黄忠','魏延','夏侯渊','周泰','于吉','典韦','太史慈','庞德','孙坚','祝融','贾诩','姜维','孙策'];
 const PACKS = [
     { id: 'standard', name: '标准包', generals: GENERALS.filter((g) => g.pack === '标准') },
@@ -605,5 +696,5 @@ const PACKS = [
   const FOCUS = {1:52,2:83,3:45,4:41,5:35,6:64,7:43,8:27,9:50,10:50,11:93,12:51,13:55,14:53,15:68,16:51,17:17,18:81,19:38,20:97,21:66,22:61,23:78,24:48,25:35,26:43,27:49,28:12,29:74,30:97,31:37,32:49,33:55,34:88,35:27,36:19,37:71,38:51,39:74,40:3,41:40,42:74,43:64,44:58,45:26,46:3,47:48,48:7,49:54,50:58,51:69,52:59,53:36,54:82,55:62,56:76,57:22,61:88,108:87,201:3,202:52,203:29,204:68,205:78,206:19,299:85,300:50,301:62,302:51,303:68,304:58,305:57,306:58,307:43,308:53,309:51,310:75,311:76,312:82,313:67,314:3,315:42,316:37,318:61,319:50,320:55,440:41,441:71,442:73,443:47,444:56,445:66,446:30,7000:97,7001:60,7002:62,7004:51,7005:82,7006:58,7007:91};
   const DUAL_GOD_FORBIDDEN = ['神曹操'];
 
-  global.SGS_DATA = { SUITS, RANK_CN, CARDS, sourceName, generalLabel, prefixOf, DECK_STANDARD, DECK_MANEUVERING, DECK_1V1_BAN, DECK_DDZ, DDZ_MAX_MULTIPLE, DDZ_SCENES, GENERALS, SKILLS, KINGDOM_COLOR, PACKS, PACK_DISPLAY, packDisplayName, DUEL_POOL, GENERAL_GRADATION, EXTRA_GENERALS, GOD_GENERALS, EXTRAS_PACK, isExtrasEnabled, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES, NEW_DUEL_PACK, DUAL_BAN, DUAL_GOD_FORBIDDEN, FOCUS };
+  global.SGS_DATA = { SUITS, RANK_CN, CARDS, sourceName, skillVoiceBase, skillVoiceInfo, SKILL_VOICE_BASE, SKILL_VOICE_INFO, generalLabel, prefixOf, DECK_STANDARD, DECK_MANEUVERING, DECK_1V1_BAN, DECK_DDZ, DDZ_MAX_MULTIPLE, DDZ_SCENES, GENERALS, SKILLS, KINGDOM_COLOR, PACKS, PACK_DISPLAY, packDisplayName, DUEL_POOL, GENERAL_GRADATION, EXTRA_GENERALS, GOD_GENERALS, EXTRAS_PACK, isExtrasEnabled, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES, NEW_DUEL_PACK, DUAL_BAN, DUAL_GOD_FORBIDDEN, FOCUS };
 })(typeof window !== 'undefined' ? window : globalThis);

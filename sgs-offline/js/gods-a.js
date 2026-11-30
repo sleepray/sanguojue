@@ -186,7 +186,7 @@
         const picked = Array.isArray(sel) && sel.length ? this.players[sel[0]] : null;
         if (picked && picked.alive) who = picked;
       }
-      this.log(`${this.nameOf(dead)} 发动【武魂】，令拥有最多「梦魇」标记（${max} 枚）的 ${this.nameOf(who)} 判定`, 'skill');
+      this.announceSkill(dead, '武魂', `，令拥有最多「梦魇」标记（${max} 枚）的 ${this.nameOf(who)} 判定`);
       this.emit();
       const j = await this.judge(who, '武魂');
       const card = j && j.card;
@@ -239,11 +239,11 @@
         cards.push(this.deck.pop());
       }
       if (!cards.length) {
-        this.log(`${this.nameOf(p)} 发动【涉猎】时牌堆为空`, 'skill');
+        this.announceSkill(p, '涉猎', `时牌堆为空`);
         this.emit();
         return;
       }
-      this.log(`${this.nameOf(p)} 发动【涉猎】亮出：${cards.map((c) => this.cardText(c)).join('、')}`, 'skill');
+      this.announceSkill(p, '涉猎', `亮出：${cards.map((c) => this.cardText(c)).join('、')}`);
       this.emit();
       // 按花色分组：每种花色各取一张（同花色多张时由发动者选择）
       const bySuit = new Map();
@@ -304,7 +304,7 @@
     if (!t || !t.alive) return;
     p.used = p.used || {};
     p.used.shen_gongxin = true;
-    this.log(`${this.nameOf(p)} 发动【攻心】，观看 ${this.nameOf(t)} 的手牌`, 'skill');
+    this.announceSkill(p, '攻心', `，观看 ${this.nameOf(t)} 的手牌`);
     this.emit();
     if (!t.hand.length) {
       this.log('【攻心】结算完毕', 'info');
