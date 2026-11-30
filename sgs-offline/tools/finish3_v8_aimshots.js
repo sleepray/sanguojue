@@ -61,8 +61,8 @@ async function startGame(page) {
   await waitHumanPlay(page);
 }
 
-async function selectTarget(page) {
-  return page.evaluate(async () => {
+async function selectTarget(page, which) {
+  return page.evaluate(async (which) => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const s = SGS_UI._state(), g = s.game, me = g.players[g.humanSeat], req = s.pending && s.pending.req;
     let act = (req.actions || []).find((a) => a.kind === 'card' && (a.targetCandidates || []).length && (a.as === 'sha' || a.as === 'huosha' || a.as === 'leisha'));
@@ -76,27 +76,53 @@ async function selectTarget(page) {
       SGS_UI.render(g);
       await sleep(120);
     }
+    // 先取消已选目标，同一张【杀】下改选另一个座位；不重新点手牌，避免动作状态丢失。
+    const old = document.querySelector('#seats .seat.seat-picked');
+    if (old) { old.click(); await sleep(220); }
     const cid = act.subcards[0];
     const el = document.querySelector('.hand-card[data-cid="' + cid + '"]');
-    if (!el) return { error: '手牌元素不存在' };
-    el.click();
-    await sleep(320);
-    const seatEl = document.querySelector('#seats .seat-targetable');
-    if (!seatEl) return { error: '没有可点目标座位' };
-    seatEl.click();
+    if (el && !document.querySelector('#seats .seat-targetable')) { el.click(); await sleep(320); }
+    const seats = Array.from(document.querySelectorAll('#seats .seat-targetable'));
+    if (!seats.length) return { error: '没有可点目标座位' };
+    const pr = document.getElementById('me-portrait').getBoundingClientRect();
+    const px = pr.left + pr.width / 2, py = pr.top + pr.height / 2;
+    const ranked = seats.map((seat) => {
+      const r = seat.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      return { seat: seat, dist: Math.hypot(cx - px, cy - py), dx: cx - px, dy: cy - py };
+    }).sort((a, b) => a.dist - b.dist);
+    const chosen = which === 'far' ? ranked[ranked.length - 1] : ranked[0];
+    chosen.seat.click();
     await sleep(420);
     const picked = document.querySelector('#seats .seat-picked');
     const order = picked && picked.querySelector('.seat-target-order');
+    const layer = document.getElementById('aim-layer');
+    const lr = layer ? layer.getBoundingClientRect() : { left: 0, top: 0 };
+    const exposed = (p) => {
+      const total = p.getTotalLength ? p.getTotalLength() : 0;
+      if (!total) return 0;
+      const n = Math.max(8, Math.ceil(total / 2));
+      let v = 0;
+      for (let i = 0; i < n; i++) {
+        const pt = p.getPointAtLength(total * (i + 0.5) / n);
+        const hit = document.elementFromPoint(lr.left + pt.x, lr.top + pt.y);
+        if (!hit || !hit.closest || !hit.closest('.seat, #human-panel')) v += total / n;
+      }
+      return +v.toFixed(1);
+    };
     return {
+      which: which,
       picked: !!picked, orderVisible: !!(order && Number(getComputedStyle(order).opacity) > 0.5),
       target: picked ? Number(picked.dataset.seat) : null,
       targetName: picked && picked.querySelector('.seat-name') ? picked.querySelector('.seat-name').textContent.trim() : null,
       targetRole: picked && picked.querySelector('.seat-role') ? picked.querySelector('.seat-role').textContent.trim() : null,
       targetGeneral: picked ? (function () { const p = SGS_UI._state().game.players[Number(picked.dataset.seat)]; return p && p.general ? p.general.name : null; })() : null,
       human: me.general ? me.general.name : null, humanRole: me.role || null, humanSeat: me.seat,
-      paths: document.querySelectorAll('#aim-layer path').length, markers: document.querySelectorAll('#aim-layer path[marker-end]').length,
+      candidateCount: ranked.length, dist: +chosen.dist.toFixed(1), dx: +chosen.dx.toFixed(1), dy: +chosen.dy.toFixed(1),
+      paths: Array.from(document.querySelectorAll('#aim-layer > path')).map((p) => ({ cls: String(p.getAttribute('class') || ''), len: +(p.getTotalLength ? p.getTotalLength() : 0).toFixed(1), exposed: exposed(p) })),
+      markers: document.querySelectorAll('#aim-layer > path[marker-end]').length,
     };
-  });
+  }, which);
 }
 
 (async () => {
@@ -111,18 +137,24 @@ async function selectTarget(page) {
       for (let attempt = 0; attempt < 3 && !got; attempt++) {
         try {
           await startGame(page);
-          const info = await selectTarget(page);
-          if (info.error) throw new Error(info.error);
-          if (!info.picked || !info.orderVisible) throw new Error('选目标态未建立 ' + JSON.stringify(info));
-          await page.mouse.move(3, 3);
-          const file = path.join(OUT, 'u8_aim_' + PHASE + '_' + vp.join('x') + '.jpg');
-          await idle.shot(page, file, { label: 'V8 瞄准线 ' + PHASE + ' ' + vp.join('x'), type: 'jpeg', quality: 80, allowAim: true });
-          got = { vp: vp.join('x'), info: info, file: file };
-        } catch (e) { lastErr = e; console.log('RETRY', vp.join('x'), e.message.slice(0, 120)); await sleep(300); }
+          const shots = [];
+          for (const which of ['close', 'far']) {
+            const info = await selectTarget(page, which);
+            if (info.error) throw new Error(info.error);
+            if (!info.picked || !info.orderVisible) throw new Error('选目标态未建立 ' + JSON.stringify(info));
+            await page.mouse.move(3, 3);
+            const file = path.join(OUT, 'u8_aim_' + PHASE + '_' + vp.join('x') + '_' + which + '.jpg');
+            await idle.shot(page, file, { label: 'W1 瞄准线 ' + PHASE + ' ' + vp.join('x') + ' ' + which, type: 'jpeg', quality: 80, allowAim: true });
+            shots.push({ which: which, info: info, file: file });
+          }
+          got = { vp: vp.join('x'), shots: shots };
+        } catch (e) { lastErr = e; console.log('RETRY', vp.join('x'), e.message.slice(0, 160)); await sleep(300); }
       }
       if (!got) throw new Error(vp.join('x') + ' 失败：' + (lastErr && lastErr.message));
-      rows.push({ phase: PHASE, base: BASE, codeCommit: COMMIT, viewport: got.vp, human: got.info.human, humanRole: got.info.humanRole, humanSeat: got.info.humanSeat, target: got.info.target, targetName: got.info.targetName, targetRole: got.info.targetRole, targetGeneral: got.info.targetGeneral, orderVisible: got.info.orderVisible, paths: got.info.paths, markers: got.info.markers, file: path.relative(ROOT, got.file) });
-      console.log('V8_SHOT', PHASE, got.vp, JSON.stringify({ target: got.info.targetGeneral, role: got.info.targetRole, paths: got.info.paths, markers: got.info.markers }), path.relative(ROOT, got.file));
+      for (const sh of got.shots) {
+        rows.push({ phase: PHASE, base: BASE, codeCommit: COMMIT, viewport: got.vp, case: sh.which, human: sh.info.human, humanRole: sh.info.humanRole, humanSeat: sh.info.humanSeat, target: sh.info.target, targetName: sh.info.targetName, targetRole: sh.info.targetRole, targetGeneral: sh.info.targetGeneral, orderVisible: sh.info.orderVisible, candidateCount: sh.info.candidateCount, dist: sh.info.dist, dx: sh.info.dx, dy: sh.info.dy, paths: sh.info.paths, markers: sh.info.markers, file: path.relative(ROOT, sh.file) });
+        console.log('W1_SHOT', PHASE, got.vp, sh.which, JSON.stringify({ target: sh.info.targetGeneral, role: sh.info.targetRole, dist: sh.info.dist, paths: sh.info.paths.filter((x) => /is-picked|is-hover/.test(x.cls)), markers: sh.info.markers }), path.relative(ROOT, sh.file));
+      }
     }
   } finally { await browser.close(); }
   const out = path.join(OUT, 'u8_aim_' + PHASE + '.json');

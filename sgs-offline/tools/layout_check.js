@@ -952,7 +952,7 @@ function auditAimState(opts) {
   const layer = document.getElementById('aim-layer');
   if (!layer) return [['P1', '瞄准线层缺失', '#aim-layer', '']];
   const lr = layer.getBoundingClientRect();
-  const paths = Array.from(layer.querySelectorAll('path'));
+  const paths = Array.from(layer.querySelectorAll('path')).filter((p) => !p.closest('defs'));
   const picked = Array.from(document.querySelectorAll('#seats .seat.seat-picked'));
   const allSeats = Array.from(document.querySelectorAll('#seats .seat')).filter(vis);
   picked.forEach((seat) => {
@@ -968,7 +968,64 @@ function auditAimState(opts) {
       const face = { l: sr.l + sr.w * 0.2, r: sr.l + sr.w * 0.8, t: sr.t + sr.h * 0.15, b: sr.t + sr.h * 0.7 };
       if (inter(or, face)) out.push(['P1', '手机目标序号压立绘', '#seats .seat[data-seat="' + seat.dataset.seat + '"]', 'phase=' + opts.phase + ' order=' + JSON.stringify(or)]);
       if (or.w < 18 || or.w > 22) out.push(['P2', '手机目标序号尺寸非 20px', '#seats .seat-target-order', or.w.toFixed(1) + 'px phase=' + opts.phase]);
+    } else {
+      // W2：平板档序号同样骑上沿，直径 26～28px、字号 ≥13，不压脸/身份珠/势力珠。
+      const sr = R(seat);
+      const face = { l: sr.l + sr.w * 0.2, r: sr.l + sr.w * 0.8, t: sr.t + sr.h * 0.15, b: sr.t + sr.h * 0.7 };
+      if (or.w < 26 || or.w > 28) out.push(['P2', '平板目标序号尺寸非 27px', '#seats .seat-target-order', or.w.toFixed(1) + 'px phase=' + opts.phase]);
+      const fs = parseFloat(getComputedStyle(order).fontSize) || 0;
+      if (fs < 13) out.push(['P2', '平板目标序号字号<13px', '#seats .seat-target-order', fs.toFixed(1) + 'px phase=' + opts.phase]);
+      if (inter(or, face)) out.push(['P1', '平板目标序号压立绘', '#seats .seat[data-seat="' + seat.dataset.seat + '"]', 'phase=' + opts.phase + ' order=' + JSON.stringify(or)]);
+      if (Math.abs((or.t + or.b) / 2 - sr.t) > 6) out.push(['P2', '平板目标序号未骑座位上沿', '#seats .seat[data-seat="' + seat.dataset.seat + '"]', 'phase=' + opts.phase + ' orderY=' + ((or.t + or.b) / 2).toFixed(1) + ' seatTop=' + sr.t.toFixed(1)]);
+      [['身份珠', '.seat-role'], ['势力珠', '.seat-kingdom']].forEach((pair) => {
+        const bead = seat.querySelector(pair[1]);
+        if (bead && vis(bead) && inter(or, R(bead))) out.push(['P1', '平板目标序号压' + pair[0], '#seats .seat[data-seat="' + seat.dataset.seat + '"]', 'phase=' + opts.phase]);
+      });
     }
+  });
+  // W1：markerUnits 必须是 userSpaceOnUse；每个实际画出的箭头按固定像素，手机 ≤12、平板 ≤16。
+  const markerSeen = new Set();
+  paths.forEach((p) => {
+    const mm = /url\(#([^)]+)\)/.exec(String(p.getAttribute('marker-end') || ''));
+    if (!mm || markerSeen.has(mm[1])) return;
+    markerSeen.add(mm[1]);
+    const mk = document.getElementById(mm[1]);
+    const mp = mk && mk.querySelector('path');
+    if (!mk || !mp) return;
+    const units = mk.getAttribute('markerUnits') || 'strokeWidth';
+    if (units !== 'userSpaceOnUse') out.push(['P1', '瞄准箭头未使用固定像素', '#' + mm[1], 'markerUnits=' + units + ' phase=' + opts.phase]);
+    const vb = String(mk.getAttribute('viewBox') || '0 0 10 10').trim().split(/\s+/).map(Number);
+    const mw = parseFloat(mk.getAttribute('markerWidth')) || 0;
+    const mh = parseFloat(mk.getAttribute('markerHeight')) || mw;
+    let bb = null;
+    try { bb = mp.getBBox(); } catch (e) { bb = null; }
+    if (bb && vb[2] > 0 && vb[3] > 0) {
+      // markerUnits=strokeWidth 时 markerWidth 的单位是线宽，必须乘实际 strokeWidth 才是屏幕像素；
+      // userSpaceOnUse 时 markerWidth 就是 CSS px。
+      const sw = units === 'userSpaceOnUse' ? 1 : (parseFloat(getComputedStyle(p).strokeWidth) || 1);
+      const w = bb.width * mw / vb[2] * sw, h = bb.height * mh / vb[3] * sw;
+      const limit = innerHeight <= 640 ? 12 : 16;
+      if (w > limit + 0.01 || h > limit + 0.01) out.push(['P1', '瞄准箭头超出档位尺寸', '#' + mm[1], `w=${w.toFixed(1)} h=${h.toFixed(1)} limit=${limit} units=${units} sw=${sw} phase=` + opts.phase]);
+    }
+  });
+  // W1：picked/hover 线必须至少露出 24px；线层在座位/玩家区之下，用 elementFromPoint 沿路径采样。
+  const exposedOf = (p) => {
+    const total = p.getTotalLength ? p.getTotalLength() : 0;
+    if (!total) return 0;
+    const n = Math.max(8, Math.ceil(total / 2));
+    let visLen = 0;
+    for (let i = 0; i < n; i++) {
+      const pt = p.getPointAtLength(Math.min(total, total * (i + 0.5) / n));
+      const el = document.elementFromPoint(lr.left + pt.x, lr.top + pt.y);
+      if (!el || !el.closest || !el.closest('.seat, #human-panel')) visLen += total / n;
+    }
+    return visLen;
+  };
+  paths.forEach((p) => {
+    const cls = String(p.getAttribute('class') || '');
+    if (!/(^|\s)(is-picked|is-hover)(\s|$)/.test(cls)) return;
+    const exposed = exposedOf(p);
+    if (exposed < 24 - 0.5) out.push(['P1', '瞄准线露出不足24px仍绘制', '#screen-game .aim-layer path', cls + ' exposed=' + exposed.toFixed(1) + ' phase=' + opts.phase]);
   });
   const samplesOf = (d) => {
     const m = /^M\s*(-?[\d.]+)\s+(-?[\d.]+)\s+Q\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)$/.exec(String(d || '').trim());
@@ -1013,7 +1070,9 @@ function auditAimState(opts) {
     }
   });
   const pf = document.getElementById('me-portrait');
-  if (pf) {
+  // 借刀两段：第一段可能因「持武器者紧贴自己、露出不足」被整段跳过，
+  // 此时第一条 picked 是持刀者→被杀者的第二段，起点不在自己立绘上沿，属预期。
+  if (pf && opts.phase !== 'jiedao') {
     const pr = R(pf);
     const first = paths.find((p) => /(^|\s)is-picked(\s|$)/.test(String(p.getAttribute('class') || '')));
     if (first) {
@@ -1082,7 +1141,31 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
   found.idle = { idle: true, residue: [] };
   if (scene === 'realtarget' && mode === '5p') {
     const aimIssues = [];
-    const aimDbg = () => page.evaluate(() => ({ picked: document.querySelectorAll('#seats .seat-picked').length, orders: Array.from(document.querySelectorAll('#seats .seat-target-order')).filter((e) => Number(getComputedStyle(e).opacity) > 0.5).length, paths: document.querySelectorAll('#aim-layer path').length, markers: document.querySelectorAll('#aim-layer path[marker-end]').length }));
+    const aimDbg = () => page.evaluate(() => {
+      const layer = document.getElementById('aim-layer');
+      const lr = layer ? layer.getBoundingClientRect() : { left: 0, top: 0 };
+      const exposed = (p) => {
+        const total = p.getTotalLength ? p.getTotalLength() : 0;
+        if (!total) return 0;
+        const n = Math.max(8, Math.ceil(total / 2));
+        let v = 0;
+        for (let i = 0; i < n; i++) {
+          const pt = p.getPointAtLength(Math.min(total, total * (i + 0.5) / n));
+          const el = document.elementFromPoint(lr.left + pt.x, lr.top + pt.y);
+          if (!el || !el.closest || !el.closest('.seat, #human-panel')) v += total / n;
+        }
+        return +v.toFixed(1);
+      };
+      return {
+        picked: document.querySelectorAll('#seats .seat-picked').length,
+        orders: Array.from(document.querySelectorAll('#seats .seat-target-order')).filter((e) => Number(getComputedStyle(e).opacity) > 0.5).length,
+        paths: document.querySelectorAll('#aim-layer > path').length,
+        markers: document.querySelectorAll('#aim-layer path[marker-end]').length,
+        detail: Array.from(document.querySelectorAll('#aim-layer > path')).map((p) => ({
+          cls: String(p.getAttribute('class') || ''), len: +(p.getTotalLength ? p.getTotalLength() : 0).toFixed(1), exposed: exposed(p),
+        })),
+      };
+    });
     const pushAim = (arr) => arr.forEach((it) => aimIssues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3], rect: null }));
     const clickTargetable = () => page.evaluate(() => { const el = document.querySelector('#seats .seat.seat-targetable'); if (!el) return false; el.click(); return true; });
     pushAim(await page.evaluate(auditAimState, { phase: 'candidate' }));
@@ -1127,6 +1210,49 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       else aimIssues.push({ level: 'P1', type: '借刀两目标未取到', selector: '#seats .seat-targetable', measure: 'first=' + h1 + ' second=' + h2, rect: null });
     } else {
       aimIssues.push({ level: 'P1', type: '借刀场景构造失败', selector: '#hand', measure: 'weapon/jiedao 注入失败', rect: null });
+    }
+    // W1 对照组：临时还原旧 marker（markerUnits 缺省 + markerWidth=4），再插一条 8px 的 picked 线。
+    // 必须同时触发「固定像素」和「露出不足24px」两类断言，证明检测不是永远 PASS；之后恢复现场。
+    const control = await page.evaluate(() => {
+      const mk = document.getElementById('aimArrowGold');
+      const old = mk ? { units: mk.getAttribute('markerUnits'), w: mk.getAttribute('markerWidth'), h: mk.getAttribute('markerHeight') } : null;
+      if (mk) {
+        mk.removeAttribute('markerUnits');
+        mk.setAttribute('markerWidth', '4');
+        mk.setAttribute('markerHeight', '4');
+      }
+      const pf = document.getElementById('me-portrait');
+      const layer = document.getElementById('aim-layer');
+      let fake = null;
+      if (pf && layer) {
+        const r = pf.getBoundingClientRect(), lr = layer.getBoundingClientRect();
+        const x = r.left - lr.left + r.width / 2, y = r.top - lr.top + 2;
+        fake = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        fake.setAttribute('d', 'M ' + x.toFixed(1) + ' ' + y.toFixed(1) + ' L ' + x.toFixed(1) + ' ' + (y + 8).toFixed(1));
+        fake.setAttribute('class', 'is-picked');
+        fake.setAttribute('marker-end', 'url(#aimArrowGold)');
+        fake.setAttribute('data-aim-control', '1');
+        layer.appendChild(fake);
+      }
+      return { marker: !!mk, fake: !!fake, old: old };
+    });
+    const cIssues = await page.evaluate(auditAimState, { phase: 'control' });
+    const caughtUnits = cIssues.some((i) => i[1] === '瞄准箭头未使用固定像素');
+    const caughtSize = cIssues.some((i) => i[1] === '瞄准箭头超出档位尺寸');
+    const caughtExposed = cIssues.some((i) => i[1] === '瞄准线露出不足24px仍绘制');
+    await page.evaluate((arg) => {
+      const f = document.querySelector('#aim-layer [data-aim-control="1"]');
+      if (f) f.remove();
+      const mk = document.getElementById('aimArrowGold');
+      if (mk && arg.old) {
+        if (arg.old.units == null) mk.removeAttribute('markerUnits'); else mk.setAttribute('markerUnits', arg.old.units);
+        if (arg.old.w == null) mk.removeAttribute('markerWidth'); else mk.setAttribute('markerWidth', arg.old.w);
+        if (arg.old.h == null) mk.removeAttribute('markerHeight'); else mk.setAttribute('markerHeight', arg.old.h);
+      }
+    }, control);
+    console.log('AIM_CONTROL', vp.id, JSON.stringify({ prepared: control.marker && control.fake, caughtUnits, caughtSize, caughtExposed }));
+    if (!caughtUnits || !caughtSize || !caughtExposed) {
+      aimIssues.push({ level: 'P1', type: 'W1 对照组未被断言拦住', selector: '#aim-layer', measure: JSON.stringify({ caughtUnits, caughtSize, caughtExposed }) + ' phase=control', rect: null });
     }
     aimIssues.forEach((it) => found.issues.push(it));
   }

@@ -2323,6 +2323,62 @@
     const pr = els.mePortrait.getBoundingClientRect();
     return { x: pr.left - lr.left + pr.width / 2, y: pr.top - lr.top };
   }
+  // W1（复核4）：箭头必须按固定像素画，不能随 strokeWidth 放大。
+  // 手机档 9px、平板/大屏 13px；SVG <marker> 用 markerUnits=userSpaceOnUse。
+  const AIM_ARROW_PHONE = 9;
+  const AIM_ARROW_TABLET = 13;
+  // 线层在座位/玩家区之下，露出不足这个长度时只保留 seat-picked 高亮与序号，不画线。
+  // 任务口径是「约 24px」；取 30px 让 1280 平板档的 27px 短桩也一并消失，避免只剩箭头/线头。
+  const AIM_MIN_EXPOSED = 30;
+  function aimArrowPx() {
+    return (global.innerHeight <= 640 && global.innerWidth <= 1400) ? AIM_ARROW_PHONE : AIM_ARROW_TABLET;
+  }
+  // 线层（z-index 1）会被座位层（2）和玩家区（5）盖住；把这两类矩形的可见部分扣掉，
+  // 得到线段真正露在牌桌上的长度。线段都是直线（picked/hover/jiedao 的 bendScale=0）。
+  function aimOccluders(lr) {
+    const out = [];
+    const add = function (el) {
+      if (!el) return;
+      const cs = global.getComputedStyle ? global.getComputedStyle(el) : null;
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.05)) return;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return;
+      out.push({ l: r.left - lr.left, t: r.top - lr.top, r: r.right - lr.left, b: r.bottom - lr.top });
+    };
+    add(document.getElementById('human-panel'));
+    Array.prototype.forEach.call(document.querySelectorAll('#seats .seat'), add);
+    return out;
+  }
+  function aimExposedLen(sx, sy, tx, ty, rects) {
+    const dx = tx - sx, dy = ty - sy;
+    const len = Math.sqrt(dx * dx + dy * dy);
+    if (len < 1) return 0;
+    const cuts = [];
+    (rects || []).forEach(function (r) {
+      let t0 = 0, t1 = 1, ok = true;
+      const p = [-dx, dx, -dy, dy];
+      const q = [sx - r.l, r.r - sx, sy - r.t, r.b - sy];
+      for (let i = 0; i < 4; i++) {
+        if (Math.abs(p[i]) < 1e-9) {
+          if (q[i] < 0) { ok = false; break; }
+        } else {
+          const u = q[i] / p[i];
+          if (p[i] < 0) { if (u > t1) { ok = false; break; } if (u > t0) t0 = u; }
+          else { if (u < t0) { ok = false; break; } if (u < t1) t1 = u; }
+        }
+      }
+      if (ok && t1 > t0) cuts.push([t0, t1]);
+    });
+    cuts.sort(function (a, b) { return a[0] - b[0]; });
+    let covered = 0, a = 0, b = 0;
+    cuts.forEach(function (c) {
+      if (c[0] > b) { covered += b - a; a = c[0]; b = c[1]; }
+      else if (c[1] > b) b = c[1];
+    });
+    covered += b - a;
+    return Math.max(0, len * (1 - Math.min(1, covered)));
+  }
+
   // V8：终点 = 目标座位边缘向外 pad px（箭头落在这里），不再指向座位中心 42% 的脸。
   // 用「座位中心 → 来向」射线与座位矩形求交，再沿射线外推 pad；目标座位/名字条/序号都不会被线穿过。
   function seatEdgePoint(seat, fromX, fromY, pad) {
@@ -2368,9 +2424,11 @@
   }
 
   function aimDefs() {
+    const a = aimArrowPx();
+    // markerUnits=userSpaceOnUse：markerWidth 就是 CSS px，不再乘 strokeWidth。
     return '<defs>' +
-      '<marker id="aimArrowGold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="rgba(255,214,110,.95)"/></marker>' +
-      '<marker id="aimArrowWhite" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="rgba(255,250,220,.95)"/></marker>' +
+      '<marker id="aimArrowGold" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="' + a + '" markerHeight="' + a + '" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="rgba(255,214,110,.95)"/></marker>' +
+      '<marker id="aimArrowWhite" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="' + a + '" markerHeight="' + a + '" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="rgba(255,250,220,.95)"/></marker>' +
       '</defs>';
   }
 
@@ -2403,18 +2461,26 @@
       const start = ownAimStart(lr);
       const sx = start.x, sy = start.y;
       const arrow = 'aimArrowGold';
+      const occ = aimOccluders(lr);
+      const lineOK = function (ax, ay, bx, by) {
+        return aimExposedLen(ax, ay, bx, by, occ) >= AIM_MIN_EXPOSED;
+      };
       if (sel.action && sel.action.as === 'jiedao' && sel.targets.length >= 1) {
         // 借刀：人类 → 持武器者，持武器者 → 被杀者/候选；两段都收到座位边缘
         const holder = sel.targets[0];
         const hp = seatEdgePoint(holder, sx, sy, 6);
         if (hp) {
-          html += aimPath(sx, sy, hp.x, hp.y, 0, 'is-picked', arrow);
-          html += aimPath(sx, sy, hp.x, hp.y, 0, 'is-core', null);
+          if (lineOK(sx, sy, hp.x, hp.y)) {
+            html += aimPath(sx, sy, hp.x, hp.y, 0, 'is-picked', arrow);
+            html += aimPath(sx, sy, hp.x, hp.y, 0, 'is-core', null);
+          }
           const second = sel.targets[1] != null ? sel.targets[1] : null;
           const secondPoint = second != null ? seatEdgePoint(second, hp.x, hp.y, 6) : null;
           if (secondPoint) {
-            html += aimPath(hp.x, hp.y, secondPoint.x, secondPoint.y, 0, 'is-picked', arrow);
-            html += aimPath(hp.x, hp.y, secondPoint.x, secondPoint.y, 0, 'is-core', null);
+            if (lineOK(hp.x, hp.y, secondPoint.x, secondPoint.y)) {
+              html += aimPath(hp.x, hp.y, secondPoint.x, secondPoint.y, 0, 'is-picked', arrow);
+              html += aimPath(hp.x, hp.y, secondPoint.x, secondPoint.y, 0, 'is-core', null);
+            }
           } else {
             const cands = targetCandidates();
             const hover = (hoverSeat != null && cands.indexOf(hoverSeat) >= 0 && hoverSeat !== holder) ? hoverSeat : null;
@@ -2425,7 +2491,7 @@
             });
             if (hover != null) {
               const pt = seatEdgePoint(hover, hp.x, hp.y, 6);
-              if (pt) {
+              if (pt && lineOK(hp.x, hp.y, pt.x, pt.y)) {
                 html += aimPath(hp.x, hp.y, pt.x, pt.y, 0, 'is-hover', arrow);
                 html += aimPath(hp.x, hp.y, pt.x, pt.y, 0, 'is-core', null);
               }
@@ -2443,12 +2509,13 @@
       });
       picked.forEach(function (seat) {
         const pt = seatEdgePoint(seat, sx, sy, 6); if (!pt) return;
+        if (!lineOK(sx, sy, pt.x, pt.y)) return; // 只露出一个箭头时宁可不画，靠 seat-picked 高亮/序号表示
         html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-picked', arrow);
         html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-core', null);
       });
       if (hover != null) {
         const pt = seatEdgePoint(hover, sx, sy, 6);
-        if (pt) {
+        if (pt && lineOK(sx, sy, pt.x, pt.y)) {
           html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-hover', arrow);
           html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-core', null);
         }

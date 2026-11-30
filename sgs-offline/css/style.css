@@ -458,10 +458,12 @@ img { display: block; }
   text-shadow: 0 1px 3px #000; opacity: 0; transition: opacity .18s ease;
 }
 .seat-target-order {
-  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: 34px; height: 34px; display: grid; place-items: center;
-  border-radius: 50%; font-size: 16px; font-weight: 700; color: #1b1206;
-  background: var(--gold); box-shadow: 0 0 0 6px rgba(216,179,106,.18), 0 6px 18px rgba(0,0,0,.5);
+  /* W2（复核4）：平板/大屏同样骑在座位上沿正中，不再压在脸中央。
+     手机档在 b4-hud.css 的 max-height:640 断点单独收窄到 20px。 */
+  position: absolute; left: 50%; top: -3px; transform: translate(-50%, -50%);
+  width: 27px; height: 27px; display: grid; place-items: center;
+  border-radius: 50%; font-size: 14px; font-weight: 700; color: #1b1206;
+  background: var(--gold); box-shadow: 0 0 0 4px rgba(216,179,106,.20), 0 4px 12px rgba(0,0,0,.5);
   opacity: 0; transition: opacity .15s ease;
 }
 .seat-dim { filter: brightness(.5) saturate(.7); }
@@ -472,8 +474,8 @@ img { display: block; }
 }
 .seat-targetable .seat-distance { opacity: 1; }
 .seat-picked {
-  border-color: var(--gold);
-  box-shadow: 0 0 0 3px rgba(216,179,106,.4), 0 0 40px rgba(216,179,106,.28), 0 10px 26px rgba(0,0,0,.55);
+  border-color: #ffe6a6;
+  box-shadow: 0 0 0 4px rgba(216,179,106,.55), 0 0 46px rgba(255,196,80,.42), 0 10px 26px rgba(0,0,0,.55);
   animation: none;
 }
 .seat-picked .seat-target-order { opacity: 1; }
@@ -1451,8 +1453,8 @@ body.reduce-motion .fx-ring { animation: none !important; opacity: .5; }
 .aim-layer path { fill: none; stroke: #E47816; stroke-width: 9; stroke-linecap: round; filter: drop-shadow(0 0 16px rgba(228,120,22,.55)); }
 .aim-layer path.is-core { stroke: #F4FFDE; stroke-width: 2.6; stroke-linecap: round; filter: none; }
 .aim-layer path.is-candidate { stroke: rgba(228,189,38,.20); stroke-width: 2; stroke-dasharray: 5 9; filter: none; }
-.aim-layer path.is-picked { stroke: #E47816; stroke-width: 9; filter: drop-shadow(0 0 18px rgba(228,120,22,.65)); }
-.aim-layer path.is-hover { stroke: #E4BD26; stroke-width: 10; filter: drop-shadow(0 0 20px rgba(228,189,38,.75)); }
+.aim-layer path.is-picked { stroke: #E47816; stroke-width: 9; filter: drop-shadow(0 0 10px rgba(228,120,22,.55)); }
+.aim-layer path.is-hover { stroke: #E4BD26; stroke-width: 10; filter: drop-shadow(0 0 11px rgba(228,189,38,.6)); }
 .aim-layer path.is-transient { stroke: #E47816; stroke-width: 9; stroke-dasharray: none; animation: aimFlow .4s ease-out both; }
 .aim-layer path.is-transient-core { stroke: #FAFFE0; stroke-width: 2.6; stroke-dasharray: none; filter: none; }
 .aim-layer circle.aim-spark { fill: #F4FFDE; opacity: .9; }
