@@ -177,10 +177,12 @@
 ## 复核4（1.1.0，2026-11-30）
 
 - **瞄准线箭头必须固定像素**：两个 `<marker>` 用 `markerUnits="userSpaceOnUse"`，手机 9px、平板/大屏 13px；禁止再用默认 `strokeWidth` + `markerWidth=4/5`，否则平板 9px 线会画出 36/45px 的橙色铲子。外发光手机 6/7px、平板 10/11px。
-- **瞄准线必须断言「实际露出长度」**：线层在座位/玩家区之下，picked/hover/借刀单段露出 <30px 时整条线（含箭头）不画，只用 `.seat-picked` 强描边 + 序号表示目标；`layout_check` 用 `elementFromPoint` 沿路径采样，低于 24px 仍画即 P1。只断言 `marker-end` 存在视为无效检测。
+- **瞄准线（复核5 取代 V8/W1）**：线层 z-index 8，在座位、玩家区、立绘、手牌之上，在操作按钮、技能横幅、弹窗、提示之下；起点从自己立绘朝目标侧外沿外 4～6px 出发，终点目标外沿外 6px；膨胀后的线避开目标序号、目标/途中座位脸与名字条、选中手牌牌名区，一侧不行换另一侧，两侧都不行才退回金圈+序号并计数；只有起点到终点 < 箭头长+8px 才不画线，close 有空间必须画短线+三角。marker 内 path 必须单独写 fill/stroke/filter，线 path 必须带 `.aim-stroke`；断言要查层级、计算样式、截图像素形状和起终点位置。双将势力色条保住但外置，不压立绘。
 - **目标序号两档都骑座位上沿**：平板/大屏 27px、字号 14px、`top:-3px`；手机 20px、11px、`top:-2px`。不得压脸、名字条、身份珠、势力珠。`layout_check` 的 `realtarget` 必须有旧 marker + 8px 假线的「已知会失败」对照组，三项都拦住才算检测有效。
 - **选将「还有 N 张」按实际裁切计数**：平板 1100+ 不得再用 CSS 一刀切隐藏；`updateSelectMore()` 用每张卡矩形与 `#select-scroll` 可视框比较，N = 未完整露出的卡数，只有 `scrollHeight > clientHeight+4` 且 `clipped>0` 才显示。单将/双将两步/禁配态 9 视口都要断言。
 - **技能语音必须走 `Game.announceSkill`**：所有带 `skill` 的转化出牌、打出响应、无懈、求桃、主动技、被动触发、延时锦囊转化都在确认成功后调用一次，写 `X 发动【技能名】` 的 `skill` 战报；同一次发动只能一条，不得只写在括号里。旧的手写 `发动【X】` 战报统一改走该入口。
 - **技能语音按技能归属取主/副将 id**：`p.skills` 里属于主将就播 `p.general.id`，属于副将就播 `p.secondGeneral.id`；同名技能保留主将版本。变体武将用 `SGS_DATA.skillVoiceInfo(id) → {generalId, skillKey}` 回落到 baseGeneral + 原版技能 key；映射唯一一份在 `js/data.js`，新增/不同名技能不映射、保持安静。
 - **转化出牌不要叠两条语音**：有技能语音素材时只播技能语音，没有素材时退回卡牌语音；`announceSkill` 的转化 use recent 必须带 `skill`，UI 用 `SGS_AUDIO.hasGeneralSkill()` 判断。官方无明文，采用任务书兜底口径。新增带 `skill` 的出牌路径必须补 `audit_timing.js` 真实入口用例，并在 `docs/触发时机矩阵.md` 记状态。
 - **变体语音借用只按「同名技能」**：官方通常按武将×版本各录一套，本项目素材只有 1～57 号原版；借用是缺口补齐，不是官方规则。缺素材（周泰/张角/于吉、神将、新单挑、无索引变体）只在报告列清单，不从网上下载音频。
+
+- **响应/救人卡牌语音（复核5）**：任何「使用」或「打出」一张牌都要能播卡牌语音；有技能语音时只播技能语音，缺素材按使用者性别播该牌一次。`commitResponse` 推 `{kind:'respond',card,gender,skill}`，濒死桃/酒 rescue save 带 `card/skill`；丈八两牌当杀按 `sha`，蛊惑按声明牌名，同一次只播一次。
