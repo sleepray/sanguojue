@@ -834,7 +834,7 @@ function lastRescueSave(g) {
     g2.handler = async (pl, req) => req.type === 'chooseCards' ? [req.cards[0].id] : null;
     await g2.resolveFireAttack(p2, { id: -52, name: 'huogong', type: 'trick', suit: 'heart', color: 'red', cards: [] }, q2);
     const ev2 = (g2.recent || []).filter((x) => x && x.kind === 'handReveal').pop();
-    t('T324', '火攻展示手牌保持到选牌结束', !!(ev && ev.hold === true) && !!(ev2 && ev2.hold === false), '有同花色可弃 hold=' + (ev && ev.hold) + '（应true）；无同花色 hold=' + (ev2 && ev2.hold) + '（应false）');
+    t('T324', '火攻展示手牌保持到选牌结束', !!(ev && ev.hold === true) && !!(ev2 && ev2.hold === false) && ev.duration === 2200 && ev2.duration === 2200, '有同花色可弃 hold=' + (ev && ev.hold) + '（应true）；无同花色 hold=' + (ev2 && ev2.hold) + '（应false）；duration=' + (ev && ev.duration) + '/' + (ev2 && ev2.duration) + '（应2200）');
   }
   // T63 酒跨回合残留
   {

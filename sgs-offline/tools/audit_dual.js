@@ -84,11 +84,11 @@ function initPair(mode, aName, bName, opt = {}) {
   const pool1 = mk('1v1').dualFilterPool(D.GENERALS);
   t('D5 单挑禁于吉/吕蒙/神', !pool1.some((x) => ['于吉','吕蒙'].includes(x.name) || x.pack === '神'), '');
 }
-// D5b 候选数量：单挑/2v2/3v3 3 张，身份局其他角色 +1
+// D5b 候选数量：单挑/2v2/3v3 5 张，身份局其他角色 +1
 {
   for (const mode of ['1v1', '2v2', '3v3']) {
     const g = mk(mode);
-    t('D5b ' + mode + ' 候选 3 张', g.players.every((p) => p.candidates.length === 3), g.players.map((p) => p.candidates.length).join(','));
+    t('D5b ' + mode + ' 候选 5 张', g.players.every((p) => p.candidates.length === 5), g.players.map((p) => p.candidates.length).join(','));
   }
   const g5 = mk('5p');
   const lord5 = g5.players.find((p) => p.role === 'lord');

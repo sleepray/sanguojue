@@ -1088,7 +1088,7 @@
       const pool = p.hand.filter((c) => this.suitOf(p, c) === shownSuit);
       const hold = !!(p && p.isHuman && pool.length);
       this.log(`${this.nameOf(target)} 展示了 ${this.cardText(shown)}${shownSuit !== shown.suit ? '（视为' + SUITS[shownSuit].name + '）' : ''}`, 'info');
-      this.recent.push({ kind: 'handReveal', seat: target.seat, card: { name: shown.name, suit: shown.suit, rank: shown.rank, color: shown.color }, reason: '火攻 · 展示手牌', hold: hold });
+      this.recent.push({ kind: 'handReveal', seat: target.seat, card: { name: shown.name, suit: shown.suit, rank: shown.rank, color: shown.color }, reason: '火攻 · 展示手牌', hold: hold, duration: 2200 });
       if (this.recent.length > 200) this.recent.shift();
       this.emit();
       if (!pool.length) { this.log(`${this.nameOf(p)} 没有同花色手牌，火攻未造成伤害`, 'info'); return; }

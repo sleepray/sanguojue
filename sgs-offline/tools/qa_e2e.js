@@ -5201,40 +5201,40 @@ function pageState() {
     });
 
     /* ---------- T64 双将：单挑 ---------- */
-    await runCase('T64', '双将：单挑 3 选 2、体力固定 4', [
+    await runCase('T64', '双将：单挑 5 选 2、体力固定 4', [
       '菜单选单挑并开启双将',
       '选 2 张并进入牌桌',
       '读取体力与主公技过滤',
-    ], '候选 3 张；双将体力 4（3+3 为 3）；不出现主公技；自动存档含副将', 'P1', async (row) => {
+    ], '候选 5 张；双将体力 4（3+3 为 3）；不出现主公技；自动存档含副将', 'P1', async (row) => {
       const r = await startDualGame('1v1', 1);
-      assertEq(r.cards, 3, '单挑双将候选数');
+      assertEq(r.cards, 5, '单挑双将候选数');
       assert(r.info.second, '单挑未选中副将');
       assert([3, 4].indexOf(r.info.maxHp) >= 0, '单挑双将体力应为 3 或 4：' + r.info.maxHp);
       assert(!r.info.skills.some((id) => id === 'zhiba' || id === 'jijia'), '单挑双将出现主公技');
       assert(r.info.save.indexOf('secondGeneral') >= 0, '单挑自动存档缺少副将');
-      return { actual: '候选=3；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
+      return { actual: '候选=5；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
     });
 
     /* ---------- T65 双将：2v2 ---------- */
-    await runCase('T65', '双将：2v2 3 选 2 与牌桌', [
+    await runCase('T65', '双将：2v2 5 选 2 与牌桌', [
       '菜单选 2v2 并开启双将', '选 2 张进入牌桌', '读取队伍与副将',
-    ], '候选 3 张；牌桌 4 人；副将存在；体力 4（3+3 为 3）', 'P1', async (row) => {
+    ], '候选 5 张；牌桌 4 人；副将存在；体力 4（3+3 为 3）', 'P1', async (row) => {
       const r = await startDualGame('2v2', 3);
-      assertEq(r.cards, 3, '2v2 双将候选数');
+      assertEq(r.cards, 5, '2v2 双将候选数');
       assert(r.info.second, '2v2 未选中副将');
       assert([3, 4].indexOf(r.info.maxHp) >= 0, '2v2 双将体力异常：' + r.info.maxHp);
-      return { actual: '候选=3；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
+      return { actual: '候选=5；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
     });
 
     /* ---------- T66 双将：3v3 ---------- */
-    await runCase('T66', '双将：3v3 3 选 2 与牌桌', [
+    await runCase('T66', '双将：3v3 5 选 2 与牌桌', [
       '菜单选 3v3 并开启双将', '选 2 张进入牌桌', '读取人数与副将',
-    ], '候选 3 张；牌桌 6 人；副将存在；体力 4（3+3 为 3）', 'P1', async (row) => {
+    ], '候选 5 张；牌桌 6 人；副将存在；体力 4（3+3 为 3）', 'P1', async (row) => {
       const r = await startDualGame('3v3', 5);
-      assertEq(r.cards, 3, '3v3 双将候选数');
+      assertEq(r.cards, 5, '3v3 双将候选数');
       assert(r.info.second, '3v3 未选中副将');
       assert([3, 4].indexOf(r.info.maxHp) >= 0, '3v3 双将体力异常：' + r.info.maxHp);
-      return { actual: '候选=3；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
+      return { actual: '候选=5；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
     });
 
     /* ---------- T30 控制台异常 ---------- */

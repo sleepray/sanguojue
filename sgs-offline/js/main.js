@@ -802,7 +802,7 @@
     const dualStatus = q('dual-status');
     if (dualStatus) {
       dualStatus.textContent = (menu.mode === '1v1' || menu.mode === '2v2' || menu.mode === '3v3')
-        ? '单挑/2v2/3v3：3 选 2，体力固定 4（3+3 为 3），禁用神将于吉吕蒙'
+        ? '单挑/2v2/3v3：5 选 2，体力固定 4（3+3 为 3），禁用神将于吉吕蒙'
         : (dualOn ? '身份局：双明将，主公/其他角色各选 2 张，可交换主副' : '身份局：双明将，默认关闭');
     }
 
@@ -837,7 +837,7 @@
     const total = D.GENERALS.filter(function (g) { return menu.packs.indexOf(g.pack) >= 0; }).length;
     const ddz = menu.mode === 'ddz';
     const team = menu.mode === '2v2' || menu.mode === '3v3';
-    const per = dualOn ? (dualIdentity ? Math.min(5, Math.max(1, Math.floor(total / n)) + 1) : 3) : (ddz ? 3 : (menu.mode === '1v1'
+    const per = dualOn ? (dualIdentity ? Math.min(5, Math.max(1, Math.floor(total / n)) + 1) : 5) : (ddz ? 3 : (menu.mode === '1v1'
       ? Math.min(4, Math.max(1, Math.floor(total / n)))
       : (team ? 3 : Math.min(5, Math.max(1, Math.floor(total / n))))));
     const logoSub = q('logo-sub');

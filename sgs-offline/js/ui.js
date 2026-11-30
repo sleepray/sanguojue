@@ -1931,7 +1931,8 @@
     setTimeout(function () { if (ov.classList.contains('is-on')) ov.classList.add('is-reveal'); }, 30);
     // 火攻等「展示后马上要玩家选牌」的场景由事件带 hold：不按 1.1s 收起，
     // 等这张待处理请求被回答时再收起（见 resolveAnswer），否则玩家记不住花色。
-    if (!ev.hold) handRevealTimer = setTimeout(hideHandReveal, 1100);
+    // 火攻等展示牌：无后续人类选牌时给足 2.2s；有 hold 时保持到请求回答。
+    if (!ev.hold) handRevealTimer = setTimeout(hideHandReveal, ev.duration || 1100);
   }
 
   function showPindian(ev) {
