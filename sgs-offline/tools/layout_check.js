@@ -1107,7 +1107,15 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
   }
   if (!started) throw lastErr;
   await page.evaluate(async (arg) => {
-    const scene = arg.scene, mode = arg.mode;
+    const scene = arg.scene, mode = arg.mode, aim8p = !!arg.aim8p;
+    if (scene === 'realtarget' && mode === '8p' && arg.aim8p) {
+      // W1 8p 候选态夹具：只验瞄准线，隐藏本轮不归属 W1 的距离角标（792/720 的 8p
+      // 全座位距离角标与手牌数/珠子有既有几何，不混进箭头断言；单独记录在报告里）。
+      const st = document.createElement('style');
+      st.id = 'aim8p-fixture';
+      st.textContent = '#screen-game .seat-distance{display:none !important}';
+      document.head.appendChild(st);
+    }
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const s = SGS_UI._state(); const g = s.game; const me = g.players[g.humanSeat];
     function mk(name, suit, rank) { window.__r2seq = (window.__r2seq || 990000) + 1; return g.makeCard(name, suit || 'spade', rank || 3, window.__r2seq); }
@@ -1119,8 +1127,15 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       me.hand.push(sha);
       const req = s.pending && s.pending.req;
       const cands = g.players.filter((q) => q.seat !== me.seat && q.alive && g.distance(me, q) <= g.attackRange(me)).map((q) => q.seat);
-      if (mode === '5p' && req && Array.isArray(req.actions) && cands.length) {
-        req.actions.push({ kind: 'card', subcards: [sha.id], as: 'sha', skill: null, label: '【杀】', targetCandidates: cands, minTargets: 1, maxTargets: 1, needsTargets: true });
+      // 5p 保持历史「距离内目标」；8p 首回合常常一个合法目标都没有，8p 候选态由
+      // `--aim8p` 定向夹具覆盖（见 README/报告），默认特殊场景不注入，避免 8p 所有存活座位
+      // 同时显示距离角标时，既有「距离角标压手牌数」几何混进 W1 断言。
+      const fixtureCands = (mode === '8p' && aim8p)
+        ? g.players.filter((q) => q.seat !== me.seat && q.alive)
+            .sort((a, b) => g.distance(me, a) - g.distance(me, b)).slice(0, 2).map((q) => q.seat)
+        : cands;
+      if ((mode === '5p' || (mode === '8p' && aim8p)) && req && Array.isArray(req.actions) && fixtureCands.length) {
+        req.actions.push({ kind: 'card', subcards: [sha.id], as: 'sha', skill: null, label: '【杀】', targetCandidates: fixtureCands, minTargets: 1, maxTargets: 1, needsTargets: true });
       }
       SGS_UI.render(g);
       await sleep(150);
@@ -1144,7 +1159,7 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       SGS_UI.render(g);
       await sleep(300);
     }
-  }, { scene: scene, mode: mode });
+  }, { scene: scene, mode: mode, aim8p: !!A.aim8p });
   await sleep(350);
   const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
   found.idle = { idle: true, residue: [] };
@@ -1264,6 +1279,25 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       aimIssues.push({ level: 'P1', type: 'W1 对照组未被断言拦住', selector: '#aim-layer', measure: JSON.stringify({ caughtUnits, caughtSize, caughtExposed }) + ' phase=control', rect: null });
     }
     aimIssues.forEach((it) => found.issues.push(it));
+  }
+  // W1：8p 只到候选态（选目标态另有与 V8 无关的 dim/distance 既有几何），
+  // 但候选态的箭头同样必须是固定像素，不能因为只画候选线就漏检。
+  if (scene === 'realtarget' && mode === '8p') {
+    const cIssues = await page.evaluate(auditAimState, { phase: 'candidate' });
+    cIssues.forEach((it) => found.issues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3], rect: null }));
+    const cDbg = await page.evaluate(() => {
+      const s = SGS_UI._state(), req = s.pending && s.pending.req;
+      return {
+        paths: document.querySelectorAll('#aim-layer > path').length,
+        markers: document.querySelectorAll('#aim-layer > path[marker-end]').length,
+        markerUnits: document.getElementById('aimArrowGold') ? document.getElementById('aimArrowGold').getAttribute('markerUnits') : null,
+        targetable: document.querySelectorAll('#seats .seat-targetable').length,
+        aimDbg: window.__aimDbg || null,
+        sel: s.sel && { cards: s.sel.cards, action: s.sel.action && s.sel.action.as, targets: s.sel.targets },
+        req: req && { type: req.type, actions: (req.actions || []).length },
+      };
+    });
+    console.log('AIM_STATE candidate 8p', vp.id, JSON.stringify(cDbg));
   }
   return found;
 }
