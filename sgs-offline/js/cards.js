@@ -750,6 +750,7 @@
         let dodged = false;
         if (!noShan) {
           let need = (p.skills.includes('wushuang') ? 2 : 1);
+          if (p.skills.includes('wushuang')) this.announceSkill(p, '无双', '：需要两张【闪】才能抵消');
           if ((target.skills.includes('rourin') && p.gender === 'female') || (p.skills.includes('rourin') && target.gender === 'female')) need = 2;
           dodged = true;
           for (let i = 0; i < need; i++) {
@@ -890,6 +891,7 @@
       if (!target || !target.alive) return;
       await this.fireHook('cardTargeted', p, vc, target); // 指定/成为目标后（统一入口）
       if (vc.id !== -2 && await this.isNullified(vc, target, p)) return;
+      if (p.skills.includes('wushuang')) this.announceSkill(p, '无双', '：决斗中对方每次需打出两张【杀】');
       let first = target, second = p;
       let guard = 0;
       while (guard++ < 30) {
@@ -1327,7 +1329,8 @@
       for (const c of all) {
         if (this.ddzFierce && c.name === 'tao') continue; // 鏖战：桃不能当【桃】
         if (c.name === 'tao') opts.push({ cardId: c.id, as: 'tao', skill: null });
-        else if (c.name === 'jiu' && (healer.seat === dying.seat || healer.skills.includes('j_longdan'))) opts.push({ cardId: c.id, as: 'tao', skill: healer.skills.includes('j_longdan') ? 'j_longdan' : 'jiu' });
+        // 酒当桃是濒死时的基本规则，不是技能转化；只有界赵云的龙胆才是技能（否则不写技能战报）
+        else if (c.name === 'jiu' && (healer.seat === dying.seat || healer.skills.includes('j_longdan'))) opts.push({ cardId: c.id, as: 'tao', skill: healer.skills.includes('j_longdan') ? 'j_longdan' : null });
         else if (healer.skills.includes('jijiu') && c.color === 'red' && healer.seat !== this.currentSeat) opts.push({ cardId: c.id, as: 'tao', skill: 'jijiu' });
       }
       if (!opts.length) return null;

@@ -2131,12 +2131,18 @@
   // 因为 audio_index 只按原版 1～57 号武将建索引。映射表唯一一份在 js/data.js。
   function skillVoiceTarget(p, skillId) {
     if (!p || !skillId) return null;
+    const main = p.general;
+    const sub = p.secondGeneral;
+    const mainHas = !!(main && (main.skills || []).indexOf(skillId) >= 0);
+    const subHas = !!(sub && (sub.skills || []).indexOf(skillId) >= 0);
+    // 原版武将（没有 baseGeneral）优先用自己的 id。典型：mashu 同时属于 6 马超和 39 庞德，
+    // 不能因为变体映射存在就把 39 庞德播成 6 马超。
+    if (mainHas && main && !main.baseGeneral) return { generalId: main.id, skillKey: skillId };
+    if (subHas && sub && !sub.baseGeneral) return { generalId: sub.id, skillKey: skillId };
     const alt = D.skillVoiceInfo ? D.skillVoiceInfo(skillId) : null;
     if (alt && alt.generalId && alt.skillKey) return alt;
-    const main = p.general;
-    if (main && (main.skills || []).indexOf(skillId) >= 0) return { generalId: main.id, skillKey: skillId };
-    const sub = p.secondGeneral;
-    if (sub && (sub.skills || []).indexOf(skillId) >= 0) return { generalId: sub.id, skillKey: skillId };
+    if (mainHas) return { generalId: main.id, skillKey: skillId };
+    if (subHas) return { generalId: sub.id, skillKey: skillId };
     return main ? { generalId: main.id, skillKey: skillId } : null;
   }
   // 有技能语音时只播技能语音；没有（素材缺失/武将无该技能音）时退回卡牌语音。

@@ -5696,6 +5696,21 @@ function lastUseRecent(g, card) {
     t('V11r', '国色：延时锦囊 recent 带 skill', !!(rec && rec.skill === 'guose'), 'recent.skill=' + (rec && rec.skill));
   }
 
+  // V13 普通「酒当桃」是濒死基本规则，不是技能转化：不得写「发动【酒】」
+  {
+    const g = voiceGame([{ gid: 2 }, { name: '甲' }]); // 关羽（无龙胆/急救）
+    const p = g.players[0];
+    g.currentSeat = 1;
+    p.hand = [C('jiu', 'spade', 7)];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'tao')
+      ? (req.options || []).find((o) => o.as === 'tao') : null;
+    const saved = await g.askForPeach(p, p); // 濒死者自救
+    const skillLogs = (g.logs || []).filter((l) => l.type === 'skill');
+    const rec = lastUseRecent(g, 'jiu');
+    t('V13', '普通酒当桃不产生技能战报', !!saved && skillLogs.length === 0 && !(rec && rec.skill),
+      'saved=' + !!saved + ' skill 战报=' + (skillLogs.map((l) => l.text).join('|') || '无') + ' recent.skill=' + (rec && rec.skill));
+  }
+
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);
   const total = results.length + skips.length;

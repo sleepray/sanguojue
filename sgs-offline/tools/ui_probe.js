@@ -1065,6 +1065,8 @@ async function probeSkillVoice(page) {
       { name: '倾国当闪（副将甄姬）', gen: 1, second: 21, skills: ['rende', 'qingguo'], skill: 'qingguo', recent: { card: 'shan', skill: 'qingguo' }, want: { id: 21, key: 'qingguo' } },
       { name: '急救救人', gen: 22, second: null, skills: ['jijiu', 'qingnang'], skill: 'jijiu', recent: null, want: { id: 22, key: 'jijiu' } },
       { name: '界关羽武圣借用原版', gen: 300, second: null, skills: ['j_wusheng', 'j_yijue'], skill: 'j_wusheng', recent: { card: 'sha', skill: 'j_wusheng' }, want: { id: 2, key: 'wusheng' } },
+      { name: '庞德马术不借马超', gen: 39, second: null, skills: ['mashu', 'mengjin'], skill: 'mashu', recent: null, want: { id: 39, key: 'mashu' } },
+      { name: '界马超马术借原版', gen: 303, second: null, skills: ['mashu', 'j_tieji'], skill: 'mashu', recent: null, want: { id: 6, key: 'mashu' } },
     ];
     for (const cs of cases) {
       const g1 = await genById(cs.gen);

@@ -823,6 +823,7 @@
         }
         case 'qiangxi': {
           p.used.qiangxi = true;
+          this.announceSkill(p, '强袭');
           const hasWeapon = !!p.equips.weapon;
           const opt = await this.askOption(p, '【强袭】：失去 1 点体力，或弃置武器牌', hasWeapon ? ['hp', 'weapon'] : ['hp'], ['失去 1 点体力', '弃置武器']);
           if (opt === 'weapon' && hasWeapon) { const w = p.equips.weapon; p.equips.weapon = null; this.toDiscard([w]); await this.afterLoseCards(p, [w]); }
@@ -834,6 +835,7 @@
           p.used.quhu = true;
           const t = targets[0];
           if (!t) return;
+          this.announceSkill(p, '驱虎', `，与 ${this.nameOf(t)} 拼点`);
           const win = await this.pindian(p, t, '驱虎');
           if (win) {
             const cands = this.alivePlayers.filter((q) => q.seat !== t.seat && this.inAttackRange(t, q)).map((q) => q.seat);
@@ -873,6 +875,7 @@
           p.used.tiaoxin = true;
           const t = targets[0];
           if (!t) return;
+          this.announceSkill(p, '挑衅', `，令 ${this.nameOf(t)} 使用【杀】`);
           const r = await this.askForSha(t, { reason: `【挑衅】：对 ${this.nameOf(p)} 使用一张【杀】，否则其弃你一张牌`, mustUse: false, forcedTarget: p.seat, opponent: p.seat });
           if (r) {
             const vc = { id: -7, name: r.name || 'sha', type: 'basic', nature: r.nature || 'normal', suit: 'none', rank: 0, color: 'none', cards: [] };
@@ -974,11 +977,12 @@
           p.used.zhiba = true;
           const lord = this.lord;
           if (!lord || !lord.alive) return;
+          this.announceSkill(p, '制霸', `，与主公 ${this.nameOf(lord)} 拼点`);
           // 官方（BWIKI 孙策·经典）：若你已觉醒，你可以拒绝此拼点
           if (lord.once && lord.once.hunzi) {
             const refuse = await this.askOption(lord, '【制霸】：是否拒绝此拼点？', ['yes', 'no'], ['拒绝', '接受']);
             if (refuse === 'yes') {
-              this.log(`${this.nameOf(lord)} 拒绝 ${this.nameOf(p)} 的【制霸】拼点`, 'skill');
+              this.log(`${this.nameOf(lord)} 拒绝 ${this.nameOf(p)} 的【制霸】拼点`, 'info');
               this.emit();
               return;
             }
@@ -991,8 +995,8 @@
               lord.hand.push(c);
               this.afterCardGain(lord, [c]);
             }
-            this.log(`${this.nameOf(p)} 未赢下【制霸】，${this.nameOf(lord)} 获得两张拼点牌`, 'skill');
-          } else this.log(`${this.nameOf(p)} 赢下【制霸】`, 'skill');
+            this.log(`${this.nameOf(p)} 未赢下【制霸】，${this.nameOf(lord)} 获得两张拼点牌`, 'info');
+          } else this.log(`${this.nameOf(p)} 赢下【制霸】`, 'info');
           return;
         }
         case 'jixi': {
@@ -1378,6 +1382,7 @@
       if (has(p, 'haoshi')) {
         const r = await this.askOption(p, '【好施】：是否额外摸两张牌？若手牌超过 5 张，需将一半交给手牌最少的角色', ['yes', 'no'], ['发动', '正常摸牌']);
         if (r === 'yes') {
+          this.announceSkill(p, '好施', '：额外摸两张牌');
           this.drawCards(p, 4, '好施');
           if (p.hand.length > 5) {
             const half = Math.floor(p.hand.length / 2);
