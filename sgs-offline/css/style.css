@@ -479,6 +479,12 @@ img { display: block; }
   animation: none;
 }
 .seat-picked .seat-target-order { opacity: 1; }
+/* W2（复核4）：平板/大屏目标序号骑座位上沿正中后，和同样占顶部中心的判定块重叠。
+   选中是瞬态：只在被选中的座位隐藏判定小红块，序号中心可命中自身；取消选中立即恢复。
+   手机短横屏的判定块在座位下沿/外侧，不受这条影响。 */
+@media (min-height: 641px) {
+  #screen-game .seat.seat-picked .seat-jds { opacity: 0 !important; pointer-events: none !important; }
+}
 .seat-active {
   border-color: var(--gold);
   box-shadow: 0 0 0 2px rgba(216,179,106,.28), 0 0 36px rgba(216,179,106,.24), 0 10px 26px rgba(0,0,0,.55);
