@@ -2574,8 +2574,25 @@
       const base = Math.min(110, Math.max(26, dist * 0.32));
       for (let b = 0; b < AIM_BEND_FRACTIONS.length; b++) {
         const bend = AIM_BEND_FRACTIONS[b] * base;
-        const full = aimQuad(sx, sy, tx, ty, bend);
-        const short = arrow > 0 ? aimQuadRetract(full, arrow) : full;
+        // 弯线的切线随曲率变化：把路径端点回投 2～3 次，让「端点 + 切线×箭头长度」的
+        // 实际箭头尖仍落在目标外沿外 6px（否则弯线尖端会偏到 8px+）。
+        let short = null;
+        if (arrow > 0) {
+          let ex = tx, ey = ty;
+          for (let it = 0; it < 3; it++) {
+            const cand = aimQuadRetract(aimQuad(sx, sy, ex, ey, bend), arrow);
+            if (!cand) { short = null; break; }
+            const dxe = cand.p1[0] - cand.c[0], dye = cand.p1[1] - cand.c[1];
+            const dl = Math.sqrt(dxe * dxe + dye * dye) || 1;
+            const tipx = cand.p1[0] + dxe / dl * arrow, tipy = cand.p1[1] + dye / dl * arrow;
+            const ox = tipx - tx, oy = tipy - ty;
+            ex -= ox; ey -= oy;
+            short = cand;
+            if (Math.sqrt(ox * ox + oy * oy) < 0.2) break;
+          }
+        } else {
+          short = aimQuad(sx, sy, tx, ty, bend);
+        }
         if (!short) continue;
         short.dist = aimQuadLen(short);
         const q0 = function () { return [Math.round(short.p0[0]), Math.round(short.p0[1])]; };

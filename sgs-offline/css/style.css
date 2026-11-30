@@ -4559,3 +4559,105 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   }
   #screen-game .seat.seat-picked .seat-distance { display: none; }
 }
+
+/* ============================================================
+   复核5 X6 附：双将立绘不被势力珠/势力色边遮挡（2026-11-30 用户实测）
+   单将保持原样；只改 .seat-dual 与 #human-panel.is-dual-human。
+   - 座位势力珠保留势力色，移到座位外左侧；eq-left 座位再抬到外挂装备栏上方；
+     贴屏幕左/上边放不下的座位改为骑座位左上角的小珠（不压脸区、不压名字条）。
+   - 玩家区双将头像保留 5px 势力色条，但移到立绘外侧（left:-5px），
+     立绘层 overflow:visible，左右两半各自圆角，色条不再覆盖主将画面。
+   - 座位不再叠 .seat-veil 色边（色由座位外势力珠表示），避免色边贴左半立绘。
+   ============================================================ */
+#screen-game .seat.seat-dual .seat-kingdom {
+  /* 双将：势力珠移到座位外左侧（装备在左的放右下），完全不压左右两半立绘 */
+  right: calc(100% + 2px) !important;
+  left: auto !important;
+  top: calc(0px - var(--kd-d) / 2) !important;
+  bottom: auto !important;
+}
+#screen-game .seat.seat-dual.eq-left .seat-kingdom {
+  right: auto !important;
+  left: calc(100% + 2px) !important;
+  top: auto !important;
+  bottom: 2px !important;
+}
+/* 8p 座位更密、更贴屏边：改用座位外窄竖条，任何视口都不会出屏或压立绘 */
+#screen-game.mode-8p .seat.seat-dual .seat-kingdom {
+  right: 100% !important;
+  left: auto !important;
+  top: 2px !important;
+  bottom: auto !important;
+  width: 7px !important;
+  height: 18px !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  display: grid !important;
+  place-items: center !important;
+  border: 0 !important;
+  border-radius: 2px 0 0 2px !important;
+  font-size: 7px !important;
+  line-height: 1 !important;
+  writing-mode: vertical-rl !important;
+  text-orientation: upright !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .55) !important;
+  z-index: 2 !important;
+}
+#screen-game.mode-8p .seat.seat-dual.eq-left .seat-kingdom {
+  right: auto !important;
+  left: 100% !important;
+  top: auto !important;
+  bottom: 2px !important;
+  border-radius: 0 2px 2px 0 !important;
+}
+@media (min-width: 1101px) {
+  #screen-game.mode-8p .seat.seat-dual .seat-kingdom {
+    width: 10px !important;
+    height: 22px !important;
+    font-size: 9px !important;
+  }
+}
+/* 窄视口（720×619 等）：座位更贴屏边，同样用座位外窄竖条，避免珠子出屏 */
+@media (max-width: 760px) {
+  #screen-game .seat.seat-dual .seat-kingdom {
+    right: 100% !important;
+    left: auto !important;
+    top: 2px !important;
+    bottom: auto !important;
+    width: 7px !important;
+    height: 18px !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+    display: grid !important;
+    place-items: center !important;
+    border: 0 !important;
+    border-radius: 2px 0 0 2px !important;
+    font-size: 7px !important;
+    line-height: 1 !important;
+    writing-mode: vertical-rl !important;
+    text-orientation: upright !important;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .55) !important;
+    z-index: 2 !important;
+  }
+  #screen-game .seat.seat-dual.eq-left .seat-kingdom {
+    right: auto !important;
+    left: 100% !important;
+    top: auto !important;
+    bottom: 2px !important;
+    border-radius: 0 2px 2px 0 !important;
+  }
+}
+#screen-game .seat.seat-dual .seat-veil {
+  border-left-width: 0 !important;
+  box-shadow: none !important;
+}
+/* 双将自己头像：色条保留，移到立绘外侧；两半各自圆角，主将画面完整 */
+#human-panel.is-dual-human #me-art.has-general::after {
+  left: -5px !important;
+  width: 5px !important;
+}
+#human-panel.is-dual-human .portrait-frame .pf-art {
+  overflow: visible !important;
+}
+#human-panel.is-dual-human .pf-half.is-main { border-radius: 8px 0 0 8px; }
+#human-panel.is-dual-human .pf-half.is-sub { border-radius: 0 8px 8px 0; }

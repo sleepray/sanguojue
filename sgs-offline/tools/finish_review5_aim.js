@@ -57,17 +57,18 @@ async function waitHumanPlay(page) {
   throw new Error('等待人类出牌超时');
 }
 
-async function startGame(page, mode) {
+async function startGame(page, mode, dual) {
   await page.goto(BASE + '?screen=home&t=' + Date.now(), { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForFunction(() => document.getElementById('screen-menu') && document.getElementById('screen-menu').classList.contains('is-active'), { timeout: 20000 });
-  await page.evaluate(({ mode, seed }) => {
+  await page.evaluate(({ mode, seed, dual }) => {
     document.querySelector('#seg-mode [data-mode="' + mode + '"]').click();
-    const d = document.querySelector('#seg-dual [data-dual="off"]'); if (d) d.click();
+    const d = document.querySelector('#seg-dual [data-dual="' + (dual ? 'on' : 'off') + '"]');
+    if (d && !d.classList.contains('is-on')) d.click();
     const p = document.querySelector('#seg-pace [data-pace="fast"]'); if (p) p.click();
     const n = Date.now; Date.now = () => seed;
     document.getElementById('btn-start').click();
     Date.now = n;
-  }, { mode, seed: SEED });
+  }, { mode, seed: SEED, dual: !!dual });
   await page.waitForFunction(() => { const s = SGS_UI._state(); return s.pending && s.pending.req && s.pending.req.type === 'chooseGeneral'; }, { timeout: 20000 });
   for (let i = 0; i < 16; i++) {
     const done = await page.evaluate(() => { const s = SGS_UI._state(); const r = s.pending && s.pending.req; if (!r || r.type !== 'chooseGeneral') return true; const c = [...document.querySelectorAll('#general-row .gcard')].find((x) => x.getAttribute('aria-disabled') !== 'true' && !x.classList.contains('is-picked')); if (c) c.click(); const b = document.getElementById('btn-general-confirm'); if (b && !b.disabled) b.click(); return false; });
@@ -297,6 +298,97 @@ async function arrowClip(page, info, pngBase) {
   return { far: far, box: box, clipPng: clipPng, zoomPng: zoomPng };
 }
 
+
+/* 双将染色标识检查：势力珠在座位外，玩家区色条在立绘外，两半立绘都完整。 */
+function dualStateInPage() {
+  const RR = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return [+r.left.toFixed(1), +r.top.toFixed(1), +r.right.toFixed(1), +r.bottom.toFixed(1)]; };
+  const inter = (a, b) => a && b && a[0] < b[2] - 0.5 && a[2] > b[0] + 0.5 && a[1] < b[3] - 0.5 && a[3] > b[1] + 0.5;
+  const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; };
+  const hp = document.getElementById('human-panel');
+  const meArt = document.getElementById('me-art');
+  const after = meArt ? getComputedStyle(meArt, '::after') : null;
+  const meRect = RR(meArt);
+  const al = after ? parseFloat(after.left) : NaN;
+  const aw = after ? parseFloat(after.width) : 0;
+  const barRect = (meRect && !isNaN(al)) ? [meRect[0] + al, meRect[1], meRect[0] + al + aw, meRect[3]] : null;
+  const out = {
+    mePortrait: RR(document.getElementById('me-portrait')),
+    meArt: meRect,
+    bar: after ? { display: after.display, left: after.left, width: after.width, background: after.backgroundColor, rect: barRect } : null,
+    pfMain: RR(document.querySelector('#me-art .pf-half.is-main')),
+    pfSub: RR(document.querySelector('#me-art .pf-half.is-sub')),
+    pfMainImg: RR(document.querySelector('#me-art .pf-half.is-main img')),
+    pfSubImg: RR(document.querySelector('#me-art .pf-half.is-sub img')),
+    seats: [], issues: [],
+  };
+  if (!hp || !hp.classList.contains('is-dual-human')) out.issues.push('human-panel 不是 is-dual-human');
+  if (!after || after.display === 'none' || aw < 3) out.issues.push('玩家区势力色条缺失 display=' + (after && after.display) + ' width=' + aw);
+  if (after && !(al <= -4)) out.issues.push('玩家区势力色条未在立绘外 left=' + after.left);
+  if (barRect && out.pfMain && inter(barRect, out.pfMain)) out.issues.push('玩家区势力色条压主将立绘');
+  if (!out.pfMain || !out.pfSub) out.issues.push('玩家区左右半张立绘缺失');
+  if (!out.pfMainImg || !out.pfSubImg) out.issues.push('玩家区左右半张立绘图片缺失');
+  Array.from(document.querySelectorAll('#seats .seat.seat-dual')).forEach((seat) => {
+    const main = RR(seat.querySelector('.seat-half.is-main'));
+    const sub = RR(seat.querySelector('.seat-half.is-sub'));
+    const art = RR(seat.querySelector('.seat-art'));
+    const king = seat.querySelector('.seat-kingdom');
+    const kr = RR(king);
+    const clamped = seat.classList.contains('bead-clamp-left') || seat.classList.contains('bead-clamp-top');
+    const seatRect = RR(seat);
+    const rec = { seat: seat.dataset.seat, cls: seat.className, seat: seatRect, main: main, sub: sub, art: art, kingdom: kr, kingText: king ? king.textContent.trim() : '', clamped: clamped };
+    if (!king || !vis(king)) out.issues.push('座位 ' + seat.dataset.seat + ' 势力珠缺失/不可见');
+    else if (clamped) {
+      const face = seatRect ? [seatRect[0] + (seatRect[2] - seatRect[0]) * 0.2, seatRect[1] + (seatRect[3] - seatRect[1]) * 0.15, seatRect[0] + (seatRect[2] - seatRect[0]) * 0.8, seatRect[1] + (seatRect[3] - seatRect[1]) * 0.7] : null;
+      if (face && inter(kr, face)) out.issues.push('座位 ' + seat.dataset.seat + ' 势力珠压脸');
+    } else {
+      if (inter(kr, main)) out.issues.push('座位 ' + seat.dataset.seat + ' 势力珠压主将');
+      if (inter(kr, sub)) out.issues.push('座位 ' + seat.dataset.seat + ' 势力珠压副将');
+      if (art && inter(kr, art)) out.issues.push('座位 ' + seat.dataset.seat + ' 势力珠压座位立绘');
+    }
+    if (kr && (kr[0] < -0.5 || kr[2] > innerWidth + 0.5 || kr[1] < -0.5 || kr[3] > innerHeight + 0.5)) out.issues.push('座位 ' + seat.dataset.seat + ' 势力珠出屏');
+    const veil = seat.querySelector('.seat-veil');
+    if (veil && (parseFloat(getComputedStyle(veil).borderLeftWidth) || 0) > 0.5) out.issues.push('座位 ' + seat.dataset.seat + ' 色边未去掉');
+    out.seats.push(rec);
+  });
+  return out;
+}
+
+/* 双将截图像素：色条可见（左侧 5px 是势力色）、主将立绘左缘仍是画面。 */
+function dualPixelChecks(entries) {
+  const py = String.raw`
+import json, sys
+from PIL import Image
+out = []
+for e in json.load(open(sys.argv[1])):
+    r = {'file': e['file']}
+    try:
+        img = Image.open(e['png']).convert('RGB'); px = img.load(); W, H = img.size
+        mr = e['meArt']; pr = e['pfMain']
+        bx = int(round(mr[0] - 2)); by = int(round((mr[1] + mr[3]) / 2))
+        bar = px[bx, by] if 0 <= bx < W and 0 <= by < H else None
+        r['barPixel'] = bar
+        r['barVisible'] = bool(bar and (max(bar) - min(bar) > 25 or max(bar) > 90))
+        # 主将立绘左缘 6px 内是否仍有画面（颜色方差 > 0），且不等于色条色
+        cols = []
+        for x in range(int(round(pr[0] + 1)), int(round(pr[0] + 7))):
+            for y in range(int(round(pr[1] + 8)), int(round(pr[3] - 8)), 3):
+                if 0 <= x < W and 0 <= y < H:
+                    cols.append(px[x, y])
+        uniq = len(set(cols))
+        r['mainLeftColors'] = uniq
+        r['mainVisible'] = uniq >= 8
+        r['pass'] = r['barVisible'] and r['mainVisible']
+    except Exception as ex:
+        r['error'] = str(ex)
+    out.append(r)
+print(json.dumps(out, ensure_ascii=False))
+`;
+  const inFile = path.join(TMP, 'dual-in-' + PHASE + '.json');
+  fs.writeFileSync(inFile, JSON.stringify(entries, null, 1));
+  const res = execFileSync('python3', ['-c', py, inFile], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
+  return JSON.parse(res);
+}
+
 /* 截图帧像素校验（Pillow）：箭头形状 / 尖端外 3px 无线色 / 线经过立绘手牌取色 / 8x 最近邻放大。 */
 function pixelChecks(entries) {
   const py = String.raw`
@@ -407,7 +499,7 @@ print(json.dumps(out, ensure_ascii=False))
   try {
     const page = await browser.newPage();
     page.on('pageerror', (e) => console.log('PAGEERR', e.message));
-    for (const vp of (argv.only8p ? [] : VPS)) {
+    for (const vp of (argv.only8p || PHASE === 'dual' ? [] : VPS)) {
       await page.setViewport({ width: vp[0], height: vp[1], deviceScaleFactor: 1 });
       let ok = false, lastErr = null;
       for (let attempt = 0; attempt < 4 && !ok; attempt++) {
@@ -446,6 +538,34 @@ print(json.dumps(out, ensure_ascii=False))
       if (!ok) throw new Error(vp.join('x') + ' 失败：' + (lastErr && lastErr.message));
     }
 
+    // 双将：240/161 行短横屏势力珠/色边不得压左右两半立绘；before 用同 seed 拍对照，不做断言
+    if (PHASE === 'dual') {
+      const dualRows = [], dualPixels = [];
+      const label = argv.label || (COMMIT === '1c176b6' ? 'before' : 'after');
+      for (const vp of [[1280, 576], [792, 323]]) {
+        await page.setViewport({ width: vp[0], height: vp[1], deviceScaleFactor: 1 });
+        const seed = await startGame(page, '5p', true);
+        const st = await page.evaluate(dualStateInPage);
+        const human = await page.evaluate(() => { const g = SGS_UI._state().game; const me = g.players[g.humanSeat]; return [me.general && me.general.name, me.secondGeneral && me.secondGeneral.name]; });
+        console.log('DUAL_STATE', vp.join('x'), JSON.stringify({ seed: seed, human: human, issues: st.issues, bar: st.bar, seats: st.seats.map((x) => ({ seat: x.seat, king: x.kingdom, clamped: x.clamped })) }));
+        if (argv.assert !== '0' && st.issues.length) throw new Error('双将检查失败 ' + vp.join('x') + '：' + st.issues.join('; '));
+        const base = 'r5_dual_' + label + '_' + vp.join('x');
+        const f = path.join(OUT, base + '.jpg');
+        await page.mouse.move(2, 2);
+        await idle.shot(page, f, { label: '双将势力标识 ' + PHASE + ' ' + vp.join('x'), type: 'jpeg', quality: 70 });
+        const png = path.join(TMP, base + '.check.png');
+        await page.screenshot({ path: png, type: 'png' });
+        dualPixels.push({ file: rel(f), png: png, meArt: st.meArt, pfMain: st.pfMain });
+        dualRows.push({ phase: PHASE, base: BASE, codeCommit: COMMIT, viewport: vp.join('x'), case: 'dual', seed: seed, file: rel(f), checkPng: rel(png), state: st });
+      }
+      const px = dualPixelChecks(dualPixels);
+      dualRows.forEach((r, i) => { r.pixel = px[i]; });
+      const idx = path.join(OUT, 'index-aim-r5-dual-' + label + '.json');
+      fs.writeFileSync(idx, JSON.stringify({ phase: PHASE, label: label, base: BASE, commit: COMMIT, seed: SEED, note: '双将 5p 1280x576/792x323；色条保留在立绘外，势力珠保留在座位外', records: dualRows }, null, 1));
+      console.log('DUAL_PIXEL', JSON.stringify(px));
+      console.log('R5_OK', PHASE, label, dualRows.length, 'commit=' + COMMIT, rel(idx));
+      return;
+    }
     // 8p：有途中座位需要绕开的局面（after 才拍；before 无此要求）
     if (PHASE === 'after') {
       for (const vp of [[792, 323], [1280, 800]].filter((v) => !argv.vp || argv.vp === v.join('x'))) {

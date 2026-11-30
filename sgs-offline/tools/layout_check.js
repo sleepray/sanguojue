@@ -2770,7 +2770,8 @@ function auditPage(opts) {
         // A7：平板档（1101～1440 宽）势力珠 ≥24px、字号 ≥12px
         if (innerWidth >= 1101 && innerWidth <= 1440) {
           const kdEl = s.querySelector('.seat-kingdom');
-          if (kdEl && visible(kdEl)) {
+          // 双将势力标识按复核5 X6 附改为座位外窄竖条（不压立绘），不受单将势力珠 ≥24px 约束
+          if (kdEl && visible(kdEl) && !(s.classList.contains('seat-dual') && document.getElementById('screen-game') && document.getElementById('screen-game').classList.contains('mode-8p'))) {
             const kr = kdEl.getBoundingClientRect();
             const kfs = parseFloat(getComputedStyle(kdEl).fontSize);
             if (kr.width < 24 - 0.5 || kfs < 12 - 0.01) add('P1', '平板势力珠过小', pathOf(kdEl), `w=${kr.width.toFixed(1)} font=${kfs}`);
@@ -2949,7 +2950,8 @@ function auditPage(opts) {
         const rr = rect(el);
         const cx = rr.left + rr.width / 2, cy = rr.top + rr.height / 2;
         const isRole = kind === 'role';
-        const skipCenter = clamped || (!isRole && s.classList.contains('eq-left'));
+        // 双将势力珠按设计放在座位外（X6 复核5 附），不要求骑左上角；其余检查照旧
+        const skipCenter = clamped || (!isRole && (s.classList.contains('eq-left') || s.classList.contains('seat-dual')));
         if (!skipCenter) {
           const ax = isRole ? Math.abs(cx - sr.right) : Math.abs(cx - sr.left);
           const ay = Math.abs(cy - sr.top);
@@ -3201,6 +3203,71 @@ function auditPage(opts) {
     });
   }
 
+  // 复核5 X6 附：双将保留势力色标识，但不得压左右半张立绘
+  {
+    const dualSeats = Array.from(document.querySelectorAll('#seats .seat.seat-dual')).filter(visible);
+    dualSeats.forEach((seat) => {
+      const mainHalf = seat.querySelector('.seat-half.is-main');
+      const subHalf = seat.querySelector('.seat-half.is-sub');
+      if (!mainHalf || !subHalf) { add('P1', '双将座位缺少左右半张立绘', pathOf(seat), seat.className); return; }
+      if (!visible(mainHalf) || !visible(subHalf)) add('P1', '双将座位左右两半立绘不可见', pathOf(seat), 'main=' + visible(mainHalf) + ' sub=' + visible(subHalf));
+      const king = seat.querySelector('.seat-kingdom');
+      if (!king || !visible(king)) {
+        add('P1', '双将座位势力珠不可见（势力标识丢失）', pathOf(seat), king ? 'hidden' : 'missing');
+      } else {
+        const kr = rect(king);
+        const clamped = seat.classList.contains('bead-clamp-left') || seat.classList.contains('bead-clamp-top') || seat.classList.contains('bead-clamp-right');
+        if (clamped) {
+          // 贴屏边：允许骑座位角，但不得压脸区 / 名字条
+          const face = { left: kr.left, top: kr.top, right: kr.right, bottom: kr.bottom };
+          const sr = rect(seat);
+          const faceRect = { left: sr.left + sr.width * 0.2, right: sr.left + sr.width * 0.8, top: sr.top + sr.height * 0.15, bottom: sr.top + sr.height * 0.7 };
+          if (intersects(kr, faceRect)) add('P1', '双将座位势力珠压脸', pathOf(king), JSON.stringify(kr));
+          const name = seat.querySelector('.seat-name');
+          if (name && visible(name) && intersects(kr, rect(name))) add('P1', '双将座位势力珠压名字条', pathOf(king), '');
+        } else {
+          [['主将', mainHalf], ['副将', subHalf]].forEach((pair) => {
+            if (intersects(kr, rect(pair[1]))) add('P1', '双将座位势力珠压' + pair[0] + '立绘', pathOf(king), JSON.stringify(kr));
+          });
+          const art = seat.querySelector('.seat-art');
+          if (art && visible(art) && intersects(kr, rect(art))) add('P1', '双将座位势力珠压座位立绘', pathOf(king), JSON.stringify(kr));
+        }
+        if (kr.left < -0.5 || kr.right > vw + 0.5 || kr.top < -0.5 || kr.bottom > vh + 0.5) add('P1', '双将座位势力珠出屏', pathOf(king), JSON.stringify(kr));
+      }
+      const veil = seat.querySelector('.seat-veil');
+      if (veil) {
+        const bw = parseFloat(getComputedStyle(veil).borderLeftWidth) || 0;
+        if (bw > 0.5) add('P1', '双将座位色边压主将立绘', pathOf(veil), 'border-left=' + bw + 'px');
+      }
+    });
+    const humanPanel = document.getElementById('human-panel');
+    if (humanPanel && humanPanel.classList.contains('is-dual-human')) {
+      const meArt = document.getElementById('me-art');
+      const pfMain = document.querySelector('#me-art .pf-half.is-main');
+      const pfSub = document.querySelector('#me-art .pf-half.is-sub');
+      if (!pfMain || !pfSub) add('P1', '玩家区双将缺少左右半张立绘', '#me-art', '');
+      else {
+        if (!visible(pfMain) || !visible(pfSub)) add('P1', '玩家区双将左右两半立绘不可见', '#me-art', 'main=' + visible(pfMain) + ' sub=' + visible(pfSub));
+        [['主将', pfMain], ['副将', pfSub]].forEach((pair) => {
+          const img = pair[1].querySelector('img');
+          if (!img || !visible(img)) add('P1', '玩家区双将' + pair[0] + '立绘图片不可见', '#me-art .pf-half', pair[0]);
+        });
+      }
+      if (meArt) {
+        const after = getComputedStyle(meArt, '::after');
+        const aw = parseFloat(after.width) || 0;
+        const al = parseFloat(after.left);
+        const mr = rect(meArt);
+        if (after.display === 'none' || aw < 3) {
+          add('P1', '玩家区双将势力色条缺失（势力标识丢失）', '#me-art::after', 'display=' + after.display + ' width=' + after.width);
+        } else if (!isNaN(al) && al > -4) {
+          add('P1', '玩家区双将势力色条压主将立绘', '#me-art::after', 'left=' + after.left + ' width=' + after.width);
+        } else if (mr && pfMain && intersects({ left: mr.left + al, top: mr.top, right: mr.left + al + aw, bottom: mr.bottom }, rect(pfMain))) {
+          add('P1', '玩家区双将势力色条压主将立绘', '#me-art::after', 'rect=' + JSON.stringify({ left: mr.left + al, right: mr.left + al + aw }));
+        }
+      }
+    }
+  }
   return { issues, beadAudit };
 }
 
