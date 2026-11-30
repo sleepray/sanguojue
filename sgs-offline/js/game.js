@@ -214,9 +214,9 @@
       if (this.mode === '1v1') per = Math.min(4, per);
       if (def.team) per = 3;
       if (def.ddz) per = 3;
-      // 双将：单挑/2v2/3v3 固定 5 选 2；身份局其他角色候选 +1（主公候选本就有多张）
+      // 双将：单挑/2v2/3v3 固定 5 选 2；身份局其他角色候选 +1，最多 6（主公候选本就有多张）
       if (this.dualMode) {
-        if (this.mode === '5p' || this.mode === '8p') per = Math.min(5, per + 1);
+        if (this.mode === '5p' || this.mode === '8p') per = Math.min(6, per + 1);
         else per = 5;
       }
       this._draftPer = per;

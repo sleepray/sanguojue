@@ -3045,6 +3045,7 @@
       root.classList.toggle('seat-dead', !p.alive);
       root.classList.toggle('seat-dying', !!(p.alive && p.hp <= 0));
       root.classList.toggle('is-chained', !!p.chained);
+      root.classList.toggle('is-flipped', !!p.flipped);
       root.classList.toggle('seat-active', !g.over && g.currentSeat === p.seat && p.alive);
       const groupWaiting = g.groupWaiting || [];
       const waitReq = pending && pending.req && pending.req.type === 'response' ? pending.req : null;
@@ -3406,6 +3407,7 @@
     const isCand = cands.indexOf(me.seat) >= 0 && me.alive;
     const isPicked = (ctReqMe && tablePick ? tablePick.selected : sel.targets).indexOf(me.seat) >= 0;
     els.mePortrait.classList.toggle('is-active', !g.over && g.currentSeat === me.seat && me.alive);
+    els.mePortrait.classList.toggle('is-flipped', !!me.flipped);
     const groupWaitingMe = g.groupWaiting || [];
     const waitReqMe = pending && pending.req && pending.req.type === 'response' ? pending.req : null;
     els.mePortrait.classList.toggle('is-group-wait', groupWaitingMe.indexOf(me.seat) >= 0);

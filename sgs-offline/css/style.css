@@ -4690,3 +4690,35 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
     z-index: 12 !important;
   }
 }
+
+/* 复核5 后用户实测：翻面不能只靠小徽章，武将牌要翻到背面。
+   座位/自己头像用同一张牌背盖住立绘，并做 90°→0 的翻面动画。 */
+#screen-game .seat.is-flipped .seat-art img,
+#screen-game #me-portrait.is-flipped #me-art img { visibility: hidden; }
+#screen-game .seat.is-flipped .seat-art::after,
+#screen-game #me-portrait.is-flipped #me-art::before {
+  content: "翻 面";
+  position: absolute; inset: 0; z-index: 4;
+  display: grid; place-items: center;
+  font-family: var(--font-kai); font-size: 15px; letter-spacing: .18em;
+  color: rgba(232,201,138,.92);
+  background:
+    linear-gradient(180deg, rgba(8,14,14,.18), rgba(8,14,14,.55)),
+    url("../assets/cardback_baseCardType.png") center / cover no-repeat,
+    #101816;
+  border-radius: inherit;
+  text-shadow: 0 2px 8px #000;
+  pointer-events: none;
+  animation: flipReveal .38s ease-out both;
+}
+#screen-game #me-portrait.is-flipped #me-art::before { border-radius: 8px; font-size: 18px; }
+@keyframes flipReveal {
+  from { transform: rotateY(90deg); opacity: .25; }
+  to { transform: rotateY(0); opacity: 1; }
+}
+body.no-anim #screen-game .seat.is-flipped .seat-art::after,
+body.no-anim #screen-game #me-portrait.is-flipped #me-art::before { animation: none; }
+@media (max-height: 640px) {
+  #screen-game .seat.is-flipped .seat-art::after { font-size: 9px; letter-spacing: .08em; }
+  #screen-game #me-portrait.is-flipped #me-art::before { font-size: 13px; }
+}

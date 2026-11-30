@@ -93,7 +93,10 @@ function initPair(mode, aName, bName, opt = {}) {
   const g5 = mk('5p');
   const lord5 = g5.players.find((p) => p.role === 'lord');
   const other = g5.players.find((p) => p.role !== 'lord');
-  t('D5b 5p 非主公候选 +1', other.candidates.length >= 4, '非主公=' + other.candidates.length + ' 主公=' + lord5.candidates.length);
+  t('D5b 5p 非主公候选 6', other.candidates.length === 6, '非主公=' + other.candidates.length + ' 主公=' + lord5.candidates.length);
+  const g8 = mk('8p');
+  const other8 = g8.players.find((p) => p.role !== 'lord');
+  t('D5b 8p 非主公候选 6', other8.candidates.length === 6, '非主公=' + other8.candidates.length);
 }
 // D5c 快照恢复副将
 {
