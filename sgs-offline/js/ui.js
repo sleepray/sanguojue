@@ -2543,7 +2543,8 @@
 
   function aimCurveHits(q, inflate, obstacles) {
     const total = q.dist || aimQuadLen(q);
-    const steps = Math.max(10, Math.min(80, Math.ceil(total / 6)));
+    // 2px 采样：6px 会漏掉名字条/序号的小角（1067×480 8p 候选线曾擦过名字条 1px）。
+    const steps = Math.max(12, Math.min(420, Math.ceil(total / 2)));
     const hit = function (x, y) {
       for (let i = 0; i < obstacles.length; i++) {
         const r = obstacles[i].r;
