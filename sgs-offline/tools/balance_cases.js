@@ -23,6 +23,8 @@
  *   B15 均势时保存自己：实力接近时对忠臣/反贼都不用控制牌
  *   B16 推断忠臣门槛单将比双将更严（2 次 vs 3 次打已判定反贼）
  *   B17 B5 口径：要求 1 窗口内主公判定区没有乐/兵/闪电时不对主公拆/顺，有则优先取判定牌
+ * 复核4（B9）新增：
+ *   B18 领先状态没变时不拆自己放的判定牌；领先状态变了才允许拆回
  *
  * 用例全部通过真实引擎对象 + AI 公开信息接口构造，不注入未公开身份给 AI；
  * 统计口径允许读真实 role，但 AI 代码路径只调用 relation()/targetValue()/choosePeachResponse()。
@@ -348,6 +350,50 @@ function lebuCtx(g) {
   t('B17', 'B5 口径：判定区没有乐/兵/闪电时不对主公拆/顺，有则优先取判定牌',
     vNoJudge <= 0 && vJudge > 0 && !!pick && pick.zone === 'judge',
     `判定区空：拆价值=${vNoJudge}（应<=0）；判定区有乐：拆价值=${vJudge}（应>0），实际取牌区域=${pick && pick.zone}`);
+}
+
+// ---------- B18 B9：领先状态没变时不拆自己放的判定牌 ----------
+{
+  const g = mkGame('5p', 7017);
+  const lord = g.players.find((p) => p.role === 'lord');
+  const ren = g.players.find((p) => p.role === 'renegade');
+  const loy = g.players.find((p) => p.role === 'loyalist');
+  const rebels = g.players.filter((p) => p.role === 'rebel');
+  // 主忠领先：主公 6 血，反贼 1 血空手
+  lord.hp = 6; lord.hand = [];
+  rebels.forEach((q) => { q.hp = 1; q.hand = []; });
+  loy.hp = 4; loy.hand = [];
+  ren.hp = 4; ren.hand = [];
+  const ai = new SGS.AI(g, ren.seat, { speed: 0 });
+  // 修复前的 ai.js 没有这两个方法：直接记 FAIL，不要抛异常（否则用例区分不出「旧代码」和「真 bug」）
+  const hasApi = typeof ai.noteOwnJudgePlacement === 'function' && typeof ai.keepOwnJudge === 'function';
+  const lebuCard = g.makeCard('lebu', 'spade', 6, ++cardId);
+  lebuCard.type = 'delayed';
+  const leadPlaced = ai.renLead();
+  if (hasApi) ai.noteOwnJudgePlacement({ kind: 'card', as: 'lebu', subcards: [lebuCard.id], targets: [lord.seat] });
+  const rec = ai._ownJudge && ai._ownJudge[lebuCard.id];
+  lord.judges = [lebuCard];
+  const guoheCtx = { card: g.makeCard('guohe', 'spade', 3, ++cardId), color: 'black', nature: 'normal', a: {} };
+  const keepSame = hasApi ? ai.keepOwnJudge(lebuCard) : false;
+  const vSame = ai.targetValue(lord, 'guohe', guoheCtx);
+  const pickSame = ai.chooseCardFrom({
+    type: 'chooseCardFrom', player: g.players[ren.seat], target: lord,
+    choices: [{ zone: 'judge', card: lebuCard }], reason: '过河拆桥：选择弃置一张牌',
+  });
+  // 领先状态变化：反贼回满、主公残血 → 反贼领先
+  rebels.forEach((q) => { q.hp = 4; q.hand = []; for (let i = 0; i < 6; i++) q.hand.push(g.makeCard('sha', 'spade', 7, ++cardId)); });
+  lord.hp = 1; loy.hp = 1;
+  const leadNow = ai.renLead();
+  const keepChanged = hasApi ? ai.keepOwnJudge(lebuCard) : false;
+  const pickChanged = ai.chooseCardFrom({
+    type: 'chooseCardFrom', player: g.players[ren.seat], target: lord,
+    choices: [{ zone: 'judge', card: lebuCard }], reason: '过河拆桥：选择弃置一张牌',
+  });
+  t('B18', 'B9 领先状态没变时不拆自己放的判定牌，领先变了才允许拆',
+    hasApi && leadPlaced === 'lord' && !!rec && rec.lead === 'lord' && keepSame === true && vSame <= 0 && pickSame == null &&
+    leadNow === 'rebel' && keepChanged === false && !!pickChanged && pickChanged.zone === 'judge',
+    `AI 有 keepOwnJudge=${hasApi}；放置时领先=${leadPlaced}（记录=${rec && rec.lead}）；同一状态 keep=${keepSame} 拆价值=${vSame} 取牌=${pickSame && pickSame.zone}；` +
+    `领先变为 ${leadNow} keep=${keepChanged} 取牌=${pickChanged && pickChanged.zone}`);
 }
 
 // ---------- 汇总 ----------

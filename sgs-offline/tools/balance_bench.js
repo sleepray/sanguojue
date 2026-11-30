@@ -155,12 +155,23 @@ function pct(k, n) { return n ? +(100 * k / n).toFixed(1) : null; }
 // B5：内奸拆/顺是否属于「协助拆判定」必须看引擎实际取走的牌（zone === 'judge' 且是乐/兵/闪电），
 // 而不是只看主公判定区里有没有牌。包装 pickCardFrom 记录「谁从谁的哪个区域拿了什么」；
 // 延时锦囊放置后按实体牌 id 给判定区的牌对象打 _placedBy（拿不到来源记 null，不伪造）。
+// B9：内奸拆自己放的判定牌。放置与拆除时各记一次 renLead()（lord/rebel/even），
+// 按「同一领先状态」「领先状态已变化」分别计数；只统计 judgePick.placedBy === 内奸自己。
+// renLead() 只读公开信息（campStrength），无随机数、无状态写入，统计钩子不会改变对局结果。
+function aiLeadOf(g, seat) {
+  const ai = g && g.agents && g.agents[seat];
+  if (!ai || typeof ai.renLead !== 'function') return null;
+  try { return ai.renLead(); } catch (e) { return null; }
+}
+
 const origPickCardFrom = Game.prototype.pickCardFrom;
 Game.prototype.pickCardFrom = async function (target, chooser, opts) {
   const b = this._balance;
   const judgeIds = target && Array.isArray(target.judges) ? new Set(target.judges.map((c) => c && c.id)) : null;
   const handIds = target && Array.isArray(target.hand) ? new Set(target.hand.map((c) => c && c.id)) : null;
   const equipIds = target && target.equips ? new Set(Object.values(target.equips).filter(Boolean).map((c) => c.id)) : null;
+  // B9：取牌（拆除）时刻的领先状态，取 orig 之前 = AI 决策时刻
+  const leadAtPick = chooser ? aiLeadOf(this, chooser.seat) : null;
   const card = await origPickCardFrom.call(this, target, chooser, opts);
   const stack = b && b._actionStack;
   if (card && target && chooser && Array.isArray(stack) && stack.length) {
@@ -171,6 +182,7 @@ Game.prototype.pickCardFrom = async function (target, chooser, opts) {
     stack[stack.length - 1].picks.push({
       chooser: chooser.seat, target: target.seat, zone,
       name: card.name, placedBy: card._placedBy == null ? null : card._placedBy,
+      placedLead: card._placedLead == null ? null : card._placedLead, leadAtPick,
     });
   }
   return card;
@@ -185,7 +197,17 @@ function markJudgePlacer(g, p, act) {
   for (const s of targets) {
     const q = g.players[s];
     if (!q || !Array.isArray(q.judges)) continue;
-    for (const c of q.judges) if (c && ids.has(c.id) && c._placedBy == null) c._placedBy = p.seat;
+    for (const c of q.judges) if (c && ids.has(c.id) && c._placedBy == null) {
+      c._placedBy = p.seat;
+      c._placedLead = aiLeadOf(g, p.seat); // B9：放置时刻的领先状态
+      // B9 分母：内奸放在主公判定区的判定牌（按放置时领先状态分档）
+      const rl = g._balance && g._balance.renLord;
+      if (rl && p.role === 'renegade' && s === g.lordSeat) {
+        rl.renJudgePlacedOnLord++;
+        const k = c._placedLead || 'unknown';
+        rl.renJudgePlacedOnLordByLead[k] = (rl.renJudgePlacedOnLordByLead[k] || 0) + 1;
+      }
+    }
   }
 }
 
@@ -221,8 +243,27 @@ function classifyLordAction(b, g, p, item, picks) {
     }
     if (actualCleanup) {
       rl.judgeCleanup++;
-      if (judgePick.placedBy === p.seat) rl.judgeCleanupSelf++;
-      else if (judgePick.placedBy == null) rl.judgeCleanupUnknown++;
+      if (judgePick.placedBy === p.seat) {
+        rl.judgeCleanupSelf++;
+        // B9：内奸拆自己放的判定牌 —— 放置时与拆除时的领先状态比较
+        const pl = judgePick.placedLead == null ? null : judgePick.placedLead;
+        const cl = judgePick.leadAtPick == null ? null : judgePick.leadAtPick;
+        const rec = {
+          seed: b.seed, turn: g.turnCount, action: item.name, card: judgePick.name,
+          placedLead: pl, cleanupLead: cl, win: item.win || 'none',
+          lordHp: item.lordHp, lc: item.lc, rb: item.rb,
+          lordJudges: (g.players[g.lordSeat] && g.players[g.lordSeat].judges || []).map((c) => c && c.name).join(','),
+        };
+        if (pl == null || cl == null) {
+          rl.judgeCleanupSelfLeadUnknown++;
+        } else if (pl === cl) {
+          rl.judgeCleanupSelfSameLead++;
+          if (rl.judgeCleanupSelfSameSeeds.length < 10) rl.judgeCleanupSelfSameSeeds.push(rec);
+        } else {
+          rl.judgeCleanupSelfChangedLead++;
+          if (rl.judgeCleanupSelfChangedSeeds.length < 10) rl.judgeCleanupSelfChangedSeeds.push(rec);
+        }
+      } else if (judgePick.placedBy == null) rl.judgeCleanupUnknown++;
       else rl.judgeCleanupOther++;
       if (!item.oldCleanupIntent) rl.judgeCleanupNewOnly++;
     }
@@ -677,6 +718,10 @@ function newBench(mode, seed) {
       judgeCleanupNullified: 0, judgeCleanupOldOtherZones: {},
     judgeCleanupOldActualJudgeWin: {}, judgeCleanupOldActualOtherWin: {},
     judgeCleanupOldNoPickWin: {}, judgeCleanupNullifiedWin: {}, judgeCleanupNullifiedSeeds: [],
+      // B9：内奸拆自己放的判定牌时，放置/拆除领先状态是否相同
+      judgeCleanupSelfSameLead: 0, judgeCleanupSelfChangedLead: 0, judgeCleanupSelfLeadUnknown: 0,
+      judgeCleanupSelfSameSeeds: [], judgeCleanupSelfChangedSeeds: [],
+      renJudgePlacedOnLord: 0, renJudgePlacedOnLordByLead: {},
       judgeCleanupOldActualJudgeWin: {}, judgeCleanupOldActualOtherWin: {},
       judgeCleanupOldNoPickWin: {}, judgeCleanupNullifiedWin: {}, judgeCleanupNullifiedSeeds: [],
       req2Aoe: 0, req2AoeHitLord: 0,
@@ -815,6 +860,10 @@ function summarize() {
     judgeCleanupOldNoPickWin: {}, judgeCleanupNullifiedWin: {}, judgeCleanupNullifiedSeeds: [],
       judgeCleanupOldActualJudgeWin: {}, judgeCleanupOldActualOtherWin: {},
       judgeCleanupOldNoPickWin: {}, judgeCleanupNullifiedWin: {}, judgeCleanupNullifiedSeeds: [],
+    // B9：内奸拆自己放的判定牌（放置/拆除领先状态）
+    judgeCleanupSelfSameLead: 0, judgeCleanupSelfChangedLead: 0, judgeCleanupSelfLeadUnknown: 0,
+    judgeCleanupSelfSameSeeds: [], judgeCleanupSelfChangedSeeds: [],
+    renJudgePlacedOnLord: 0, renJudgePlacedOnLordByLead: {},
     req2Aoe: 0, req2AoeHitLord: 0,
     req2Actions: 0, req2Control: 0, req2DamageViolations: 0, req2LowHpViolations: 0, req2Seeds: [],
     otherLordHostile: 0,
@@ -878,8 +927,14 @@ function summarize() {
     }
     // B1
     const rl = b.renLord || {};
-    for (const k of ['req1Violations', 'req1Aoe', 'req1AoeHitLord', 'judgeCleanup', 'judgeCleanupOld', 'judgeCleanupSelf', 'judgeCleanupOther', 'judgeCleanupUnknown', 'judgeCleanupNewOnly', 'judgeCleanupOldActualJudge', 'judgeCleanupOldActualOther', 'judgeCleanupOldNoPick', 'judgeCleanupNullified', 'req2Aoe', 'req2AoeHitLord', 'req2Actions', 'req2Control', 'req2DamageViolations', 'req2LowHpViolations', 'otherLordHostile', 'lordTurns', 'lordEnemyTurns', 'lordInferEnemyTurns', 'lordHostileOnRen', 'lordHostileOnRenGames']) {
+    for (const k of ['req1Violations', 'req1Aoe', 'req1AoeHitLord', 'judgeCleanup', 'judgeCleanupOld', 'judgeCleanupSelf', 'judgeCleanupOther', 'judgeCleanupUnknown', 'judgeCleanupNewOnly', 'judgeCleanupOldActualJudge', 'judgeCleanupOldActualOther', 'judgeCleanupOldNoPick', 'judgeCleanupNullified', 'req2Aoe', 'req2AoeHitLord', 'req2Actions', 'req2Control', 'req2DamageViolations', 'req2LowHpViolations', 'otherLordHostile', 'lordTurns', 'lordEnemyTurns', 'lordInferEnemyTurns', 'lordHostileOnRen', 'lordHostileOnRenGames', 'judgeCleanupSelfSameLead', 'judgeCleanupSelfChangedLead', 'judgeCleanupSelfLeadUnknown', 'renJudgePlacedOnLord']) {
       renLord[k] += rl[k] || 0;
+    }
+    for (const [k, v] of Object.entries(rl.renJudgePlacedOnLordByLead || {})) {
+      renLord.renJudgePlacedOnLordByLead[k] = (renLord.renJudgePlacedOnLordByLead[k] || 0) + v;
+    }
+    for (const key of ['judgeCleanupSelfSameSeeds', 'judgeCleanupSelfChangedSeeds']) {
+      if (Array.isArray(rl[key]) && rl[key].length && renLord[key].length < 10) renLord[key].push(...rl[key].slice(0, 3));
     }
     for (const [k, v] of Object.entries(rl.judgeCleanupOldOtherZones || {})) {
       renLord.judgeCleanupOldOtherZones[k] = (renLord.judgeCleanupOldOtherZones[k] || 0) + v;
@@ -974,6 +1029,14 @@ function summarize() {
       judgeCleanupNullifiedWin: renLord.judgeCleanupNullifiedWin,
       judgeCleanupNullifiedSeeds: renLord.judgeCleanupNullifiedSeeds,
       judgeCleanupOldOtherZones: renLord.judgeCleanupOldOtherZones,
+      // B9：内奸拆自己放的判定牌，按放置/拆除领先状态分类
+      judgeCleanupSelfSameLead: renLord.judgeCleanupSelfSameLead,
+      judgeCleanupSelfChangedLead: renLord.judgeCleanupSelfChangedLead,
+      judgeCleanupSelfLeadUnknown: renLord.judgeCleanupSelfLeadUnknown,
+      judgeCleanupSelfSameSeeds: renLord.judgeCleanupSelfSameSeeds,
+      judgeCleanupSelfChangedSeeds: renLord.judgeCleanupSelfChangedSeeds,
+      renJudgePlacedOnLord: renLord.renJudgePlacedOnLord,
+      renJudgePlacedOnLordByLead: renLord.renJudgePlacedOnLordByLead,
       req2Aoe: renLord.req2Aoe,
       req2AoeHitLord: renLord.req2AoeHitLord,
       req1Seeds: renLord.req1Seeds,
@@ -1028,6 +1091,7 @@ if (JSON_OUT) {
   console.log(`B1 内奸→主公：要求1 违规 ${lr.req1Violations} 次（窗口=主公>2血且主忠≤反贼；群体锦囊 ${lr.req1Aoe} 次，其中命中主公 ${lr.req1AoeHitLord}）；要求2 控制 ${lr.req2Control} 次 / 伤害违规 ${lr.req2DamageViolations} / 低血违规 ${lr.req2LowHpViolations} / 群体锦囊 ${lr.req2Aoe} 次（命中 ${lr.req2AoeHitLord}）；其余窗口 ${lr.otherLordHostile}`);
   console.log(`B5 协助拆判定：新口径（实际取走判定区乐/兵/闪电）${lr.judgeCleanup} 次（自己放的 ${lr.judgeCleanupSelf} / 别人放的 ${lr.judgeCleanupOther} / 来源未知 ${lr.judgeCleanupUnknown}；旧口径未计入 ${lr.judgeCleanupNewOnly}）；旧口径（意图）${lr.judgeCleanupOld} 次 → 实际判定牌 ${lr.judgeCleanupOldActualJudge} / 实际非判定牌 ${lr.judgeCleanupOldActualOther} ${JSON.stringify(lr.judgeCleanupOldOtherZones)} / 无取牌(被无懈等) ${lr.judgeCleanupOldNoPick}`);
   console.log(`B5 无效果拆/顺（被无懈抵消或无牌可取，不计违规也不计协助）：${lr.judgeCleanupNullified} 次，按窗口 ${JSON.stringify(lr.judgeCleanupNullifiedWin)}`);
+  console.log(`B9 内奸拆自己放的判定牌：${lr.judgeCleanupSelf} 次（同一领先状态 ${lr.judgeCleanupSelfSameLead} / 领先状态已变化 ${lr.judgeCleanupSelfChangedLead} / 领先状态未知 ${lr.judgeCleanupSelfLeadUnknown}）；内奸放在主公判定区的判定牌 ${lr.renJudgePlacedOnLord} 次，按放置时领先状态 ${JSON.stringify(lr.renJudgePlacedOnLordByLead)}`);
   console.log(`B5 旧口径排除按窗口：实际判定牌 ${JSON.stringify(lr.judgeCleanupOldActualJudgeWin)}；实际非判定牌 ${JSON.stringify(lr.judgeCleanupOldActualOtherWin)}；无取牌 ${JSON.stringify(lr.judgeCleanupOldNoPickWin)}`);
   console.log(`B1 主公判内奸：判 enemy ${lr.lordEnemyTurns}/${lr.lordTurns} 回合 (${lr.lordEnemyRate}%)，首次第 ${lr.lordFirstEnemyTurnAvg} 回合（${lr.lordFirstEnemyGames} 局）；推断 enemy ${lr.lordInferEnemyTurns}/${lr.lordTurns} (${lr.lordInferEnemyRate}%)，首次第 ${lr.lordFirstInferEnemyTurnAvg} 回合（${lr.lordFirstInferEnemyGames} 局）；主公对内奸敌意行动 ${lr.lordHostileOnRen} 次 / ${lr.lordHostileOnRenGames} 局`);
   console.log(`推断：${s.inference.accuracy}% (${s.inference.correct}/${s.inference.total})，按阵营 ${JSON.stringify(s.inference.byCamp)}`);

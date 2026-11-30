@@ -390,6 +390,39 @@
       if (sr - sl > REN_5P.leadMargin) return 'rebel';
       return 'even';
     }
+    // B9：记住自己放下的判定牌（判定牌的实体 id = 使用牌的第一张子牌），同时记下放置时的领先状态。
+    // 领先状态没变时不拆回自己放的乐/兵：先压后拆等于自我否定，且会把控制牌白送给对手。
+    noteOwnJudgePlacement(built) {
+      if (!built || built.kind !== 'card') return;
+      const as = built.as;
+      if (as !== 'lebu' && as !== 'bingliang') return;
+      if (!Array.isArray(built.subcards) || !built.subcards.length) return;
+      if (!Array.isArray(built.targets) || !built.targets.length) return;
+      const lead = (this.game.mode === '5p' && this.p.role === 'renegade') ? this.renLead() : null;
+      if (!this._ownJudge) this._ownJudge = {};
+      for (const s of built.targets) {
+        this._ownJudge[built.subcards[0]] = { name: as, seat: s, lead, turn: this.game.turnCount };
+      }
+    }
+    // B9：这张判定牌是我放的、且放置时与现在的领先状态相同 → 不拆（true 表示跳过）。
+    keepOwnJudge(card) {
+      if (!card || !this._ownJudge) return false;
+      const rec = this._ownJudge[card.id];
+      if (!rec || rec.name !== card.name) return false;
+      if (this.game.mode !== '5p' || this.p.role !== 'renegade') return false;
+      if (rec.lead == null) return false;
+      return this.renLead() === rec.lead;
+    }
+    // B9：自己放的判定牌离场（被拆/判定结算）后清掉记录，避免弃牌堆洗回后误判。
+    pruneOwnJudge() {
+      if (!this._ownJudge) return;
+      for (const id of Object.keys(this._ownJudge)) {
+        const rec = this._ownJudge[id];
+        const q = this.game.players[rec.seat];
+        const still = q && Array.isArray(q.judges) && q.judges.some((c) => c && String(c.id) === id);
+        if (!still) delete this._ownJudge[id];
+      }
+    }
     renSignals(seat) {
       if (!this._renSignals) this._renSignals = {};
       return this._renSignals[seat] || (this._renSignals[seat] = { lordSaves: 0, rebelHits: 0 });
@@ -687,6 +720,8 @@
 
     // ---------------- 出牌阶段 ----------------
     async choosePlay(req) {
+      // B9：出牌阶段开始时清理已离场的“自己放的判定牌”记录（此刻本回合新放的牌还没产生）
+      this.pruneOwnJudge();
       const actions = req.actions || [];
       const ranked = [];
       for (const a of actions) {
@@ -699,7 +734,7 @@
       ranked.sort((x, y) => y.s - x.s);
       for (const item of ranked) {
         const built = this.materialize(item.a);
-        if (this.actionFeasible(item.a, built)) return built;
+        if (this.actionFeasible(item.a, built)) { this.noteOwnJudgePlacement(built); return built; }
       }
       return { kind: 'end' };
     }
@@ -928,7 +963,7 @@
           if (hasBadJudge) v -= 3;
           return v;
         }
-        if (friend && q.judges.some((c) => HARM_JUDGE.includes(c.name))) {
+        if (friend && q.judges.some((c) => HARM_JUDGE.includes(c.name) && !this.keepOwnJudge(c))) {
           let v = 7; // 帮友方拆掉乐/兵粮
           if (q.seat === this.lordSeat()) v += 3;
           return v;
@@ -2262,7 +2297,8 @@
       const friend = target ? (target.seat === this.p.seat || this.isFriend(target)) : false;
       const hands = choices.filter((c) => c.zone === 'hand');
       const eqs = choices.filter((c) => c.zone === 'equip');
-      const judges = choices.filter((c) => c.zone === 'judge');
+      // B9：领先状态没变时，不把自己放的判定牌列进可拆候选（否则会先压后拆、白送控制牌）
+      const judges = choices.filter((c) => c.zone === 'judge' && !this.keepOwnJudge(c.card));
       const cfromReason = req.reason || '';
       // 利驭：拿装备会触发由对方指定的【决斗】，优先拿手牌/判定牌
       if (/利驭/.test(cfromReason) && target && !friend) {
