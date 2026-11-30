@@ -23,7 +23,7 @@ const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Conte
 const argv = Object.fromEntries(process.argv.slice(2).map((a) => { const m = /^--([^=]+)(?:=(.*))?$/.exec(a); return m ? [m[1], m[2] == null ? true : m[2]] : [a, true]; }));
 const PHASE = String(argv.phase || 'after');
 const BASE = String(argv.base || process.env.BASE || 'http://127.0.0.1:8899/');
-const VPS = [[792, 323], [998, 448], [1280, 800]];
+const VPS = [[792, 323], [998, 448], [1280, 800]].filter((v) => !argv.vp || argv.vp === v.join('x'));
 const COMMIT = (() => { try { return require('child_process').execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim(); } catch (e) { return null; } })();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(OUT, { recursive: true });
@@ -84,6 +84,7 @@ async function selectTarget(page, which) {
     if (el && !document.querySelector('#seats .seat-targetable')) { el.click(); await sleep(320); }
     const seats = Array.from(document.querySelectorAll('#seats .seat-targetable'));
     if (!seats.length) return { error: '没有可点目标座位' };
+    if (seats.length < 2) return { error: '可点目标不足2个（无法同时拍近/远对照）' };
     const pr = document.getElementById('me-portrait').getBoundingClientRect();
     const px = pr.left + pr.width / 2, py = pr.top + pr.height / 2;
     const ranked = seats.map((seat) => {
@@ -96,6 +97,13 @@ async function selectTarget(page, which) {
     await sleep(420);
     const picked = document.querySelector('#seats .seat-picked');
     const order = picked && picked.querySelector('.seat-target-order');
+    const RR = (el) => { const r = el.getBoundingClientRect(); return { l: +r.left.toFixed(1), t: +r.top.toFixed(1), r: +r.right.toFixed(1), b: +r.bottom.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1) }; };
+    const orderRect = order ? RR(order) : null;
+    const seatRect = picked ? RR(picked) : null;
+    const orderFont = order ? (parseFloat(getComputedStyle(order).fontSize) || 0) : 0;
+    const marker = document.getElementById('aimArrowGold');
+    const arrowPx = marker ? (parseFloat(marker.getAttribute('markerWidth')) || 0) : 0;
+    const markerUnits = marker ? (marker.getAttribute('markerUnits') || 'strokeWidth') : null;
     const layer = document.getElementById('aim-layer');
     const lr = layer ? layer.getBoundingClientRect() : { left: 0, top: 0 };
     const exposed = (p) => {
@@ -119,6 +127,7 @@ async function selectTarget(page, which) {
       targetGeneral: picked ? (function () { const p = SGS_UI._state().game.players[Number(picked.dataset.seat)]; return p && p.general ? p.general.name : null; })() : null,
       human: me.general ? me.general.name : null, humanRole: me.role || null, humanSeat: me.seat,
       candidateCount: ranked.length, dist: +chosen.dist.toFixed(1), dx: +chosen.dx.toFixed(1), dy: +chosen.dy.toFixed(1),
+      orderRect: orderRect, seatRect: seatRect, orderFont: orderFont, arrowPx: arrowPx, markerUnits: markerUnits,
       paths: Array.from(document.querySelectorAll('#aim-layer > path')).map((p) => ({ cls: String(p.getAttribute('class') || ''), len: +(p.getTotalLength ? p.getTotalLength() : 0).toFixed(1), exposed: exposed(p) })),
       markers: document.querySelectorAll('#aim-layer > path[marker-end]').length,
     };
@@ -134,7 +143,7 @@ async function selectTarget(page, which) {
     for (const vp of VPS) {
       await page.setViewport({ width: vp[0], height: vp[1], deviceScaleFactor: 1 });
       let got = null, lastErr = null;
-      for (let attempt = 0; attempt < 3 && !got; attempt++) {
+      for (let attempt = 0; attempt < 6 && !got; attempt++) {
         try {
           await startGame(page);
           const shots = [];
@@ -152,7 +161,7 @@ async function selectTarget(page, which) {
       }
       if (!got) throw new Error(vp.join('x') + ' 失败：' + (lastErr && lastErr.message));
       for (const sh of got.shots) {
-        rows.push({ phase: PHASE, base: BASE, codeCommit: COMMIT, viewport: got.vp, case: sh.which, human: sh.info.human, humanRole: sh.info.humanRole, humanSeat: sh.info.humanSeat, target: sh.info.target, targetName: sh.info.targetName, targetRole: sh.info.targetRole, targetGeneral: sh.info.targetGeneral, orderVisible: sh.info.orderVisible, candidateCount: sh.info.candidateCount, dist: sh.info.dist, dx: sh.info.dx, dy: sh.info.dy, paths: sh.info.paths, markers: sh.info.markers, file: path.relative(ROOT, sh.file) });
+        rows.push({ phase: PHASE, base: BASE, codeCommit: COMMIT, viewport: got.vp, case: sh.which, human: sh.info.human, humanRole: sh.info.humanRole, humanSeat: sh.info.humanSeat, target: sh.info.target, targetName: sh.info.targetName, targetRole: sh.info.targetRole, targetGeneral: sh.info.targetGeneral, orderVisible: sh.info.orderVisible, orderRect: sh.info.orderRect, seatRect: sh.info.seatRect, orderFont: sh.info.orderFont, arrowPx: sh.info.arrowPx, markerUnits: sh.info.markerUnits, candidateCount: sh.info.candidateCount, dist: sh.info.dist, dx: sh.info.dx, dy: sh.info.dy, paths: sh.info.paths, markers: sh.info.markers, file: path.relative(ROOT, sh.file) });
         console.log('W1_SHOT', PHASE, got.vp, sh.which, JSON.stringify({ target: sh.info.targetGeneral, role: sh.info.targetRole, dist: sh.info.dist, paths: sh.info.paths.filter((x) => /is-picked|is-hover/.test(x.cls)), markers: sh.info.markers }), path.relative(ROOT, sh.file));
       }
     }
