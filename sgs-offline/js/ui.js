@@ -2127,23 +2127,28 @@
   }
 
   // 技能语音归属（复核4）：双将按技能在 p.skills 里的真实归属选主将/副将；
-  // 变体武将（界/SP 等）通过 D.skillVoiceInfo 回落到 baseGeneral + 原版技能 key，
-  // 因为 audio_index 只按原版 1～57 号武将建索引。映射表唯一一份在 js/data.js。
+  // 变体武将（界/SP 等）优先播自己的独立录音；该技能确实没录音时才通过
+  // D.skillVoiceInfo 回落到 baseGeneral + 原版技能 key。映射表唯一一份在 js/data.js。
   function skillVoiceTarget(p, skillId) {
     if (!p || !skillId) return null;
     const main = p.general;
     const sub = p.secondGeneral;
     const mainHas = !!(main && (main.skills || []).indexOf(skillId) >= 0);
     const subHas = !!(sub && (sub.skills || []).indexOf(skillId) >= 0);
-    // 原版武将（没有 baseGeneral）优先用自己的 id。典型：mashu 同时属于 6 马超和 39 庞德，
-    // 不能因为变体映射存在就把 39 庞德播成 6 马超。
-    if (mainHas && main && !main.baseGeneral) return { generalId: main.id, skillKey: skillId };
-    if (subHas && sub && !sub.baseGeneral) return { generalId: sub.id, skillKey: skillId };
+    const owner = mainHas ? main : (subHas ? sub : null);
+    if (!owner || !owner.id) return null;
+    const own = { generalId: owner.id, skillKey: skillId };
     const alt = D.skillVoiceInfo ? D.skillVoiceInfo(skillId) : null;
-    if (alt && alt.generalId && alt.skillKey) return alt;
-    if (mainHas) return { generalId: main.id, skillKey: skillId };
-    if (subHas) return { generalId: sub.id, skillKey: skillId };
-    return main ? { generalId: main.id, skillKey: skillId } : null;
+    // 原版武将（没有 baseGeneral）只用自己的 id，不能被同名变体映射带跑。
+    if (!owner.baseGeneral) return own;
+    // 变体：优先播自己的独立录音（本次从原版包补的 108/300…446）。
+    // 只有该技能在本武将索引里确实没有时，才回落到 baseGeneral 的原版语音。
+    const A = audioApi();
+    if (A && typeof A.hasGeneralSkill === 'function') {
+      const has = A.hasGeneralSkill(own.generalId, own.skillKey);
+      if (has === false && alt && alt.generalId != null) return alt;
+    }
+    return own;
   }
   // 有技能语音时只播技能语音；没有（素材缺失/武将无该技能音）时退回卡牌语音。
   // 索引尚未加载时 hasGeneralSkill 返回 null，按“有”处理，避免两条语音叠在一起。

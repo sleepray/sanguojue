@@ -527,15 +527,17 @@
     return '';
   };
 
-  /* 变体武将技能借用原版语音（1.1.0 复核4，全仓唯一一份映射）。
-   * 背景：assets/audio_index.json 的 generalSkills 只按原版武将 id（1～57）建索引；
+  /* 变体武将语音回落后备（1.1.0 复核4，全仓唯一一份映射）。
+   * 背景：28 名变体已有自己的 generalSkills 录音，UI 优先播自己的；
+   * 本表只在某个变体技能 key 没有独立录音时，把 id 回落到原版 1～57；
    * 界/SP/Po 等变体武将（GENERALS/EXTRA_GENERALS 里带 baseGeneral 的 27 人）没有条目。
    * 规则：只映射「变体武将技能的中文名 == 该变体 baseGeneral 某个技能的中文名」的条目；
    * 新增技能、或名字不同/效果已改的技能不映射，保持安静，绝不随机播别的技能语音。
    * 收录两类：① 同名不同 id（j_wusheng → wusheng）；② 同名同 id（SP赵云 longdan 等），
    * ② 看似恒等，但 skillVoiceInfo 需要它把「变体武将 id」回落到 baseGeneral 的原版武将。
-   * 语音播放还需把武将 id 回落到 general.baseGeneral（原版语音挂在原版武将名下），
-   * 本表负责技能 key，skillVoiceInfo 负责 { generalId, skillKey }。
+   * 本表只作**回落后备**：28 名变体已有独立录音时 UI 优先播自己的；
+   * 某技能 key 缺失时才把武将 id 回落到 general.baseGeneral，本表负责原版技能 key，
+   * skillVoiceInfo 负责 { generalId, skillKey }。
    * 依据（变体 id/显示名 → baseGeneral id/名 → 技能中文名）：
    *   61 黄忠→26 黄忠 烈弓；299 刘备→1 刘备 仁德/激将；300 关羽→2 关羽 武圣；
    *   301 张飞→3 张飞 咆哮；302 赵云→5 赵云 龙胆；303 马超→6 马超 铁骑；
@@ -596,8 +598,8 @@
   // 只读查询：变体技能 id → 原版技能 id；无映射返回空字符串（调用方应保持安静）。
   const skillVoiceBase = (id) => (id && SKILL_VOICE_BASE[id]) || '';
 
-  // 变体技能 → 「原版武将 id + 原版技能 key」。UI 播技能语音时要把变体武将的语音
-  // 回落到 baseGeneral 名下（audio_index 的 generalSkills 只按原版武将建索引）。
+  // 变体技能 → 「原版武将 id + 原版技能 key」。只在变体自己的 generalSkills
+  // 缺该技能时，UI 才把语音回落到 baseGeneral 名下；有独立录音时优先自己。
   // 例：SGS_DATA.skillVoiceInfo('j_wusheng') === { generalId: 2, skillKey: 'wusheng' }。
   const SKILL_VOICE_INFO = (function () {
     const owner = {};

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generated": "2026-11-13T11:09:06+0800",
+  "generated": "2026-11-30T15:23:55+0800",
   "format": "mp3",
   "root": "assets/audio/",
   "base": "assets/audio/",
@@ -1922,6 +1922,353 @@
         "general/general_057_6dead01.mp3",
         "general/general_057_7dead01.mp3"
       ]
+    },
+    "108": {
+      "name": "SP赵云",
+      "skill": [
+        "general/general_108_1skill1_1.mp3",
+        "general/general_108_1skill1_2.mp3",
+        "general/general_108_1skill2_1.mp3",
+        "general/general_108_1skill2_2.mp3",
+        "general/general_108_3skill1_1.mp3",
+        "general/general_108_3skill1_2.mp3",
+        "general/general_108_3skill2_1.mp3",
+        "general/general_108_3skill2_2.mp3",
+        "general/general_108_4skill1_1.mp3",
+        "general/general_108_4skill1_2.mp3",
+        "general/general_108_4skill2_1.mp3",
+        "general/general_108_4skill2_2.mp3",
+        "general/general_108_5skill1_1.mp3",
+        "general/general_108_5skill1_2.mp3",
+        "general/general_108_5skill2_1.mp3",
+        "general/general_108_5skill2_2.mp3",
+        "general/general_108_6skill1_1.mp3",
+        "general/general_108_6skill1_2.mp3",
+        "general/general_108_6skill2_1.mp3",
+        "general/general_108_6skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_108_1dead01.mp3",
+        "general/general_108_2dead01.mp3",
+        "general/general_108_3dead01.mp3",
+        "general/general_108_4dead01.mp3",
+        "general/general_108_5dead01.mp3",
+        "general/general_108_6dead01.mp3"
+      ]
+    },
+    "300": {
+      "name": "关羽",
+      "skill": [
+        "general/general_300_1skill1_1.mp3",
+        "general/general_300_1skill1_2.mp3",
+        "general/general_300_1skill2_1.mp3",
+        "general/general_300_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_300_1dead01.mp3"
+      ]
+    },
+    "301": {
+      "name": "张飞",
+      "skill": [
+        "general/general_301_1skill1_1.mp3",
+        "general/general_301_1skill1_2.mp3",
+        "general/general_301_1skill2_1.mp3",
+        "general/general_301_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_301_1dead01.mp3"
+      ]
+    },
+    "302": {
+      "name": "赵云",
+      "skill": [
+        "general/general_302_1skill1_1.mp3",
+        "general/general_302_1skill1_2.mp3",
+        "general/general_302_1skill2_1.mp3",
+        "general/general_302_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_302_1dead01.mp3"
+      ]
+    },
+    "303": {
+      "name": "马超",
+      "skill": [
+        "general/general_303_1skill2_1.mp3",
+        "general/general_303_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_303_1dead01.mp3"
+      ]
+    },
+    "304": {
+      "name": "徐庶",
+      "skill": [
+        "general/general_304_1skill1_1.mp3",
+        "general/general_304_1skill1_2.mp3",
+        "general/general_304_1skill2_1.mp3",
+        "general/general_304_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_304_1dead01.mp3"
+      ]
+    },
+    "305": {
+      "name": "甘宁",
+      "skill": [
+        "general/general_305_1skill1_1.mp3",
+        "general/general_305_1skill1_2.mp3",
+        "general/general_305_1skill2_1.mp3",
+        "general/general_305_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_305_1dead01.mp3"
+      ]
+    },
+    "306": {
+      "name": "吕蒙",
+      "skill": [
+        "general/general_306_1skill1_1.mp3",
+        "general/general_306_1skill1_2.mp3",
+        "general/general_306_1skill2_1.mp3",
+        "general/general_306_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_306_1dead01.mp3"
+      ]
+    },
+    "307": {
+      "name": "黄盖",
+      "skill": [
+        "general/general_307_1skill1_1.mp3",
+        "general/general_307_1skill1_2.mp3",
+        "general/general_307_1skill2_1.mp3",
+        "general/general_307_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_307_1dead01.mp3"
+      ]
+    },
+    "308": {
+      "name": "周瑜",
+      "skill": [
+        "general/general_308_1skill1_1.mp3",
+        "general/general_308_1skill1_2.mp3",
+        "general/general_308_1skill2_1.mp3",
+        "general/general_308_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_308_1dead01.mp3"
+      ]
+    },
+    "309": {
+      "name": "大乔",
+      "skill": [
+        "general/general_309_1skill1_1.mp3",
+        "general/general_309_1skill1_2.mp3",
+        "general/general_309_1skill2_1.mp3",
+        "general/general_309_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_309_1dead01.mp3"
+      ]
+    },
+    "310": {
+      "name": "陆逊",
+      "skill": [
+        "general/general_310_1skill1_1.mp3",
+        "general/general_310_1skill1_2.mp3",
+        "general/general_310_1skill2_1.mp3",
+        "general/general_310_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_310_1dead01.mp3"
+      ]
+    },
+    "311": {
+      "name": "曹操",
+      "skill": [
+        "general/general_311_1skill1_1.mp3",
+        "general/general_311_1skill1_2.mp3",
+        "general/general_311_1skill2_1.mp3",
+        "general/general_311_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_311_1dead01.mp3"
+      ]
+    },
+    "312": {
+      "name": "司马懿",
+      "skill": [
+        "general/general_312_1skill1_1.mp3",
+        "general/general_312_1skill1_2.mp3",
+        "general/general_312_1skill2_1.mp3",
+        "general/general_312_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_312_1dead01.mp3"
+      ]
+    },
+    "313": {
+      "name": "夏侯惇",
+      "skill": [
+        "general/general_313_1skill1_1.mp3",
+        "general/general_313_1skill1_2.mp3",
+        "general/general_313_1skill2_1.mp3",
+        "general/general_313_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_313_1dead01.mp3"
+      ]
+    },
+    "314": {
+      "name": "张辽",
+      "skill": [
+        "general/general_314_1skill1_1.mp3",
+        "general/general_314_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_314_1dead01.mp3"
+      ]
+    },
+    "315": {
+      "name": "许褚",
+      "skill": [
+        "general/general_315_1skill1_1.mp3",
+        "general/general_315_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_315_1dead01.mp3"
+      ]
+    },
+    "316": {
+      "name": "郭嘉",
+      "skill": [
+        "general/general_316_1skill1_1.mp3",
+        "general/general_316_1skill1_2.mp3",
+        "general/general_316_1skill2_1.mp3",
+        "general/general_316_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_316_1dead01.mp3"
+      ]
+    },
+    "318": {
+      "name": "华佗",
+      "skill": [
+        "general/general_318_1skill1_1.mp3",
+        "general/general_318_1skill1_2.mp3",
+        "general/general_318_1skill2_1.mp3",
+        "general/general_318_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_318_1dead01.mp3"
+      ]
+    },
+    "319": {
+      "name": "吕布",
+      "skill": [
+        "general/general_319_1skill1_1.mp3",
+        "general/general_319_1skill1_2.mp3",
+        "general/general_319_1skill2_1.mp3",
+        "general/general_319_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_319_1dead01.mp3"
+      ]
+    },
+    "320": {
+      "name": "公孙瓒",
+      "skill": [
+        "general/general_320_1skill1_1.mp3",
+        "general/general_320_1skill1_2.mp3",
+        "general/general_320_1skill2_1.mp3",
+        "general/general_320_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_320_1dead01.mp3"
+      ]
+    },
+    "440": {
+      "name": "诸葛亮",
+      "skill": [
+        "general/general_440_1skill1_1.mp3",
+        "general/general_440_1skill1_2.mp3",
+        "general/general_440_1skill2_1.mp3",
+        "general/general_440_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_440_1dead01.mp3"
+      ]
+    },
+    "441": {
+      "name": "黄月英",
+      "skill": [
+        "general/general_441_1skill1_1.mp3",
+        "general/general_441_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_441_1dead01.mp3"
+      ]
+    },
+    "442": {
+      "name": "孙权",
+      "skill": [
+        "general/general_442_1skill1_1.mp3",
+        "general/general_442_1skill1_2.mp3",
+        "general/general_442_1skill2_1.mp3",
+        "general/general_442_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_442_1dead01.mp3"
+      ]
+    },
+    "443": {
+      "name": "孙尚香",
+      "skill": [
+        "general/general_443_1skill1_1.mp3",
+        "general/general_443_1skill1_2.mp3",
+        "general/general_443_1skill2_1.mp3",
+        "general/general_443_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_443_1dead01.mp3"
+      ]
+    },
+    "444": {
+      "name": "甄姬",
+      "skill": [
+        "general/general_444_1skill1_1.mp3",
+        "general/general_444_1skill1_2.mp3",
+        "general/general_444_1skill2_1.mp3",
+        "general/general_444_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_444_1dead01.mp3"
+      ]
+    },
+    "445": {
+      "name": "貂蝉",
+      "skill": [
+        "general/general_445_1skill1_1.mp3",
+        "general/general_445_1skill1_2.mp3",
+        "general/general_445_1skill2_1.mp3",
+        "general/general_445_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_445_1dead01.mp3"
+      ]
+    },
+    "446": {
+      "name": "华雄",
+      "skill": [
+        "general/general_446_1skill1_1.mp3",
+        "general/general_446_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_446_1dead01.mp3"
+      ]
     }
   },
   "sfx": {
@@ -1968,7 +2315,9 @@
     "cardsGenderOnly": {
       "maleOnly": [],
       "femaleOnly": []
-    }
+    },
+    "variantGenerals": 28,
+    "variantSkillClips": 118
   },
   "cardsGender": {
     "sha": {
@@ -3109,6 +3458,371 @@
       ],
       "death": [
         "general/general_057_1dead01.mp3"
+      ]
+    },
+    "108": {
+      "longdan": [
+        "general/general_108_1skill1_1.mp3",
+        "general/general_108_1skill1_2.mp3",
+        "general/general_108_3skill1_1.mp3",
+        "general/general_108_3skill1_2.mp3",
+        "general/general_108_4skill1_1.mp3",
+        "general/general_108_4skill1_2.mp3",
+        "general/general_108_5skill1_1.mp3",
+        "general/general_108_5skill1_2.mp3",
+        "general/general_108_6skill1_1.mp3",
+        "general/general_108_6skill1_2.mp3"
+      ],
+      "j_chongzhen": [
+        "general/general_108_1skill2_1.mp3",
+        "general/general_108_1skill2_2.mp3",
+        "general/general_108_3skill2_1.mp3",
+        "general/general_108_3skill2_2.mp3",
+        "general/general_108_4skill2_1.mp3",
+        "general/general_108_4skill2_2.mp3",
+        "general/general_108_5skill2_1.mp3",
+        "general/general_108_5skill2_2.mp3",
+        "general/general_108_6skill2_1.mp3",
+        "general/general_108_6skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_108_1dead01.mp3",
+        "general/general_108_2dead01.mp3",
+        "general/general_108_3dead01.mp3",
+        "general/general_108_4dead01.mp3",
+        "general/general_108_5dead01.mp3",
+        "general/general_108_6dead01.mp3"
+      ]
+    },
+    "300": {
+      "j_wusheng": [
+        "general/general_300_1skill1_1.mp3",
+        "general/general_300_1skill1_2.mp3"
+      ],
+      "j_yijue": [
+        "general/general_300_1skill2_1.mp3",
+        "general/general_300_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_300_1dead01.mp3"
+      ]
+    },
+    "301": {
+      "j_paoxiao": [
+        "general/general_301_1skill1_1.mp3",
+        "general/general_301_1skill1_2.mp3"
+      ],
+      "j_tishen": [
+        "general/general_301_1skill2_1.mp3",
+        "general/general_301_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_301_1dead01.mp3"
+      ]
+    },
+    "302": {
+      "j_longdan": [
+        "general/general_302_1skill1_1.mp3",
+        "general/general_302_1skill1_2.mp3"
+      ],
+      "j_yajiao": [
+        "general/general_302_1skill2_1.mp3",
+        "general/general_302_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_302_1dead01.mp3"
+      ]
+    },
+    "303": {
+      "j_tieji": [
+        "general/general_303_1skill2_1.mp3",
+        "general/general_303_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_303_1dead01.mp3"
+      ]
+    },
+    "304": {
+      "zhuhai": [
+        "general/general_304_1skill1_1.mp3",
+        "general/general_304_1skill1_2.mp3"
+      ],
+      "qianxin": [
+        "general/general_304_1skill2_1.mp3",
+        "general/general_304_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_304_1dead01.mp3"
+      ]
+    },
+    "305": {
+      "qixi": [
+        "general/general_305_1skill1_1.mp3",
+        "general/general_305_1skill1_2.mp3"
+      ],
+      "j_fenwei": [
+        "general/general_305_1skill2_1.mp3",
+        "general/general_305_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_305_1dead01.mp3"
+      ]
+    },
+    "306": {
+      "keji": [
+        "general/general_306_1skill1_1.mp3",
+        "general/general_306_1skill1_2.mp3"
+      ],
+      "j_qinxue": [
+        "general/general_306_1skill2_1.mp3",
+        "general/general_306_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_306_1dead01.mp3"
+      ]
+    },
+    "307": {
+      "j_kurou": [
+        "general/general_307_1skill1_1.mp3",
+        "general/general_307_1skill1_2.mp3"
+      ],
+      "j_zhaxiang": [
+        "general/general_307_1skill2_1.mp3",
+        "general/general_307_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_307_1dead01.mp3"
+      ]
+    },
+    "308": {
+      "j_yingzi": [
+        "general/general_308_1skill1_1.mp3",
+        "general/general_308_1skill1_2.mp3"
+      ],
+      "j_fanjian": [
+        "general/general_308_1skill2_1.mp3",
+        "general/general_308_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_308_1dead01.mp3"
+      ]
+    },
+    "309": {
+      "j_guose": [
+        "general/general_309_1skill1_1.mp3",
+        "general/general_309_1skill1_2.mp3"
+      ],
+      "liuli": [
+        "general/general_309_1skill2_1.mp3",
+        "general/general_309_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_309_1dead01.mp3"
+      ]
+    },
+    "310": {
+      "j_qianxun": [
+        "general/general_310_1skill1_1.mp3",
+        "general/general_310_1skill1_2.mp3"
+      ],
+      "j_lianying": [
+        "general/general_310_1skill2_1.mp3",
+        "general/general_310_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_310_1dead01.mp3"
+      ]
+    },
+    "311": {
+      "j_jianxiong": [
+        "general/general_311_1skill1_1.mp3",
+        "general/general_311_1skill1_2.mp3"
+      ],
+      "j_hujia": [
+        "general/general_311_1skill2_1.mp3",
+        "general/general_311_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_311_1dead01.mp3"
+      ]
+    },
+    "312": {
+      "j_fankui": [
+        "general/general_312_1skill1_1.mp3",
+        "general/general_312_1skill1_2.mp3"
+      ],
+      "j_guicai": [
+        "general/general_312_1skill2_1.mp3",
+        "general/general_312_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_312_1dead01.mp3"
+      ]
+    },
+    "313": {
+      "j_ganglie": [
+        "general/general_313_1skill1_1.mp3",
+        "general/general_313_1skill1_2.mp3"
+      ],
+      "j_qingjian": [
+        "general/general_313_1skill2_1.mp3",
+        "general/general_313_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_313_1dead01.mp3"
+      ]
+    },
+    "314": {
+      "j_tuxi": [
+        "general/general_314_1skill1_1.mp3",
+        "general/general_314_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_314_1dead01.mp3"
+      ]
+    },
+    "315": {
+      "j_luoyi": [
+        "general/general_315_1skill1_1.mp3",
+        "general/general_315_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_315_1dead01.mp3"
+      ]
+    },
+    "316": {
+      "tiandu": [
+        "general/general_316_1skill1_1.mp3",
+        "general/general_316_1skill1_2.mp3"
+      ],
+      "j_yiji": [
+        "general/general_316_1skill2_1.mp3",
+        "general/general_316_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_316_1dead01.mp3"
+      ]
+    },
+    "318": {
+      "jijiu": [
+        "general/general_318_1skill1_1.mp3",
+        "general/general_318_1skill1_2.mp3"
+      ],
+      "j_chuli": [
+        "general/general_318_1skill2_1.mp3",
+        "general/general_318_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_318_1dead01.mp3"
+      ]
+    },
+    "319": {
+      "wushuang": [
+        "general/general_319_1skill1_1.mp3",
+        "general/general_319_1skill1_2.mp3"
+      ],
+      "j_liyu": [
+        "general/general_319_1skill2_1.mp3",
+        "general/general_319_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_319_1dead01.mp3"
+      ]
+    },
+    "320": {
+      "yicong": [
+        "general/general_320_1skill2_1.mp3",
+        "general/general_320_1skill2_2.mp3"
+      ],
+      "qiaomeng": [
+        "general/general_320_1skill1_1.mp3",
+        "general/general_320_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_320_1dead01.mp3"
+      ]
+    },
+    "440": {
+      "j_guanxing": [
+        "general/general_440_1skill1_1.mp3",
+        "general/general_440_1skill1_2.mp3"
+      ],
+      "kongcheng": [
+        "general/general_440_1skill2_1.mp3",
+        "general/general_440_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_440_1dead01.mp3"
+      ]
+    },
+    "441": {
+      "j_jizhi": [
+        "general/general_441_1skill1_1.mp3",
+        "general/general_441_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_441_1dead01.mp3"
+      ]
+    },
+    "442": {
+      "j_zhiheng": [
+        "general/general_442_1skill1_1.mp3",
+        "general/general_442_1skill1_2.mp3"
+      ],
+      "j_jiuyuan": [
+        "general/general_442_1skill2_1.mp3",
+        "general/general_442_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_442_1dead01.mp3"
+      ]
+    },
+    "443": {
+      "j_jieyin": [
+        "general/general_443_1skill1_1.mp3",
+        "general/general_443_1skill1_2.mp3"
+      ],
+      "xiaoji": [
+        "general/general_443_1skill2_1.mp3",
+        "general/general_443_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_443_1dead01.mp3"
+      ]
+    },
+    "444": {
+      "j_luoshen": [
+        "general/general_444_1skill1_1.mp3",
+        "general/general_444_1skill1_2.mp3"
+      ],
+      "qingguo": [
+        "general/general_444_1skill2_1.mp3",
+        "general/general_444_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_444_1dead01.mp3"
+      ]
+    },
+    "445": {
+      "lijian": [
+        "general/general_445_1skill1_1.mp3",
+        "general/general_445_1skill1_2.mp3"
+      ],
+      "j_biyue": [
+        "general/general_445_1skill2_1.mp3",
+        "general/general_445_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_445_1dead01.mp3"
+      ]
+    },
+    "446": {
+      "j_yaowu": [
+        "general/general_446_1skill1_1.mp3",
+        "general/general_446_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_446_1dead01.mp3"
       ]
     }
   }

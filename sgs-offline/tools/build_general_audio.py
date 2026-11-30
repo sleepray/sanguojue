@@ -59,9 +59,18 @@ EXPECTED_PINYIN = {
     44: "sunjian", 45: "dongzhuo", 46: "zhurong", 47: "menghuo", 48: "jiaxu",
     49: "lusu", 50: "zhanghe", 51: "dengai", 52: "jiangwei", 53: "liushan",
     54: "sunce", 55: "zhangzhaozhanghong", 56: "zuoci", 57: "caiwenji",
+    # 变体/SP/界武将（E(...)）：用于交叉核对目录拼音
+    108: "spzhaoyun", 299: "jieliubei", 300: "jieguanyu", 301: "jiezhangfei",
+    302: "jiezhaoyun", 303: "jiemachao", 304: "jiexushu", 305: "jieganning",
+    306: "jielvmeng", 307: "jiehuanggai", 308: "jiezhouyu", 309: "jiedaqiao",
+    310: "jieluxun", 311: "jiecaocao", 312: "jiesimayi", 313: "jiexiahoudun",
+    314: "jiezhangliao", 315: "jiexuchu", 316: "jieguojia", 318: "jiehuatuo",
+    319: "jielvbu", 320: "jiegongsunzan", 440: "jiezhugeliang",
+    441: "jiehuangyueying", 442: "jiesunquan", 443: "jiesunshangxiang",
+    444: "jiezhenji", 445: "jiediaochan", 446: "jiehuaxiong",
 }
 
-RE_GENERAL = re.compile(r"G\((\d+),\s*'([^']+)'")
+RE_GENERAL = re.compile(r"[GE]\((\d+),\s*'([^']+)'")
 RE_FOLDER = re.compile(r"^(\d+)([a-z].*)$")
 # 兼容三种命名：NskillK_V、NdeadM、NdedaM（原版拼写错误），以及带 "~1" 重复标记的变体
 RE_CLIP = re.compile(r"^(\d+)(skill(\d+)_(\d+)|dead(\d+)|deda(\d+))(~(\d+))?$")
@@ -214,9 +223,13 @@ def main():
                         "clips": folders[folder]}
 
     missing = [gid for gid in range(1, 58) if gid not in matched]
+    missing_variants = [gid for gid in sorted(generals)
+                        if gid > 57 and gid not in matched]
     log("匹配到 %d 名武将；无语音 %d 名：%s"
         % (len(matched), len(missing),
            ", ".join("%d %s" % (g, generals[g]) for g in missing) or "无"))
+    log("变体/扩展武将：匹配 %d 名，无语音 %d 名"
+        % (len([g for g in matched if g > 57]), len(missing_variants)))
     if mismatched:
         log("注意：%d 个目录的拼音与武将名不符，已按 ID 匹配：" % len(mismatched))
         for gid, name, exp, got in mismatched:

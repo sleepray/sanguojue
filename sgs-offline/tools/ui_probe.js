@@ -1052,7 +1052,13 @@ async function probeSkillVoice(page) {
       if (!A) throw new Error('SGS_AUDIO 缺失');
       A.playGeneral = function (id, kind, key) { window.__voiceCalls.push({ id: id, kind: kind, key: key }); };
       A.playCard = function (name, gender) { window.__cardCalls.push({ name: name, gender: gender }); };
-      A.hasGeneralSkill = function () { return true; };
+      // 用真实 audio_index 判断素材有无；不能一律返回 true，否则“缺录音回落 baseGeneral”测不出来。
+      A.hasGeneralSkill = function (id, key) {
+        const idx = window.SGS_AUDIO_INDEX;
+        if (!idx) return null;
+        const m = idx.generalSkills && idx.generalSkills[String(parseInt(id, 10))];
+        return !!(m && m[key] && m[key].length);
+      };
     });
     const genById = (id) => page.evaluate((gid) => {
       const all = SGS_DATA.GENERALS.concat(SGS_DATA.EXTRA_GENERALS || [], SGS_DATA.GOD_GENERALS || []);
@@ -1064,9 +1070,13 @@ async function probeSkillVoice(page) {
       { name: '武圣当杀', gen: 2, second: null, skills: ['wusheng'], skill: 'wusheng', recent: { card: 'sha', skill: 'wusheng' }, want: { id: 2, key: 'wusheng' } },
       { name: '倾国当闪（副将甄姬）', gen: 1, second: 21, skills: ['rende', 'qingguo'], skill: 'qingguo', recent: { card: 'shan', skill: 'qingguo' }, want: { id: 21, key: 'qingguo' } },
       { name: '急救救人', gen: 22, second: null, skills: ['jijiu', 'qingnang'], skill: 'jijiu', recent: null, want: { id: 22, key: 'jijiu' } },
-      { name: '界关羽武圣借用原版', gen: 300, second: null, skills: ['j_wusheng', 'j_yijue'], skill: 'j_wusheng', recent: { card: 'sha', skill: 'j_wusheng' }, want: { id: 2, key: 'wusheng' } },
+      { name: '界关羽武圣用自己的录音', gen: 300, second: null, skills: ['j_wusheng', 'j_yijue'], skill: 'j_wusheng', recent: { card: 'sha', skill: 'j_wusheng' }, want: { id: 300, key: 'j_wusheng' } },
+      { name: '界甄姬倾国用自己的录音', gen: 444, second: null, skills: ['j_luoshen', 'qingguo'], skill: 'qingguo', recent: { card: 'shan', skill: 'qingguo' }, want: { id: 444, key: 'qingguo' } },
+      { name: 'SP赵云龙胆用自己的录音', gen: 108, second: null, skills: ['longdan', 'j_chongzhen'], skill: 'longdan', recent: { card: 'sha', skill: 'longdan' }, want: { id: 108, key: 'longdan' } },
       { name: '庞德马术不借马超', gen: 39, second: null, skills: ['mashu', 'mengjin'], skill: 'mashu', recent: null, want: { id: 39, key: 'mashu' } },
-      { name: '界马超马术借原版', gen: 303, second: null, skills: ['mashu', 'j_tieji'], skill: 'mashu', recent: null, want: { id: 6, key: 'mashu' } },
+      { name: '界马超马术缺录音回落原版', gen: 303, second: null, skills: ['mashu', 'j_tieji'], skill: 'mashu', recent: null, want: { id: 6, key: 'mashu' } },
+      { name: '界黄月英奇才缺录音回落原版', gen: 441, second: null, skills: ['j_jizhi', 'j_qicai'], skill: 'j_qicai', recent: null, want: { id: 7, key: 'qicai' } },
+      { name: '界刘备仁德无索引回落原版', gen: 299, second: null, skills: ['j_rende', 'j_jijiang'], skill: 'j_rende', recent: null, want: { id: 1, key: 'rende' } },
     ];
     for (const cs of cases) {
       const g1 = await genById(cs.gen);
@@ -1095,7 +1105,7 @@ async function probeSkillVoice(page) {
         cards: window.__cardCalls.slice(),
         banner: Array.from(document.querySelectorAll('.skill-line')).map((e) => String(e.textContent || '').trim()),
       }));
-      const calls = after.calls;
+      const calls = after.calls.filter((c) => c.kind === 'skill');
       const one = calls.length === 1 && Number(calls[0].id) === cs.want.id && calls[0].kind === 'skill' && calls[0].key === cs.want.key;
       const bannerOK = after.banner.some((t) => t.indexOf(cs.skill === 'j_wusheng' ? '武圣' : '') >= 0 || t.length > 0);
       const noCard = cs.recent ? !after.cards.some((c) => c.name === cs.recent.card) : true;
