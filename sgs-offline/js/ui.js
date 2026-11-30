@@ -2360,84 +2360,239 @@
     return { x: r.left - layerRect.left + r.width / 2, y: r.top - layerRect.top + r.height * 0.40 };
   }
 
-  // V8：起点 = 自己立绘上边缘中点（不再从立绘内部 12px 起）。
-  function ownAimStart(lr) {
-    const pr = els.mePortrait.getBoundingClientRect();
-    return { x: pr.left - lr.left + pr.width / 2, y: pr.top - lr.top };
+  /* ============================================================
+     X1/X6（复核5）：瞄准线几何
+     - X1 样式隔离：所有线 path 带 .aim-stroke，marker 内 path 单独填充三角形；
+       箭头底边 = 线宽 + 6 以上（手机 12、平板 16，候选小一档 9/12），线终点回缩到箭头底边。
+     - X6：层在座位/玩家区/立绘/手牌之上，按钮/横幅/弹窗之下；起点自己立绘外沿外 5px、
+       终点目标外沿外 6px；线与膨胀区域相交时先加弧绕行（先右后左），两侧都不行退回金圈+序号。
+     ============================================================ */
+  const AIM_ARROW_PHONE = 12;
+  const AIM_ARROW_TABLET = 16;
+  const AIM_CAND_ARROW_PHONE = 9;
+  const AIM_CAND_ARROW_TABLET = 12;
+  const AIM_START_PAD = 5;
+  const AIM_END_PAD = 6;
+  // 0 先直线；正负两侧逐级加弧度（单位：基准弧度的倍数）。
+  const AIM_BEND_FRACTIONS = [0, 0.5, -0.5, 1, -1, 1.6, -1.6];
+  // 端点沿座位外沿微调的方向（弧度），用于目标正对来向被挡时换一个外沿落点。
+  const AIM_END_EPS = [0, 0.2, -0.2, 0.38, -0.38];
+
+  let aimStats = { drawn: 0, skippedNear: 0, fallback: 0, fallbackKinds: {}, drawSeq: 0, lastFallback: null };
+  let aimDrawSeq = 0;
+
+  function aimIsPhone() { return global.innerHeight <= 640; }
+  function aimArrowPx() { return aimIsPhone() ? AIM_ARROW_PHONE : AIM_ARROW_TABLET; }
+  function aimCandArrowPx() { return aimIsPhone() ? AIM_CAND_ARROW_PHONE : AIM_CAND_ARROW_TABLET; }
+  function aimHasClass(cls, name) { return new RegExp('(^|\\s)' + name + '(\\s|$)').test(String(cls || '')); }
+
+  // 与 css 同源的线宽 / 外发光半径（避让按「线宽/2 + 发光」膨胀）。
+  function aimStrokePx(cls) {
+    const phone = aimIsPhone();
+    if (aimHasClass(cls, 'is-hover')) return phone ? 6 : 10;
+    if (aimHasClass(cls, 'is-candidate')) return phone ? 1.6 : 2;
+    if (aimHasClass(cls, 'is-core') || aimHasClass(cls, 'is-transient-core')) return phone ? 1.8 : 2.6;
+    return phone ? 5 : 9;
   }
-  // W1（复核4）：箭头必须按固定像素画，不能随 strokeWidth 放大。
-  // 手机档 9px、平板/大屏 13px；SVG <marker> 用 markerUnits=userSpaceOnUse。
-  const AIM_ARROW_PHONE = 9;
-  const AIM_ARROW_TABLET = 13;
-  // 线层在座位/玩家区之下，露出不足这个长度时只保留 seat-picked 高亮与序号，不画线。
-  // 任务口径是「约 24px」；取 30px 让 1280 平板档的 27px 短桩也一并消失，避免只剩箭头/线头。
-  const AIM_MIN_EXPOSED = 30;
-  function aimArrowPx() {
-    return (global.innerHeight <= 640 && global.innerWidth <= 1400) ? AIM_ARROW_PHONE : AIM_ARROW_TABLET;
+  function aimGlowPx(cls) {
+    const phone = aimIsPhone();
+    if (aimHasClass(cls, 'is-hover')) return phone ? 7 : 11;
+    if (aimHasClass(cls, 'is-candidate') || aimHasClass(cls, 'is-core') || aimHasClass(cls, 'is-transient-core')) return 0;
+    return phone ? 6 : 10;
   }
-  // 线层（z-index 1）会被座位层（2）和玩家区（5）盖住；把这两类矩形的可见部分扣掉，
-  // 得到线段真正露在牌桌上的长度。线段都是直线（picked/hover/jiedao 的 bendScale=0）。
-  function aimOccluders(lr) {
-    const out = [];
-    const add = function (el) {
-      if (!el) return;
-      const cs = global.getComputedStyle ? global.getComputedStyle(el) : null;
-      if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.05)) return;
-      const r = el.getBoundingClientRect();
-      if (r.width < 1 || r.height < 1) return;
-      out.push({ l: r.left - lr.left, t: r.top - lr.top, r: r.right - lr.left, b: r.bottom - lr.top });
-    };
-    add(document.getElementById('human-panel'));
-    Array.prototype.forEach.call(document.querySelectorAll('#seats .seat'), add);
-    return out;
+  function aimInflatePx(cls) { return aimStrokePx(cls) / 2 + aimGlowPx(cls); }
+
+  function aimStatReset() {
+    aimDrawSeq += 1;
+    aimStats = { drawn: 0, skippedNear: 0, fallback: 0, fallbackKinds: {}, drawSeq: aimDrawSeq, lastFallback: null };
   }
-  function aimExposedLen(sx, sy, tx, ty, rects) {
-    const dx = tx - sx, dy = ty - sy;
-    const len = Math.sqrt(dx * dx + dy * dy);
-    if (len < 1) return 0;
-    const cuts = [];
-    (rects || []).forEach(function (r) {
-      let t0 = 0, t1 = 1, ok = true;
-      const p = [-dx, dx, -dy, dy];
-      const q = [sx - r.l, r.r - sx, sy - r.t, r.b - sy];
-      for (let i = 0; i < 4; i++) {
-        if (Math.abs(p[i]) < 1e-9) {
-          if (q[i] < 0) { ok = false; break; }
-        } else {
-          const u = q[i] / p[i];
-          if (p[i] < 0) { if (u > t1) { ok = false; break; } if (u > t0) t0 = u; }
-          else { if (u < t0) { ok = false; break; } if (u < t1) t1 = u; }
-        }
-      }
-      if (ok && t1 > t0) cuts.push([t0, t1]);
-    });
-    cuts.sort(function (a, b) { return a[0] - b[0]; });
-    let covered = 0, a = 0, b = 0;
-    cuts.forEach(function (c) {
-      if (c[0] > b) { covered += b - a; a = c[0]; b = c[1]; }
-      else if (c[1] > b) b = c[1];
-    });
-    covered += b - a;
-    return Math.max(0, len * (1 - Math.min(1, covered)));
+  function aimStatKey(cls) {
+    const m = String(cls || '').split(/\s+/).filter(function (c) { return /^is-/.test(c) && c !== 'is-core'; });
+    return m[0] || 'line';
+  }
+  function aimStatFallback(cls) {
+    aimStats.fallback += 1;
+    const k = aimStatKey(cls);
+    aimStats.fallbackKinds[k] = (aimStats.fallbackKinds[k] || 0) + 1;
   }
 
-  // V8：终点 = 目标座位边缘向外 pad px（箭头落在这里），不再指向座位中心 42% 的脸。
-  // 用「座位中心 → 来向」射线与座位矩形求交，再沿射线外推 pad；目标座位/名字条/序号都不会被线穿过。
-  function seatEdgePoint(seat, fromX, fromY, pad) {
-    const root = seatEls.get(seat);
-    if (!root) return null;
-    const r = root.getBoundingClientRect();
-    const lr = els.aim ? els.aim.getBoundingClientRect() : { left: 0, top: 0 };
-    const cx = r.left - lr.left + r.width / 2;
-    const cy = r.top - lr.top + r.height / 2;
-    let dx = fromX - cx, dy = fromY - cy;
-    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-    dx /= dist; dy /= dist;
-    const p = pad == null ? 6 : pad;
-    const tx = Math.abs(dx) > 1e-6 ? (r.width / 2 + p) / Math.abs(dx) : Infinity;
-    const ty = Math.abs(dy) > 1e-6 ? (r.height / 2 + p) / Math.abs(dy) : Infinity;
+  function aimLocalRect(el) {
+    const r = el.getBoundingClientRect();
+    const lr = els.aim.getBoundingClientRect();
+    return { l: r.left - lr.left, t: r.top - lr.top, r: r.right - lr.left, b: r.bottom - lr.top, w: r.width, h: r.height };
+  }
+  function aimVisEl(el) {
+    if (!el) return false;
+    const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+    return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01;
+  }
+  function aimSeatRect(seat) {
+    const el = seatEls.get(seat);
+    if (!el || !aimVisEl(el)) return null;
+    return aimLocalRect(el);
+  }
+  function aimActorRect(seat) {
+    if (seat === humanSeat) {
+      const pr = els.mePortrait;
+      if (!pr) return null;
+      return aimLocalRect(pr);
+    }
+    return aimSeatRect(seat);
+  }
+  // 脸区：座位 x 20%～80%、y 15%～70%（与 layout_check 同口径）。
+  function aimFaceRect(r) {
+    return { l: r.l + r.w * 0.2, t: r.t + r.h * 0.15, r: r.l + r.w * 0.8, b: r.t + r.h * 0.7 };
+  }
+  // 任务书第 3 条的全部避让区域：所有可见座位的脸/名字条、可见目标序号、被选中手牌牌名区。
+  function aimObstacles() {
+    const out = [];
+    seatEls.forEach(function (el, seat) {
+      if (!aimVisEl(el)) return;
+      const r = aimSeatRect(seat);
+      if (!r) return;
+      out.push({ kind: 'face', seat: seat, r: aimFaceRect(r) });
+      const name = el.querySelector('.seat-name');
+      if (name && aimVisEl(name)) out.push({ kind: 'name', seat: seat, r: aimLocalRect(name) });
+      const order = el.querySelector('.seat-target-order');
+      if (order && aimVisEl(order)) out.push({ kind: 'order', seat: seat, r: aimLocalRect(order) });
+    });
+    const selCard = document.querySelector('#hand .hand-card.is-selected');
+    if (selCard) {
+      const nm = selCard.querySelector('.hc-name');
+      if (nm && aimVisEl(nm)) out.push({ kind: 'handname', seat: null, r: aimLocalRect(nm) });
+    }
+    return out;
+  }
+
+  function aimRayPoint(r, dx, dy, pad) {
+    const cx = (r.l + r.r) / 2, cy = (r.t + r.b) / 2;
+    const p = pad == null ? AIM_END_PAD : pad;
+    const tx = Math.abs(dx) > 1e-6 ? (r.w / 2 + p) / Math.abs(dx) : Infinity;
+    const ty = Math.abs(dy) > 1e-6 ? (r.h / 2 + p) / Math.abs(dy) : Infinity;
     const t = Math.min(tx, ty);
     return { x: cx + dx * t, y: cy + dy * t };
+  }
+  // 从 rect 外沿外 pad 出发、朝向 (towardX,towardY) 的点。
+  function aimEdgeFromRect(r, towardX, towardY, pad) {
+    const cx = (r.l + r.r) / 2, cy = (r.t + r.b) / 2;
+    let dx = towardX - cx, dy = towardY - cy;
+    const d = Math.sqrt(dx * dx + dy * dy) || 1;
+    return aimRayPoint(r, dx / d, dy / d, pad);
+  }
+
+  function aimQuad(sx, sy, tx, ty, bend) {
+    const dx = tx - sx, dy = ty - sy;
+    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+    return {
+      p0: [sx, sy], c: [(sx + tx) / 2 + (-dy / dist) * bend, (sy + ty) / 2 + (dx / dist) * bend], p1: [tx, ty], dist: dist,
+    };
+  }
+  function aimQuadAt(q, t) {
+    const mt = 1 - t;
+    return [mt * mt * q.p0[0] + 2 * mt * t * q.c[0] + t * t * q.p1[0], mt * mt * q.p0[1] + 2 * mt * t * q.c[1] + t * t * q.p1[1]];
+  }
+  function aimQuadLen(q, n) {
+    n = n || 40;
+    let len = 0, prev = q.p0;
+    for (let i = 1; i <= n; i++) {
+      const pt = aimQuadAt(q, i / n);
+      len += Math.sqrt((pt[0] - prev[0]) * (pt[0] - prev[0]) + (pt[1] - prev[1]) * (pt[1] - prev[1]));
+      prev = pt;
+    }
+    return len;
+  }
+  // 在 t 处切分二次贝塞尔，返回左半段（与原曲线完全重合）。
+  function aimQuadSplit(q, t) {
+    const lp = function (a, b, u) { return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]; };
+    const a = lp(q.p0, q.c, t), b = lp(q.c, q.p1, t), m = lp(a, b, t);
+    return { p0: q.p0, c: a, p1: m, dist: 0 };
+  }
+  // X1：线的可见终点收在箭头底边 —— 从终点回缩 amount 像素（amount = 箭头长度）。
+  function aimQuadRetract(q, amount) {
+    if (!(amount > 0)) return q;
+    const total = aimQuadLen(q);
+    if (total <= amount + 0.5) return null;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 22; i++) {
+      const mid = (lo + hi) / 2;
+      // 左段保留 total - amount，右段（回缩掉）等于 amount。
+      if (aimQuadLen(aimQuadSplit(q, mid)) < total - amount) lo = mid; else hi = mid;
+    }
+    const cut = aimQuadSplit(q, (lo + hi) / 2);
+    cut.dist = aimQuadLen(cut);
+    return cut;
+  }
+  function aimD(q) {
+    return 'M ' + q.p0[0].toFixed(1) + ' ' + q.p0[1].toFixed(1) + ' Q ' + q.c[0].toFixed(1) + ' ' + q.c[1].toFixed(1) +
+      ' ' + q.p1[0].toFixed(1) + ' ' + q.p1[1].toFixed(1);
+  }
+  function aimPathHtml(q, cls, marker) {
+    return '<path d="' + aimD(q) + '" class="aim-stroke ' + cls + '"' +
+      (marker ? ' marker-end="url(#' + marker + ')"' : '') + '/>';
+  }
+
+  function aimCurveHits(q, inflate, obstacles) {
+    const total = q.dist || aimQuadLen(q);
+    const steps = Math.max(10, Math.min(80, Math.ceil(total / 6)));
+    const hit = function (x, y) {
+      for (let i = 0; i < obstacles.length; i++) {
+        const r = obstacles[i].r;
+        if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) return obstacles[i];
+      }
+      return null;
+    };
+    for (let i = 0; i <= steps; i++) {
+      const pt = aimQuadAt(q, i / steps);
+      const h = hit(pt[0], pt[1]);
+      if (h) return h;
+    }
+    return false;
+  }
+
+  // 尝试一条线：直的先，再左右加弧；返回 {curve} / {near} / null（两侧都不行）。
+  function aimBuildLine(sx, sy, targetRect, cls, arrow, obstacles) {
+    const cx = (targetRect.l + targetRect.r) / 2, cy = (targetRect.t + targetRect.b) / 2;
+    const baseAng = Math.atan2(sy - cy, sx - cx);
+    for (let e = 0; e < AIM_END_EPS.length; e++) {
+      const ang = baseAng + AIM_END_EPS[e];
+      const tx = aimRayPoint(targetRect, Math.cos(ang), Math.sin(ang), AIM_END_PAD).x;
+      const ty = aimRayPoint(targetRect, Math.cos(ang), Math.sin(ang), AIM_END_PAD).y;
+      const dist = Math.sqrt((tx - sx) * (tx - sx) + (ty - sy) * (ty - sy));
+      // X6：只有起点到终点不足「箭头长度 + 8px」才不画线。
+      if (dist < (arrow || 0) + 8) { if (e === 0) return { near: true }; continue; }
+      const base = Math.min(110, Math.max(26, dist * 0.32));
+      for (let b = 0; b < AIM_BEND_FRACTIONS.length; b++) {
+        const bend = AIM_BEND_FRACTIONS[b] * base;
+        const full = aimQuad(sx, sy, tx, ty, bend);
+        const short = arrow > 0 ? aimQuadRetract(full, arrow) : full;
+        if (!short) continue;
+        short.dist = aimQuadLen(short);
+        const q0 = function () { return [Math.round(short.p0[0]), Math.round(short.p0[1])]; };
+        const c0 = function () { return [Math.round(short.c[0]), Math.round(short.c[1])]; };
+        const p1 = function () { return [Math.round(short.p1[0]), Math.round(short.p1[1])]; };
+        const hit = aimCurveHits(short, aimInflatePx(cls), obstacles);
+        if (!hit) return { curve: short };
+        if (!aimStats.lastFallback) aimStats.lastFallback = { cls: cls, kind: hit.kind, seat: hit.seat, bend: bend, eps: AIM_END_EPS[e], dist: Math.round(dist), rect: hit.r && { l: Math.round(hit.r.l), t: Math.round(hit.r.t), r: Math.round(hit.r.r), b: Math.round(hit.r.b) }, s: [Math.round(sx), Math.round(sy)], t: [Math.round(tx), Math.round(ty)], inflate: aimInflatePx(cls), q: { p0: q0(), c: c0(), p1: p1() } };
+      }
+    }
+    return null;
+  }
+
+  function aimDrawPair(sx, sy, targetRect, cls, arrow, marker, obstacles) {
+    const res = aimBuildLine(sx, sy, targetRect, cls, arrow, obstacles);
+    if (res && res.near) { aimStats.skippedNear += 1; return ''; }
+    if (!res || !res.curve) { aimStatFallback(cls); return ''; }
+    aimStats.drawn += 1;
+    // 芯线再回缩 2px：白色线帽不能压到金色三角形上（三角形只由 marker 画出）。
+    const core = arrow > 0 ? (aimQuadRetract(res.curve, 2) || res.curve) : res.curve;
+    return aimPathHtml(res.curve, cls, marker) + aimPathHtml(core, 'is-core', null);
+  }
+
+  // V8 保留：终点 = 目标座位边缘向外 pad px（箭头落在这里），seatEdgePoint 同款射线求交。
+  function seatEdgePoint(seat, fromX, fromY, pad) {
+    const r = aimSeatRect(seat);
+    if (!r) return null;
+    return aimEdgeFromRect(r, fromX, fromY, pad == null ? AIM_END_PAD : pad);
   }
 
   function flashArrows(fromSeat, toSeats) {
@@ -2453,24 +2608,15 @@
     flashAimTimer = setTimeout(function () { flashAimTimer = 0; drawAim(); }, 950);
   }
 
-  function aimPath(sx, sy, tx, ty, bendScale, cls, marker) {
-    const dx = tx - sx, dy = ty - sy;
-    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-    const bend = Math.min(92, dist * (bendScale == null ? 0.18 : bendScale));
-    const mx = (sx + tx) / 2 + (-dy / dist) * bend;
-    const my = (sy + ty) / 2 + (dx / dist) * bend;
-    return '<path d="M ' + sx.toFixed(1) + ' ' + sy.toFixed(1) +
-      ' Q ' + mx.toFixed(1) + ' ' + my.toFixed(1) +
-      ' ' + tx.toFixed(1) + ' ' + ty.toFixed(1) + '" class="' + cls + '"' +
-      (marker ? ' marker-end="url(#' + marker + ')"' : '') + '/>';
-  }
-
   function aimDefs() {
-    const a = aimArrowPx();
-    // markerUnits=userSpaceOnUse：markerWidth 就是 CSS px，不再乘 strokeWidth。
+    const a = aimArrowPx(), c = aimCandArrowPx();
+    // markerUnits=userSpaceOnUse：markerWidth 就是 CSS px；refX=10 让箭头尖对齐线的回缩终点，
+    // 线本身按箭头长度回缩（X1），所以箭头尖外不再有线帽。
+    const tri = 'M0,0 L10,5 L0,10 z';
     return '<defs>' +
-      '<marker id="aimArrowGold" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="' + a + '" markerHeight="' + a + '" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="rgba(255,214,110,.95)"/></marker>' +
-      '<marker id="aimArrowWhite" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="' + a + '" markerHeight="' + a + '" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="rgba(255,250,220,.95)"/></marker>' +
+      '<marker id="aimArrowGold" viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth="' + a + '" markerHeight="' + a + '" orient="auto"><path class="aim-marker-fill" d="' + tri + '" fill="#FFD66E" stroke="none"/></marker>' +
+      '<marker id="aimArrowWhite" class="aim-marker-white" viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth="' + a + '" markerHeight="' + a + '" orient="auto"><path class="aim-marker-fill" d="' + tri + '" fill="#FFFAE6" stroke="none"/></marker>' +
+      '<marker id="aimArrowCand" class="aim-marker-cand" viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth="' + c + '" markerHeight="' + c + '" orient="auto"><path class="aim-marker-fill" d="' + tri + '" fill="#E4BD26" stroke="none"/></marker>' +
       '</defs>';
   }
 
@@ -2484,85 +2630,77 @@
       if (els.dragon && els.dragon.childNodes.length) els.dragon.innerHTML = '';
       return;
     }
+    aimStatReset();
     const lr = els.aim.getBoundingClientRect();
+    const obstacles = aimObstacles();
     let html = aimDefs();
-    // AI / 人类出牌的瞬时箭头
+    // AI / 人类出牌的瞬时箭头：从发出者外沿指向目标外沿，同样避让、同样收在箭头底边。
     trans.forEach(function (t) {
-      const a = anchorPoint(aimAnchor(t.from), lr);
-      const b = anchorPoint(aimAnchor(t.to), lr);
-      if (!a || !b) return;
-      html += aimPath(a.x, a.y, b.x, b.y, 0, 'is-transient', null);
-      html += aimPath(a.x, a.y, b.x, b.y, 0, 'is-transient-core', null);
-      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 - 8;
+      const fromR = aimActorRect(t.from), toR = aimActorRect(t.to);
+      if (!fromR || !toR) return;
+      const start = aimEdgeFromRect(fromR, (toR.l + toR.r) / 2, (toR.t + toR.b) / 2, AIM_START_PAD);
+      html += aimDrawPair(start.x, start.y, toR, 'is-transient', 0, null, obstacles);
     });
     if (active && sel.action && sel.action.as === 'tiesuo') {
-      // 铁索不画指向箭头，只高亮目标；确认后播放锁链特效
       els.aim.innerHTML = html;
       return;
     }
-      const start = ownAimStart(lr);
-      const sx = start.x, sy = start.y;
-      const arrow = 'aimArrowGold';
-      const occ = aimOccluders(lr);
-      const lineOK = function (ax, ay, bx, by) {
-        return aimExposedLen(ax, ay, bx, by, occ) >= AIM_MIN_EXPOSED;
-      };
-      if (sel.action && sel.action.as === 'jiedao' && sel.targets.length >= 1) {
-        // 借刀：人类 → 持武器者，持武器者 → 被杀者/候选；两段都收到座位边缘
-        const holder = sel.targets[0];
-        const hp = seatEdgePoint(holder, sx, sy, 6);
-        if (hp) {
-          if (lineOK(sx, sy, hp.x, hp.y)) {
-            html += aimPath(sx, sy, hp.x, hp.y, 0, 'is-picked', arrow);
-            html += aimPath(sx, sy, hp.x, hp.y, 0, 'is-core', null);
-          }
-          const second = sel.targets[1] != null ? sel.targets[1] : null;
-          const secondPoint = second != null ? seatEdgePoint(second, hp.x, hp.y, 6) : null;
-          if (secondPoint) {
-            if (lineOK(hp.x, hp.y, secondPoint.x, secondPoint.y)) {
-              html += aimPath(hp.x, hp.y, secondPoint.x, secondPoint.y, 0, 'is-picked', arrow);
-              html += aimPath(hp.x, hp.y, secondPoint.x, secondPoint.y, 0, 'is-core', null);
-            }
-          } else {
-            const cands = targetCandidates();
-            const hover = (hoverSeat != null && cands.indexOf(hoverSeat) >= 0 && hoverSeat !== holder) ? hoverSeat : null;
-            cands.forEach(function (seat) {
-              if (seat === holder || seat === hover) return;
-              const pt = seatEdgePoint(seat, hp.x, hp.y, 6); if (!pt) return;
-              html += aimPath(hp.x, hp.y, pt.x, pt.y, 0, 'is-candidate', arrow);
-            });
-            if (hover != null) {
-              const pt = seatEdgePoint(hover, hp.x, hp.y, 6);
-              if (pt && lineOK(hp.x, hp.y, pt.x, pt.y)) {
-                html += aimPath(hp.x, hp.y, pt.x, pt.y, 0, 'is-hover', arrow);
-                html += aimPath(hp.x, hp.y, pt.x, pt.y, 0, 'is-core', null);
-              }
+    const pr = els.mePortrait ? aimLocalRect(els.mePortrait) : null;
+    const arrow = aimArrowPx();
+    const candArrow = aimCandArrowPx();
+    if (sel.action && sel.action.as === 'jiedao' && sel.targets.length >= 1) {
+      // 借刀：人类 → 持武器者，持武器者 → 被杀者/候选；两段都收到座位外沿。
+      const holder = sel.targets[0];
+      const holderRect = aimSeatRect(holder);
+      if (pr && holderRect) {
+        const start = aimEdgeFromRect(pr, (holderRect.l + holderRect.r) / 2, (holderRect.t + holderRect.b) / 2, AIM_START_PAD);
+        html += aimDrawPair(start.x, start.y, holderRect, 'is-picked', arrow, 'aimArrowGold', obstacles);
+        const second = sel.targets[1] != null ? sel.targets[1] : null;
+        const secondRect = second != null ? aimSeatRect(second) : null;
+        if (secondRect) {
+          const hStart = aimEdgeFromRect(holderRect, (secondRect.l + secondRect.r) / 2, (secondRect.t + secondRect.b) / 2, AIM_END_PAD);
+          html += aimDrawPair(hStart.x, hStart.y, secondRect, 'is-picked', arrow, 'aimArrowGold', obstacles);
+        } else {
+          const cands = targetCandidates();
+          const hover = (hoverSeat != null && cands.indexOf(hoverSeat) >= 0 && hoverSeat !== holder) ? hoverSeat : null;
+          cands.forEach(function (seat) {
+            if (seat === holder || seat === hover) return;
+            const r = aimSeatRect(seat); if (!r) return;
+            const st = aimEdgeFromRect(holderRect, (r.l + r.r) / 2, (r.t + r.b) / 2, AIM_END_PAD);
+            html += aimDrawPair(st.x, st.y, r, 'is-candidate', candArrow, 'aimArrowCand', obstacles);
+          });
+          if (hover != null) {
+            const r = aimSeatRect(hover);
+            if (r) {
+              const st = aimEdgeFromRect(holderRect, (r.l + r.r) / 2, (r.t + r.b) / 2, AIM_END_PAD);
+              html += aimDrawPair(st.x, st.y, r, 'is-hover', arrow, 'aimArrowGold', obstacles);
             }
           }
         }
-      } else {
+      }
+    } else if (pr) {
       const cands = targetCandidates();
       const picked = sel.targets.slice();
       const hover = (hoverSeat != null && cands.indexOf(hoverSeat) >= 0 && picked.indexOf(hoverSeat) < 0) ? hoverSeat : null;
       cands.forEach(function (seat) {
         if (picked.indexOf(seat) >= 0 || seat === hover) return;
-        const pt = seatEdgePoint(seat, sx, sy, 6); if (!pt) return;
-        html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-candidate', arrow);
+        const r = aimSeatRect(seat); if (!r) return;
+        const st = aimEdgeFromRect(pr, (r.l + r.r) / 2, (r.t + r.b) / 2, AIM_START_PAD);
+        html += aimDrawPair(st.x, st.y, r, 'is-candidate', candArrow, 'aimArrowCand', obstacles);
       });
       picked.forEach(function (seat) {
-        const pt = seatEdgePoint(seat, sx, sy, 6); if (!pt) return;
-        if (!lineOK(sx, sy, pt.x, pt.y)) return; // 只露出一个箭头时宁可不画，靠 seat-picked 高亮/序号表示
-        html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-picked', arrow);
-        html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-core', null);
+        const r = aimSeatRect(seat); if (!r) return;
+        const st = aimEdgeFromRect(pr, (r.l + r.r) / 2, (r.t + r.b) / 2, AIM_START_PAD);
+        html += aimDrawPair(st.x, st.y, r, 'is-picked', arrow, 'aimArrowGold', obstacles);
       });
       if (hover != null) {
-        const pt = seatEdgePoint(hover, sx, sy, 6);
-        if (pt && lineOK(sx, sy, pt.x, pt.y)) {
-          html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-hover', arrow);
-          html += aimPath(sx, sy, pt.x, pt.y, 0, 'is-core', null);
+        const r = aimSeatRect(hover);
+        if (r) {
+          const st = aimEdgeFromRect(pr, (r.l + r.r) / 2, (r.t + r.b) / 2, AIM_START_PAD);
+          html += aimDrawPair(st.x, st.y, r, 'is-hover', arrow, 'aimArrowGold', obstacles);
         }
       }
-      }
+    }
     els.aim.innerHTML = html;
     drawDragons(trans, lr);
   }
@@ -5982,5 +6120,7 @@
     _state: function () {
       return { game: game, pending: pending, sel: sel, screen: screen, lastAnswer: lastAnswer };
     },
+    // X1/X6 测试用：最近一次瞄准线绘制的统计（drawn / skippedNear / fallback / 各类退回数）。
+    _aimStats: function () { return aimStats; },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

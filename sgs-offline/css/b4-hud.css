@@ -994,19 +994,19 @@
 }
 #screen-game .me-skills-block.is-skill-min1 { overflow-y: auto !important; }
 
-/* ===== V8（复核3）：瞄准线避让目标序号 / 脸 / 名字条 =====
- * - 线层降到座位之下：路径即使跨过座位也被座位/立绘盖住，不会穿脸；
- *   端点已收到座位边缘外 6px，箭头仍露在桌面上。
+/* ===== X6（复核5）：瞄准线层改到座位/玩家区/立绘/手牌之上 =====
+ * - 层级由 style.css 的 .aim-layer 统一给（8），这里不再降到 1；
+ *   仍在操作按钮（12）、技能横幅（27）、弹窗、提示框之下。
  * - 手机档线宽 5px、发光减半；候选线/悬停线同步收窄。平板维持 9/10px。
- * - 手机目标序号 20px 骑座位上沿正中（线指向座位，序号在座位层之上，不会被线盖）。
+ * - 手机目标序号 20px 骑座位上沿正中；线终点已收到目标外沿外 6px，不再压序号/脸/名字条。
  */
-#screen-game .aim-layer { z-index: 1; }
 @media (max-height: 640px) {
-  #screen-game .aim-layer path { stroke-width: 5px; filter: drop-shadow(0 0 6px rgba(228,120,22,.45)); }
-  #screen-game .aim-layer path.is-picked { stroke-width: 5px; filter: drop-shadow(0 0 7px rgba(228,120,22,.5)); }
-  #screen-game .aim-layer path.is-hover { stroke-width: 6px; filter: drop-shadow(0 0 8px rgba(228,189,38,.55)); }
-  #screen-game .aim-layer path.is-core { stroke-width: 1.8px; filter: none; }
-  #screen-game .aim-layer path.is-candidate { stroke-width: 1.6px; filter: none; stroke-dasharray: 4 7; }
+  #screen-game .aim-layer path.aim-stroke { stroke-width: 5px; filter: drop-shadow(0 0 6px rgba(228,120,22,.45)); }
+  #screen-game .aim-layer path.aim-stroke.is-picked { stroke-width: 5px; filter: drop-shadow(0 0 7px rgba(228,120,22,.5)); }
+  #screen-game .aim-layer path.aim-stroke.is-hover { stroke-width: 6px; filter: drop-shadow(0 0 8px rgba(228,189,38,.55)); }
+  #screen-game .aim-layer path.aim-stroke.is-core { stroke-width: 1.8px; filter: none; }
+  #screen-game .aim-layer path.aim-stroke.is-transient-core { stroke-width: 1.8px; filter: none; }
+  #screen-game .aim-layer path.aim-stroke.is-candidate { stroke-width: 1.6px; filter: none; stroke-dasharray: 4 7; }
   #screen-game .seat .seat-target-order {
     left: 50%; top: -2px; transform: translate(-50%, -50%);
     width: 20px; height: 20px; font-size: 11px;

@@ -601,6 +601,7 @@ img { display: block; }
   border-top: 1px solid var(--line-soft);
   box-shadow: 0 -18px 40px rgba(0,0,0,.45);
 }
+.human:has(.hand-card:hover) { z-index: 20; }
 .human-left { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
 .portrait-frame {
   position: relative; width: 150px; height: 198px; border-radius: 8px; overflow: hidden;
@@ -644,6 +645,7 @@ img { display: block; }
 
 .human-mid { display: flex; flex-direction: column; min-width: 0; gap: 4px; }
 .action-bar {
+  position: relative; z-index: 12;
   flex: 0 0 auto; min-height: 54px; display: flex; align-items: center; gap: 10px;
   padding: 6px 12px; border-radius: 8px;
   background: linear-gradient(180deg, rgba(27, 33, 38, .92), rgba(15, 19, 23, .92));
@@ -1455,14 +1457,22 @@ body.reduce-motion .fx-ring { animation: none !important; opacity: .5; }
 }
 
 /* 方向线：对照原版 DirectionLine —— 橙金实心柔边光带 + 白热芯，无虚线/无三角箭头 */
-.aim-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 50; overflow: visible; }
-.aim-layer path { fill: none; stroke: #E47816; stroke-width: 9; stroke-linecap: round; filter: drop-shadow(0 0 16px rgba(228,120,22,.55)); }
-.aim-layer path.is-core { stroke: #F4FFDE; stroke-width: 2.6; stroke-linecap: round; filter: none; }
-.aim-layer path.is-candidate { stroke: rgba(228,189,38,.20); stroke-width: 2; stroke-dasharray: 5 9; filter: none; }
-.aim-layer path.is-picked { stroke: #E47816; stroke-width: 9; filter: drop-shadow(0 0 10px rgba(228,120,22,.55)); }
-.aim-layer path.is-hover { stroke: #E4BD26; stroke-width: 10; filter: drop-shadow(0 0 11px rgba(228,189,38,.6)); }
-.aim-layer path.is-transient { stroke: #E47816; stroke-width: 9; stroke-dasharray: none; animation: aimFlow .4s ease-out both; }
-.aim-layer path.is-transient-core { stroke: #FAFFE0; stroke-width: 2.6; stroke-dasharray: none; filter: none; }
+/* X6（复核5）：线层在座位（2）/玩家区（5）/立绘/手牌之上，在操作按钮（12）、
+   技能横幅（27）、弹窗（80/180）、提示框（90）之下；pointer-events 保持 none。
+   悬停放大的手牌由 .human:has(.hand-card:hover) 临时抬到 20，始终压在线之上。 */
+.aim-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 8; overflow: visible; }
+/* X1（复核5）：线条样式只命中带 .aim-stroke 的线 path，绝不命中 marker 内的三角形 path。 */
+.aim-layer path.aim-stroke { fill: none; stroke: #E47816; stroke-width: 9; stroke-linecap: round; filter: drop-shadow(0 0 16px rgba(228,120,22,.55)); }
+.aim-layer path.aim-stroke.is-core { stroke: #F4FFDE; stroke-width: 2.6; stroke-linecap: round; filter: none; }
+.aim-layer path.aim-stroke.is-candidate { stroke: rgba(228,189,38,.20); stroke-width: 2; stroke-dasharray: 5 9; filter: none; }
+.aim-layer path.aim-stroke.is-picked { stroke: #E47816; stroke-width: 9; filter: drop-shadow(0 0 10px rgba(228,120,22,.55)); }
+.aim-layer path.aim-stroke.is-hover { stroke: #E4BD26; stroke-width: 10; filter: drop-shadow(0 0 11px rgba(228,189,38,.6)); }
+.aim-layer path.aim-stroke.is-transient { stroke: #E47816; stroke-width: 9; stroke-dasharray: none; animation: aimFlow .4s ease-out both; }
+.aim-layer path.aim-stroke.is-transient-core { stroke: #FAFFE0; stroke-width: 2.6; stroke-dasharray: none; filter: none; }
+/* marker 内三角形：实心、无描边、无 filter；CSS 优先级高于 fill 属性，必须显式覆盖。 */
+.aim-layer marker path { fill: #FFD66E; stroke: none; filter: none; }
+.aim-layer marker.aim-marker-white path { fill: #FFFAE6; }
+.aim-layer marker.aim-marker-cand path { fill: #E4BD26; }
 .aim-layer circle.aim-spark { fill: #F4FFDE; opacity: .9; }
 @keyframes aimFlow { from { opacity: .15; } to { opacity: 1; } }
 
