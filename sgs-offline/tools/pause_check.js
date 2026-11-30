@@ -290,6 +290,33 @@ async function injectPeachRequest(page) {
     page.on('pageerror', (e) => console.error('[pageerror]', e && e.message));
     await installAudioSpy(page);
 
+    // 复核5 用户实测：启动/选将阶段被后台暂停时，started 还是 false；旧遮罩条件
+    // 要求 screen==='game' && started，导致 paused 永远为 true、pause(300) 死等。
+    await page.goto(BASE + '?screen=home', { waitUntil: 'load' });
+    await page.waitForFunction(() => document.getElementById('screen-menu') && document.getElementById('screen-menu').classList.contains('is-active'), { timeout: 10000 });
+    await page.evaluate(() => {
+      const q = (s) => document.querySelector(s);
+      q('#seg-mode [data-mode="1v1"]').click();
+      const d = q('#seg-dual [data-dual="off"]'); if (d) d.click();
+      q('#seg-pace [data-pace="fast"]').click();
+      q('#btn-start').click();
+    });
+    await page.waitForFunction(() => document.getElementById('screen-select') && document.getElementById('screen-select').classList.contains('is-active'), { timeout: 10000 });
+    await page.evaluate(() => window.SGS_APP_PAUSE && window.SGS_APP_PAUSE(true));
+    await sleep(300);
+    const selectPause = await page.evaluate(() => {
+      const st = SGS_UI._state(), ov = document.getElementById('resume-overlay');
+      return { paused: !!(st.game && st.game.paused), overlay: !!(ov && ov.classList.contains('is-on')), started: !!(st.game && st.game.started), screen: st.screen };
+    });
+    check('选将/启动阶段暂停显示恢复遮罩', selectPause.paused && selectPause.overlay, JSON.stringify(selectPause));
+    await page.evaluate(() => document.getElementById('btn-resume').click());
+    await sleep(300);
+    const selectResume = await page.evaluate(() => {
+      const st = SGS_UI._state(), ov = document.getElementById('resume-overlay');
+      return { paused: !!(st.game && st.game.paused), overlay: !!(ov && ov.classList.contains('is-on')) };
+    });
+    check('选将阶段点继续解除 paused', !selectResume.paused && !selectResume.overlay, JSON.stringify(selectResume));
+
     await openHumanGame(page);
     await installAudioSpy(page);
     await runTiming(page, '出牌阶段', 90);

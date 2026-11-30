@@ -1203,7 +1203,7 @@
         }
         const ov = document.getElementById('resume-overlay');
         if (ov) {
-          const show = !!paused && st && st.screen === 'game' && st.game && st.game.started && !st.game.over;
+          const show = !!paused && st && (st.screen === 'game' || st.screen === 'select') && st.game && !st.game.over;
           ov.classList.toggle('is-on', show);
           const ti = document.getElementById('resume-title');
           const su = document.getElementById('resume-sub');
