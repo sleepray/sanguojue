@@ -692,12 +692,21 @@ async function runSelectScene(page, vp, animOff, opts) {
       const bk = document.getElementById('btn-select-back').getBoundingClientRect();
       if (bk.width < 88 - 0.5) out.issues.push(['P1', '返回按钮宽度<88', '#btn-select-back', Math.round(bk.width) + 'px']);
     }
-    // 5) 「还有 N 张」提示与滚动状态一致
+    // 5) 「还有 N 张」提示与滚动状态一致；N 必须等于未完整露出的卡数（W4）
     const more = document.getElementById('select-more');
     if (more) {
-      out.more = { hidden: more.hidden, text: more.textContent.trim() };
+      const clippedCards = cards.filter((c) => {
+        const b = c.getBoundingClientRect();
+        return !(b.width > 1 && b.height > 1 && b.top >= sr.top - 1 && b.bottom <= sr.bottom + 1 && b.left >= sr.left - 1 && b.right <= sr.right + 1);
+      }).length;
+      out.more = { hidden: more.hidden, text: more.textContent.trim(), clippedCards: clippedCards, canScroll: canScroll };
       if (!more.hidden && !canScroll) out.issues.push(['P2', '提示还有N张但不可滚', '#select-more', more.textContent.trim()]);
-      if (canScroll && more.hidden) out.issues.push(['P2', '可滚动但无「还有N张」提示', '#select-more', '']);
+      if (canScroll && clippedCards > 0 && more.hidden) out.issues.push(['P2', '可滚动但无「还有N张」提示', '#select-more', 'clipped=' + clippedCards + '/' + cards.length]);
+      if (!more.hidden) {
+        const nEl = document.getElementById('select-more-n');
+        const n = nEl ? Number(nEl.textContent) : NaN;
+        if (n !== clippedCards) out.issues.push(['P2', '还有N张计数不符', '#select-more-n', 'shown=' + (nEl ? nEl.textContent : '?') + ' want=' + clippedCards]);
+      }
     }
     return out;
   });

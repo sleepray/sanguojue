@@ -799,7 +799,7 @@
     width: auto; height: auto; max-width: calc(100% - 16px);
     padding: 1px 9px; white-space: nowrap;
   }
-  #screen-select .sel-more { display: none !important; }
+  #screen-select .sel-more { /* W4：是否显示由 updateSelectMore 按实际滚动/裁切决定，不能在这里一刀切隐藏 */ }
   #screen-select .sel-foot {
     display: flex; align-items: center; justify-content: space-between;
     gap: 12px; padding: 6px 2px 2px;

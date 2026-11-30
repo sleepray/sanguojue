@@ -4585,18 +4585,22 @@
     const scroll = els.selectScroll;
     const grid = els.generalRow;
     if (!scroll || !grid || !els.selectMore) return;
-    const n = grid.children.length;
-    const cs = global.getComputedStyle ? global.getComputedStyle(grid) : null;
-    let cols = 2;
-    if (cs) {
-      const parts = (cs.gridTemplateColumns || '').split(' ').filter(function (x) { return x && x !== 'none'; });
-      if (parts.length) cols = parts.length;
-    }
-    const cardH = parseFloat(grid.style.getPropertyValue('--card-h')) || 140;
-    const rowsVisible = Math.max(1, Math.floor((scroll.clientHeight + 8) / (cardH + 8)));
-    const hidden = Math.max(0, n - rowsVisible * Math.max(1, cols));
-    els.selectMore.hidden = hidden <= 0;
-    if (els.selectMoreN) els.selectMoreN.textContent = String(hidden);
+    // W4（复核4）：不按列数估算，直接数「没有完整落在候选区可视框内」的卡。
+    // 平板 6 列 flex 布局下 gridTemplateColumns 为 none，旧 rows*cols 估算会算错 N。
+    const sr = scroll.getBoundingClientRect();
+    const cards = Array.prototype.slice.call(grid.children);
+    let clipped = 0;
+    cards.forEach(function (card) {
+      const r = card.getBoundingClientRect();
+      const fully = r.width > 1 && r.height > 1 &&
+        r.top >= sr.top - 1 && r.bottom <= sr.bottom + 1 &&
+        r.left >= sr.left - 1 && r.right <= sr.right + 1;
+      if (!fully) clipped++;
+    });
+    const canScroll = scroll.scrollHeight > scroll.clientHeight + 4;
+    // 需要滚动时提示必须出现；N 只数未完整露出的卡，不用行列估算。
+    els.selectMore.hidden = !(canScroll && clipped > 0);
+    if (els.selectMoreN) els.selectMoreN.textContent = String(clipped);
   }
 
   function clearLongPress() {

@@ -21,7 +21,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(OUT, { recursive: true });
 
 const VIEWPORTS = [
-  [792, 323], [720, 619], [915, 412], [997, 448], [1067, 480], [1280, 576], [1376, 1032],
+  [792, 323], [720, 619], [915, 412], [997, 448], [1067, 480], [1280, 576], [1600, 720], [1280, 800], [1376, 1032],
 ];
 const IDLE = [
   '.flow-card', '.flow-float', '.flow-trail', '.fx-float', '.fx-ring', '.fx-card',
@@ -101,6 +101,26 @@ async function openDualSelect(page, w, h, opts) {
     console.log('REOPEN_SELECT', w + 'x' + h, 'role=' + info.role, 'step=' + info.step);
   }
   throw new Error(w + 'x' + h + ' 24 次未抽到主公两步选将');
+}
+
+async function assertSelectMore(page, name) {
+  const m = await page.evaluate(() => {
+    const sc = document.getElementById('select-scroll');
+    const more = document.getElementById('select-more');
+    const nEl = document.getElementById('select-more-n');
+    const sr = sc.getBoundingClientRect();
+    const cards = [...document.querySelectorAll('#general-row .gcard')];
+    const clipped = cards.filter((c) => {
+      const b = c.getBoundingClientRect();
+      return !(b.width > 1 && b.height > 1 && b.top >= sr.top - 1 && b.bottom <= sr.bottom + 1 && b.left >= sr.left - 1 && b.right <= sr.right + 1);
+    }).length;
+    return { cards: cards.length, scrollH: sc.scrollHeight, clientH: sc.clientHeight, clipped, hidden: more ? more.hidden : null, n: nEl ? Number(nEl.textContent) : null };
+  });
+  const need = m.scrollH > m.clientH + 4 && m.clipped > 0;
+  if (need && (m.hidden || m.n !== m.clipped)) throw new Error(name + ' 选将溢出提示断言失败：' + JSON.stringify(m));
+  if (!need && m.hidden === false) throw new Error(name + ' 无需滚动却显示「还有N张」：' + JSON.stringify(m));
+  console.log('SELECT_MORE', name, JSON.stringify(m));
+  return m;
 }
 
 async function snapSelect(page) {
@@ -192,6 +212,27 @@ async function captureBanReasons(page, tag) {
   });
   if (!injected) throw new Error(tag + ' 禁用原因候选注入失败');
   await sleep(150);
+  // W4（复核4）：候选区需要滚动时必须有「↓ 还有 N 张」，N = 未完整露出的卡数。
+  const hint = await page.evaluate(() => {
+    const sc = document.getElementById('select-scroll');
+    const more = document.getElementById('select-more');
+    const nEl = document.getElementById('select-more-n');
+    const sr = sc.getBoundingClientRect();
+    const cards = [...document.querySelectorAll('#general-row .gcard')];
+    const clipped = cards.filter((c) => {
+      const b = c.getBoundingClientRect();
+      return !(b.width > 1 && b.height > 1 && b.top >= sr.top - 1 && b.bottom <= sr.bottom + 1 && b.left >= sr.left - 1 && b.right <= sr.right + 1);
+    }).length;
+    return { cards: cards.length, scrollH: sc.scrollHeight, clientH: sc.clientHeight, clipped, hidden: more ? more.hidden : null, n: nEl ? Number(nEl.textContent) : null };
+  });
+  const needHint = hint.scrollH > hint.clientH + 4 && hint.clipped > 0;
+  if (needHint && (hint.hidden || hint.n !== hint.clipped)) {
+    throw new Error(tag + ' 选将溢出提示断言失败：' + JSON.stringify(hint));
+  }
+  if (!needHint && hint.hidden === false) {
+    throw new Error(tag + ' 无需滚动却显示「还有N张」：' + JSON.stringify(hint));
+  }
+  console.log('SELECT_MORE', tag, JSON.stringify(hint));
   const before = await page.evaluate(() => Array.from(document.querySelectorAll('#general-row .gcard[data-ban-reason]')).map((c) => ({ name: (c.querySelector('.gc-name') || {}).textContent || '', reason: c.getAttribute('data-ban-reason') })).filter((x) => x.reason));
   const f1 = path.join(OUT, '10b_select_ban_god_' + tag + '.jpg');
   await page.screenshot({ path: f1, type: 'jpeg', quality: 72 });
@@ -206,7 +247,7 @@ async function captureBanReasons(page, tag) {
   if (![...kinds].some((x) => /^与/.test(x)) || ![...kinds].some((x) => x === '同一人物')) {
     throw new Error(tag + ' 未同时出现「与 X 禁配」「同一人物」：' + JSON.stringify(after));
   }
-  rows.push({ scene: 'select-ban', tag, commit: COMMIT, injected, before, after, files: [f1, f2] });
+  rows.push({ scene: 'select-ban', tag, commit: COMMIT, injected, hint, before, after, files: [f1, f2] });
   console.log('BAN', tag, JSON.stringify(after));
 }
 
@@ -224,6 +265,7 @@ async function captureBanReasons(page, tag) {
     const st0 = await snapSelect(page);
     await capture(page, '10b_select_dual_0_' + tag + '.jpg', 'select');
     await assertFootOneRow(page, '10b_select_dual_0_' + tag + '.jpg', w);
+    await assertSelectMore(page, '10b_select_dual_0_' + tag + '.jpg');
     if (st0.step !== 'main' || st0.picked.length !== 0) throw new Error(tag + ' 第 1 状态不是主公第一步未选：' + JSON.stringify(st0));
 
     // 选第一张合法主将
@@ -236,6 +278,7 @@ async function captureBanReasons(page, tag) {
     if (st1.step !== 'main' || st1.picked.length !== 1) throw new Error(tag + ' 第 2 状态不是第一步已选 1 张：' + JSON.stringify(st1));
     await capture(page, '10b_select_dual_1_' + tag + '.jpg', 'select');
     await assertFootOneRow(page, '10b_select_dual_1_' + tag + '.jpg', w);
+    await assertSelectMore(page, '10b_select_dual_1_' + tag + '.jpg');
     await assertPickedMarks(page, '10b_select_dual_1_' + tag + '.jpg', w, { count: 1, texts: '主将' });
 
     // 确认主将 → 第二步副将动态候选
@@ -258,6 +301,7 @@ async function captureBanReasons(page, tag) {
     if (!st2.cands.length) throw new Error(tag + ' 第二步候选为空');
     await capture(page, '10b_select_dual_2_' + tag + '.jpg', 'select');
     await assertFootOneRow(page, '10b_select_dual_2_' + tag + '.jpg', w);
+    await assertSelectMore(page, '10b_select_dual_2_' + tag + '.jpg');
     rows.push({ scene: 'select-trio-same-game', tag, commit: COMMIT, seed: info.seed, states: [st0, st1, st2], files: ['10b_select_dual_0_' + tag + '.jpg', '10b_select_dual_1_' + tag + '.jpg', '10b_select_dual_2_' + tag + '.jpg'] });
     console.log('TRIO', tag, 'seed=' + info.seed, 'main=' + mainPerson, 'subCands=' + st2.cands.length);
   }
