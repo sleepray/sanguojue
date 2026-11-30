@@ -4661,3 +4661,32 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 }
 #human-panel.is-dual-human .pf-half.is-main { border-radius: 8px 0 0 8px; }
 #human-panel.is-dual-human .pf-half.is-sub { border-radius: 0 8px 8px 0; }
+
+
+
+/* 复核5 修正：761～1100 的 3v3/1v1/2v2 双将座位贴屏边，座位左右没有空间。
+   势力珠放到座位正下方外侧、水平居中：可见、不出屏、不压立绘/名字条/顶栏。 */
+@media (min-width: 761px) and (max-width: 1100px) {
+  #screen-game.mode-3v3 .seat.seat-dual .seat-kingdom,
+  #screen-game.mode-1v1 .seat.seat-dual .seat-kingdom,
+  #screen-game.mode-2v2 .seat.seat-dual .seat-kingdom {
+    left: 50% !important;
+    right: auto !important;
+    top: 100% !important;
+    bottom: auto !important;
+    transform: translateX(-50%) !important;
+    width: 14px !important;
+    height: 14px !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+    display: grid !important;
+    place-items: center !important;
+    border-radius: 50% !important;
+    border: 1px solid rgba(255,255,255,.55) !important;
+    font-size: 8px !important;
+    line-height: 1 !important;
+    writing-mode: horizontal-tb !important;
+    text-orientation: mixed !important;
+    z-index: 12 !important;
+  }
+}
