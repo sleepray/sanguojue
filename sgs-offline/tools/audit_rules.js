@@ -106,6 +106,13 @@ function checkVoice(id, g, name, owner, detail) {
 function lastUseRecent(g, card) {
   return (g.recent || []).filter((r) => r.kind === 'use' && (!card || r.card === card)).pop() || null;
 }
+// 语音事件（use/respond 同属卡牌语音来源；救人另有 rescue save）
+function lastVoiceRecent(g, card) {
+  return (g.recent || []).filter((r) => (r.kind === 'use' || r.kind === 'respond') && (!card || r.card === card)).pop() || null;
+}
+function lastRescueSave(g) {
+  return (g.recent || []).filter((r) => r.kind === 'rescue' && r.phase === 'save').pop() || null;
+}
 
 (async () => {
   // T1 再起：红桃应弃、非红桃应获得
@@ -2376,12 +2383,14 @@ function lastUseRecent(g, card) {
     g.handler = async () => ({ cardId: shan.id, as: 'shan' });
     await g.askForShan(p, {});
     const shanEvent = g.recent[g.recent.length - 1];
+    // 濒死救人的语音事件由 dying() 推 rescue save（带物理牌名），askForPeach 本身不推 respond
     p.hand = [tao];
-    g.handler = async () => ({ cardId: tao.id, as: 'tao' });
-    await g.askForPeach(p, q);
-    const taoEvent = g.recent[g.recent.length - 1];
+    q.hp = 0;
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'tao') ? { cardId: tao.id, as: 'tao' } : null;
+    await g.dying(q);
+    const taoEvent = lastRescueSave(g);
     t('T153', '响应杀/闪/桃写出牌事件',
-      shaEvent && shaEvent.card === 'sha' && shanEvent && shanEvent.card === 'shan' && taoEvent && taoEvent.card === 'tao',
+      shaEvent && shaEvent.kind === 'respond' && shaEvent.card === 'sha' && shanEvent && shanEvent.kind === 'respond' && shanEvent.card === 'shan' && taoEvent && taoEvent.card === 'tao',
       'sha=' + JSON.stringify(shaEvent) + ' shan=' + JSON.stringify(shanEvent) + ' tao=' + JSON.stringify(taoEvent));
   }
 
@@ -5588,9 +5597,9 @@ function lastUseRecent(g, card) {
       ? (req.options || []).find((o) => o.skill === 'qingguo') : null;
     const ok = await g.askForShan(p, {});
     checkVoice('V3', g, '倾国', p, '倾国当闪（副将甄姬）');
-    const rec = lastUseRecent(g, 'shan');
+    const rec = lastVoiceRecent(g, 'shan');
     t('V3r', '倾国：响应 recent 带 skill', ok === true && !!(rec && rec.skill === 'qingguo'),
-      'ok=' + ok + ' recent.skill=' + (rec && rec.skill));
+      'ok=' + ok + ' recent=' + JSON.stringify(rec));
   }
 
   // V4 急救救人（华佗，求桃路径）
@@ -5602,11 +5611,12 @@ function lastUseRecent(g, card) {
     p.hand = [red];
     g.handler = async (pl, req) => (req.type === 'response' && req.need === 'tao')
       ? (req.options || []).find((o) => o.skill === 'jijiu') : null;
-    const saved = await g.askForPeach(p, q);
+    q.hp = 0;
+    await g.dying(q); // 真实濒死入口：rescue save 事件带 card/skill
+    const saved = lastRescueSave(g);
     checkVoice('V4', g, '急救', p, '急救救人');
-    const rec = lastUseRecent(g, 'shan');
-    t('V4r', '急救：求桃 recent 带 skill', !!saved && !!(rec && rec.skill === 'jijiu'),
-      'saved=' + !!saved + ' recent.skill=' + (rec && rec.skill));
+    t('V4r', '急救：救人 rescue save 带 card/skill', !!saved && saved.card === 'shan' && saved.skill === 'jijiu',
+      'rescue=' + JSON.stringify(saved));
   }
 
   // V5 主动技：制衡（孙权）
@@ -5709,6 +5719,276 @@ function lastUseRecent(g, card) {
     const rec = lastUseRecent(g, 'jiu');
     t('V13', '普通酒当桃不产生技能战报', !!saved && skillLogs.length === 0 && !(rec && rec.skill),
       'saved=' + !!saved + ' skill 战报=' + (skillLogs.map((l) => l.text).join('|') || '无') + ' recent.skill=' + (rec && rec.skill));
+  }
+
+
+  /* ================= 响应/救人卡牌语音（1.1.0 复核5 X2） ================= */
+  // T324 普通闪/杀响应各推一条 respond（性别/技能字段），不再用 use 事件
+  {
+    const g = game([{ name: '甲', skills: [] }, { name: '乙', skills: [] }]);
+    const p = g.players[0];
+    const shan = C('shan', 'heart', 2), sha = C('sha', 'spade', 7);
+    p.hand = [shan];
+    g.handler = async () => ({ cardId: shan.id, as: 'shan' });
+    await g.askForShan(p, {});
+    p.hand = [sha];
+    g.handler = async () => ({ cardId: sha.id, as: 'sha' });
+    await g.askForSha(p, {});
+    const rs = (g.recent || []).filter((r) => r.kind === 'respond');
+    const s1 = rs.find((r) => r.card === 'shan'), s2 = rs.find((r) => r.card === 'sha');
+    t('T324', '响应闪/杀各推一条 respond（性别/技能正确）',
+      rs.length === 2 && !!s1 && s1.gender === p.gender && s1.skill === null && !!s2 && s2.gender === p.gender && s2.skill === null,
+      'respond=' + JSON.stringify(rs));
+  }
+  // T325 丈八蛇矛两张手牌当【杀】：按 res.as 推 respond('sha') 一次
+  {
+    const g = voiceGame([{ gid: 46 }, { name: '甲' }]);
+    const p = g.players[0];
+    p.equips.weapon = C('zhangba', 'spade', 12);
+    const a = C('tao', 'heart', 3), b = C('shan', 'diamond', 2);
+    p.hand = [a, b];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'sha')
+      ? (req.options || []).find((o) => o.skill === 'zhangba') : null;
+    await g.askForSha(p, {});
+    const rs = (g.recent || []).filter((r) => r.kind === 'respond');
+    t('T325', '丈八两张当杀按【杀】推 respond 一次',
+      rs.length === 1 && rs[0].card === 'sha' && rs[0].skill === 'zhangba',
+      'respond=' + JSON.stringify(rs));
+  }
+  // T326 酒自救：rescue save 带物理牌名 jiu；askForPeach 不另推 respond（同一次只播一次）
+  {
+    const g = game([{ name: '甲', skills: [] }]);
+    const p = g.players[0];
+    p.hp = 0;
+    const jiu = C('jiu', 'spade', 9);
+    p.hand = [jiu];
+    g.currentSeat = 0;
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'tao')
+      ? (req.options || []).find((o) => o.cardId === jiu.id) : null;
+    await g.dying(p);
+    const save = lastRescueSave(g);
+    const rs = (g.recent || []).filter((r) => r.kind === 'respond');
+    t('T326', '酒自救 rescue save 带 jiu 且无重复 respond',
+      !!save && save.card === 'jiu' && save.skill === null && rs.length === 0,
+      'rescue=' + JSON.stringify(save) + ' respond=' + JSON.stringify(rs));
+  }
+  // T327 倾国当闪：只推一条 respond（不再叠加 pushResponseCard 的 use）
+  {
+    const g = voiceGame([{ gid: 1 }, { name: '甲' }]);
+    const p = g.players[0];
+    p.secondGeneral = realGeneralById(21);
+    p.skills = ['rende', 'qingguo'];
+    const black = C('sha', 'spade', 7);
+    p.hand = [black];
+    g.handler = async (pl, req) => (req.type === 'response' && req.need === 'shan')
+      ? (req.options || []).find((o) => o.skill === 'qingguo') : null;
+    await g.askForShan(p, {});
+    const rs = (g.recent || []).filter((r) => (r.kind === 'respond' || r.kind === 'use') && r.card === 'shan');
+    t('T327', '倾国当闪只推一条 respond（无重复 use）',
+      rs.length === 1 && rs[0].kind === 'respond' && rs[0].skill === 'qingguo',
+      '事件=' + JSON.stringify(rs));
+  }
+  // T328 蛊惑响应：按声明的牌名（need）推一次 respond；质疑结算不重复
+  {
+    const g = game([{ name: '于吉', skills: ['guhuo'] }, { name: '甲', skills: [] }]);
+    const p = g.players[0], q = g.players[1];
+    const heartShan = C('shan', 'heart', 2);
+    p.hand = [heartShan];
+    g.handler = async (pl, req) => {
+      if (pl.seat === q.seat && req.type === 'chooseOption' && /质疑/.test(req.reason || '')) return 'yes';
+      return null;
+    };
+    const ok = await g.guhuoResponse(p, { cardId: heartShan.id }, 'shan');
+    const rs = (g.recent || []).filter((r) => r.kind === 'respond');
+    t('T328', '蛊惑响应按声明牌名推一条 respond',
+      ok === true && rs.length === 1 && rs[0].card === 'shan' && rs[0].skill === 'guhuo',
+      'ok=' + ok + ' respond=' + JSON.stringify(rs));
+  }
+
+  /* ================= 剩余 20 行技能语音（1.1.0 复核5 X3） ================= */
+  // V14 英姿：摸牌阶段多摸一张
+  {
+    const g = voiceGame([{ gid: 12 }, { name: '甲' }]);
+    const p = g.players[0];
+    g.deck = [C('tao', 'heart', 2), C('tao', 'heart', 3), C('tao', 'heart', 4), C('tao', 'heart', 5)];
+    g.handler = async () => null;
+    await g.phaseDraw(p);
+    checkVoice('V14', g, '英姿', p, '英姿摸牌阶段');
+  }
+  // V15 狂骨：造成伤害后回复 1 点
+  {
+    const g = voiceGame([{ gid: 27 }, { name: '甲' }]);
+    const p = g.players[0], q = g.players[1];
+    p.hp = 3;
+    g.handler = async () => null;
+    await g.afterDamage(p, q, 1, C('sha', 'spade', 7));
+    checkVoice('V15', g, '狂骨', p, '狂骨造成伤害后回血');
+    t('V15h', '狂骨实际回复 1 点体力', p.hp === 4, 'hp=' + p.hp + '（应 4）');
+  }
+  // V16 节命：受伤后选人补牌；2 点伤害同一次结算只播一次
+  {
+    const g = voiceGame([{ gid: 35 }, { name: '甲' }]);
+    const p = g.players[0], src = g.players[1];
+    p.hp = 2;
+    g.deck = [C('tao', 'heart', 2), C('tao', 'heart', 3), C('tao', 'heart', 4), C('tao', 'heart', 5)];
+    g.handler = async (pl, req) => req.type === 'chooseOption' ? 'yes' : (req.type === 'chooseTargets' ? [p.seat] : null);
+    await g.afterDamage(src, p, 1, C('sha', 'spade', 7));
+    checkVoice('V16', g, '节命', p, '节命受伤后选人补牌');
+    const g2 = voiceGame([{ gid: 35 }, { name: '甲' }]);
+    const p2 = g2.players[0], src2 = g2.players[1];
+    p2.hp = 4; p2.maxHp = 4;
+    g2.deck = [C('tao', 'heart', 2), C('tao', 'heart', 3), C('tao', 'heart', 4), C('tao', 'heart', 5), C('tao', 'heart', 6), C('tao', 'heart', 7)];
+    g2.handler = async (pl, req) => req.type === 'chooseOption' ? 'yes' : (req.type === 'chooseTargets' ? [p2.seat] : null);
+    await g2.afterDamage(src2, p2, 2, C('sha', 'spade', 7));
+    checkVoice('V16b', g2, '节命', p2, '节命 2 点伤害同一次结算只播一次');
+  }
+  // V17 猛进：杀被闪抵消后弃目标一张牌
+  {
+    const g = voiceGame([{ gid: 39 }, { name: '甲' }]);
+    const p = g.players[0], q = g.players[1];
+    const shan = C('shan', 'diamond', 2);
+    q.hand = [shan, C('tao', 'heart', 3)];
+    g.handler = async (pl, req) => {
+      if (req.type === 'response' && req.need === 'shan') return (req.options || []).find((o) => o.cardId === shan.id);
+      if (req.type === 'chooseOption' && /猛进/.test(req.reason || '')) return 'yes';
+      if (req.type === 'chooseCardFrom') return { zone: 'hand' };
+      return null;
+    };
+    await g.resolveSlash(p, C('sha', 'spade', 7), [q]);
+    checkVoice('V17', g, '猛进', p, '猛进杀被闪后弃牌');
+  }
+  // V18 颂威：其他魏势力黑色判定后，曹丕摸一张（语音归属曹丕）
+  {
+    const g = voiceGame([{ gid: 43, role: 'lord' }, { name: '魏甲', kingdom: '魏' }]);
+    const lord = g.players[0], who = g.players[1];
+    g.deck = [C('sha', 'spade', 7)];
+    g.handler = async (pl, req) => req.type === 'chooseOption' ? 'yes' : null;
+    await g.judge(who, '测试判定');
+    checkVoice('V18', g, '颂威', lord, '颂威其他魏黑色判定后曹丕摸牌');
+  }
+  // V19 享乐：成为【杀】目标时触发
+  {
+    const g = voiceGame([{ gid: 53 }, { name: '甲' }]);
+    const tgt = g.players[0], atk = g.players[1];
+    g.handler = async (pl, req) => (req.type === 'chooseOption' && /享乐/.test(req.reason || '')) ? 'skip' : null;
+    await g.resolveSlash(atk, C('sha', 'spade', 7), [tgt]);
+    checkVoice('V19', g, '享乐', tgt, '享乐成为杀目标');
+  }
+  // V20 完杀：持有者回合内有其他角色进入濒死；每次濒死事件一次，自己濒死不播
+  {
+    const g = voiceGame([{ gid: 48 }, { name: '甲' }]);
+    const p = g.players[0], q = g.players[1];
+    g.currentSeat = p.seat;
+    q.hp = 0;
+    g.handler = async () => null;
+    await g.dying(q);
+    checkVoice('V20', g, '完杀', p, '完杀进入濒死每事件一次');
+    const g2 = voiceGame([{ gid: 48 }, { name: '甲' }]);
+    const p2 = g2.players[0];
+    g2.currentSeat = p2.seat;
+    p2.hp = 0;
+    g2.handler = async () => null;
+    await g2.dying(p2);
+    t('V20b', '完杀：自己濒死不播', voiceReports(g2, '完杀').length === 0,
+      '战报=' + (voiceReports(g2, '完杀').map((l) => l.text).join('|') || '无'));
+  }
+  // V21 化身：选择化身技能时播一次
+  {
+    const g = voiceGame([{ gid: 56 }, { name: '甲' }]);
+    const p = g.players[0];
+    g.initHuashen(p);
+    p.marks.huashen.options = [{ general: { id: 9001, name: '测试化身', gender: 'male', kingdom: '群', skills: ['wusheng', 'jizhi'] }, skill: null }];
+    p.marks.huashen.active = 0;
+    g.handler = async (pl, req) => req.type === 'chooseOption' ? 'wusheng' : null;
+    await g.ensureHuashenSkill(p);
+    checkVoice('V21', g, '化身', p, '化身选择技能');
+    t('V21h', '化身实际获得所选技能', p.skills.includes('wusheng'), 'skills=' + JSON.stringify(p.skills));
+  }
+  // V22 肉林：一次杀多个女性目标只播一次
+  {
+    const g = voiceGame([{ gid: 45 }, { name: '甲', gender: 'female' }, { name: '乙', gender: 'female' }]);
+    const p = g.players[0];
+    const q1 = g.players[1], q2 = g.players[2];
+    g.handler = async () => null;
+    await g.resolveSlash(p, C('sha', 'spade', 7), [q1, q2]);
+    checkVoice('V22', g, '肉林', p, '肉林一次杀多目标只播一次');
+  }
+  // V23 暴虐：群势力造成伤害后令董卓判定
+  {
+    const g = voiceGame([{ gid: 45, role: 'lord' }, { name: '群甲', kingdom: '群' }, { name: '乙' }]);
+    const lord = g.players[0], src = g.players[1], tgt = g.players[2];
+    g.deck = [C('sha', 'spade', 7)];
+    g.handler = async (pl, req) => req.type === 'chooseOption' ? 'yes' : null;
+    await g.afterDamage(src, tgt, 1, C('sha', 'spade', 8));
+    checkVoice('V23', g, '暴虐', lord, '暴虐群势力造成伤害后判定');
+  }
+  // V24 祸首：南蛮伤害来源变为孟获，每次使用只播一次
+  {
+    const g = voiceGame([{ gid: 47 }, { name: '甲' }, { name: '乙' }]);
+    const p = g.players[0];
+    const user = g.players[1];
+    const nm = C('nanman', 'spade', 7);
+    user.hand = [nm];
+    g.handler = async () => null;
+    await g.useVirtualCard(user, [nm], 'nanman', null, []);
+    checkVoice('V24', g, '祸首', p, '祸首南蛮伤害来源');
+  }
+  // V25 放逐：受伤后选人摸牌翻面；不再有「被【放逐】」效果行
+  {
+    const g = voiceGame([{ gid: 43 }, { name: '甲' }, { name: '乙' }]);
+    const p = g.players[0], src = g.players[1], tgt = g.players[2];
+    p.hp = 2;
+    g.deck = [C('tao', 'heart', 2)];
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption') return 'yes';
+      if (req.type === 'chooseTargets') return [tgt.seat];
+      return null;
+    };
+    await g.afterDamage(src, p, 1, C('sha', 'spade', 7));
+    checkVoice('V25', g, '放逐', p, '放逐受伤后选人摸牌翻面');
+    const oldRows = (g.logs || []).filter((l) => l.type === 'skill' && /被【放逐】/.test(l.text || ''));
+    t('V25r', '放逐旧效果行已改成「发动【放逐】」', oldRows.length === 0, '旧效果行=' + oldRows.length);
+  }
+  // V26 巨象：其他角色南蛮结算后获得之
+  {
+    const g = voiceGame([{ gid: 46 }, { name: '甲' }, { name: '乙' }]);
+    const r = g.players[0];
+    const user = g.players[1];
+    const nm = C('nanman', 'spade', 7);
+    user.hand = [nm];
+    g.handler = async () => null;
+    await g.useVirtualCard(user, [nm], 'nanman', null, []);
+    checkVoice('V26', g, '巨象', r, '巨象获得南蛮');
+    t('V26h', '巨象实际获得【南蛮入侵】', r.hand.some((c) => c.name === 'nanman'),
+      '祝融手牌=' + r.hand.map((c) => c.name).join(','));
+  }
+  // V27 断肠：死亡时杀死者失去所有技能；改成「发动【断肠】」格式
+  {
+    const g = voiceGame([{ gid: 57 }, { name: '甲' }]);
+    const p = g.players[0], killer = g.players[1];
+    p.role = 'loyalist'; killer.role = 'rebel';
+    g.handler = async () => null;
+    await g.kill(p, killer);
+    checkVoice('V27', g, '断肠', p, '断肠死亡时杀者失去技能');
+    t('V27h', '断肠实际清空杀死者技能', killer.skills.length === 0, 'killer.skills=' + JSON.stringify(killer.skills));
+  }
+  // V28 纯静态技能：真实入口执行后不产生技能战报（空城/马术/帷幕/红颜）
+  {
+    const g1 = voiceGame([{ gid: 4 }, { name: '甲' }]);
+    g1.players[0].hand = [];
+    const tg1 = g1.legalTargetsFor(g1.players[1], 'sha', null, null);
+    const g2 = voiceGame([{ gid: 6 }, { name: '甲' }]);
+    const dist = g2.distance(g2.players[0], g2.players[1]);
+    const g3 = voiceGame([{ gid: 48 }, { name: '甲' }]);
+    const tg3 = g3.legalTargetsFor(g3.players[1], 'juedou', null, [C('juedou', 'spade', 1)]);
+    const g4 = voiceGame([{ gid: 30 }, { name: '甲' }]);
+    const suit = g4.suitOf(g4.players[0], C('sha', 'spade', 7));
+    const staticNames = ['空城', '马术', '帷幕', '红颜'];
+    const anyVoice = (g) => (g.logs || []).some((l) => l.type === 'skill' && staticNames.some((n) => String(l.text).includes('【' + n + '】')));
+    t('V28', '纯静态技能不播（空城/马术/帷幕/红颜）',
+      tg1.indexOf(0) < 0 && dist === 1 && tg3.indexOf(0) < 0 && suit === 'heart' &&
+      !anyVoice(g1) && !anyVoice(g2) && !anyVoice(g3) && !anyVoice(g4),
+      '空城目标=' + JSON.stringify(tg1) + ' 马术距离=' + dist + ' 帷幕黑决斗=' + JSON.stringify(tg3) + ' 红颜黑桃=' + suit);
   }
 
   const pass = results.filter((r) => r.pass).length;

@@ -2158,6 +2158,14 @@
     if (!A || typeof A.hasGeneralSkill !== 'function') return false;
     return A.hasGeneralSkill(info.generalId, info.skillKey) !== false;
   }
+  // 卡牌语音事件（复核5 X2）：kind:'use' / kind:'respond' / rescue save 共用同一规则——
+  // 有技能语音素材时只播技能语音（技能语音由 skill 战报负责），否则按使用者性别播该牌一次。
+  function playCardVoiceEvent(ev, player) {
+    if (!ev || !ev.card) return;
+    const info = ev.skill ? skillVoiceTarget(player, ev.skill) : null;
+    if (info && skillVoiceAvailable(info)) return;
+    sfx('playCard', ev.card, ev.gender || (player && player.gender));
+  }
 
   function showSkillBanner(text) {
     if (!els.skillBanner) return;
@@ -5870,15 +5878,22 @@
       if (ev.kind === 'pindian') { showPindian(ev); continue; }
       if (ev.kind === 'handReveal') { showHandReveal(ev); continue; }
       if (ev.kind === 'wuguEnd') { clearWugu(); continue; }
-      if (ev.kind === 'rescue') { showRescue(ev); continue; }
+      if (ev.kind === 'rescue') {
+        showRescue(ev);
+        // 濒死救人：save 事件带桃/酒的物理牌名；有技能语音（急救/龙胆）时只播技能语音。
+        if (ev.phase === 'save' && ev.card) playCardVoiceEvent(ev, g.players[ev.seat]);
+        continue;
+      }
+      if (ev.kind === 'respond') {
+        // 打出响应（闪/杀/桃/酒、丈八两张当杀、蛊惑声明的牌）：与 use 共用规则，同一次打出只播一次。
+        playCardVoiceEvent(ev, g.players[ev.seat]);
+        continue;
+      }
       if (ev.kind === 'use') {
         // 转化出牌（武圣/龙胆/奇袭/国色……）：有技能语音时只播技能语音；
         // 素材缺失时退回该牌名的卡牌语音，避免彻底没声。
         const evPlayer = g.players[ev.seat];
-        const evInfo = ev.skill ? skillVoiceTarget(evPlayer, ev.skill) : null;
-        if (ev.card !== 'wuxie' && (!evInfo || !skillVoiceAvailable(evInfo))) {
-          sfx('playCard', ev.card, ev.gender || (evPlayer && evPlayer.gender));
-        }
+        if (ev.card !== 'wuxie') playCardVoiceEvent(ev, evPlayer);
         if (ev.card !== 'wuxie') lastTrick = { card: ev.card, seat: ev.seat, targets: (ev.targets || []).slice() };
         if (ev.card === 'tiesuo') chainFx(ev.targets);
         // 借刀杀人：两段指向（人→持刀者→被杀者）已由 submitPlay 的 transientAim 绘制，

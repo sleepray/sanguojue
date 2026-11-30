@@ -635,7 +635,8 @@ const skillLogs = (g, name) => (g.logs || []).filter((l) => l.type === 'skill' &
       ? (req.options || []).find((o) => o.skill === 'qingguo') : null;
     const ok = await g.askForShan(p, {});
     const hits = skillLogs(g, '倾国');
-    const rec = (g.recent || []).filter((r) => r.kind === 'use' && r.card === 'shan').pop();
+    // 复核5 X2：打出响应从 use 改成 respond（同一次 commitResponse 只推一条）
+    const rec = (g.recent || []).filter((r) => r.kind === 'respond' && r.card === 'shan').pop();
     t('S3', '倾国当闪：恰好 1 条技能战报 + recent.skill', ok === true && hits.length === 1 && !!(rec && rec.skill === 'qingguo'),
       `ok=${ok} 命中=${hits.length} recent.skill=${rec && rec.skill}`);
   }

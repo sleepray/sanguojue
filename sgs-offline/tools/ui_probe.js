@@ -1046,6 +1046,15 @@ async function probeSkillVoice(page) {
     }), 12000);
     if (!ready) { fail(tag, '8p 演示对局未就绪'); return; }
     await page.evaluate(() => {
+      // 演示局仍在后台推进，其他 AI 的技能语音会混进调用记录；统一清空并暂停节奏。
+      const g = SGS_UI._state().game;
+      g.paused = true;
+      g.players.forEach((p) => {
+        if (p.seat === g.humanSeat) return;
+        p.skills = [];
+        p.hand = [];
+        p.equips = { weapon: null, armor: null, offhorse: null, defhorse: null };
+      });
       window.__voiceCalls = [];
       window.__cardCalls = [];
       const A = window.SGS_AUDIO;
@@ -1057,11 +1066,14 @@ async function probeSkillVoice(page) {
         const idx = window.SGS_AUDIO_INDEX;
         if (!idx) return null;
         const m = idx.generalSkills && idx.generalSkills[String(parseInt(id, 10))];
-        return !!(m && m[key] && m[key].length);
+        const has = !!(m && m[key] && m[key].length);
+        // 记录查询结果与次数：用于区分「真有素材」和「无脑 true」，也便于断言回退路径
+        (window.__hsCalls = window.__hsCalls || []).push({ id: String(parseInt(id, 10)), key: key, has: has });
+        return has;
       };
     });
     const genById = (id) => page.evaluate((gid) => {
-      const all = SGS_DATA.GENERALS.concat(SGS_DATA.EXTRA_GENERALS || [], SGS_DATA.GOD_GENERALS || []);
+      const all = SGS_DATA.GENERALS.concat(SGS_DATA.EXTRA_GENERALS || [], SGS_DATA.GOD_GENERALS || [], SGS_DATA.NEW_DUEL_GENERALS || []);
       const g = all.find((x) => x.id === gid);
       return g ? { id: g.id, name: g.name, label: SGS_DATA.generalLabel(g), skills: g.skills.slice() } : null;
     }, id);
@@ -1076,7 +1088,16 @@ async function probeSkillVoice(page) {
       { name: '庞德马术不借马超', gen: 39, second: null, skills: ['mashu', 'mengjin'], skill: 'mashu', recent: null, want: { id: 39, key: 'mashu' } },
       { name: '界马超马术缺录音回落原版', gen: 303, second: null, skills: ['mashu', 'j_tieji'], skill: 'mashu', recent: null, want: { id: 6, key: 'mashu' } },
       { name: '界黄月英奇才缺录音回落原版', gen: 441, second: null, skills: ['j_jizhi', 'j_qicai'], skill: 'j_qicai', recent: null, want: { id: 7, key: 'qicai' } },
-      { name: '界刘备仁德无索引回落原版', gen: 299, second: null, skills: ['j_rende', 'j_jijiang'], skill: 'j_rende', recent: null, want: { id: 1, key: 'rende' } },
+      // X5 已入库的官方 CDN 录音（2026-11-30）：必须播本条，不再回落 baseGeneral
+      { name: '张角雷击（X5）', gen: 32, second: null, skills: ['leiji', 'guidao', 'huangtian'], skill: 'leiji', recent: null, want: { id: 32, key: 'leiji' } },
+      { name: '于吉蛊惑（X5）', gen: 33, second: null, skills: ['guhuo'], skill: 'guhuo', recent: null, want: { id: 33, key: 'guhuo' } },
+      { name: '神关羽武神（X5）', gen: 201, second: null, skills: ['shen_wushen', 'shen_hun'], skill: 'shen_wushen', recent: null, want: { id: 201, key: 'shen_wushen' } },
+      { name: '神吕布神愤（X5）', gen: 206, second: null, skills: ['shen_kuangbao', 'shen_wumou', 'shen_wuqian', 'shen_shenfen'], skill: 'shen_shenfen', recent: null, want: { id: 206, key: 'shen_shenfen' } },
+      { name: '界刘备仁德播 299 自有录音（X5）', gen: 299, second: null, skills: ['j_rende', 'j_jijiang'], skill: 'j_rende', recent: null, want: { id: 299, key: 'j_rende' } },
+      // 31/205/61 若 audio_index 已补条目则补断言（X5b 工作区已有条目）
+      { name: '周泰不屈（31 条目）', gen: 31, second: null, skills: ['buqu'], skill: 'buqu', recent: null, want: { id: 31, key: 'buqu' } },
+      { name: '神曹操归心（205 条目）', gen: 205, second: null, skills: ['shen_guixin'], skill: 'shen_guixin', recent: null, want: { id: 205, key: 'shen_guixin' } },
+      { name: '界黄忠烈弓（61 条目）', gen: 61, second: null, skills: ['j_liegong'], skill: 'j_liegong', recent: null, want: { id: 61, key: 'j_liegong' } },
     ];
     for (const cs of cases) {
       const g1 = await genById(cs.gen);
@@ -1094,6 +1115,7 @@ async function probeSkillVoice(page) {
         g.recent.length = 0;
         window.__voiceCalls.length = 0;
         window.__cardCalls.length = 0;
+        g.emit(); // 让 UI 游标归零：清空后若新事件数与上次长度相同，会被误判为旧事件
         g.announceSkill(me, arg.skill);
         if (arg.recent) g.recent.push(Object.assign({ kind: 'use', seat: me.seat, gender: me.gender }, arg.recent));
         g.emit();
@@ -1157,6 +1179,241 @@ async function scanInternalText(page, label) {
   if (uniq.length) fail('内部文字·' + label, JSON.stringify(uniq.slice(0, 6)));
   else pass('内部文字·' + label, '无包名/角色 id/模式 id/英文单词外露');
   return uniq;
+}
+
+/* ---------------- 响应/救人卡牌语音（复核5 X2） ----------------
+ * 7 条用例都走真实引擎入口（askForShan / askForSha / dying），记录 UI 的 playCard / playGeneral 调用：
+ * 普通闪、普通杀、倾国当闪、桃救、酒自救、急救、缺语音 key 的转化回退。
+ * 修复前：respond / rescue save 事件不存在，UI 不会播这些牌；修复后恰好 1 次。
+ */
+async function probeResponseVoice(page) {
+  const tag = '响应/救人语音';
+  try {
+    await open(page, '?nofx=1&demo=1&freeze=play&mode=8p&seed=2031');
+    const ready = await waitFor(page, () => page.evaluate(() => {
+      const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+      return !!(st && st.game && st.game.started && st.game.players && st.game.players[st.game.humanSeat]);
+    }), 12000);
+    if (!ready) { fail(tag, '8p 演示对局未就绪'); return; }
+    await page.evaluate(() => {
+      // 隔离背景 AI：清空其他玩家技能/手牌并暂停节奏，避免它们的技能语音混入本组断言。
+      const g0 = SGS_UI._state().game;
+      g0.paused = true;
+      // 本组用例直接驱动 dying()；把节奏 pause 置空，避免 paused 时 pause(220) 挂死（结算顺序不变）。
+      g0.pause = async () => {};
+      g0.players.forEach((p) => {
+        if (p.seat === g0.humanSeat) return;
+        p.skills = [];
+        p.hand = [];
+        p.equips = { weapon: null, armor: null, offhorse: null, defhorse: null };
+      });
+      window.__cardCalls = [];
+      window.__voiceCalls = [];
+      window.__hsCalls = [];
+      const A = window.SGS_AUDIO;
+      A.playGeneral = function (id, kind, key) { window.__voiceCalls.push({ id: String(parseInt(id, 10)), kind: kind, key: key }); };
+      A.playCard = function (name, gender) { window.__cardCalls.push({ name: name, gender: gender }); };
+      const origHas = A.hasGeneralSkill ? A.hasGeneralSkill.bind(A) : null;
+      A.hasGeneralSkill = function (id, key) {
+        const has = origHas ? origHas(id, key) : null;
+        (window.__hsCalls = window.__hsCalls || []).push({ id: String(parseInt(id, 10)), key: key, has: has });
+        return has;
+      };
+      const G = () => SGS_UI._state().game;
+      const findGen = (id) => {
+        const all = SGS_DATA.GENERALS.concat(SGS_DATA.EXTRA_GENERALS || [], SGS_DATA.GOD_GENERALS || [], SGS_DATA.NEW_DUEL_GENERALS || []);
+        return all.find((x) => x.id === id) || null;
+      };
+      window.__vt = {
+        reset() {
+          window.__cardCalls.length = 0;
+          window.__voiceCalls.length = 0;
+          window.__hsCalls.length = 0;
+          const g = G();
+          g.logs.length = 0;
+          g.recent.length = 0;
+          g.emit(); // UI 游标归零；否则清空后新事件数与上次相同会被跳过
+        },
+        prep(genId, secondId, skills) {
+          const g = G(), me = g.players[g.humanSeat];
+          me.general = findGen(genId);
+          me.secondGeneral = secondId ? findGen(secondId) : null;
+          me.skills = skills.slice();
+          me.hand = [];
+          me.equips = { weapon: null, armor: null, offhorse: null, defhorse: null };
+          me.flags = {};
+          me.marks = {};
+          me.used = {};
+          me.once = {};
+          me.hp = me.maxHp;
+          me.alive = true;
+          const foe = g.players.find((p) => p.seat !== me.seat);
+          foe.alive = true;
+          foe.hp = foe.maxHp;
+          foe.hand = [];
+          foe.skills = [];
+          foe.flags = {};
+          return { me: me, foe: foe };
+        },
+        result() {
+          const g = G();
+          return {
+            cards: window.__cardCalls.slice(),
+            voices: window.__voiceCalls.slice(),
+            hs: (window.__hsCalls || []).slice(),
+            recent: g.recent.map((e) => ({ kind: e.kind, card: e.card, skill: e.skill, phase: e.phase, seat: e.seat })),
+          };
+        },
+      };
+    });
+
+    const cases = [
+      {
+        name: '普通闪响应杀', run: async () => {
+          const vt = window.__vt, g = SGS_UI._state().game;
+          vt.reset();
+          const env = vt.prep(1, null, ['rende']), me = env.me, foe = env.foe;
+          const shan = g.makeCard('shan', 'diamond', 2, 991001);
+          me.hand = [shan];
+          g.ask = async () => ({ cardId: shan.id, as: 'shan', skill: null });
+          await g.askForShan(me, { source: foe, card: g.makeCard('sha', 'spade', 7, 991002), reason: '响应【杀】' });
+          return vt.result();
+        },
+      },
+      {
+        name: '普通杀响应决斗', run: async () => {
+          const vt = window.__vt, g = SGS_UI._state().game;
+          vt.reset();
+          const env = vt.prep(1, null, ['rende']), me = env.me, foe = env.foe;
+          const sha = g.makeCard('sha', 'spade', 8, 991003);
+          me.hand = [sha];
+          g.ask = async () => ({ cardId: sha.id, as: 'sha', skill: null });
+          await g.askForSha(me, { reason: '【决斗】：打出一张【杀】', opponent: foe.seat });
+          return vt.result();
+        },
+      },
+      {
+        name: '倾国当闪（副将甄姬）', run: async () => {
+          const vt = window.__vt, g = SGS_UI._state().game;
+          vt.reset();
+          const env = vt.prep(1, 21, ['rende', 'qingguo']), me = env.me, foe = env.foe;
+          const black = g.makeCard('sha', 'spade', 9, 991004);
+          me.hand = [black];
+          g.ask = async () => ({ cardId: black.id, as: 'shan', skill: 'qingguo' });
+          await g.askForShan(me, { source: foe, card: g.makeCard('sha', 'spade', 10, 991005), reason: '响应【杀】' });
+          return vt.result();
+        },
+      },
+      {
+        name: '桃救濒死队友', run: async () => {
+          const vt = window.__vt, g = SGS_UI._state().game;
+          vt.reset();
+          const env = vt.prep(1, null, ['rende']), me = env.me, foe = env.foe;
+          const tao = g.makeCard('tao', 'heart', 3, 991006);
+          me.hand = [tao];
+          foe.hp = 0;
+          g.currentSeat = me.seat;
+          g.ask = async (p, req) => (req.type === 'response' && req.need === 'tao' && p.seat === me.seat)
+            ? { cardId: tao.id, as: 'tao', skill: null } : null;
+          await g.dying(foe);
+          return vt.result();
+        },
+      },
+      {
+        name: '酒自救', run: async () => {
+          const vt = window.__vt, g = SGS_UI._state().game;
+          vt.reset();
+          const env = vt.prep(1, null, ['rende']), me = env.me, foe = env.foe;
+          const jiu = g.makeCard('jiu', 'spade', 9, 991007);
+          me.hand = [jiu];
+          me.hp = 0;
+          g.currentSeat = foe.seat;
+          g.ask = async (p, req) => (req.type === 'response' && req.need === 'tao' && p.seat === me.seat)
+            ? { cardId: jiu.id, as: 'tao', skill: null } : null;
+          await g.dying(me);
+          return vt.result();
+        },
+      },
+      {
+        name: '急救救人', run: async () => {
+          const vt = window.__vt, g = SGS_UI._state().game;
+          vt.reset();
+          const env = vt.prep(22, null, ['jijiu', 'qingnang']), me = env.me, foe = env.foe;
+          const red = g.makeCard('sha', 'heart', 10, 991008);
+          me.hand = [red];
+          foe.hp = 0;
+          g.currentSeat = foe.seat;
+          g.ask = async (p, req) => (req.type === 'response' && req.need === 'tao' && p.seat === me.seat)
+            ? (req.options || []).find((o) => o.skill === 'jijiu') : null;
+          await g.dying(foe);
+          return vt.result();
+        },
+      },
+      {
+        name: '缺语音 key 的转化打出（7004 司马昭 筹伐）', run: async () => {
+          const vt = window.__vt, g = SGS_UI._state().game;
+          vt.reset();
+          const env = vt.prep(7004, null, ['j_choufa']), me = env.me;
+          me.marks.choufaType = 'basic';
+          const trick = g.makeCard('juedou', 'spade', 7, 991009);
+          me.hand = [trick];
+          g.ask = async () => ({ cardId: trick.id, as: 'sha', skill: 'j_choufa' });
+          await g.askForSha(me, { reason: '筹伐：视为使用【杀】' });
+          return vt.result();
+        },
+      },
+    ];
+    for (const cs of cases) {
+      const r = await page.evaluate(cs.run);
+      await sleep(120);
+      const cards = r.cards || [];
+      const voices = (r.voices || []).filter((v) => v.kind === 'skill');
+      const recent = r.recent || [];
+      if (cs.name === '普通闪响应杀') {
+        const n = cards.filter((c) => c.name === 'shan').length;
+        const ev = recent.filter((e) => e.kind === 'respond' && e.card === 'shan' && e.skill === null);
+        if (n === 1 && ev.length === 1) pass(tag + ' ' + cs.name, 'playCard(shan)=1, respond=1');
+        else fail(tag + ' ' + cs.name, JSON.stringify({ shanCalls: n, respond: ev.length, cards, recent }));
+      } else if (cs.name === '普通杀响应决斗') {
+        const n = cards.filter((c) => c.name === 'sha').length;
+        const ev = recent.filter((e) => e.kind === 'respond' && e.card === 'sha' && e.skill === null);
+        if (n === 1 && ev.length === 1) pass(tag + ' ' + cs.name, 'playCard(sha)=1, respond=1');
+        else fail(tag + ' ' + cs.name, JSON.stringify({ shaCalls: n, respond: ev.length, cards, recent }));
+      } else if (cs.name === '倾国当闪（副将甄姬）') {
+        const voice = voices.filter((v) => v.id === '21' && v.key === 'qingguo');
+        const shanCalls = cards.filter((c) => c.name === 'shan').length;
+        const ev = recent.filter((e) => e.kind === 'respond' && e.card === 'shan' && e.skill === 'qingguo');
+        if (voice.length === 1 && shanCalls === 0 && ev.length === 1) pass(tag + ' ' + cs.name, 'playGeneral(21,qingguo)=1, 无 shan');
+        else fail(tag + ' ' + cs.name, JSON.stringify({ voice: voice.length, shanCalls, respond: ev.length, cards, recent }));
+      } else if (cs.name === '桃救濒死队友') {
+        const n = cards.filter((c) => c.name === 'tao').length;
+        const save = recent.filter((e) => e.kind === 'rescue' && e.phase === 'save' && e.card === 'tao');
+        if (n === 1 && save.length === 1) pass(tag + ' ' + cs.name, 'playCard(tao)=1, rescue save 带 tao');
+        else fail(tag + ' ' + cs.name, JSON.stringify({ taoCalls: n, rescue: save.length, cards, recent }));
+      } else if (cs.name === '酒自救') {
+        const n = cards.filter((c) => c.name === 'jiu').length;
+        const save = recent.filter((e) => e.kind === 'rescue' && e.phase === 'save' && e.card === 'jiu');
+        const doubleTao = cards.filter((c) => c.name === 'tao').length;
+        if (n === 1 && save.length === 1 && doubleTao === 0) pass(tag + ' ' + cs.name, 'playCard(jiu)=1, 无 tao 叠音');
+        else fail(tag + ' ' + cs.name, JSON.stringify({ jiuCalls: n, taoCalls: doubleTao, rescue: save.length, cards, recent }));
+      } else if (cs.name === '急救救人') {
+        const voice = voices.filter((v) => v.id === '22' && v.key === 'jijiu');
+        const cardVoice = cards.filter((c) => c.name === 'sha').length;
+        const save = recent.filter((e) => e.kind === 'rescue' && e.phase === 'save' && e.skill === 'jijiu');
+        if (voice.length === 1 && cardVoice === 0 && save.length === 1) pass(tag + ' ' + cs.name, 'playGeneral(22,jijiu)=1, 无 sha 卡牌语音');
+        else fail(tag + ' ' + cs.name, JSON.stringify({ voice: voice.length, cardVoice, rescue: save.length, cards, recent }));
+      } else if (cs.name.indexOf('7004') >= 0) {
+        const n = cards.filter((c) => c.name === 'sha').length;
+        const hs = (r.hs || []).filter((x) => x.id === '7004' && x.key === 'j_choufa');
+        const ev = recent.filter((e) => e.kind === 'respond' && e.card === 'sha' && e.skill === 'j_choufa');
+        const noVoice = hs.length >= 1 && hs.every((x) => x.has === false);
+        if (n === 1 && noVoice && ev.length === 1) pass(tag + ' ' + cs.name, 'playCard(sha)=1（7004/j_choufa 无素材回落）');
+        else fail(tag + ' ' + cs.name, JSON.stringify({ shaCalls: n, hs, respond: ev.length, cards, recent }));
+      }
+    }
+  } catch (e) {
+    fail(tag, e && e.message ? e.message : String(e));
+  }
 }
 
 async function probeInternalText(page) {
@@ -1392,7 +1649,7 @@ async function probeButtonsAndPick(page) {
     }
 
     if (args.floatCheck) { await probeFloat(page); const p = results.filter(r => r.level === 'PASS').length; const f = results.filter(r => r.level === 'FAIL').length; console.log('FLOAT_SUMMARY', JSON.stringify({ PASS: p, FAIL: f, results })); await browser.close(); process.exit(f ? 1 : 0); }
-    if (args.voiceCheck) { await probeSkillVoice(page); const p = results.filter(r => r.level === 'PASS').length; const f = results.filter(r => r.level === 'FAIL').length; console.log('VOICE_SUMMARY', JSON.stringify({ PASS: p, FAIL: f, results })); await browser.close(); process.exit(f ? 1 : 0); }
+    if (args.voiceCheck) { await probeSkillVoice(page); await probeResponseVoice(page); const p = results.filter(r => r.level === 'PASS').length; const f = results.filter(r => r.level === 'FAIL').length; console.log('VOICE_SUMMARY', JSON.stringify({ PASS: p, FAIL: f, results })); await browser.close(); process.exit(f ? 1 : 0); }
     await probeBack(page);
     await probePause(page);
     await probeMute(page);
@@ -1405,6 +1662,7 @@ async function probeButtonsAndPick(page) {
     await probeButtonsAndPick(page);
     await probeFireReveal(page);
     await probeSkillVoice(page);
+    await probeResponseVoice(page);
     await probeInternalText(page);
 
     const p = results.filter((r) => r.level === 'PASS').length;

@@ -356,12 +356,20 @@
       if (!owners.length || !cards || !cards.length) return false;
       for (const q of owners) {
         for (const c of cards) { q.hand.push(c); this.afterCardGain(q, [c]); }
-        this.log(`【巨象】${this.nameOf(q)} 获得【南蛮入侵】`, 'skill');
+        this.announceSkill(q, '巨象', '，获得【南蛮入侵】');
       }
       return true;
     },
 
     async resolveVirtualCard(p, vc, targets, act) {
+      // 祸首：其他角色使用【南蛮入侵】指定目标后，孟获代替其成为伤害来源（锁定技，每次使用播一次）
+      if (vc.name === 'nanman' && !vc._huoshouAnnounced) {
+        const huoshou = this.alivePlayers.find((q) => q.skills.includes('huoshou') && !(q.flags && q.flags.noSkills));
+        if (huoshou) {
+          vc._huoshouAnnounced = true;
+          this.announceSkill(huoshou, '祸首', '，代替【南蛮入侵】的伤害来源');
+        }
+      }
       // 谦逊（陆逊 Po）：其他角色的普通锦囊以你为唯一目标并生效时
       if (vc && vc.type === 'trick' && vc.name !== 'wuxie' && Array.isArray(targets) && targets.length === 1) {
         const qt = targets[0];
@@ -708,8 +716,9 @@
             this.drawCards(p, 1, '雌雄双股剑');
           }
         }
-        // 享乐
+        // 享乐：成为【杀】目标后立即触发一次（官方台词在成为目标时播放）
         if (!target.flags.noSkills && target.skills.includes('xiangle')) {
+          this.announceSkill(target, '享乐', `：${this.nameOf(p)} 需弃置一张基本牌，否则此【杀】无效`);
           const basic = p.hand.filter((c) => c.type === 'basic');
           const r = await this.ask(p, {
             type: 'chooseOption', player: p, reason: `【享乐】：是否弃置一张基本牌？否则此【杀】对 ${this.nameOf(target)} 无效`,
@@ -751,7 +760,15 @@
         if (!noShan) {
           let need = (p.skills.includes('wushuang') ? 2 : 1);
           if (p.skills.includes('wushuang')) this.announceSkill(p, '无双', '：需要两张【闪】才能抵消');
-          if ((target.skills.includes('rourin') && p.gender === 'female') || (p.skills.includes('rourin') && target.gender === 'female')) need = 2;
+          if ((target.skills.includes('rourin') && p.gender === 'female') || (p.skills.includes('rourin') && target.gender === 'female')) {
+            need = 2;
+            const rourinOwner = (target.skills.includes('rourin') && p.gender === 'female') ? target : p;
+            vc._rourinAnnounced = vc._rourinAnnounced || new Set();
+            if (!vc._rourinAnnounced.has(rourinOwner.seat)) {
+              vc._rourinAnnounced.add(rourinOwner.seat);
+              this.announceSkill(rourinOwner, '肉林', `：${this.nameOf(p)} 与 ${this.nameOf(target)} 的【杀】需两张【闪】`);
+            }
+          }
           dodged = true;
           for (let i = 0; i < need; i++) {
             const ok = await this.askForShan(target, { source: p, card: vc, ignoreArmor, reason: `对 ${this.nameOf(p)} 的【杀】使用【闪】${need > 1 ? `（${i + 1}/${need}）` : ''}` });
@@ -768,6 +785,7 @@
           if (p.skills.includes('mengjin') && this.ownCardsOf(target).length) {
             const r = await this.askOption(p, '是否发动【猛进】弃置目标一张牌？', ['yes', 'no'], ['发动', '放弃']);
             if (r === 'yes') {
+              this.announceSkill(p, '猛进', `，弃置 ${this.nameOf(target)} 一张牌`);
               const equipBefore = Object.values(target.equips).filter(Boolean);
               const handBefore = target.hand.length;
               const c = await this.pickCardFrom(target, p, { zones: ['hand', 'equip'], reason: '猛进：弃置一张牌' });
@@ -1111,7 +1129,16 @@
       return null;
     },
 
-    // 响应牌也写出牌事件，UI 才会播卡牌语音；skill 非空表示这是一次技能转化打出
+    // 响应牌语音事件（复核5 X2）：commitResponse 打出【闪】/【杀】/【桃】等后推一次。
+    // UI 与 kind:'use' 共用规则：有技能语音素材时只播技能语音，否则按使用者性别播该牌一次。
+    // 注意：濒死救人（askForPeach）不推 respond，统一由 rescue save 事件播，避免同一张牌叠两条语音。
+    pushRespondEvent(p, card, skill) {
+      if (!p || !card) return;
+      this.recent.push({ kind: 'respond', seat: p.seat, card, gender: p.gender, skill: skill || null });
+      if (this.recent.length > 200) this.recent.shift();
+    },
+
+    // 非 commitResponse 路径的响应牌（八卦阵/八阵视为使用闪）：仍用 use 事件，UI 会播卡牌/技能语音
     pushResponseCard(p, name, skill) {
       if (!p || !name) return;
       this.recent.push({ kind: 'use', seat: p.seat, card: name, targets: [], gender: p.gender, skill: skill || null });
@@ -1145,7 +1172,7 @@
         const helpers = this.alivePlayers.filter((q) => q.seat !== target.seat && q.kingdom === '魏');
         for (const h of helpers) {
           const card = await this.askForNamedCard(h, 'shan', `主公 ${this.nameOf(target)} 需要【闪】，是否替其打出？`);
-          if (card) { this.pushResponseCard(h, 'shan', card.skill); this.announceSkill(target, '护驾', `，${this.nameOf(h)} 打出【闪】`); await this.hujiaReward(h); return true; }
+          if (card) { this.announceSkill(target, '护驾', `，${this.nameOf(h)} 打出【闪】`); await this.hujiaReward(h); return true; }
         }
       }
       const opts = this.shanOptions(target);
@@ -1156,7 +1183,6 @@
       if (res.skill === 'guhuo') return await this.guhuoResponse(target, res, 'shan');
       const fromHand = !!(playedCard && target.hand.some((c) => c.id === playedCard.id));
       const ok = await this.commitResponse(target, res);
-      if (ok) this.pushResponseCard(target, 'shan', res.skill);
       if (ok && fromHand) await this.yajiaoTrigger(target, playedCard);
       if (ok) await this.hujiaReward(target);
       if (ok && res.skill && /longdan/.test(res.skill)) await this.chongzhenGain(target, ctx.source);
@@ -1189,7 +1215,6 @@
           const pc = ar && ar.cardId != null ? this.findCard(a, ar.cardId) : null;
           const jijiangOk = !!(ar && ar.cardId != null && await this.commitResponse(a, ar));
           if (jijiangOk) {
-            this.pushResponseCard(a, 'sha', ar.skill);
             this.announceSkill(p, '激将', `，${this.nameOf(a)} 打出【杀】`);
             await this.jijiangReward(a);
             if (pc) await this.yajiaoTrigger(a, pc);
@@ -1212,7 +1237,6 @@
       const nature = asName === 'huosha' ? 'fire' : (asName === 'leisha' ? 'thunder' : 'normal');
       const fromHand = !!(played && p.hand.some((c) => c.id === played.id));
       const ok = await this.commitResponse(p, res);
-      if (ok) this.pushResponseCard(p, asName, res.skill);
       if (ok) await this.jijiangReward(p);
       if (ok && fromHand) await this.yajiaoTrigger(p, played);
       if (ok) await this.hujiaReward(p);
@@ -1262,6 +1286,9 @@
       // 技能播报：龙胆/倾国/武圣当闪/杀打出、急救/龙胆酒当桃等所有带 skill 的响应
       if (res.skill) this.announceSkill(p, res.skill);
       const asName = res.as || c.name;
+      // 响应语音事件：同一次 commitResponse 只推一次；res.as 优先（丈八两张当杀按【杀】），物理牌名兜底。
+      // 濒死救人由 askForPeach 置 suppressRespondVoice，改由 rescue save 事件播（见 game.js dying）。
+      if (!res.suppressRespondVoice) this.pushRespondEvent(p, asName, res.skill);
       if (asName === 'sha' || ['sha', 'huosha', 'leisha'].includes(c.name)) p.slashCount = (p.slashCount || 0) + 1;
       this.log(`${this.nameOf(p)} 打出 ${used.map((x) => this.cardText(x)).join(' + ')}${res.skill && D.sourceName(res.skill) ? '（' + D.sourceName(res.skill) + '）' : ''}`, 'respond');
       // 统一入口：打出牌（响应杀/闪/桃/酒、借刀/决斗/南蛮等）
@@ -1300,8 +1327,9 @@
       if (!resolve) { this.toDiscard([phys]); return false; }
       this.toDiscard([phys]);
       this.log(`${this.nameOf(p)} 蛊惑声明的【${CARDS[dn] ? CARDS[dn].name : dn}】生效`, 'skill');
-      if (need === 'shan') this.pushResponseCard(p, 'shan', 'guhuo');
-      else this.pushResponseCard(p, 'sha', 'guhuo');
+      // 蛊惑按声明的牌名推一次响应语音事件（质疑结算不重复）
+      this.pushRespondEvent(p, need, 'guhuo');
+      this.emit();
       await this.fireHook('cardPlayed', p, { name: dn, card: phys, skill: 'guhuo', virtual: true, suit: phys.suit, color: phys.color });
       return true;
     },
@@ -1338,10 +1366,11 @@
       if (!res || res.cardId == null) return null;
       const played = this.findCard(healer, res.cardId);
       const fromHand = !!(played && healer.hand.some((c) => c.id === played.id));
+      // 救人语音统一由 rescue save 事件播（带 card/skill），commitResponse 不再推 respond，避免叠音
+      res.suppressRespondVoice = true;
       const ok = await this.commitResponse(healer, res);
-      if (ok) this.pushResponseCard(healer, played ? played.name : 'tao', res.skill);
       if (ok && fromHand) await this.yajiaoTrigger(healer, played);
-      return ok ? { cardId: res.cardId, usedName: played ? played.name : null } : null;
+      return ok ? { cardId: res.cardId, usedName: played ? played.name : null, skill: res.skill || null } : null;
     },
 
     // 涯角（赵云 Po）：回合外使用/打出手牌时，展示牌堆顶并比对类型

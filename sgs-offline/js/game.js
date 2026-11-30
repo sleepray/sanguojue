@@ -1337,7 +1337,7 @@
       // 原版欢乐33：首轮一号位摸牌 1 张，其他位置摸牌 2 张
       if (this.mode === '3v3' && p.seat === 0 && this.turnCount <= this.players.length) n = 1;
       if (this.mode === '1v1' && p.seat === 0 && !p.duelFirstDraw) { n = Math.max(0, n - 1); p.duelFirstDraw = true; this.log('1 号位首轮摸牌 -1', 'info'); }
-      if (p.skills.includes('yingzi') || p.skills.includes('j_yingzi')) n += 1;
+      if (p.skills.includes('yingzi') || p.skills.includes('j_yingzi')) { n += 1; this.announceSkill(p, '英姿', '，多摸一张牌'); }
       if (p.skills.includes('luoyi')) {
         const res = await this.ask(p, {
           type: 'chooseOption', player: p, reason: '是否发动【裸衣】？少摸一张牌，本回合你的【杀】和【决斗】伤害 +1',
@@ -1579,7 +1579,10 @@
       const songweiLord = this.lord;
       if (songweiLord && songweiLord.alive && !songweiLord.flags.noSkills && songweiLord.skills.includes('songwei') && who.alive && who.kingdom === '魏' && who.seat !== songweiLord.seat && card.color === 'black') {
         const r = await this.askOption(who, `【颂威】：是否令主公 ${this.nameOf(songweiLord)} 摸一张牌？`, ['yes', 'no'], ['发动', '放弃']);
-        if (r === 'yes') this.drawCards(songweiLord, 1, '颂威');
+        if (r === 'yes') {
+          this.drawCards(songweiLord, 1, '颂威');
+          this.announceSkill(songweiLord, '颂威', `，因 ${this.nameOf(who)} 的黑色判定摸一张牌`);
+        }
       }
       await this.fireHook('judge', who, card, reason);
       // 天妒
@@ -1866,6 +1869,7 @@
       // 狂骨：伤害来源对距离 1 内角色造成伤害后回复 1 点
       if (source && source.alive && !source.flags.noSkills && source.skills.includes('kuanggu') && this.distance(source, target) <= 1) {
         await this.recover(source, 1, source, '狂骨');
+        this.announceSkill(source, '狂骨', '，回复 1 点体力');
       }
       // 趫猛（公孙瓒）：使用【杀】造成伤害后，可弃置目标区域里的一张牌；若为坐骑牌则获得之
       if (source && source.alive && target.alive && source.skills.includes('qiaomeng') && card && ['sha', 'huosha', 'leisha'].includes(card.name)) {
@@ -1969,6 +1973,7 @@
       if (source && source.alive && !source.flags.noSkills && source.kingdom === '群' && blord && blord.alive && blord.skills.includes('baonue') && blord.seat !== source.seat) {
         const r = await this.askOption(source, '【暴虐】：是否令主公董卓判定，若为黑桃则其回复 1 点体力？', ['yes', 'no'], ['发动', '放弃']);
         if (r === 'yes') {
+          this.announceSkill(blord, '暴虐', `，令 ${this.nameOf(blord)} 判定`);
           const j = await this.judge(blord, '暴虐');
           if (j.card.suit === 'spade') await this.recover(blord, 1, blord, '暴虐');
         }
@@ -2149,6 +2154,13 @@
 
     async dying(p, source) {
       if (!p.alive || p.hp > 0) return;
+      // 完杀：锁定技，持有者回合内有其他角色进入濒死状态时播一次（每次濒死事件只播一次）
+      {
+        const cur = this.players[this.currentSeat];
+        if (cur && cur.alive && cur.seat !== p.seat && !cur.flags.noSkills && cur.skills.includes('wansha')) {
+          this.announceSkill(cur, '完杀', `：${this.nameOf(p)} 进入濒死状态`);
+        }
+      }
       await this.fireHook('dying', p, source);
       // 涅槃（限定技）：只有实际发动才消耗，选择“不发动”不消耗
       if (p.skills.includes('niepan') && !p.once.niepan) {
@@ -2208,7 +2220,8 @@
           if (this.recent.length > 200) this.recent.shift();
           this.emit();
           const peach = await this.askForPeach(q, p);
-          this.recent.push({ kind: 'rescue', seat: q.seat, dyingSeat: p.seat, phase: peach ? 'save' : 'pass' });
+          this.recent.push({ kind: 'rescue', seat: q.seat, dyingSeat: p.seat, phase: peach ? 'save' : 'pass',
+            card: peach ? peach.usedName : null, skill: peach ? (peach.skill || null) : null });
           if (this.recent.length > 200) this.recent.shift();
           this.emit();
           if (!peach) await this.pause(220);

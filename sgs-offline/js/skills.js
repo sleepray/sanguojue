@@ -1544,9 +1544,11 @@
       }
       if (has(p, 'jieming')) {
         const points = Math.max(1, Number(amount) || 1);
+        let jiemingAnnounced = false; // 同一次伤害结算只播一次（2 点伤害触发两次也不刷屏）
         for (let i = 0; i < points && p.alive; i++) {
           const r = await this.askOption(p, '【节命】：是否令一名角色将手牌补至体力上限？', ['yes', 'no'], ['发动', '放弃']);
           if (r !== 'yes') break;
+          if (!jiemingAnnounced) { jiemingAnnounced = true; this.announceSkill(p, '节命', '，令一名角色将手牌补至体力上限'); }
           const sel = await this.ask(p, { type: 'chooseTargets', player: p, reason: '节命：选择一名角色', candidates: this.alivePlayers.map((q) => q.seat), min: 1, max: 1 });
           const t = sel && this.players[sel[0]];
           if (t) { const n = Math.max(0, Math.min(t.maxHp, 5) - t.hand.length); if (n > 0) this.drawCards(t, n, '节命'); }
@@ -1558,7 +1560,12 @@
           const cands = this.alivePlayers.filter((q) => q.seat !== p.seat).map((q) => q.seat);
           const sel = await this.ask(p, { type: 'chooseTargets', player: p, reason: '放逐：选择一名其他角色', candidates: cands, min: 1, max: 1 });
           const t = sel && this.players[sel[0]];
-          if (t) { this.drawCards(t, Math.max(1, p.maxHp - p.hp), '放逐'); t.flipped = true; this.log(`${this.nameOf(t)} 被【放逐】摸牌并翻面`, 'skill'); }
+          if (t) {
+            const n = Math.max(1, p.maxHp - p.hp);
+            this.drawCards(t, n, '放逐');
+            t.flipped = true;
+            this.announceSkill(p, '放逐', `，令 ${this.nameOf(t)} 摸 ${n} 张牌并翻面`);
+          }
         }
       }
       // 新生（左慈）：官方「当你受到 1 点伤害后，你可以随机获得一张新的『化身』牌」
@@ -1597,9 +1604,11 @@
 
     async skillOnDeath(p, data) {
       const killer = data && data.killer;
-      if (has(p, 'duanchang') && killer && killer.seat !== p.seat) {
+      // 已阵亡角色不再满足 has()（要求 alive），死亡时技能直接查 p.skills；
+      // 这也是复核5 前【断肠】从未触发的原因。
+      if (p && p.skills && p.skills.includes('duanchang') && killer && killer.seat !== p.seat) {
         killer.skills = [];
-        this.log(`${this.nameOf(killer)} 因【断肠】失去所有技能`, 'skill');
+        this.announceSkill(p, '断肠', `，${this.nameOf(killer)} 失去所有技能`);
       }
     },
 
@@ -1775,7 +1784,9 @@
       // 性别与势力视为与化身牌相同（如化身女性武将可响应结姻）
       if (cur.general.gender) p.gender = cur.general.gender;
       if (cur.general.kingdom) p.kingdom = cur.general.kingdom;
-      this.log(`${this.nameOf(p)} 化身展示：${cur.general.name}（获得【${SKILLS[chosen].name}】）`, 'skill');
+      // 效果行用 info；语音/横幅只走「发动【化身】」一条，避免 UI 按【获得技能】播成别人的台词
+      this.log(`${this.nameOf(p)} 化身展示：${cur.general.name}（获得【${SKILLS[chosen].name}】）`, 'info');
+      this.announceSkill(p, '化身', `，展示 ${cur.general.name}（获得【${SKILLS[chosen].name}】）`);
       this.emit();
     },
     async applyHuashen(p, idx) {
