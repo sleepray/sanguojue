@@ -14,8 +14,8 @@ android {
         applicationId = "io.sanguoduel.offline"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.1.0-2026.11.28.1"
+        versionCode = 19
+        versionName = "1.1.0-2026.11.30.1"
     }
 
     signingConfigs {
