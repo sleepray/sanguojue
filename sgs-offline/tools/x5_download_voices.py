@@ -579,7 +579,7 @@ def run_ol(args):
         os.makedirs(STAGE, exist_ok=True)
         log("已新建下载目录：%s" % STAGE)
     def sub(gid):
-        return "ol_%03d" % gid
+        return "ol_%d" % gid
 
     heads = []
     records = []
