@@ -113,12 +113,35 @@ CLIPS = [
     (299, "刘备", "阵亡", "death", 0, 176630, "jieliubei01/JieLiuBei_Dead.mp3"),
 ]
 
+# X5b（2026-11-30）：OL 官方 CDN 补录 31 周泰 / 205 神曹操 / 61 界黄忠。
+# OL 的语音前缀与网页版不同，清单单独一份；下载到 sgs_web_voice/ol_<id>/ 下，
+# 保持 CDN 相对路径。字节数由任务书给出，HEAD 逐个复核。
+OL_BASE = "https://web.sanguosha.com/220/h5_2/res/runtime/pc/voice/spell/"
+OL_CLIPS = [
+    (31, "周泰", "不屈", "buqu", 1, 157823, "210zhoutai/1skill1_1.mp3"),
+    (31, "周泰", "不屈", "buqu", 2, 154689, "210zhoutai/1skill1_2.mp3"),
+    (31, "周泰", "奋激", "fenji", 1, 112893, "210zhoutai/1skill2_1.mp3"),
+    (31, "周泰", "奋激", "fenji", 2, 140060, "210zhoutai/1skill2_2.mp3"),
+    (31, "周泰", "阵亡", "death", 0, 198574, "210zhoutai/1dead01.mp3"),
+    (205, "曹操", "归心", "shen_guixin", 1, 141105, "205shencaocao/1skill1_1.mp3"),
+    (205, "曹操", "归心", "shen_guixin", 2, 193350, "205shencaocao/1skill1_2.mp3"),
+    (205, "曹操", "阵亡", "death", 0, 233056, "205shencaocao/1dead01.mp3"),
+    (61, "黄忠", "烈弓", "j_liegong", 1, 170362, "26jiehuangzhong/1skill1_1.mp3"),
+    (61, "黄忠", "烈弓", "j_liegong", 2, 54378, "26jiehuangzhong/1skill1_2.mp3"),
+    (61, "黄忠", "阵亡", "death", 0, 89905, "26jiehuangzhong/1dead01.mp3"),
+]
+OL_EXPECTED_TOTAL = 1646195
+OL_LOG_JSON = os.path.join(ROOT, "out", "audio", "x5b_download_log.json")
+OL_LOG_MD = os.path.join(ROOT, "out", "audio", "x5b_download_log.md")
+
 # 本轮入库的 8 名武将（顺序即索引里的技能序）
 TARGET_IDS = [32, 33, 201, 202, 203, 204, 206, 299]
-GENERAL_NAMES = {32: "张角", 33: "于吉", 201: "关羽", 202: "吕蒙",
-                 203: "周瑜", 204: "诸葛亮", 206: "吕布", 299: "刘备"}
+OL_IDS = [31, 205, 61]
+GENERAL_NAMES = {31: "周泰", 32: "张角", 33: "于吉", 61: "黄忠",
+                 201: "关羽", 202: "吕蒙", 203: "周瑜", 204: "诸葛亮",
+                 205: "曹操", 206: "吕布", 299: "刘备"}
 # 变体（E(...)，有 baseGeneral）id，用于 stats 口径；299 本轮补上独立录音
-VARIANT_IDS = [108, 299] + list(range(300, 321)) + list(range(440, 447))
+VARIANT_IDS = [61, 108, 299] + list(range(300, 321)) + list(range(440, 447))
 
 STATE = {"consecutive_fail": 0, "last_request": 0.0}
 
@@ -170,7 +193,7 @@ def clip_set(gid):
 
 def skill_ordinals():
     order = {}
-    for gid, _name, _cn, key, _seq, _size, _rel in CLIPS:
+    for gid, _name, _cn, key, _seq, _size, _rel in CLIPS + OL_CLIPS:
         if key == "death":
             continue
         if (gid, key) not in order:
@@ -243,9 +266,9 @@ def fetch(url, method):
     return None, {}, None, last_err
 
 
-def head_check(entry):
+def head_check(entry, base=BASE):
     gid, name, cn, key, seq, size, rel = entry
-    url = BASE + rel
+    url = base + rel
     status, headers, _body, err = fetch(url, "HEAD")
     ctype = (headers.get("content-type") or "").split(";")[0].strip().lower()
     length = headers.get("content-length")
@@ -272,10 +295,10 @@ def head_check(entry):
     return rec
 
 
-def download(entry, head):
+def download(entry, head, base=BASE, stage_sub=""):
     gid, name, cn, key, seq, size, rel = entry
-    url = BASE + rel
-    dest = os.path.join(STAGE, rel)
+    url = base + rel
+    dest = os.path.join(STAGE, stage_sub, rel)
     rec = dict(head)
     rec.pop("error", None)
     rec.update({"stagedPath": dest, "status": "pending", "bytes": None,
@@ -335,9 +358,8 @@ def download(entry, head):
     return rec
 
 
-def transcode(entry, rec):
+def transcode(entry, rec, src):
     gid, name, cn, key, seq, size, rel = entry
-    src = os.path.join(STAGE, rel)
     out_name = target_name(entry)
     out_path = os.path.join(OUT_DIR, out_name)
     t = {"file": "general/" + out_name, "status": "pending", "bytes": None,
@@ -383,16 +405,19 @@ def transcode(entry, rec):
     return rec
 
 
-def write_log(records, heads):
-    os.makedirs(os.path.dirname(LOG_JSON), exist_ok=True)
+def write_log(records, heads, log_json=LOG_JSON, log_md=LOG_MD,
+              title="X5 缺失语音下载日志（官方网页版 CDN）", source=BASE,
+              checklist="sgs-缺失语音下载清单.md（46 个 mp3，3,712,209 B）",
+              expected=EXPECTED_TOTAL):
+    os.makedirs(os.path.dirname(log_json), exist_ok=True)
     ok = [r for r in records if r.get("status") in ("ok", "reused", "downloaded")]
     skipped = [r for r in records if r.get("status", "").startswith("skipped")]
     failed = [r for r in records if r.get("status", "").startswith("failed")]
     total_bytes = sum(r.get("bytes") or 0 for r in ok)
     payload = {
         "generated": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "source": BASE,
-        "checklist": "sgs-缺失语音下载清单.md（46 个 mp3，3,712,209 B）",
+        "source": source,
+        "checklist": checklist,
         "downloaded": "2026-11-30",
         "requestPolicy": {"userAgent": UA, "minIntervalSeconds": MIN_INTERVAL,
                           "maxRetries": RETRIES, "retryWaitSeconds": RETRY_WAIT,
@@ -400,27 +425,27 @@ def write_log(records, heads):
                           "pauseSeconds": PAUSE_SECONDS},
         "summary": {"clips": len(records), "ok": len(ok), "skipped": len(skipped),
                     "failed": len(failed), "bytes": total_bytes,
-                    "expectedBytes": EXPECTED_TOTAL,
+                    "expectedBytes": expected,
                     "transcoded": len([r for r in records
                                        if (r.get("transcode") or {}).get("status") == "ok"])},
         "items": records,
         "headOnly": heads,
     }
-    with open(LOG_JSON, "w", encoding="utf-8") as fh:
+    with open(log_json, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
 
-    lines = ["# X5 缺失语音下载日志（官方网页版 CDN）", ""]
+    lines = ["# " + title, ""]
     lines.append("> 由 `tools/x5_download_voices.py` 生成。原始文件不入库，"
                  "只转码后的 `assets/audio/general/*.mp3` 入库。")
     lines.append("")
     lines.append("- 下载日期：2026-11-30")
-    lines.append("- 来源：`%s`" % BASE)
+    lines.append("- 来源：`%s`" % source)
     lines.append("- 限速：每 %.0f 秒最多 1 个请求；失败最多重试 %d 次、间隔 ≥%.0f 秒；"
                  "连续 %d 次连接失败停 %d 秒" % (MIN_INTERVAL, RETRIES, RETRY_WAIT,
                                              PAUSE_AFTER, PAUSE_SECONDS))
     lines.append("- 合计：%d 个文件 / %d B（清单预期 %d B）"
-                 % (len(ok), total_bytes, EXPECTED_TOTAL))
+                 % (len(ok), total_bytes, expected))
     lines.append("")
     lines.append("| 武将 | 技能 | HEAD | 字节 | MD5 | 时长 s | 入库文件 | 转码 |")
     lines.append("|---|---|---|---:|---|---:|---|---|")
@@ -440,7 +465,7 @@ def write_log(records, heads):
                          % (r["generalId"], r["general"], r["skill"],
                             r.get("status"), r.get("error") or ""))
         lines.append("")
-    with open(LOG_MD, "w", encoding="utf-8") as fh:
+    with open(log_md, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))
 
 
@@ -448,14 +473,14 @@ def index_update():
     idx = json.load(open(INDEX, encoding="utf-8"))
     grouped = {}
     skill_order = {}
-    for entry in CLIPS:
+    for entry in CLIPS + OL_CLIPS:
         gid, _name, _cn, key, _seq, _size, _rel = entry
         grouped.setdefault(gid, {}).setdefault(key, []).append("general/" + target_name(entry))
         if key != "death":
             skill_order.setdefault(gid, [])
             if key not in skill_order[gid]:
                 skill_order[gid].append(key)
-    for gid in TARGET_IDS:
+    for gid in TARGET_IDS + OL_IDS:
         node = grouped[gid]
         skill_map = {}
         for key in skill_order.get(gid, []):
@@ -471,7 +496,7 @@ def index_update():
             "skill": skills,
             "death": list(node.get("death") or []),
         }
-    missing = [g for g in idx.get("missingGenerals", []) if g not in (32, 33)]
+    missing = [g for g in idx.get("missingGenerals", []) if g not in (31, 32, 33)]
     idx["missingGenerals"] = missing
 
     stats = idx.setdefault("stats", {})
@@ -499,16 +524,16 @@ def index_update():
         json.dump(idx, fh, ensure_ascii=False, separators=(",", ":"))
         fh.write(";\n")
     log("索引已更新：新增/覆盖 %d 名武将；missingGenerals=%s；"
-        "变体 %d 名 / 技能 clip %d" % (len(TARGET_IDS), missing,
+        "变体 %d 名 / 技能 clip %d" % (len(TARGET_IDS + OL_IDS), missing,
                                     stats["variantGenerals"], stats["variantSkillClips"]))
     return 0
 
 
 def index_verify():
-    """校验索引里 8 名武将的条目：文件存在、非空、时长 > 0.3s。"""
+    """校验索引里 X5/X5b 条目的文件：文件存在、非空、时长 > 0.3s。"""
     idx = json.load(open(INDEX, encoding="utf-8"))
     problems, count = [], 0
-    for gid in TARGET_IDS:
+    for gid in TARGET_IDS + OL_IDS:
         node = idx["generalSkills"].get(str(gid)) or {}
         if not node:
             problems.append("%d 缺 generalSkills" % gid)
@@ -545,12 +570,80 @@ def index_verify():
     return 1 if problems else 0
 
 
+def run_ol(args):
+    """X5b：OL 官方 CDN 补录 31 / 205 / 61。"""
+    total = sum(c[5] for c in OL_CLIPS)
+    if total != OL_EXPECTED_TOTAL:
+        sys.exit("OL 清单字节合计 %d != %d" % (total, OL_EXPECTED_TOTAL))
+    if not os.path.isdir(STAGE):
+        os.makedirs(STAGE, exist_ok=True)
+        log("已新建下载目录：%s" % STAGE)
+    def sub(gid):
+        return "ol_%03d" % gid
+
+    heads = []
+    records = []
+    if not args.transcode_only:
+        log("== X5b OL CDN HEAD 复核 %d 个地址（限速 1 req/s）==" % len(OL_CLIPS))
+        for i, entry in enumerate(OL_CLIPS, 1):
+            rec = head_check(entry, OL_BASE)
+            heads.append(rec)
+            log("[%02d/%02d] %s %s %s  HTTP %s  %s B  %s"
+                % (i, len(OL_CLIPS), rec["generalId"], rec["general"], rec["skill"],
+                   rec["httpStatus"], rec["contentLength"],
+                   "OK" if rec["ok"] else rec.get("error")))
+        total_bytes = sum(h.get("contentLength") or 0 for h in heads if h.get("ok"))
+        log("HEAD 通过 %d/%d，字节合计 %d（清单 %d）"
+            % (len([h for h in heads if h.get("ok")]), len(heads),
+               total_bytes, OL_EXPECTED_TOTAL))
+        denied = [h for h in heads if not h.get("ok")]
+        for h in denied:
+            log("  未通过：%s  %s" % (h["path"], h.get("error")))
+        if args.head_only:
+            write_log([], heads, OL_LOG_JSON, OL_LOG_MD,
+                      "X5b OL 官方 CDN 补录下载日志（31 / 205 / 61）", OL_BASE,
+                      "task-42（OL CDN，11 个 mp3，1,646,195 B）", OL_EXPECTED_TOTAL)
+            return 0 if not denied else 1
+
+    if not args.transcode_only:
+        log("== X5b 下载并校验 ==")
+        for i, (entry, head) in enumerate(zip(OL_CLIPS, heads), 1):
+            log("[%02d/%02d] %s %s %s" % (i, len(OL_CLIPS), entry[0], entry[1], entry[2]))
+            records.append(download(entry, head, OL_BASE, sub(entry[0])))
+    else:
+        for entry in OL_CLIPS:
+            records.append({"generalId": entry[0], "general": entry[1], "skill": entry[2],
+                            "key": entry[3], "seq": entry[4], "path": entry[6],
+                            "url": OL_BASE + entry[6], "httpStatus": None,
+                            "contentLength": None, "expectedBytes": entry[5], "ok": True})
+
+    bad = [r for r in records if not r.get("ok", True)
+           or r.get("status", "").startswith("failed")
+           or r.get("status") == "skipped_head_mismatch"]
+    if bad:
+        log("X5b 下载阶段有 %d 条未通过，仍继续转码已下载文件" % len(bad))
+
+    log("== X5b 转码入库（48 kbps / 22050 Hz / 单声道，不覆盖已有文件）==")
+    for entry, rec in zip(OL_CLIPS, records):
+        src = os.path.join(STAGE, sub(entry[0]), entry[6])
+        if os.path.exists(src):
+            transcode(entry, rec, src)
+    write_log(records, [], OL_LOG_JSON, OL_LOG_MD,
+              "X5b OL 官方 CDN 补录下载日志（31 / 205 / 61）", OL_BASE,
+              "task-42（OL CDN，11 个 mp3，1,646,195 B）", OL_EXPECTED_TOTAL)
+
+    ok = [r for r in records if (r.get("transcode") or {}).get("status") in ("ok", "skipped_exists")]
+    log("X5b 转码完成/已存在：%d/%d" % (len(ok), len(OL_CLIPS)))
+    return 0 if len(ok) == len(OL_CLIPS) else 1
+
+
 def main():
     ap = argparse.ArgumentParser(description="X5 缺失武将语音下载/校验/转码")
     ap.add_argument("--head-only", action="store_true", help="只做 HEAD 复核")
     ap.add_argument("--transcode-only", action="store_true", help="只转码已下载文件")
     ap.add_argument("--index", action="store_true", help="更新 audio_index.json/.js")
     ap.add_argument("--verify", action="store_true", help="只校验索引条目")
+    ap.add_argument("--ol", action="store_true", help="X5b：OL CDN 补录 31/205/61")
     ap.add_argument("--force", action="store_true", help="忽略已有暂存文件重新下载")
     args = ap.parse_args()
 
@@ -565,6 +658,8 @@ def main():
         return index_verify()
     if args.index:
         return index_update()
+    if args.ol:
+        return run_ol(args)
 
     if not (args.head_only or args.transcode_only):
         if os.path.isdir(STAGE):
@@ -623,7 +718,7 @@ def main():
     log("== 转码入库（48 kbps / 22050 Hz / 单声道，不覆盖已有文件）==")
     for entry, rec in zip(CLIPS, records):
         if os.path.exists(os.path.join(STAGE, entry[6])):
-            transcode(entry, rec)
+            transcode(entry, rec, os.path.join(STAGE, entry[6]))
     write_log(records, [])
 
     ok = [r for r in records if (r.get("transcode") or {}).get("status") in ("ok", "skipped_exists")]
