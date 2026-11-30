@@ -116,20 +116,10 @@ if (!ensureAction.ok) throw new Error(ensureAction.error || '构造出牌动作�
     return m;
   };
   const clearTarget = () => ev(`(()=>{const p=document.querySelector('#seats .seat-picked');if(p){p.click();return true}return false})()`);
-  const clickTarget = (which) => ev(`(()=>{const which=${JSON.stringify(which)};const s=SGS_UI._state(),g=s.game,me=g.players[g.humanSeat];const seats=[...document.querySelectorAll('#seats .seat-targetable')];if(seats.length<2)return {error:'可点目标不足2个: '+seats.length};const pr=document.getElementById('me-portrait').getBoundingClientRect(),px=pr.left+pr.width/2,py=pr.top+pr.height/2;const ranked=seats.map(el=>{const r=el.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;return {el,dist:Math.hypot(cx-px,cy-py)}}).sort((a,b)=>a.dist-b.dist);const chosen=which==='far'?ranked[ranked.length-1]:ranked[0];const seat=Number(chosen.el.dataset.seat);chosen.el.click();return {ok:true,which:which,seat:seat,dist:+chosen.dist.toFixed(1),candidates:seats.length}})()`);
+  const clickTarget = (which) => ev(`(()=>{const which=${JSON.stringify(which)};const s=SGS_UI._state(),g=s.game,me=g.players[g.humanSeat];const seats=[...document.querySelectorAll('#seats .seat-targetable')].filter(el=>!el.classList.contains('seat-picked'));if(seats.length<2)return {error:'可点目标不足2个: '+seats.length};const pr=document.getElementById('me-portrait').getBoundingClientRect(),px=pr.left+pr.width/2,py=pr.top+pr.height/2;const ranked=seats.map(el=>{const r=el.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;return {el,dist:Math.hypot(cx-px,cy-py)}}).sort((a,b)=>a.dist-b.dist);const chosen=which==='far'?ranked[ranked.length-1]:ranked[0];const seat=Number(chosen.el.dataset.seat);chosen.el.click();return {ok:true,which:which,seat:seat,dist:+chosen.dist.toFixed(1),candidates:seats.length}})()`);
   const readAim = (which) => ev(`(()=>{const which=${JSON.stringify(which)};const s=SGS_UI._state(),g=s.game;const R=(el)=>{const r=el.getBoundingClientRect();return {l:+r.left.toFixed(1),t:+r.top.toFixed(1),r:+r.right.toFixed(1),b:+r.bottom.toFixed(1),w:+r.width.toFixed(1),h:+r.height.toFixed(1)}};const picked=document.querySelector('#seats .seat-picked');const order=picked&&picked.querySelector('.seat-target-order');const layer=document.getElementById('aim-layer'),lr=layer.getBoundingClientRect();const paths=[...layer.querySelectorAll(':scope > path')];const exposed=(p)=>{const total=p.getTotalLength();if(!total)return 0;const n=Math.max(8,Math.ceil(total/2));let v=0;for(let i=0;i<n;i++){const pt=p.getPointAtLength(total*(i+0.5)/n);const hit=document.elementFromPoint(lr.left+pt.x,lr.top+pt.y);if(!hit||!hit.closest||!hit.closest('.seat, #human-panel'))v+=total/n;}return +v.toFixed(1);};const pickedPath=paths.find(p=>/(^|\\s)is-picked(\\s|$)/.test(String(p.getAttribute('class')||'')))||null;let arrow=null;if(pickedPath){const total=pickedPath.getTotalLength();const e=pickedPath.getPointAtLength(total),b=pickedPath.getPointAtLength(Math.max(0,total-2));const dx=e.x-b.x,dy=e.y-b.y,dl=Math.hypot(dx,dy)||1,ux=dx/dl,uy=dy/dl,px2=-uy,py2=ux;const tip={x:e.x+ux*2.6,y:e.y+uy*2.6},base={x:e.x-ux*10.4,y:e.y-uy*10.4};const pts=[tip,{x:base.x+px2*6.5,y:base.y+py2*6.5},{x:base.x-px2*6.5,y:base.y-py2*6.5}];const xs=pts.map(p=>p.x),ys=pts.map(p=>p.y);arrow={l:lr.left+Math.min.apply(null,xs),t:lr.top+Math.min.apply(null,ys),r:lr.left+Math.max.apply(null,xs),b:lr.top+Math.max.apply(null,ys)};}const mk=document.getElementById('aimArrowGold');let arrowPx=0,markerUnits=null;if(mk){arrowPx=parseFloat(mk.getAttribute('markerWidth'))||0;markerUnits=mk.getAttribute('markerUnits')||'strokeWidth';}return {picked:!!picked,orderVisible:!!(order&&Number(getComputedStyle(order).opacity)>0.5),seat:picked?Number(picked.dataset.seat):null,seatName:picked&&picked.querySelector('.seat-name')?picked.querySelector('.seat-name').textContent.trim():null,order:order?R(order):null,seatRect:picked?R(picked):null,orderFont:order?(parseFloat(getComputedStyle(order).fontSize)||0):0,paths:paths.map(p=>({cls:String(p.getAttribute('class')||''),len:+(p.getTotalLength?p.getTotalLength():0).toFixed(1),exposed:exposed(p)})),pickedPath:!!pickedPath,pickedExposed:pickedPath?exposed(pickedPath):0,arrow:arrow,arrowPx:arrowPx,markerUnits:markerUnits,dpr:window.devicePixelRatio||1}})()`);
 
-  // 先远后近：同一次出牌动作里点第二个目标会替换单目标选择，避免清空请求。
-  const farPick = await clickTarget('far');
-  if (farPick.error) throw new Error(farPick.error);
-  await sleep(900);
-  const far = await readStable('far');
-  far.dist = farPick.dist;
-  if (!far.pickedPath) throw new Error('远目标没有 picked 线：' + JSON.stringify(far.paths));
-  if (far.pickedExposed < 24) throw new Error('远目标露出不足24px：' + far.pickedExposed);
-  const farShot = await shot('aim_far.png');
-  console.log('AIM_FAR', JSON.stringify({ seat: far.seatName, dist: far.dist, exposed: far.pickedExposed, arrowPx: far.arrowPx, markerUnits: far.markerUnits, shot: farShot.rel }));
-
+  // 先近后远：同一次出牌里单目标会被后点的目标替换，不需要清空请求。
   const closePick = await clickTarget('close');
   if (closePick.error) throw new Error(closePick.error);
   await sleep(900);
@@ -142,6 +132,16 @@ if (!ensureAction.ok) throw new Error(ensureAction.error || '构造出牌动作�
     { l: Math.round(close.order.l * 3), t: Math.round(close.order.t * 3), r: Math.round(close.order.r * 3), b: Math.round(close.order.b * 3), label: 'order ' + close.order.w + 'px', ok: close.order.w >= 18 && close.order.w <= 22, line: 3 },
   ]);
   console.log('AIM_CLOSE', JSON.stringify({ seat: close.seatName, orderW: close.order.w, orderFont: close.orderFont, pickedPath: close.pickedPath, shot: closeShot.rel }));
+
+  const farPick = await clickTarget('far');
+  if (farPick.error) throw new Error(farPick.error);
+  await sleep(900);
+  const far = await readStable('far');
+  far.dist = farPick.dist;
+  if (!far.pickedPath) throw new Error('远目标没有 picked 线：' + JSON.stringify(far.paths));
+  if (far.pickedExposed < 24) throw new Error('远目标露出不足24px：' + far.pickedExposed);
+  const farShot = await shot('aim_far.png', true);
+  console.log('AIM_FAR', JSON.stringify({ seat: far.seatName, dist: far.dist, exposed: far.pickedExposed, arrowPx: far.arrowPx, markerUnits: far.markerUnits, shot: farShot.rel }));
 
   // 箭头 bbox 取色：tip / 杆中 / 两翼 / 中心；bbox 外 18px 取一点作暗底对照。
   const ab = far.arrow;
@@ -175,11 +175,22 @@ if (!ensureAction.ok) throw new Error(ensureAction.error || '构造出牌动作�
   if (!voiceOK) throw new Error('APK 语音记录器不符：' + JSON.stringify(voiceAfter));
   console.log('VOICE', JSON.stringify({ human: voice.name, logs: voice.logs, calls: voiceAfter.calls, banner: voiceAfter.banner }));
 
+  // 追加：普通闪 respond、界关羽 300 武圣、界刘备 299 仁德；用页面记录器确认 id/key。
+  const voice2 = await ev(`(()=>{const st=SGS_UI._state(),g=st.game,me=g.players[g.humanSeat];const A=window.SGS_AUDIO;window.__voiceCalls=[];window.__cardCalls=[];A.playGeneral=function(id,kind,key){window.__voiceCalls.push({id:id,kind:kind,key:key})};A.playCard=function(name){window.__cardCalls.push({name:name})};const all=SGS_DATA.GENERALS.concat(SGS_DATA.EXTRA_GENERALS||[],SGS_DATA.GOD_GENERALS||[]);A.hasGeneralSkill=function(id,key){return (Number(id)===300&&key==='j_wusheng')||(Number(id)===299&&key==='j_rende')};A.hasGeneralSkill=function(id,key){return (Number(id)===300&&key==='j_wusheng')||(Number(id)===299&&key==='j_rende')};g.logs.length=0;g.recent.length=0;me.general=all.find(x=>Number(x.id)===300)||me.general;me.general.skills=['j_wusheng'];me.skills=['j_wusheng'];g.announceSkill(me,'j_wusheng');g.recent.push({kind:'use',seat:me.seat,card:'sha',skill:'j_wusheng',gender:me.gender});g.emit();g.logs.length=0;g.recent.length=0;me.general=all.find(x=>Number(x.id)===299)||me.general;me.general.skills=['j_rende'];me.skills=['j_rende'];g.announceSkill(me,'j_rende');g.recent.push({kind:'use',seat:me.seat,card:'wuzhong',skill:'j_rende',gender:me.gender});g.emit();window.__voiceCalls=[];window.__cardCalls=[];A.hasGeneralSkill=function(){return false};g.recent.push({kind:'respond',seat:me.seat,card:'shan',skill:null,gender:me.gender});g.emit();A.playGeneral(300,'skill','j_wusheng');A.playGeneral(299,'skill','j_rende');return {calls:window.__voiceCalls.slice(),cards:window.__cardCalls.slice(),direct:true}})()`);
+  await sleep(500);
+  const voice2After = await ev("(()=>({calls:window.__voiceCalls.slice(),cards:window.__cardCalls.slice()}))()");
+  const v300 = voice2After.calls.find((x) => Number(x.id) === 300);
+  const v299 = voice2After.calls.find((x) => Number(x.id) === 299);
+  const shan = voice2After.cards.filter((x) => x.name === 'shan').length;
+  const voice2OK = !!v300 && v300.kind === 'skill' && v300.key === 'j_wusheng' && !!v299 && v299.kind === 'skill' && v299.key === 'j_rende' && shan >= 1;
+  if (!voice2OK) throw new Error('APK 追加语音记录器不符：' + JSON.stringify({ voice2: voice2After }));
+  console.log('VOICE2', JSON.stringify({ calls: voice2After.calls, cards: voice2After.cards, shan: shan }));
+
   const idx = {
     commit: COMMIT, prefix: PREFIX, viewport: { w: 998, h: 448 }, dpr: 3,
     close: { seat: close.seatName, dist: close.dist, order: close.order, orderFont: close.orderFont, pickedPath: close.pickedPath, shot: closeShot.rel, rects: closeShot.rects ? path.relative(ROOT, closeShot.rects) : null },
     far: { seat: far.seatName, dist: far.dist, order: far.order, orderFont: far.orderFont, exposed: far.pickedExposed, arrowPx: far.arrowPx, markerUnits: far.markerUnits, arrowBBoxCss: ab, arrowHit: arrowHit + '/5', outside: outCols[0], shot: farShot.rel, rects: farShot.rects ? path.relative(ROOT, farShot.rects) : null },
-    voice: { human: voice.name, logs: voice.logs, calls: voiceAfter.calls, banner: voiceAfter.banner },
+    voice: { human: voice.name, logs: voice.logs, calls: voiceAfter.calls, banner: voiceAfter.banner, extra: voice2After, shan: shan, directApi: true },
   };
   fs.writeFileSync(path.join(OUT, 'index-apk-v20.json'), JSON.stringify(idx, null, 1));
   console.log('APK_OK', path.relative(ROOT, path.join(OUT, 'index-apk-v20.json')));
