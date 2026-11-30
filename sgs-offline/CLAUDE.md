@@ -1,12 +1,14 @@
 # sgs-offline 项目说明（Claude Code 每次启动自动读取）
 
-纯离线三国杀：原生 HTML/CSS/JS + Android WebView 壳（../sgs-offline-apk）。当前在做 1.0.7，分支 fix/1.0.7-sweep。
+纯离线三国杀：原生 HTML/CSS/JS + Android WebView 壳（../sgs-offline-apk）。当前版本 **1.1.0**，分支 `fix/1.1.0-finish1`。
 
 ## 开始工作前先读
-1. docs/1.0.7-设计决策记录.md：之前讨论定下的所有设计决策和原因（必读，避免推翻已定方案）
-2. ../sgs-1.0.7-第四轮提示词.md：当前要执行的任务清单
-3. 参照图：docs/手机横屏布局示意v6.png（牌桌布局）、docs/主菜单与比例示意v7.png（主菜单与牌桌比例，冲突时以 v7 为准）；docs/示意图_已作废/ 下的旧图不要参考
-4. 历史报告：docs/1.0.7-修复报告.md、docs/1.0.7-第二轮报告.md、docs/1.0.7-第三轮报告.md
+1. `docs/1.1.0-设计决策记录.md`：必读，避免推翻已定方案；重点看「平衡第三轮 / 复核3」「复核4」。
+2. `docs/1.1.0-收尾1报告.md`：复核3（V1～V11）与复核4（W1～W4、技能语音、统一回归、APK）。
+3. `docs/1.1.0-平衡报告.md`：平衡第三轮 B5～B8 与复核4 B9。
+4. 当前任务书：工作区根目录的 `sgs-1.1.0-复核4提示词.md`（下一轮如换任务书，以最新一份为准）。
+5. 参照图：`docs/手机横屏布局示意v6.png`（牌桌布局）、`docs/主菜单与比例示意v7.png`（主菜单与牌桌比例，冲突时以 v7 为准）；`docs/示意图_已作废/` 下的旧图不要参考。
+6. **历史参考（不要按它开工）**：`docs/1.0.7-*.md`、`sgs-1.0.7-第四轮提示词.md`；这些只用于查旧决策来源。
 
 ## 代码地图
 - js/game.js 状态机（judge / dying / tuxi / pickCardFrom / snapshot / restore）
@@ -171,3 +173,14 @@
 - 手机短横屏技能列默认 3 行 +「更多技能」；展开后必须在技能块自身 106/136px 高度内 `overflow-y:auto` 滚动，全部技能和「收起技能」可达。禁止用 `overflow:visible` 让后续行伸出屏幕外，也不靠压缩 30px 技能按钮来塞下 5 行。`layout_check` 的 `dual`/`skill4` 必须真实点击「更多技能」并逐行滚动断言；只数 DOM 行数不算通过。
 - 火攻展示手牌：人类火攻且有同花色可弃时 `handReveal.hold=true`，保持到弃牌 `chooseCards` 回答，由 `resolveAnswer()` 收起；无同花色或 AI 火攻仍 1.1s。新增 `handReveal` 必须明确 `hold`，不得用统一延长所有展示代替。
 - APK 交互证据要包含真实 `adb shell input swipe`（不能只改 `scrollTop`）；本轮 v18 截图/索引见 `docs/1.1.0-收尾1报告.md` V10/V11 节。
+
+## 复核4（1.1.0，2026-11-30）
+
+- **瞄准线箭头必须固定像素**：两个 `<marker>` 用 `markerUnits="userSpaceOnUse"`，手机 9px、平板/大屏 13px；禁止再用默认 `strokeWidth` + `markerWidth=4/5`，否则平板 9px 线会画出 36/45px 的橙色铲子。外发光手机 6/7px、平板 10/11px。
+- **瞄准线必须断言「实际露出长度」**：线层在座位/玩家区之下，picked/hover/借刀单段露出 <30px 时整条线（含箭头）不画，只用 `.seat-picked` 强描边 + 序号表示目标；`layout_check` 用 `elementFromPoint` 沿路径采样，低于 24px 仍画即 P1。只断言 `marker-end` 存在视为无效检测。
+- **目标序号两档都骑座位上沿**：平板/大屏 27px、字号 14px、`top:-3px`；手机 20px、11px、`top:-2px`。不得压脸、名字条、身份珠、势力珠。`layout_check` 的 `realtarget` 必须有旧 marker + 8px 假线的「已知会失败」对照组，三项都拦住才算检测有效。
+- **选将「还有 N 张」按实际裁切计数**：平板 1100+ 不得再用 CSS 一刀切隐藏；`updateSelectMore()` 用每张卡矩形与 `#select-scroll` 可视框比较，N = 未完整露出的卡数，只有 `scrollHeight > clientHeight+4` 且 `clipped>0` 才显示。单将/双将两步/禁配态 9 视口都要断言。
+- **技能语音必须走 `Game.announceSkill`**：所有带 `skill` 的转化出牌、打出响应、无懈、求桃、主动技、被动触发、延时锦囊转化都在确认成功后调用一次，写 `X 发动【技能名】` 的 `skill` 战报；同一次发动只能一条，不得只写在括号里。旧的手写 `发动【X】` 战报统一改走该入口。
+- **技能语音按技能归属取主/副将 id**：`p.skills` 里属于主将就播 `p.general.id`，属于副将就播 `p.secondGeneral.id`；同名技能保留主将版本。变体武将用 `SGS_DATA.skillVoiceInfo(id) → {generalId, skillKey}` 回落到 baseGeneral + 原版技能 key；映射唯一一份在 `js/data.js`，新增/不同名技能不映射、保持安静。
+- **转化出牌不要叠两条语音**：有技能语音素材时只播技能语音，没有素材时退回卡牌语音；`announceSkill` 的转化 use recent 必须带 `skill`，UI 用 `SGS_AUDIO.hasGeneralSkill()` 判断。官方无明文，采用任务书兜底口径。新增带 `skill` 的出牌路径必须补 `audit_timing.js` 真实入口用例，并在 `docs/触发时机矩阵.md` 记状态。
+- **变体语音借用只按「同名技能」**：官方通常按武将×版本各录一套，本项目素材只有 1～57 号原版；借用是缺口补齐，不是官方规则。缺素材（周泰/张角/于吉、神将、新单挑、无索引变体）只在报告列清单，不从网上下载音频。
