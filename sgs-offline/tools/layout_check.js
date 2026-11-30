@@ -947,24 +947,35 @@ async function runSkillMatrixScene(page, vp, mode, scene, whitelist) {
   return { issues: issues, beadAudit: [], idle: { idle: true, residue: [] }, skillMatrix: matrix };
 }
 
-/* V8（复核3）：选目标态瞄准线断言。
- * - 序号圆中心 elementFromPoint 必须命中序号自己；
- * - 瞄准线（贝塞尔采样 80 点）不得穿过目标名字条 / 目标序号圆 / 任一武将脸；
- * - picked/hover/candidate 外线必须有箭头；手机线宽约 5px、序号 20px；
- * - 起点在自己立绘上边缘中点；借刀两目标必须同时选中。
+/* X1/X6（复核5）：选目标态瞄准线断言。
+ * - X1：每个实际画出的 marker 内 path 计算样式必须 fill≠none、stroke=none、filter=none；
+ *   三角形几何（3 点闭合、2px 处宽度 ≤ 底边 0.5）、底边 ≥ 实际线宽 + 6px；线 path 必须带 .aim-stroke。
+ * - X6：层在座位/玩家区之上、按钮/横幅/弹窗之下；起点自己立绘外沿外 4～8px（不在立绘内）；
+ *   箭头尖在目标座位外沿外 4～8px；膨胀后的线不得与目标序号/脸/名字条、途中座位脸/名字条、
+ *   选中手牌牌名区相交；近目标必须有 picked 线和三角（不足以画时才可省略）；避让退回要计数。
+ * - 保留原有目标序号可见/不压名字条/压脸/尺寸断言。
  */
 function auditAimState(opts) {
   const out = [];
   const R = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
   const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; };
   const inter = (a, b) => a && b && a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5;
+  const distToRect = (x, y, r) => { const dx = Math.max(r.l - x, 0, x - r.r); const dy = Math.max(r.t - y, 0, y - r.b); return Math.sqrt(dx * dx + dy * dy); };
+  const inRect = (x, y, r) => x > r.l && x < r.r && y > r.t && y < r.b;
+  const phone = innerHeight <= 640;
   const layer = document.getElementById('aim-layer');
-  if (!layer) return [['P1', '瞄准线层缺失', '#aim-layer', '']];
-  const lr = layer.getBoundingClientRect();
+  if (!layer) return { issues: [['P1', '瞄准线层缺失', '#aim-layer', '']], meta: null };
+  const L = layer.getBoundingClientRect();
+  const localRect = (r) => ({ l: r.l - L.left, t: r.t - L.top, r: r.r - L.left, b: r.b - L.top, w: r.w, h: r.h });
   const paths = Array.from(layer.querySelectorAll('path')).filter((p) => !p.closest('defs'));
-  const picked = Array.from(document.querySelectorAll('#seats .seat.seat-picked'));
+  const linePaths = paths.filter((p) => /(^|\s)aim-stroke(\s|$)/.test(String(p.getAttribute('class') || '')));
+  const pickedSeats = Array.from(document.querySelectorAll('#seats .seat.seat-picked'));
   const allSeats = Array.from(document.querySelectorAll('#seats .seat')).filter(vis);
-  picked.forEach((seat) => {
+  const portrait = document.getElementById('me-portrait');
+  const pr = portrait ? R(portrait) : null;
+
+  /* ---------- 目标序号（保留 W1/W2 断言） ---------- */
+  pickedSeats.forEach((seat) => {
     const order = seat.querySelector('.seat-target-order');
     if (!order || !vis(order)) { out.push(['P1', '选目标态序号不可见', '#seats .seat-target-order', 'seat=' + seat.dataset.seat + ' phase=' + opts.phase]); return; }
     const or = R(order), cx = (or.l + or.r) / 2, cy = (or.t + or.b) / 2;
@@ -972,13 +983,12 @@ function auditAimState(opts) {
     if (!(hit && (hit === order || order.contains(hit)))) out.push(['P1', '目标序号中心被遮挡', '#seats .seat[data-seat="' + seat.dataset.seat + '"] .seat-target-order', 'hit=' + (hit ? (hit.className || hit.tagName) : 'null') + ' phase=' + opts.phase]);
     const name = seat.querySelector('.seat-name');
     if (name && vis(name) && inter(or, R(name))) out.push(['P1', '目标序号压名字条', '#seats .seat[data-seat="' + seat.dataset.seat + '"]', 'phase=' + opts.phase]);
-    if (innerHeight <= 640) {
+    if (phone) {
       const sr = R(seat);
       const face = { l: sr.l + sr.w * 0.2, r: sr.l + sr.w * 0.8, t: sr.t + sr.h * 0.15, b: sr.t + sr.h * 0.7 };
       if (inter(or, face)) out.push(['P1', '手机目标序号压立绘', '#seats .seat[data-seat="' + seat.dataset.seat + '"]', 'phase=' + opts.phase + ' order=' + JSON.stringify(or)]);
       if (or.w < 18 || or.w > 22) out.push(['P2', '手机目标序号尺寸非 20px', '#seats .seat-target-order', or.w.toFixed(1) + 'px phase=' + opts.phase]);
     } else {
-      // W2：平板档序号同样骑上沿，直径 26～28px、字号 ≥13，不压脸/身份珠/势力珠。
       const sr = R(seat);
       const face = { l: sr.l + sr.w * 0.2, r: sr.l + sr.w * 0.8, t: sr.t + sr.h * 0.15, b: sr.t + sr.h * 0.7 };
       if (or.w < 26 || or.w > 28) out.push(['P2', '平板目标序号尺寸非 27px', '#seats .seat-target-order', or.w.toFixed(1) + 'px phase=' + opts.phase]);
@@ -992,111 +1002,269 @@ function auditAimState(opts) {
       });
     }
   });
-  // W1：markerUnits 必须是 userSpaceOnUse；每个实际画出的箭头按固定像素，手机 ≤12、平板 ≤16。
-  const markerSeen = new Set();
+
+  /* ---------- 线 path 必须都带 .aim-stroke（X1 样式隔离） ---------- */
   paths.forEach((p) => {
+    if (/(^|\s)aim-stroke(\s|$)/.test(String(p.getAttribute('class') || ''))) return;
+    out.push(['P1', '瞄准线 path 缺少 aim-stroke 类', '#screen-game .aim-layer path', 'class=' + (p.getAttribute('class') || '') + ' phase=' + opts.phase]);
+  });
+
+  /* ---------- marker：计算样式 + 三角形几何 + 底边尺寸 ---------- */
+  const markerSeen = new Set();
+  const markerInfo = [];
+  const triangleInfo = (mp) => {
+    const d = String(mp.getAttribute('d') || '');
+    const nums = d.match(/-?\d+(?:\.\d+)?/g);
+    if (!nums || nums.length !== 6) return null;
+    const pts = [[+nums[0], +nums[1]], [+nums[2], +nums[3]], [+nums[4], +nums[5]]];
+    const zClosed = /z\s*$/i.test(d);
+    const dist = (a, b) => Math.sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]));
+    const ab = dist(pts[0], pts[1]), bc = dist(pts[1], pts[2]), ca = dist(pts[2], pts[0]);
+    const sides = [{ a: pts[1], b: pts[2], apex: pts[0], len: bc }, { a: pts[2], b: pts[0], apex: pts[1], len: ca }, { a: pts[0], b: pts[1], apex: pts[2], len: ab }];
+    sides.forEach((sd) => {
+      const mid = [(sd.a[0] + sd.b[0]) / 2, (sd.a[1] + sd.b[1]) / 2];
+      const ux = sd.b[0] - sd.a[0], uy = sd.b[1] - sd.a[1];
+      const ul = Math.max(1e-6, Math.sqrt(ux * ux + uy * uy));
+      sd.height = Math.abs((sd.apex[0] - sd.a[0]) * uy - (sd.apex[1] - sd.a[1]) * ux) / ul;
+    });
+    sides.sort((x, y) => y.height - x.height);
+    const base = sides[0];
+    const mid = [(base.a[0] + base.b[0]) / 2, (base.a[1] + base.b[1]) / 2];
+    const symmetry = Math.abs(dist(base.a, base.apex) - dist(base.b, base.apex)) / Math.max(base.len, 1);
+    return { pts: pts, closed: zClosed, base: base.len, height: base.height, symmetry: symmetry, area: Math.abs((pts[1][0] - pts[0][0]) * (pts[2][1] - pts[0][1]) - (pts[2][0] - pts[0][0]) * (pts[1][1] - pts[0][1])) / 2 };
+  };
+  let arrowCount = 0;
+  const markerById = {};
+  linePaths.forEach((p) => {
     const mm = /url\(#([^)]+)\)/.exec(String(p.getAttribute('marker-end') || ''));
-    if (!mm || markerSeen.has(mm[1])) return;
-    markerSeen.add(mm[1]);
-    const mk = document.getElementById(mm[1]);
+    if (!mm) return;
+    markerById[mm[1]] = p;
+  });
+  Object.keys(markerById).forEach((id) => {
+    const p = markerById[id];
+    const cls = String(p.getAttribute('class') || '');
+    const mk = document.getElementById(id);
     const mp = mk && mk.querySelector('path');
-    if (!mk || !mp) return;
+    if (!mk || !mp) { out.push(['P1', '瞄准箭头 marker 缺失', '#' + id, 'phase=' + opts.phase]); return; }
+    markerSeen.add(id);
+    arrowCount += 1;
+    const mc = getComputedStyle(mp);
+    const fillNone = !mc.fill || mc.fill === 'none' || /rgba\([^)]*,\s*0\)/.test(mc.fill);
+    const strokeOn = mc.stroke && mc.stroke !== 'none';
+    const filterOn = mc.filter && mc.filter !== 'none';
+    if (fillNone || strokeOn || filterOn) {
+      out.push(['P1', '箭头被线条样式命中', '#' + id, 'fill=' + mc.fill + ' stroke=' + mc.stroke + ' filter=' + mc.filter + ' phase=' + opts.phase]);
+    }
+    const tri = triangleInfo(mp);
+    if (!tri || !tri.closed || tri.area < 1 || tri.symmetry > 0.08 || fillNone || strokeOn || filterOn) {
+      out.push(['P1', '箭头形状不是三角形', '#' + id, 'd=' + (mp.getAttribute('d') || '') + ' fill=' + mc.fill + ' stroke=' + mc.stroke + ' strokeWidth=' + mc.strokeWidth + ' filter=' + mc.filter + ' phase=' + opts.phase]);
+    }
     const units = mk.getAttribute('markerUnits') || 'strokeWidth';
-    if (units !== 'userSpaceOnUse') out.push(['P1', '瞄准箭头未使用固定像素', '#' + mm[1], 'markerUnits=' + units + ' phase=' + opts.phase]);
+    if (units !== 'userSpaceOnUse') out.push(['P1', '瞄准箭头未使用固定像素', '#' + id, 'markerUnits=' + units + ' phase=' + opts.phase]);
     const vb = String(mk.getAttribute('viewBox') || '0 0 10 10').trim().split(/\s+/).map(Number);
     const mw = parseFloat(mk.getAttribute('markerWidth')) || 0;
     const mh = parseFloat(mk.getAttribute('markerHeight')) || mw;
+    const sw = parseFloat(getComputedStyle(p).strokeWidth) || 0;
+    const cand = /(^|\s)is-candidate(\s|$)/.test(cls);
     let bb = null;
     try { bb = mp.getBBox(); } catch (e) { bb = null; }
-    if (bb && vb[2] > 0 && vb[3] > 0) {
-      // markerUnits=strokeWidth 时 markerWidth 的单位是线宽，必须乘实际 strokeWidth 才是屏幕像素；
-      // userSpaceOnUse 时 markerWidth 就是 CSS px。
-      const sw = units === 'userSpaceOnUse' ? 1 : (parseFloat(getComputedStyle(p).strokeWidth) || 1);
-      const w = bb.width * mw / vb[2] * sw, h = bb.height * mh / vb[3] * sw;
-      const limit = innerHeight <= 640 ? 12 : 16;
-      if (w > limit + 0.01 || h > limit + 0.01) out.push(['P1', '瞄准箭头超出档位尺寸', '#' + mm[1], `w=${w.toFixed(1)} h=${h.toFixed(1)} limit=${limit} units=${units} sw=${sw} phase=` + opts.phase]);
+    if (!bb || !(vb[2] > 0) || !(vb[3] > 0)) return;
+    const base = bb.height * mh / vb[3];
+    const len = bb.width * mw / vb[2];
+    if (base < sw + 6 - 0.1) out.push(['P1', '箭头底边不足线宽+6px', '#' + id, 'base=' + base.toFixed(1) + ' sw=' + sw.toFixed(1) + ' phase=' + opts.phase]);
+    if (!cand) {
+      const band = phone ? [10.9, 12.6] : [15, 16.6];
+      if (base < band[0] - 0.1 || base > band[1] + 0.1) out.push(['P1', '瞄准箭头超出档位尺寸', '#' + id, 'base=' + base.toFixed(1) + ' band=' + band.join('~') + ' units=' + units + ' phase=' + opts.phase]);
+    } else {
+      const main = phone ? 12 : 16;
+      if (base > main + 0.6) out.push(['P2', '候选箭头大于主箭头', '#' + id, 'base=' + base.toFixed(1) + ' main=' + main + ' phase=' + opts.phase]);
     }
+    // 形状像素口径的 DOM 等价检查：2px 处垂直宽度 ≤ 底边 × 0.5
+    const basePx = tri ? tri.base * mh / vb[3] : 0;
+    const heightPx = tri ? tri.height * mw / vb[2] : 0;
+    const widthAt2 = tri && heightPx > 0 ? basePx * (2 / heightPx) : 999;
+    if (widthAt2 > basePx * 0.5 + 0.6) out.push(['P1', '箭头尖端2px宽度超过底边一半', '#' + id, 'w2=' + widthAt2.toFixed(1) + ' base=' + basePx.toFixed(1) + ' phase=' + opts.phase]);
+    markerInfo.push({ id: id, cls: cls, base: base, len: len, sw: sw, fill: mc.fill, stroke: mc.stroke, filter: mc.filter, tri: !!tri });
   });
-  // W1：picked/hover 线必须至少露出 24px；线层在座位/玩家区之下，用 elementFromPoint 沿路径采样。
-  const exposedOf = (p) => {
+
+  /* ---------- 起点 / 终点 / 箭头尖 ---------- */
+  const startChecks = [];
+  const endChecks = [];
+  linePaths.forEach((p) => {
+    const cls = String(p.getAttribute('class') || '');
+    if (!/(^|\s)(is-picked|is-hover|is-candidate)(\s|$)/.test(cls)) return;
     const total = p.getTotalLength ? p.getTotalLength() : 0;
-    if (!total) return 0;
-    const n = Math.max(8, Math.ceil(total / 2));
-    let visLen = 0;
-    for (let i = 0; i < n; i++) {
-      const pt = p.getPointAtLength(Math.min(total, total * (i + 0.5) / n));
-      const el = document.elementFromPoint(lr.left + pt.x, lr.top + pt.y);
-      if (!el || !el.closest || !el.closest('.seat, #human-panel')) visLen += total / n;
+    if (!total) return;
+    const s0 = p.getPointAtLength(0);
+    const vx = L.left + s0.x, vy = L.top + s0.y;
+    if (pr) {
+      const d = distToRect(vx, vy, pr);
+      const inside = inRect(vx, vy, pr);
+      if (inside || d < 2.5) out.push(['P1', '起点在立绘内', '#screen-game .aim-layer path', 'start=' + Math.round(vx) + ',' + Math.round(vy) + ' portrait=' + Math.round(pr.l) + ',' + Math.round(pr.t) + ' phase=' + opts.phase]);
+      else if (d <= 10) {
+        if (d < 4 - 0.1 || d > 8 + 0.1) out.push(['P1', '起点不在立绘外沿外4~8px', '#screen-game .aim-layer path', 'd=' + d.toFixed(2) + ' phase=' + opts.phase]);
+      } else if (opts.phase === 'jiedao') {
+        let best = Infinity;
+        allSeats.forEach((seat) => { best = Math.min(best, distToRect(vx, vy, R(seat))); });
+        if (best < 4 - 0.1 || best > 8 + 0.1) out.push(['P1', '借刀第二段起点不在持刀者外沿4~8px', '#screen-game .aim-layer path', 'd=' + best.toFixed(2) + ' phase=' + opts.phase]);
+      } else {
+        out.push(['P1', '起点不在自己立绘外沿', '#screen-game .aim-layer path', 'd=' + d.toFixed(2) + ' phase=' + opts.phase]);
+      }
+      startChecks.push(+d.toFixed(2));
     }
-    return visLen;
-  };
-  paths.forEach((p) => {
-    const cls = String(p.getAttribute('class') || '');
-    if (!/(^|\s)(is-picked|is-hover)(\s|$)/.test(cls)) return;
-    const exposed = exposedOf(p);
-    if (exposed < 24 - 0.5) out.push(['P1', '瞄准线露出不足24px仍绘制', '#screen-game .aim-layer path', cls + ' exposed=' + exposed.toFixed(1) + ' phase=' + opts.phase]);
+    const mm = /url\(#([^)]+)\)/.exec(String(p.getAttribute('marker-end') || ''));
+    if (!mm) return;
+    const mk = document.getElementById(mm[1]);
+    if (!mk) return;
+    const mw = parseFloat(mk.getAttribute('markerWidth')) || 0;
+    const e0 = p.getPointAtLength(total), back = p.getPointAtLength(Math.max(0, total - 1.5));
+    const ang = Math.atan2(e0.y - back.y, e0.x - back.x);
+    const tipX = L.left + e0.x + Math.cos(ang) * mw, tipY = L.top + e0.y + Math.sin(ang) * mw;
+    let bestSeat = null, bestD = Infinity;
+    allSeats.forEach((seat) => { const d = distToRect(tipX, tipY, R(seat)); if (d < bestD) { bestD = d; bestSeat = seat; } });
+    if (bestD > 60) { out.push(['P1', '瞄准线终点不在目标座位外沿附近', '#screen-game .aim-layer path', 'tip=' + Math.round(tipX) + ',' + Math.round(tipY) + ' bestD=' + bestD.toFixed(1) + ' phase=' + opts.phase]); return; }
+    if (inRect(tipX, tipY, R(bestSeat))) out.push(['P1', '箭头尖落在座位内', '#seats .seat[data-seat="' + bestSeat.dataset.seat + '"]', 'tip=' + Math.round(tipX) + ',' + Math.round(tipY) + ' phase=' + opts.phase]);
+    else if (bestD < 4 - 0.1 || bestD > 8 + 0.1) out.push(['P1', '箭头尖不在目标外沿外4~8px', '#seats .seat[data-seat="' + bestSeat.dataset.seat + '"]', 'tipD=' + bestD.toFixed(2) + ' phase=' + opts.phase]);
+    // 起点到终点不足「箭头长度 + 8px」才允许不画；足够长却没有 picked 线时由近目标断言兜住。
+    endChecks.push({ tipD: +bestD.toFixed(2), seat: bestSeat.dataset.seat, mw: mw });
   });
-  const samplesOf = (d) => {
-    const m = /^M\s*(-?[\d.]+)\s+(-?[\d.]+)\s+Q\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)$/.exec(String(d || '').trim());
-    if (!m) return null;
-    const v = m.slice(1).map(Number);
-    const pts = [];
-    for (let i = 0; i <= 80; i++) { const t = i / 80, mt = 1 - t; pts.push([mt * mt * v[0] + 2 * mt * t * v[2] + t * t * v[4], mt * mt * v[1] + 2 * mt * t * v[3] + t * t * v[5]]); }
-    return pts;
-  };
-  paths.forEach((p) => {
-    const cls = String(p.getAttribute('class') || '');
-    const local = samplesOf(p.getAttribute('d'));
-    if (!local) return;
-    const vpts = local.map((xy) => [lr.left + xy[0], lr.top + xy[1]]);
-    // 终点所属座位 = 该路径自己的目标座位；只对它判「脸 / 名字条 / 序号」。
-    // 线层 z-index 低于座位，路径经过其他座位时视觉上被座位盖住（不可见），不作为穿脸。
-    const end = vpts[vpts.length - 1];
-    const targetSeat = allSeats.find((seat) => {
-      const sr = R(seat);
-      return end[0] > sr.l - 8 && end[0] < sr.r + 8 && end[1] > sr.t - 8 && end[1] < sr.b + 8;
-    });
-    if (targetSeat) {
-      const name = targetSeat.querySelector('.seat-name'), order = targetSeat.querySelector('.seat-target-order');
-      [['名字条', name], ['序号', order]].forEach((pair) => {
-        const el = pair[1];
-        if (!el || !vis(el)) return;
-        const rr = R(el);
-        const hit = vpts.some((xy) => xy[0] > rr.l + 0.5 && xy[0] < rr.r - 0.5 && xy[1] > rr.t + 0.5 && xy[1] < rr.b - 0.5);
-        if (hit) out.push(['P1', '瞄准线穿过目标' + pair[0], '#screen-game .aim-layer path', cls + ' seat=' + targetSeat.dataset.seat + ' phase=' + opts.phase]);
-      });
-      const sr = R(targetSeat);
-      const face = { l: sr.l + sr.w * 0.2, r: sr.l + sr.w * 0.8, t: sr.t + sr.h * 0.15, b: sr.t + sr.h * 0.7 };
-      const hitFace = vpts.some((xy) => xy[0] > face.l && xy[0] < face.r && xy[1] > face.t && xy[1] < face.b);
-      if (hitFace) out.push(['P1', '瞄准线穿过目标武将脸', '#screen-game .aim-layer path', cls + ' seat=' + targetSeat.dataset.seat + ' phase=' + opts.phase]);
-    }
-    if (/(^|\s)(is-picked|is-hover|is-candidate)(\s|$)/.test(cls) && !p.getAttribute('marker-end')) {
-      out.push(['P1', '瞄准线缺少箭头', '#screen-game .aim-layer path', cls + ' phase=' + opts.phase]);
-    }
-    if (innerHeight <= 640 && /(^|\s)is-picked(\s|$)/.test(cls)) {
-      const sw = parseFloat(getComputedStyle(p).strokeWidth) || 0;
-      if (sw > 7 || sw < 4) out.push(['P2', '手机瞄准线宽非约 5px', '#screen-game .aim-layer path', sw.toFixed(1) + 'px phase=' + opts.phase]);
-    }
+
+  /* ---------- 避让：膨胀后的线与脸/名字条/序号/选中手牌牌名区不相交 ---------- */
+  const obstacles = [];
+  allSeats.forEach((seat) => {
+    const r = R(seat);
+    obstacles.push({ kind: '目标/座位武将脸', seat: seat.dataset.seat, r: { l: r.l + r.w * 0.2, t: r.t + r.h * 0.15, r: r.l + r.w * 0.8, b: r.t + r.h * 0.7 } });
+    const nm = seat.querySelector('.seat-name');
+    if (nm && vis(nm)) obstacles.push({ kind: '名字条', seat: seat.dataset.seat, r: R(nm) });
+    const od = seat.querySelector('.seat-target-order');
+    if (od && vis(od)) obstacles.push({ kind: '目标序号', seat: seat.dataset.seat, r: R(od) });
   });
-  const pf = document.getElementById('me-portrait');
-  // 借刀两段：第一段可能因「持武器者紧贴自己、露出不足」被整段跳过，
-  // 此时第一条 picked 是持刀者→被杀者的第二段，起点不在自己立绘上沿，属预期。
-  if (pf && opts.phase !== 'jiedao') {
-    const pr = R(pf);
-    const first = paths.find((p) => /(^|\s)is-picked(\s|$)/.test(String(p.getAttribute('class') || '')));
-    if (first) {
-      const pts = samplesOf(first.getAttribute('d'));
-      if (pts) {
-        const vx = lr.left + pts[0][0], vy = lr.top + pts[0][1];
-        if (Math.abs(vx - (pr.l + pr.r) / 2) > 4 || Math.abs(vy - pr.t) > 4) out.push(['P2', '瞄准线起点不在立绘上沿', '#screen-game .aim-layer path', 'start=' + Math.round(vx) + ',' + Math.round(vy) + ' portraitTop=' + Math.round(pr.l + pr.w / 2) + ',' + Math.round(pr.t) + ' phase=' + opts.phase]);
+  const selCard = document.querySelector('#hand .hand-card.is-selected');
+  if (selCard) {
+    const nm = selCard.querySelector('.hc-name');
+    if (nm && vis(nm)) obstacles.push({ kind: '选中手牌牌名区', seat: null, r: R(nm) });
+  }
+  let avoidPass = 0, avoidFail = 0;
+  linePaths.forEach((p) => {
+    const cls = String(p.getAttribute('class') || '');
+    if (!/(^|\s)(is-picked|is-hover|is-candidate|is-transient)(\s|$)/.test(cls)) return;
+    const total = p.getTotalLength ? p.getTotalLength() : 0;
+    if (!total) return;
+    const cs = getComputedStyle(p);
+    const sw = parseFloat(cs.strokeWidth) || 0;
+    let glow = 0;
+    const m = /drop-shadow\([^)]*?(\d+(?:\.\d+)?)px\)/.exec(cs.filter || '');
+    if (m) glow = parseFloat(m[1]) || 0;
+    const inflate = sw / 2 + glow;
+    let bad = null;
+    const n = Math.max(8, Math.ceil(total / 3));
+    for (let i = 0; i <= n && !bad; i++) {
+      const pt = p.getPointAtLength(total * i / n);
+      const x = L.left + pt.x, y = L.top + pt.y;
+      for (let k = 0; k < obstacles.length; k++) {
+        const r = obstacles[k].r;
+        if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) { bad = obstacles[k]; break; }
       }
     }
-  }
-  if (opts.phase === 'single' && picked.length < 1) out.push(['P1', '单目标未选中', '#seats .seat-picked', 'picked=0']);
-  if (opts.phase === 'jiedao' && picked.length < 2) out.push(['P1', '借刀两目标未同时选中', '#seats .seat-picked', 'picked=' + picked.length]);
-  return out;
-}
+    if (bad) { avoidFail += 1; out.push(['P1', '瞄准线穿过' + bad.kind + '（避让失败）', '#screen-game .aim-layer path', cls + ' seat=' + (bad.seat || 'self') + ' inflate=' + inflate.toFixed(1) + ' phase=' + opts.phase]); }
+    else avoidPass += 1;
+  });
 
+  /* ---------- 层级：层在座位/玩家区之上、按钮/横幅/弹窗之下 ---------- */
+  const zOf = (sel) => { const el = document.querySelector(sel); if (!el) return null; const z = parseInt(getComputedStyle(el).zIndex, 10); return isNaN(z) ? null : z; };
+  const layerZ = zOf('#aim-layer');
+  const seatZ = zOf('#seats .seat') || zOf('#seats');
+  const humanZ = zOf('#human-panel');
+  const actionZ = zOf('#action-bar');
+  const bannerZ = zOf('#skill-banner') || zOf('.skill-banner');
+  const modalZ = zOf('#modal-root') || zOf('.modal-root');
+  const toastZ = zOf('#toast-root') || zOf('.toast-root');
+  if (layerZ == null) out.push(['P1', '瞄准线层没有 z-index', '#aim-layer', 'phase=' + opts.phase]);
+  else {
+    if ((seatZ != null && layerZ <= seatZ) || (humanZ != null && layerZ <= humanZ)) {
+      out.push(['P1', '瞄准线被座位或玩家区遮挡', '#aim-layer', 'layerZ=' + layerZ + ' seatZ=' + seatZ + ' humanZ=' + humanZ + ' phase=' + opts.phase]);
+    }
+    if ((actionZ != null && layerZ >= actionZ) || (bannerZ != null && layerZ >= bannerZ) || (modalZ != null && layerZ >= modalZ) || (toastZ != null && layerZ >= toastZ)) {
+      out.push(['P1', '瞄准线层盖住按钮或弹窗', '#aim-layer', 'layerZ=' + layerZ + ' actionZ=' + actionZ + ' bannerZ=' + bannerZ + ' modalZ=' + modalZ + ' toastZ=' + toastZ + ' phase=' + opts.phase]);
+    }
+  }
+  /* 沿线每 4px 取样：除按钮/横幅/弹窗覆盖点外必须命中本 path。 */
+  const ALLOW = '.action-bar,.skill-banner,.phase-banner,.modal-root,.modal,.toast-root,.toast,.reveal-box,.judge-overlay,.pindian-overlay,.rescue-banner,.hand-reveal,.wugu-tray,#resume-overlay,.card-chooser,.pick-bar,.hand-card:hover,.topbar,#result-wrap';
+  let hitSelf = 0, hitMiss = 0, hitAllowed = 0, firstMiss = null;
+  linePaths.forEach((p) => {
+    const cls = String(p.getAttribute('class') || '');
+    if (!/(^|\s)(is-picked|is-hover)(\s|$)/.test(cls)) return;
+    const total = p.getTotalLength ? p.getTotalLength() : 0;
+    if (total < 2) return;
+    const prev = p.style.pointerEvents;
+    p.style.pointerEvents = 'stroke';
+    try {
+      const n = Math.max(2, Math.ceil(total / 4));
+      for (let i = 0; i < n; i++) {
+        const pt = p.getPointAtLength(Math.min(total, (i + 0.5) * total / n));
+        const el = document.elementFromPoint(L.left + pt.x, L.top + pt.y);
+        if (el === p) hitSelf += 1;
+        else if (el && el.closest && el.closest(ALLOW)) hitAllowed += 1;
+        else { hitMiss += 1; if (!firstMiss) firstMiss = { x: Math.round(L.left + pt.x), y: Math.round(L.top + pt.y), hit: el ? (el.id || el.className || el.tagName) : 'null', cls: cls }; }
+      }
+    } finally { p.style.pointerEvents = prev; }
+  });
+  if (hitMiss > 0) out.push(['P1', '瞄准线被座位或玩家区遮挡', '#screen-game .aim-layer path', 'miss=' + hitMiss + ' first=' + JSON.stringify(firstMiss) + ' phase=' + opts.phase]);
+
+  /* ---------- 近目标：足够长就必须有 picked 线和三角；避让退回要计数 ---------- */
+  const stats = (typeof SGS_UI !== 'undefined' && SGS_UI._aimStats) ? SGS_UI._aimStats() : null;
+  if (stats && Number(stats.fallback) > 0) {
+    out.push(['P2', '避让两侧都不行退回只显示金圈+序号', '#seats .seat-picked', 'count=' + stats.fallback + ' kinds=' + JSON.stringify(stats.fallbackKinds) + ' phase=' + opts.phase]);
+  }
+  if (opts.phase === 'single') {
+    const pickedLineSeats = new Set();
+    linePaths.forEach((p) => {
+      const cls = String(p.getAttribute('class') || '');
+      if (!/(^|\s)is-picked(\s|$)/.test(cls)) return;
+      const total = p.getTotalLength ? p.getTotalLength() : 0;
+      if (total < 2) return;
+      const mm = /url\(#([^)]+)\)/.exec(String(p.getAttribute('marker-end') || ''));
+      const mk = mm ? document.getElementById(mm[1]) : null;
+      const mw = mk ? parseFloat(mk.getAttribute('markerWidth')) || 0 : 0;
+      const e0 = p.getPointAtLength(total), back = p.getPointAtLength(Math.max(0, total - 1.5));
+      const ang = Math.atan2(e0.y - back.y, e0.x - back.x);
+      const tipX = L.left + e0.x + Math.cos(ang) * mw, tipY = L.top + e0.y + Math.sin(ang) * mw;
+      let best = null, bestD = Infinity;
+      allSeats.forEach((seat) => { const d = distToRect(tipX, tipY, R(seat)); if (d < bestD) { bestD = d; best = seat; } });
+      if (best && bestD < 60) pickedLineSeats.add(best.dataset.seat);
+    });
+    const geom = (typeof SGS_UI !== 'undefined' && SGS_UI._aimGeom) ? SGS_UI._aimGeom() : { startPad: 4, endPad: 6, arrowPhone: 11, arrowTablet: 16 };
+    const rayPoint = (r, towardX, towardY, pad) => {
+      const cx = (r.l + r.r) / 2, cy = (r.t + r.b) / 2;
+      let dx = towardX - cx, dy = towardY - cy;
+      const l = Math.sqrt(dx * dx + dy * dy) || 1;
+      dx /= l; dy /= l;
+      const tx = Math.abs(dx) > 1e-6 ? (r.w / 2 + pad) / Math.abs(dx) : Infinity;
+      const ty = Math.abs(dy) > 1e-6 ? (r.h / 2 + pad) / Math.abs(dy) : Infinity;
+      const t = Math.min(tx, ty);
+      return { x: cx + dx * t, y: cy + dy * t };
+    };
+    pickedSeats.forEach((seat) => {
+      if (pickedLineSeats.has(seat.dataset.seat)) return;
+      const sr = R(seat);
+      const srr = { l: sr.l, t: sr.t, r: sr.r, b: sr.b, w: sr.w, h: sr.h };
+      let nearD = 0;
+      if (pr) {
+        const prr = { l: pr.l, t: pr.t, r: pr.r, b: pr.b, w: pr.w, h: pr.h };
+        const start = rayPoint(prr, (sr.l + sr.r) / 2, (sr.t + sr.b) / 2, geom.startPad);
+        const tip = rayPoint(srr, start.x, start.y, geom.endPad);
+        nearD = Math.sqrt((tip.x - start.x) * (tip.x - start.x) + (tip.y - start.y) * (tip.y - start.y));
+      }
+      const need = (phone ? geom.arrowPhone : geom.arrowTablet) + 8;
+      if (nearD >= need - 0.2 && (!stats || Number(stats.fallback) === 0)) {
+        out.push(['P1', '近目标应有完整短线+三角但未画', '#seats .seat[data-seat="' + seat.dataset.seat + '"]', 'startToTip=' + nearD.toFixed(1) + ' need>=' + need + ' phase=' + opts.phase]);
+      }
+    });
+  }
+
+  const meta = { arrowCount: arrowCount, markers: markerInfo, startChecks: startChecks, endChecks: endChecks, avoidPass: avoidPass, avoidFail: avoidFail, hierarchy: { hitSelf: hitSelf, hitAllowed: hitAllowed, hitMiss: hitMiss }, layerZ: layerZ, seatZ: seatZ, humanZ: humanZ, actionZ: actionZ, bannerZ: bannerZ, modalZ: modalZ, toastZ: toastZ, stats: stats };
+  return { issues: out, meta: meta };
+}
 async function runSpecialScene(page, vp, mode, scene, whitelist) {
   if ((scene === 'realtarget' || scene === 'judges' || scene === 'hpwrap') && mode !== '5p' && mode !== '8p') return { issues: [], beadAudit: [], idle: { idle: true, residue: [] } };
   const dual = true; // 判定牌/选目标都按双将覆盖，单将由 maxhp 场景另行覆盖
@@ -1190,13 +1358,20 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
         })),
       };
     });
-    const pushAim = (arr) => arr.forEach((it) => aimIssues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3], rect: null }));
+    const pushAim = (arr) => (arr || []).forEach((it) => aimIssues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3], rect: null }));
+    const runAudit = async (phase) => {
+      const res = await page.evaluate(auditAimState, { phase: phase });
+      pushAim(res && res.issues);
+      const m = res && res.meta;
+      if (m) console.log('AIM_AUDIT', vp.id, phase, JSON.stringify({ arrows: m.arrowCount, start: m.startChecks, end: m.endChecks, avoidPass: m.avoidPass, avoidFail: m.avoidFail, hit: m.hierarchy, z: [m.layerZ, m.seatZ, m.humanZ, m.actionZ, m.bannerZ, m.modalZ, m.toastZ], stats: m.stats && { drawn: m.stats.drawn, skipped: m.stats.skippedNear, fallback: m.stats.fallback, kinds: m.stats.fallbackKinds } }));
+      return res;
+    };
     const clickTargetable = () => page.evaluate(() => { const el = document.querySelector('#seats .seat.seat-targetable'); if (!el) return false; el.click(); return true; });
-    pushAim(await page.evaluate(auditAimState, { phase: 'candidate' }));
+    await runAudit('candidate');
     console.log('AIM_STATE candidate', vp.id, JSON.stringify(await aimDbg()));
     if (await clickTargetable()) {
       await sleep(340);
-      pushAim(await page.evaluate(auditAimState, { phase: 'single' }));
+      await runAudit('single');
       console.log('AIM_STATE single', vp.id, JSON.stringify(await aimDbg()));
     } else {
       const dbg = await page.evaluate(() => { const s = SGS_UI._state(); return { sel: !!(s.sel && s.sel.action), as: s.sel && s.sel.action && s.sel.action.as, req: s.pending && s.pending.req && s.pending.req.type, actions: (s.pending && s.pending.req && (s.pending.req.actions || []).length) || 0, targetable: document.querySelectorAll('#seats .seat-targetable').length, pickedCards: (s.sel && s.sel.cards || []).length, mode: s.game && s.game.mode, dbg: window.__aimDbg }; });
@@ -1230,61 +1405,76 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       await sleep(360);
       const h2 = h1 ? await clickTargetable() : false;
       await sleep(360);
-      if (h2) { pushAim(await page.evaluate(auditAimState, { phase: 'jiedao' })); console.log('AIM_STATE jiedao', vp.id, JSON.stringify(await aimDbg())); }
+      if (h2) { await runAudit('jiedao'); console.log('AIM_STATE jiedao', vp.id, JSON.stringify(await aimDbg())); }
       else aimIssues.push({ level: 'P1', type: '借刀两目标未取到', selector: '#seats .seat-targetable', measure: 'first=' + h1 + ' second=' + h2, rect: null });
     } else {
       aimIssues.push({ level: 'P1', type: '借刀场景构造失败', selector: '#hand', measure: 'weapon/jiedao 注入失败', rect: null });
     }
-    // W1 对照组：临时还原旧 marker（markerUnits 缺省 + markerWidth=4），再插一条 8px 的 picked 线。
-    // 必须同时触发「固定像素」和「露出不足24px」两类断言，证明检测不是永远 PASS；之后恢复现场。
-    const control = await page.evaluate(() => {
-      const mk = document.getElementById('aimArrowGold');
-      const old = mk ? { units: mk.getAttribute('markerUnits'), w: mk.getAttribute('markerWidth'), h: mk.getAttribute('markerHeight') } : null;
-      if (mk) {
-        mk.removeAttribute('markerUnits');
-        mk.setAttribute('markerWidth', '4');
-        mk.setAttribute('markerHeight', '4');
-      }
-      const pf = document.getElementById('me-portrait');
+    // X1/X6 对照组：三个「旧写法」必须分别被断言拦住，证明检测不是永远 PASS；断完立即恢复现场。
+    // 1) 旧线条样式 .aim-layer path{fill:none;stroke...}：现在 marker 内有更具体规则；用 !important
+    //    复现「旧层叠结果」（当时没有 marker 专用规则），必须报「箭头被线条样式命中 / 形状不是三角形」。
+    await page.evaluate(() => {
+      const st = document.createElement('style');
+      st.id = 'aim-control-oldcss';
+      st.textContent = '.aim-layer path{fill:none !important;stroke:#E47816 !important;stroke-width:9px !important;stroke-linecap:round !important;filter:drop-shadow(0 0 16px rgba(228,120,22,.55)) !important}';
+      document.head.appendChild(st);
       const layer = document.getElementById('aim-layer');
-      let fake = null;
-      if (pf && layer) {
-        const r = pf.getBoundingClientRect(), lr = layer.getBoundingClientRect();
-        const x = r.left - lr.left + r.width / 2, y = r.top - lr.top + 2;
-        fake = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        fake.setAttribute('d', 'M ' + x.toFixed(1) + ' ' + y.toFixed(1) + ' L ' + x.toFixed(1) + ' ' + (y + 8).toFixed(1));
-        fake.setAttribute('class', 'is-picked');
-        fake.setAttribute('marker-end', 'url(#aimArrowGold)');
-        fake.setAttribute('data-aim-control', '1');
-        layer.appendChild(fake);
+      if (layer) {
+        const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        p.setAttribute('d', 'M 2 120 L 102 120');
+        p.setAttribute('class', 'aim-stroke aim-control-line');
+        p.setAttribute('marker-end', 'url(#aimArrowGold)');
+        p.setAttribute('data-aim-control', 'css');
+        layer.appendChild(p);
       }
-      return { marker: !!mk, fake: !!fake, old: old };
     });
-    const cIssues = await page.evaluate(auditAimState, { phase: 'control' });
-    const caughtUnits = cIssues.some((i) => i[1] === '瞄准箭头未使用固定像素');
-    const caughtSize = cIssues.some((i) => i[1] === '瞄准箭头超出档位尺寸');
-    const caughtExposed = cIssues.some((i) => i[1] === '瞄准线露出不足24px仍绘制');
-    await page.evaluate((arg) => {
-      const f = document.querySelector('#aim-layer [data-aim-control="1"]');
-      if (f) f.remove();
-      const mk = document.getElementById('aimArrowGold');
-      if (mk && arg.old) {
-        if (arg.old.units == null) mk.removeAttribute('markerUnits'); else mk.setAttribute('markerUnits', arg.old.units);
-        if (arg.old.w == null) mk.removeAttribute('markerWidth'); else mk.setAttribute('markerWidth', arg.old.w);
-        if (arg.old.h == null) mk.removeAttribute('markerHeight'); else mk.setAttribute('markerHeight', arg.old.h);
-      }
-    }, control);
-    console.log('AIM_CONTROL', vp.id, JSON.stringify({ prepared: control.marker && control.fake, caughtUnits, caughtSize, caughtExposed }));
-    if (!caughtUnits || !caughtSize || !caughtExposed) {
-      aimIssues.push({ level: 'P1', type: 'W1 对照组未被断言拦住', selector: '#aim-layer', measure: JSON.stringify({ caughtUnits, caughtSize, caughtExposed }) + ' phase=control', rect: null });
+    const oldCssAudit = await page.evaluate(auditAimState, { phase: 'control-oldcss' });
+    const caughtHitStyle = ((oldCssAudit && oldCssAudit.issues) || []).some((i) => i[1] === '箭头被线条样式命中');
+    const caughtShape = ((oldCssAudit && oldCssAudit.issues) || []).some((i) => i[1] === '箭头形状不是三角形');
+    await page.evaluate(() => {
+      const st = document.getElementById('aim-control-oldcss');
+      if (st) st.remove();
+      const p = document.querySelector('#aim-layer [data-aim-control="css"]');
+      if (p) p.remove();
+    });
+    // 2) 线层 z-index 回到 1：必须报「瞄准线被座位或玩家区遮挡」。
+    await page.evaluate(() => {
+      const st = document.createElement('style');
+      st.id = 'aim-control-z1';
+      st.textContent = '#screen-game .aim-layer{z-index:1 !important}';
+      document.head.appendChild(st);
+    });
+    const z1Audit = await page.evaluate(auditAimState, { phase: 'control-z1' });
+    const caughtZ = ((z1Audit && z1Audit.issues) || []).some((i) => i[1] === '瞄准线被座位或玩家区遮挡');
+    await page.evaluate(() => { const st = document.getElementById('aim-control-z1'); if (st) st.remove(); });
+    // 3) 起点临时改回立绘上沿中点：必须报「起点在立绘内」。
+    const startPrepared = await page.evaluate(() => {
+      const pf = document.getElementById('me-portrait'), layer = document.getElementById('aim-layer');
+      if (!pf || !layer) return false;
+      const r = pf.getBoundingClientRect(), lr = layer.getBoundingClientRect();
+      const x = r.left - lr.left + r.width / 2, y = r.top - lr.top;
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', 'M ' + x.toFixed(1) + ' ' + y.toFixed(1) + ' L ' + (x + 8).toFixed(1) + ' ' + (y - 60).toFixed(1));
+      p.setAttribute('class', 'aim-stroke is-picked');
+      p.setAttribute('data-aim-control', 'start');
+      layer.appendChild(p);
+      return true;
+    });
+    const startAudit = await page.evaluate(auditAimState, { phase: 'control-start' });
+    const caughtStart = ((startAudit && startAudit.issues) || []).some((i) => i[1] === '起点在立绘内');
+    await page.evaluate(() => { const p = document.querySelector('#aim-layer [data-aim-control="start"]'); if (p) p.remove(); });
+    console.log('AIM_CONTROL', vp.id, JSON.stringify({ oldCss: caughtHitStyle && caughtShape, caughtHitStyle: caughtHitStyle, caughtShape: caughtShape, z1: caughtZ, start: caughtStart, startPrepared: startPrepared }));
+    if (!caughtHitStyle || !caughtShape || !caughtZ || !caughtStart) {
+      aimIssues.push({ level: 'P1', type: 'X1/X6 对照组未被断言拦住', selector: '#aim-layer', measure: JSON.stringify({ caughtHitStyle: caughtHitStyle, caughtShape: caughtShape, caughtZ: caughtZ, caughtStart: caughtStart }) + ' phase=control', rect: null });
     }
     aimIssues.forEach((it) => found.issues.push(it));
   }
   // W1：8p 只到候选态（选目标态另有与 V8 无关的 dim/distance 既有几何），
   // 但候选态的箭头同样必须是固定像素，不能因为只画候选线就漏检。
   if (scene === 'realtarget' && mode === '8p') {
-    const cIssues = await page.evaluate(auditAimState, { phase: 'candidate' });
-    cIssues.forEach((it) => found.issues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3], rect: null }));
+    const cAudit = await page.evaluate(auditAimState, { phase: 'candidate' });
+    ((cAudit && cAudit.issues) || []).forEach((it) => found.issues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3], rect: null }));
+    if (cAudit && cAudit.meta) console.log('AIM_AUDIT', vp.id, 'candidate-8p', JSON.stringify({ arrows: cAudit.meta.arrowCount, start: cAudit.meta.startChecks, end: cAudit.meta.endChecks, avoidPass: cAudit.meta.avoidPass, avoidFail: cAudit.meta.avoidFail, hit: cAudit.meta.hierarchy, z: [cAudit.meta.layerZ, cAudit.meta.seatZ, cAudit.meta.humanZ, cAudit.meta.actionZ, cAudit.meta.bannerZ, cAudit.meta.modalZ, cAudit.meta.toastZ], stats: cAudit.meta.stats && { drawn: cAudit.meta.stats.drawn, skipped: cAudit.meta.stats.skippedNear, fallback: cAudit.meta.stats.fallback } }));
     const cDbg = await page.evaluate(() => {
       const s = SGS_UI._state(), req = s.pending && s.pending.req;
       return {

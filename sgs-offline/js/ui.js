@@ -2375,11 +2375,12 @@
      - X6：层在座位/玩家区/立绘/手牌之上，按钮/横幅/弹窗之下；起点自己立绘外沿外 5px、
        终点目标外沿外 6px；线与膨胀区域相交时先加弧绕行（先右后左），两侧都不行退回金圈+序号。
      ============================================================ */
-  const AIM_ARROW_PHONE = 12;
-  const AIM_ARROW_TABLET = 16;
+  const AIM_ARROW_PHONE = 11;        // 手机线宽 5px：11 ≥ 5+6，落在任务口径 11～12
+  const AIM_ARROW_TABLET = 16;       // 平板线宽 9px：16 ≥ 9+6，落在任务口径 15～16
+  const AIM_HOVER_PHONE = 12;        // 悬停线宽 6px：12 ≥ 6+6
   const AIM_CAND_ARROW_PHONE = 9;
   const AIM_CAND_ARROW_TABLET = 12;
-  const AIM_START_PAD = 5;
+  const AIM_START_PAD = 4;           // 起点外沿外 4px（任务口径 4～6）
   const AIM_END_PAD = 6;
   // 0 先直线；正负两侧逐级加弧度（单位：基准弧度的倍数）。
   const AIM_BEND_FRACTIONS = [0, 0.5, -0.5, 1, -1, 1.6, -1.6];
@@ -2391,6 +2392,7 @@
 
   function aimIsPhone() { return global.innerHeight <= 640; }
   function aimArrowPx() { return aimIsPhone() ? AIM_ARROW_PHONE : AIM_ARROW_TABLET; }
+  function aimHoverArrowPx() { return aimIsPhone() ? AIM_HOVER_PHONE : AIM_ARROW_TABLET; }
   function aimCandArrowPx() { return aimIsPhone() ? AIM_CAND_ARROW_PHONE : AIM_CAND_ARROW_TABLET; }
   function aimHasClass(cls, name) { return new RegExp('(^|\\s)' + name + '(\\s|$)').test(String(cls || '')); }
 
@@ -2591,9 +2593,12 @@
     if (res && res.near) { aimStats.skippedNear += 1; return ''; }
     if (!res || !res.curve) { aimStatFallback(cls); return ''; }
     aimStats.drawn += 1;
+    const html = aimPathHtml(res.curve, cls, marker);
+    // 候选线保持虚线，不叠实心白芯（W1 之前也没有）；picked/hover/transient 保留白芯。
+    if (aimHasClass(cls, 'is-candidate')) return html;
     // 芯线再回缩 2px：白色线帽不能压到金色三角形上（三角形只由 marker 画出）。
     const core = arrow > 0 ? (aimQuadRetract(res.curve, 2) || res.curve) : res.curve;
-    return aimPathHtml(res.curve, cls, marker) + aimPathHtml(core, 'is-core', null);
+    return html + aimPathHtml(core, 'is-core', null);
   }
 
   // V8 保留：终点 = 目标座位边缘向外 pad px（箭头落在这里），seatEdgePoint 同款射线求交。
@@ -2624,6 +2629,7 @@
     return '<defs>' +
       '<marker id="aimArrowGold" viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth="' + a + '" markerHeight="' + a + '" orient="auto"><path class="aim-marker-fill" d="' + tri + '" fill="#FFD66E" stroke="none"/></marker>' +
       '<marker id="aimArrowWhite" class="aim-marker-white" viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth="' + a + '" markerHeight="' + a + '" orient="auto"><path class="aim-marker-fill" d="' + tri + '" fill="#FFFAE6" stroke="none"/></marker>' +
+      '<marker id="aimArrowHover" viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth="' + aimHoverArrowPx() + '" markerHeight="' + aimHoverArrowPx() + '" orient="auto"><path class="aim-marker-fill" d="' + tri + '" fill="#FFE49A" stroke="none"/></marker>' +
       '<marker id="aimArrowCand" class="aim-marker-cand" viewBox="0 0 10 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth="' + c + '" markerHeight="' + c + '" orient="auto"><path class="aim-marker-fill" d="' + tri + '" fill="#E4BD26" stroke="none"/></marker>' +
       '</defs>';
   }
@@ -2681,7 +2687,7 @@
             const r = aimSeatRect(hover);
             if (r) {
               const st = aimEdgeFromRect(holderRect, (r.l + r.r) / 2, (r.t + r.b) / 2, AIM_END_PAD);
-              html += aimDrawPair(st.x, st.y, r, 'is-hover', arrow, 'aimArrowGold', obstacles);
+              html += aimDrawPair(st.x, st.y, r, 'is-hover', aimHoverArrowPx(), 'aimArrowHover', obstacles);
             }
           }
         }
@@ -2705,7 +2711,7 @@
         const r = aimSeatRect(hover);
         if (r) {
           const st = aimEdgeFromRect(pr, (r.l + r.r) / 2, (r.t + r.b) / 2, AIM_START_PAD);
-          html += aimDrawPair(st.x, st.y, r, 'is-hover', arrow, 'aimArrowGold', obstacles);
+          html += aimDrawPair(st.x, st.y, r, 'is-hover', aimHoverArrowPx(), 'aimArrowHover', obstacles);
         }
       }
     }
@@ -6137,5 +6143,9 @@
     },
     // X1/X6 测试用：最近一次瞄准线绘制的统计（drawn / skippedNear / fallback / 各类退回数）。
     _aimStats: function () { return aimStats; },
+    // X1/X6 测试用：几何常量，断言按同一口径重算起点/终点距离。
+    _aimGeom: function () {
+      return { startPad: AIM_START_PAD, endPad: AIM_END_PAD, arrowPhone: AIM_ARROW_PHONE, arrowTablet: AIM_ARROW_TABLET, hoverPhone: AIM_HOVER_PHONE, candPhone: AIM_CAND_ARROW_PHONE, candTablet: AIM_CAND_ARROW_TABLET };
+    },
   };
 })(typeof window !== 'undefined' ? window : globalThis);
