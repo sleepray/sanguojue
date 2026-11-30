@@ -602,20 +602,7 @@
         "general/general_014_1skill1_1.mp3",
         "general/general_014_1skill1_2.mp3",
         "general/general_014_1skill2_1.mp3",
-        "general/general_014_2skill2_1.mp3",
-        "general/general_014_2skill2_2.mp3",
-        "general/general_014_3skill1_1.mp3",
-        "general/general_014_3skill1_2.mp3",
-        "general/general_014_3skill2_1.mp3",
-        "general/general_014_3skill2_2.mp3",
-        "general/general_014_4skill1_1.mp3",
-        "general/general_014_4skill1_2.mp3",
-        "general/general_014_4skill2_1.mp3",
-        "general/general_014_4skill2_2.mp3",
-        "general/general_014_5skill1_1.mp3",
-        "general/general_014_5skill1_2.mp3",
-        "general/general_014_5skill2_1.mp3",
-        "general/general_014_5skill2_2.mp3"
+        "general/general_014_1skill2_2.mp3"
       ],
       "death": [
         "general/general_014_1dead01.mp3",
@@ -2990,8 +2977,7 @@
       ],
       "lianying": [
         "general/general_014_1skill2_1.mp3",
-        "general/general_014_2skill2_1.mp3",
-        "general/general_014_2skill2_2.mp3"
+        "general/general_014_1skill2_2.mp3"
       ],
       "death": [
         "general/general_014_1dead01.mp3",
