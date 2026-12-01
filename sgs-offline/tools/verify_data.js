@@ -105,5 +105,27 @@ ok(godBad.length === 0, '神将说明与现行口径一致' + (godBad.length ? '
 
 const audioIdx = JSON.parse(fs.readFileSync(path.join(base, 'assets', 'audio_index.json'), 'utf8'));
 ok(audioIdx && Object.keys(audioIdx.generals || {}).length >= 50, `武将语音 ${Object.keys(audioIdx.generals || {}).length}/57`);
+// 音频文件与索引一致：索引引用的文件必须存在；目录里新增的、索引未引用的文件必须报错。
+// 历史遗留的 general_XXX_skillN/deathN（audio.js 索引缺失时的命名兜底）和
+// general_XXX_[2-9]skillN_N/[2-9]deadN（旧版皮肤语音，UI 尚未使用）允许保留，
+// 它们从 1.0.7 就存在；除此之外的未引用文件（如以前 299_3deda01 的拼写错误）一律 FAIL。
+const audioDir = path.join(base, 'assets', 'audio', 'general');
+const audioRefs = new Set();
+(function walk(v) {
+  if (typeof v === 'string') {
+    const m = /(?:^|\/)general\/([^/]+\.mp3)$/.exec(v);
+    if (m) audioRefs.add(m[1]);
+  } else if (Array.isArray(v)) v.forEach(walk);
+  else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+})(audioIdx);
+const audioFiles = fs.readdirSync(audioDir).filter((f) => /\.mp3$/i.test(f));
+const legacyAudio = /^general_\d+_(?:\d+)?(?:skill\d+|death\d+|dead\d+)(?:_[12])?(?:~\d+)?\.mp3$/;
+const unrefAudio = audioFiles.filter((f) => !audioRefs.has(f));
+const badUnref = unrefAudio.filter((f) => !legacyAudio.test(f));
+const missingAudio = [...audioRefs].filter((f) => audioFiles.indexOf(f) < 0);
+ok(badUnref.length === 0 && missingAudio.length === 0,
+  `武将音频索引一致（文件 ${audioFiles.length}，索引引用 ${audioRefs.size}，历史兜底/皮肤 ${unrefAudio.length - badUnref.length}）` +
+  (badUnref.length ? '；未被索引引用：' + badUnref.slice(0, 8).join('、') : '') +
+  (missingAudio.length ? '；索引缺失文件：' + missingAudio.slice(0, 8).join('、') : ''));
 console.log(fail ? ('\nFAILED ' + fail) : '\nALL PASS');
 process.exit(fail ? 1 : 0);
