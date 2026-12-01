@@ -84,7 +84,7 @@ function initPair(mode, aName, bName, opt = {}) {
   const pool1 = mk('1v1').dualFilterPool(D.GENERALS);
   t('D5 单挑禁于吉/吕蒙/神', !pool1.some((x) => ['于吉','吕蒙'].includes(x.name) || x.pack === '神'), '');
 }
-// D5b 候选数量：单挑/2v2/3v3 5 张，身份局其他角色 +1
+// D5b 候选数量：双将所有模式统一 5 选 2（2026-12-01 用户决定，撤回 5p/8p 的 6 选 2）
 {
   for (const mode of ['1v1', '2v2', '3v3']) {
     const g = mk(mode);
@@ -93,10 +93,42 @@ function initPair(mode, aName, bName, opt = {}) {
   const g5 = mk('5p');
   const lord5 = g5.players.find((p) => p.role === 'lord');
   const other = g5.players.find((p) => p.role !== 'lord');
-  t('D5b 5p 非主公候选 6', other.candidates.length === 6, '非主公=' + other.candidates.length + ' 主公=' + lord5.candidates.length);
+  t('D5b 5p 非主公候选 5', other.candidates.length === 5, '非主公=' + other.candidates.length + ' 主公=' + lord5.candidates.length);
   const g8 = mk('8p');
   const other8 = g8.players.find((p) => p.role !== 'lord');
-  t('D5b 8p 非主公候选 6', other8.candidates.length === 6, '非主公=' + other8.candidates.length);
+  t('D5b 8p 非主公候选 5', other8.candidates.length === 5, '非主公=' + other8.candidates.length);
+}
+
+// D5e 双将统一 5 选 2 的默认/最小卡包与降档规则（含为主公第二步动态候选）
+{
+  const counts = (mode, packs, override) => {
+    const g = new SGS.Game({ mode, dual: true, dualGod: false, humanSeat: 0, seed: 3, packs: packs.slice(), onUpdate() {} });
+    g.pause = async () => {};
+    if (override) g.draftPerFor = () => override;
+    g.setup();
+    const lord = g.players.find((p) => p.role === 'lord');
+    const other = g.players.find((p) => p !== lord) || g.players[1];
+    let subs = 0;
+    if (lord) {
+      const main = lord.candidates[0];
+      subs = g.lordSubCandidates(lord, main).length;
+    }
+    return { per: g._draftPer, lord: lord ? lord.candidates.length : 0, other: other.candidates.length, subs };
+  };
+  const DEFAULT = ['标准', '风', '火', '林', '山'];
+  const c5 = counts('5p', DEFAULT);
+  const c8 = counts('8p', DEFAULT);
+  t('D5e 默认五包 5p 双将 5 选 2', c5.other === 5 && c5.subs === 5, JSON.stringify(c5));
+  t('D5e 默认五包 8p 双将 5 选 2', c8.other === 5 && c8.subs === 5, JSON.stringify(c8));
+  const m5 = counts('5p', ['标准']);
+  const m8 = counts('8p', ['标准']);
+  t('D5e 只开标准包 5p 降档后仍 5', m5.other === 5 && m5.subs === 5, JSON.stringify(m5));
+  t('D5e 只开标准包 8p 降档为 4（副将候选同数）', m8.other === 4 && m8.subs === 4, JSON.stringify(m8));
+  // 对照组：把 per 临时改回 6，上面的 5 选 2 断言必须不成立
+  const bad5 = counts('5p', DEFAULT, 6);
+  const bad8 = counts('8p', DEFAULT, 6);
+  const okCount = (c) => c.other === 5 && c.subs === 5;
+  t('D5e 对照组（per=6）必须不满足 5 选 2', !okCount(bad5) && !okCount(bad8), JSON.stringify({ bad5, bad8 }));
 }
 // D5c 快照恢复副将
 {

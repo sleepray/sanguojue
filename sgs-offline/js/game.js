@@ -182,24 +182,21 @@
     }
 
     // ---------------- 设置 ----------------
-    setup() {
-      const def = this.modeDef;
-      const n = def.roles.length;
-      const roles = this.mode === 'ddz' ? ['farmer', 'farmer', 'farmer'] : ((this.mode === '1v1' || def.team) ? def.roles.slice() : this.shuffle(def.roles.slice()));
-      // 武将池：每人 3 张候选（互不重复）
+    // 选将池构建：setup 与菜单预览共用，避免两处口径漂移。
+    // 独立将池（1v1/3v3）不包含「神」与变体同名武将：
+    // 经典/新1V1/33 都按“基础武将”组池，否则同名的神·周瑜/界·周瑜会混进经典池。
+    draftPool() {
       const enabled = new Set(this.packs);
-      let pool = this.shuffle(this.availableGenerals().filter((g) => enabled.has(g.pack)));
-      // 独立将池（1v1/3v3）不包含「神」与变体同名武将：
-      // 经典/新1V1/33 都按“基础武将”组池，否则同名的神·周瑜/界·周瑜会混进经典池。
+      let pool = this.availableGenerals().filter((g) => enabled.has(g.pack));
       const baseOnly = (g) => g.pack !== '神' && !g.variant;
       if (this.mode === '1v1') {
         if (this.duelPool === 'new1v1') {
           // New1V1 独立将池：7 名晋将 + 39 名项目可用基础将（46/50，技能近似）
           const base = (GENERALS || []).filter((g) => (NEW_DUEL_BASE_NAMES || []).includes(g.name) && baseOnly(g));
-          pool = this.shuffle((NEW_DUEL_GENERALS || []).concat(base));
+          pool = (NEW_DUEL_GENERALS || []).concat(base);
         } else {
           // 原版 1v1 为独立将池（全部免费），不受武将包勾选影响
-          pool = this.shuffle(this.availableGenerals().filter((g) => g.pack !== '神'));
+          pool = this.availableGenerals().filter((g) => g.pack !== '神');
           if (this.duelPool === 'classic') {
             const classic = pool.filter((g) => DUEL_POOL.indexOf(g.name) >= 0 && baseOnly(g));
             if (classic.length >= 8) pool = classic; // 2 人 × 4 候选
@@ -207,20 +204,43 @@
         }
       } else if (this.mode === '3v3') {
         // 原版欢乐33为独立将池，不受武将包勾选影响（排除神将）
-        pool = this.shuffle(this.availableGenerals().filter((g) => g.pack !== '神'));
+        pool = this.availableGenerals().filter((g) => g.pack !== '神');
       }
-      pool = this.dualFilterPool(pool);
-      let per = Math.min(5, Math.max(1, Math.floor(pool.length / n)));
+      return this.dualFilterPool(pool);
+    }
+
+    // 候选数：默认按池子均分，牌池不足时自动降档。
+    // 双将所有模式统一 5 选 2（用户 2026-12-01 决定，撤回 5p/8p 的 6 选 2）。
+    // 身份局主公候选本就是「全部主公技武将 + 2 名陪选」，第二步副将候选数与其他角色一致。
+    draftPerFor(poolSize) {
+      const def = this.modeDef;
+      const n = def.roles.length;
+      let per = Math.min(5, Math.max(1, Math.floor(poolSize / n)));
       if (this.mode === '1v1') per = Math.min(4, per);
       if (def.team) per = 3;
       if (def.ddz) per = 3;
-      // 双将：单挑/2v2/3v3 固定 5 选 2；身份局其他角色候选 +1，最多 6（主公候选本就有多张）
       if (this.dualMode) {
-        if (this.mode === '5p' || this.mode === '8p') per = Math.min(6, per + 1);
+        const identity = this.mode === '5p' || this.mode === '8p';
+        if (identity) per = Math.min(5, per + 1);
         else per = 5;
       }
-      this._draftPer = per;
+      return Math.max(1, per);
+    }
+
+    // 菜单预览：不启动牌局，只按当前设置算实际候选数。
+    previewDraftPer() {
+      return this.draftPerFor(this.draftPool().length);
+    }
+
+    setup() {
+      const def = this.modeDef;
+      const n = def.roles.length;
+      const roles = this.mode === 'ddz' ? ['farmer', 'farmer', 'farmer'] : ((this.mode === '1v1' || def.team) ? def.roles.slice() : this.shuffle(def.roles.slice()));
+      // 武将池：按模式/双将规则决定候选数（互不重复）
       this._isIdentityDraft = this.mode === '5p' || this.mode === '8p';
+      const pool = this.shuffle(this.draftPool());
+      const per = this.draftPerFor(pool.length);
+      this._draftPer = per;
       this._lordCandidatesFixed = 0;
       let candidates = [];
       if (this._isIdentityDraft) {

@@ -837,9 +837,16 @@
     const total = D.GENERALS.filter(function (g) { return menu.packs.indexOf(g.pack) >= 0; }).length;
     const ddz = menu.mode === 'ddz';
     const team = menu.mode === '2v2' || menu.mode === '3v3';
-    const per = dualOn ? (dualIdentity ? Math.min(6, Math.max(1, Math.floor(total / n)) + 1) : 5) : (ddz ? 3 : (menu.mode === '1v1'
-      ? Math.min(4, Math.max(1, Math.floor(total / n)))
-      : (team ? 3 : Math.min(5, Math.max(1, Math.floor(total / n))))));
+    // 候选数直接走引擎的同一套规则（含双将统一 5 选 2、独立将池、牌池不足降档），不在这里另写一份。
+    const previewGame = new SGS.Game({
+      mode: menu.mode,
+      packs: menu.packs.slice(),
+      dual: dualOn && dualAllowedMode(menu.mode),
+      dualGod: !!menu.dualGod,
+      duelPool: menu.duelPool,
+      cardPack: menu.cardPack,
+    });
+    const per = previewGame.previewDraftPer();
     const logoSub = q('logo-sub');
     if (logoSub) logoSub.textContent = '身份局 · 标准与军争牌堆 · ' + total + ' 名武将';
     const note = q('menu-note');
@@ -1016,6 +1023,9 @@
         .filter(function (s) { return ALL_PACKS.indexOf(s) >= 0; });
       if (list.length) menu.packs = list;
     }
+    // 调试/截图入口：?dual=1 打开当前模式双将，便于 ?screen=select 直接复现选将页。
+    if (params.get('dual') === '1' && dualAllowedMode(menu.mode)) menu.dualModes[menu.mode] = true;
+    if (params.get('dualGod') === '1') menu.dualGod = true;
     if (params.get('mulligan') === '1') mulliganOptIn = true;
     updateMenuUI();
 
