@@ -2388,7 +2388,7 @@
   // 端点沿座位外沿微调的方向（弧度），用于目标正对来向被挡时换一个外沿落点。
   const AIM_END_EPS = [0, 0.2, -0.2, 0.38, -0.38];
 
-  let aimStats = { drawn: 0, skippedNear: 0, fallback: 0, fallbackKinds: {}, drawSeq: 0, lastFallback: null };
+  let aimStats = { drawn: 0, skippedNear: 0, fallback: 0, fallbackKinds: {}, softMiss: 0, softKinds: {}, drawSeq: 0, lastFallback: null, lastSoft: null };
   let aimDrawSeq = 0;
 
   function aimIsPhone() { return global.innerHeight <= 640; }
@@ -2411,11 +2411,11 @@
     if (aimHasClass(cls, 'is-candidate') || aimHasClass(cls, 'is-core') || aimHasClass(cls, 'is-transient-core')) return 0;
     return phone ? 6 : 10;
   }
-  function aimInflatePx(cls) { return aimStrokePx(cls) / 2 + aimGlowPx(cls); }
+  function aimInflatePx(cls) { return aimStrokePx(cls) / 2 + aimGlowPx(cls) + 2; }
 
   function aimStatReset() {
     aimDrawSeq += 1;
-    aimStats = { drawn: 0, skippedNear: 0, fallback: 0, fallbackKinds: {}, drawSeq: aimDrawSeq, lastFallback: null };
+    aimStats = { drawn: 0, skippedNear: 0, fallback: 0, fallbackKinds: {}, softMiss: 0, softKinds: {}, drawSeq: aimDrawSeq, lastFallback: null, lastSoft: null };
   }
   function aimStatKey(cls) {
     const m = String(cls || '').split(/\s+/).filter(function (c) { return /^is-/.test(c) && c !== 'is-core'; });
@@ -2454,7 +2454,9 @@
   function aimFaceRect(r) {
     return { l: r.l + r.w * 0.2, t: r.t + r.h * 0.15, r: r.l + r.w * 0.8, b: r.t + r.h * 0.7 };
   }
-  // 任务书第 3 条的全部避让区域：所有可见座位的脸/名字条、可见目标序号、被选中手牌牌名区。
+  // Y3 避让清单：硬避让（不够就绕弧/换起点，避不开退回金圈+序号）与软避让（尽量避开并计数）。
+  // 硬：座位脸/名字条/目标序号、选中手牌牌名区与 ✓ 角标、操作提示条的文字行。
+  // 软：其他手牌顶部约 25% 的牌名条。
   function aimObstacles() {
     const out = [];
     seatEls.forEach(function (el, seat) {
@@ -2471,7 +2473,48 @@
     if (selCard) {
       const nm = selCard.querySelector('.hc-name');
       if (nm && aimVisEl(nm)) out.push({ kind: 'handname', seat: null, r: aimLocalRect(nm) });
+      // 对照组：window.__AIM_NO_NEW_AVOID 时退回复核5 的避让清单，用于证明新增断言会报错。
+      if (!global.__AIM_NO_NEW_AVOID) {
+        const ck = selCard.querySelector('.hc-check');
+        if (ck && aimVisEl(ck)) out.push({ kind: 'handcheck', seat: null, r: aimLocalRect(ck) });
+      }
     }
+    if (!global.__AIM_NO_NEW_AVOID) {
+      const ab = document.getElementById('action-bar');
+      if (ab && aimVisEl(ab)) {
+        Array.prototype.forEach.call(ab.querySelectorAll('.bar-title,.bar-sub'), function (line) {
+          if (aimVisEl(line)) out.push({ kind: 'prompt', seat: null, r: aimLocalRect(line) });
+        });
+      }
+      // 软避让：其他手牌顶部 25%（牌名条）。可避开就避开，避不开在统计里计数。
+      Array.prototype.forEach.call(document.querySelectorAll('#hand .hand-card'), function (card) {
+        if (card === selCard || !aimVisEl(card)) return;
+        const r = aimLocalRect(card);
+        out.push({ kind: 'handtop', seat: null, soft: true, r: { l: r.l, t: r.t, r: r.r, b: r.t + r.h * 0.25 } });
+      });
+    }
+    return out;
+  }
+
+  // 起点候选：立绘上沿、朝目标侧侧沿、原射线外沿各取一个；由 aimDrawPair 选遮挡最少的一条。
+  function aimStartCandidates(r, targetRect) {
+    const pad = AIM_START_PAD;
+    const tx = (targetRect.l + targetRect.r) / 2, ty = (targetRect.t + targetRect.b) / 2;
+    const cx = (r.l + r.r) / 2;
+    const clampY = function (v) { return Math.min(r.b - 8, Math.max(r.t + 8, v)); };
+    const clampX = function (v) { return Math.min(r.r - 8, Math.max(r.l + 8, v)); };
+    const out = [];
+    const lr = els.aim.getBoundingClientRect();
+    const add = function (x, y) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      // 起点必须落在瞄准层内，避免线从屏幕外起笔（792 手机左侧座位会算出 x=-4）。
+      if (x < 2 || y < 2 || x > lr.width - 2 || y > lr.height - 2) return;
+      if (out.some(function (p) { return Math.abs(p.x - x) < 1.5 && Math.abs(p.y - y) < 1.5; })) return;
+      out.push({ x: x, y: y });
+    };
+    add(aimEdgeFromRect(r, tx, ty, pad).x, aimEdgeFromRect(r, tx, ty, pad).y);
+    add(tx >= cx ? r.r + pad : r.l - pad, clampY(ty));
+    add(clampX(tx), r.t - pad);
     return out;
   }
 
@@ -2546,32 +2589,51 @@
     const total = q.dist || aimQuadLen(q);
     // 2px 采样：6px 会漏掉名字条/序号的小角（1067×480 8p 候选线曾擦过名字条 1px）。
     const steps = Math.max(12, Math.min(420, Math.ceil(total / 2)));
-    const hit = function (x, y) {
-      for (let i = 0; i < obstacles.length; i++) {
-        const r = obstacles[i].r;
-        if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) return obstacles[i];
-      }
-      return null;
-    };
+    const softSeen = new Set();
+    const softKinds = {};
+    const lw = els.aim ? els.aim.clientWidth : 0, lh = els.aim ? els.aim.clientHeight : 0;
     for (let i = 0; i <= steps; i++) {
       const pt = aimQuadAt(q, i / steps);
-      const h = hit(pt[0], pt[1]);
-      if (h) return h;
+      // 线不得拱出屏幕：出屏点既会命中 null，也会在截图上被裁掉。
+      if (lw && lh && (pt[0] < 2 || pt[1] < 2 || pt[0] > lw - 2 || pt[1] > lh - 2)) {
+        return { hit: { kind: 'screen', seat: null, r: null }, soft: softSeen.size, softKinds: softKinds };
+      }
+      for (let k = 0; k < obstacles.length; k++) {
+        const o = obstacles[k], r = o.r;
+        if (!(pt[0] > r.l - inflate && pt[0] < r.r + inflate && pt[1] > r.t - inflate && pt[1] < r.b + inflate)) continue;
+        if (o.soft) {
+          if (!softSeen.has(k)) { softSeen.add(k); softKinds[o.kind] = (softKinds[o.kind] || 0) + 1; }
+          continue;
+        }
+        return { hit: o, soft: softSeen.size, softKinds: softKinds };
+      }
     }
-    return false;
+    return { hit: null, soft: softSeen.size, softKinds: softKinds };
   }
 
-  // 尝试一条线：直的先，再左右加弧；返回 {curve} / {near} / null（两侧都不行）。
+  // 尝试一条线：直的先，再左右加弧；返回 {curve,soft} / {near} / null（两侧都不行）。
+  // 手机 near：起点改到立绘侧沿、终点改到目标同侧侧沿，用向外鼓的短弧补长度。
   function aimBuildLine(sx, sy, targetRect, cls, arrow, obstacles) {
     const cx = (targetRect.l + targetRect.r) / 2, cy = (targetRect.t + targetRect.b) / 2;
     const baseAng = Math.atan2(sy - cy, sx - cx);
+    const need = (arrow || 0) + 8;
+    let nearAny = false;
+    let bestSoft = null;
     for (let e = 0; e < AIM_END_EPS.length; e++) {
       const ang = baseAng + AIM_END_EPS[e];
-      const tx = aimRayPoint(targetRect, Math.cos(ang), Math.sin(ang), AIM_END_PAD).x;
-      const ty = aimRayPoint(targetRect, Math.cos(ang), Math.sin(ang), AIM_END_PAD).y;
-      const dist = Math.sqrt((tx - sx) * (tx - sx) + (ty - sy) * (ty - sy));
-      // X6：只有起点到终点不足「箭头长度 + 8px」才不画线。
-      if (dist < (arrow || 0) + 8) { if (e === 0) return { near: true }; continue; }
+      let tx = aimRayPoint(targetRect, Math.cos(ang), Math.sin(ang), AIM_END_PAD).x;
+      let ty = aimRayPoint(targetRect, Math.cos(ang), Math.sin(ang), AIM_END_PAD).y;
+      let dist = Math.sqrt((tx - sx) * (tx - sx) + (ty - sy) * (ty - sy));
+      const close = dist < need;
+      if (close) {
+        if (e > 0) continue;
+        // 目标紧贴：终点改到目标同侧侧沿，与起点侧沿对齐，向外鼓弧。
+        const right = sx >= cx;
+        tx = right ? targetRect.r + AIM_END_PAD : targetRect.l - AIM_END_PAD;
+        ty = Math.min(targetRect.b - 6, Math.max(targetRect.t + 6, sy));
+        dist = Math.sqrt((tx - sx) * (tx - sx) + (ty - sy) * (ty - sy));
+        if (dist < 10) { nearAny = true; continue; }
+      }
       const base = Math.min(110, Math.max(26, dist * 0.32));
       for (let b = 0; b < AIM_BEND_FRACTIONS.length; b++) {
         const bend = AIM_BEND_FRACTIONS[b] * base;
@@ -2596,27 +2658,54 @@
         }
         if (!short) continue;
         short.dist = aimQuadLen(short);
+        // 只有实际曲线长度不足「箭头长度 + 8px」才允许不画；近目标由弧长补足。
+        if (short.dist < need) { nearAny = true; continue; }
         const q0 = function () { return [Math.round(short.p0[0]), Math.round(short.p0[1])]; };
         const c0 = function () { return [Math.round(short.c[0]), Math.round(short.c[1])]; };
         const p1 = function () { return [Math.round(short.p1[0]), Math.round(short.p1[1])]; };
         const hit = aimCurveHits(short, aimInflatePx(cls), obstacles);
-        if (!hit) return { curve: short };
-        if (!aimStats.lastFallback) aimStats.lastFallback = { cls: cls, kind: hit.kind, seat: hit.seat, bend: bend, eps: AIM_END_EPS[e], dist: Math.round(dist), rect: hit.r && { l: Math.round(hit.r.l), t: Math.round(hit.r.t), r: Math.round(hit.r.r), b: Math.round(hit.r.b) }, s: [Math.round(sx), Math.round(sy)], t: [Math.round(tx), Math.round(ty)], inflate: aimInflatePx(cls), q: { p0: q0(), c: c0(), p1: p1() } };
+        if (hit.hit) {
+          if (!aimStats.lastFallback) aimStats.lastFallback = { cls: cls, kind: hit.hit.kind, seat: hit.hit.seat, bend: bend, eps: AIM_END_EPS[e], dist: Math.round(dist), rect: hit.hit.r && { l: Math.round(hit.hit.r.l), t: Math.round(hit.hit.r.t), r: Math.round(hit.hit.r.r), b: Math.round(hit.hit.r.b) }, s: [Math.round(sx), Math.round(sy)], t: [Math.round(tx), Math.round(ty)], inflate: aimInflatePx(cls), q: { p0: q0(), c: c0(), p1: p1() } };
+          continue;
+        }
+        if (!hit.soft) return { curve: short, soft: 0 };
+        if (!bestSoft || hit.soft < bestSoft.soft) {
+          bestSoft = { curve: short, soft: hit.soft, softKinds: hit.softKinds };
+        }
       }
     }
+    if (bestSoft) return bestSoft;
+    if (nearAny) return { near: true };
     return null;
   }
 
-  function aimDrawPair(sx, sy, targetRect, cls, arrow, marker, obstacles) {
-    const res = aimBuildLine(sx, sy, targetRect, cls, arrow, obstacles);
-    if (res && res.near) { aimStats.skippedNear += 1; return ''; }
-    if (!res || !res.curve) { aimStatFallback(cls); return ''; }
+  function aimDrawPair(fromRect, targetRect, cls, arrow, marker, obstacles) {
+    const starts = aimStartCandidates(fromRect, targetRect);
+    let best = null, near = false;
+    for (let i = 0; i < starts.length; i++) {
+      const st = starts[i];
+      const res = aimBuildLine(st.x, st.y, targetRect, cls, arrow, obstacles);
+      if (res && res.near) near = true;
+      if (!res || !res.curve) continue;
+      if (!res.soft) { best = { curve: res.curve, soft: 0, start: st }; break; }
+      if (!best || res.soft < best.soft) best = { curve: res.curve, soft: res.soft, softKinds: res.softKinds, start: st };
+    }
+    if (!best) {
+      if (near) aimStats.skippedNear += 1;
+      else aimStatFallback(cls);
+      return '';
+    }
     aimStats.drawn += 1;
-    const html = aimPathHtml(res.curve, cls, marker);
+    if (best.soft) {
+      aimStats.softMiss += best.soft;
+      Object.keys(best.softKinds || {}).forEach(function (k) { aimStats.softKinds[k] = (aimStats.softKinds[k] || 0) + best.softKinds[k]; });
+      aimStats.lastSoft = { cls: cls, count: best.soft, kinds: best.softKinds, start: best.start && [Math.round(best.start.x), Math.round(best.start.y)] };
+    }
+    const html = aimPathHtml(best.curve, cls, marker);
     // 候选线保持虚线，不叠实心白芯（W1 之前也没有）；picked/hover/transient 保留白芯。
     if (aimHasClass(cls, 'is-candidate')) return html;
     // 芯线再回缩 2px：白色线帽不能压到金色三角形上（三角形只由 marker 画出）。
-    const core = arrow > 0 ? (aimQuadRetract(res.curve, 2) || res.curve) : res.curve;
+    const core = arrow > 0 ? (aimQuadRetract(best.curve, 2) || best.curve) : best.curve;
     return html + aimPathHtml(core, 'is-core', null);
   }
 
@@ -2671,8 +2760,7 @@
     trans.forEach(function (t) {
       const fromR = aimActorRect(t.from), toR = aimActorRect(t.to);
       if (!fromR || !toR) return;
-      const start = aimEdgeFromRect(fromR, (toR.l + toR.r) / 2, (toR.t + toR.b) / 2, AIM_START_PAD);
-      html += aimDrawPair(start.x, start.y, toR, 'is-transient', 0, null, obstacles);
+      html += aimDrawPair(fromR, toR, 'is-transient', 0, null, obstacles);
     });
     if (active && sel.action && sel.action.as === 'tiesuo') {
       els.aim.innerHTML = html;
@@ -2686,27 +2774,23 @@
       const holder = sel.targets[0];
       const holderRect = aimSeatRect(holder);
       if (pr && holderRect) {
-        const start = aimEdgeFromRect(pr, (holderRect.l + holderRect.r) / 2, (holderRect.t + holderRect.b) / 2, AIM_START_PAD);
-        html += aimDrawPair(start.x, start.y, holderRect, 'is-picked', arrow, 'aimArrowGold', obstacles);
+        html += aimDrawPair(pr, holderRect, 'is-picked', arrow, 'aimArrowGold', obstacles);
         const second = sel.targets[1] != null ? sel.targets[1] : null;
         const secondRect = second != null ? aimSeatRect(second) : null;
         if (secondRect) {
-          const hStart = aimEdgeFromRect(holderRect, (secondRect.l + secondRect.r) / 2, (secondRect.t + secondRect.b) / 2, AIM_END_PAD);
-          html += aimDrawPair(hStart.x, hStart.y, secondRect, 'is-picked', arrow, 'aimArrowGold', obstacles);
+          html += aimDrawPair(holderRect, secondRect, 'is-picked', arrow, 'aimArrowGold', obstacles);
         } else {
           const cands = targetCandidates();
           const hover = (hoverSeat != null && cands.indexOf(hoverSeat) >= 0 && hoverSeat !== holder) ? hoverSeat : null;
           cands.forEach(function (seat) {
             if (seat === holder || seat === hover) return;
             const r = aimSeatRect(seat); if (!r) return;
-            const st = aimEdgeFromRect(holderRect, (r.l + r.r) / 2, (r.t + r.b) / 2, AIM_END_PAD);
-            html += aimDrawPair(st.x, st.y, r, 'is-candidate', candArrow, 'aimArrowCand', obstacles);
+            html += aimDrawPair(holderRect, r, 'is-candidate', candArrow, 'aimArrowCand', obstacles);
           });
           if (hover != null) {
             const r = aimSeatRect(hover);
             if (r) {
-              const st = aimEdgeFromRect(holderRect, (r.l + r.r) / 2, (r.t + r.b) / 2, AIM_END_PAD);
-              html += aimDrawPair(st.x, st.y, r, 'is-hover', aimHoverArrowPx(), 'aimArrowHover', obstacles);
+              html += aimDrawPair(holderRect, r, 'is-hover', aimHoverArrowPx(), 'aimArrowHover', obstacles);
             }
           }
         }
@@ -2718,19 +2802,16 @@
       cands.forEach(function (seat) {
         if (picked.indexOf(seat) >= 0 || seat === hover) return;
         const r = aimSeatRect(seat); if (!r) return;
-        const st = aimEdgeFromRect(pr, (r.l + r.r) / 2, (r.t + r.b) / 2, AIM_START_PAD);
-        html += aimDrawPair(st.x, st.y, r, 'is-candidate', candArrow, 'aimArrowCand', obstacles);
+        html += aimDrawPair(pr, r, 'is-candidate', candArrow, 'aimArrowCand', obstacles);
       });
       picked.forEach(function (seat) {
         const r = aimSeatRect(seat); if (!r) return;
-        const st = aimEdgeFromRect(pr, (r.l + r.r) / 2, (r.t + r.b) / 2, AIM_START_PAD);
-        html += aimDrawPair(st.x, st.y, r, 'is-picked', arrow, 'aimArrowGold', obstacles);
+        html += aimDrawPair(pr, r, 'is-picked', arrow, 'aimArrowGold', obstacles);
       });
       if (hover != null) {
         const r = aimSeatRect(hover);
         if (r) {
-          const st = aimEdgeFromRect(pr, (r.l + r.r) / 2, (r.t + r.b) / 2, AIM_START_PAD);
-          html += aimDrawPair(st.x, st.y, r, 'is-hover', aimHoverArrowPx(), 'aimArrowHover', obstacles);
+          html += aimDrawPair(pr, r, 'is-hover', aimHoverArrowPx(), 'aimArrowHover', obstacles);
         }
       }
     }
@@ -2905,6 +2986,68 @@
           if (hit(kr)) { s.classList.add('bead-clamp-left'); s.classList.add('bead-clamp-top'); }
         });
       });
+      // Y4：双将势力珠只保留两档位置，由实测空间决定。
+      // 首选左上外侧骑边；外挂装备栏在左（eq-left）、贴屏边或左侧放不下时，改座位下沿外侧居中。
+      // Y4：双将势力珠位置用碰撞感知在两档内选：左上骑边 / 座位下沿居中。
+      // 逐候选实测：压立绘超过半珠、压名字/手牌数/装备/判定、压顶栏、出屏、被邻座盖住都计分。
+      const seatList = list.slice();
+      const panel = document.getElementById('human-panel');
+      const panelR = panel ? panel.getBoundingClientRect() : null;
+      const R = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+      const hit = (a, b) => !!(a && b && a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5);
+      list.forEach(function (s) {
+        const p = game && game.players ? game.players[Number(s.dataset.seat)] : null;
+        const kdEl = s.querySelector('.seat-kingdom');
+        if (!p || !p.secondGeneral || !kdEl) {
+          s.classList.remove('kd-below', 'kd-left-out', 'kd-left-clamp');
+          return;
+        }
+        const sr = R(s), kd = kdEl.getBoundingClientRect().width || 24;
+        const art = s.querySelector('.seat-art');
+        const name = s.querySelector('.seat-name');
+        const hand = s.querySelector('.seat-hand');
+        const hp = s.querySelector('.seat-hp');
+        const rail = s.querySelector('.seat-equip-list');
+        const jd = s.querySelector('.seat-jds');
+        const others = seatList.filter((x) => x !== s && x.querySelector('.seat-art')).map((x) => ({ el: x, art: x.querySelector('.seat-art') }));
+        const cands = [];
+        const evaluate = function (cls) {
+          s.classList.remove('kd-below', 'kd-left-out', 'kd-left-clamp');
+          s.classList.add(cls);
+          void s.offsetWidth;
+          const kr = R(kdEl);
+          let score = 0;
+          if (kr.l < 2 || kr.t < tbBottom + 2 || kr.r > innerWidth - 2 || kr.b > innerHeight - 2) score += 40;
+          const ar = art ? R(art) : null;
+          if (ar) {
+            const ix = Math.min(kr.r, ar.r) - Math.max(kr.l, ar.l);
+            const iy = Math.min(kr.b, ar.b) - Math.max(kr.t, ar.t);
+            if (ix > kd / 2 + 3 || iy > kd / 2 + 3) score += 30;
+          }
+          [[name, 8], [hand, 8], [hp, 8], [rail, 10], [jd, 10]].forEach(([el, w]) => {
+            if (!el) return;
+            const rr = el.getBoundingClientRect();
+            if (rr.width < 1 || rr.height < 1) return;
+            const rr2 = R(el); if (hit(kr, { l: rr2.l - 2, t: rr2.t - 2, r: rr2.r + 2, b: rr2.b + 2 })) score += w;
+          });
+          if (panelR && hit(kr, panelR)) score += 15;
+          others.forEach((o) => {
+            const oa = R(o.art);
+            if (kr.l + kr.w / 2 > oa.l && kr.l + kr.w / 2 < oa.r && kr.t + kr.h / 2 > oa.t && kr.t + kr.h / 2 < oa.b) score += 15;
+          });
+          return { cls: cls, score: score };
+        };
+        cands.push(evaluate('kd-left-out'));
+        const belowCand = evaluate('kd-below');
+        const belowRoom = sr.b + kd <= (panelR ? panelR.top : innerHeight) + 2;
+        const hasRail = !!(rail && rail.querySelector('.eq-bar'));
+        if (s.classList.contains('eq-left') && hasRail && belowRoom) belowCand.score -= 6;
+        cands.push(belowCand);
+        cands.push(evaluate('kd-left-clamp'));
+        cands.sort(function (a, b) { return a.score - b.score; });
+        s.classList.remove('kd-below', 'kd-left-out', 'kd-left-clamp');
+        s.classList.add(cands[0].cls);
+      });
       // V5：外挂装备栏在座位外侧，首条正好落在骑边身份珠下方之前时会叠放
       //（手机 bar-noshift 上移 14px、平板 bead 44px 都会触发）。按实测把栏压到珠子下沿 +2px；
       // 每次先清内联值再按 CSS 基线重量，避免多帧累加。
@@ -2912,14 +3055,23 @@
         const rail = s.querySelector('.seat-equip-list');
         if (!rail || !rail.children.length) return;
         rail.style.removeProperty('top');
-        const role = s.querySelector('.seat-role');
-        if (!role) return;
-        const rr = role.getBoundingClientRect(), lr = rail.getBoundingClientRect();
-        const hit = rr.left < lr.right - 0.5 && rr.right > lr.left + 0.5 && rr.top < lr.bottom - 0.5 && rr.bottom > lr.top + 0.5;
+        const beads = [s.querySelector('.seat-role'), s.querySelector('.seat-kingdom')].filter(Boolean);
+        if (!beads.length) return;
+        const lr = rail.getBoundingClientRect();
+        let bottom = -Infinity, hit = false;
+        beads.forEach((b) => {
+          const rr = b.getBoundingClientRect();
+          if (rr.left < lr.right - 0.5 && rr.right > lr.left + 0.5 && rr.top < lr.bottom - 0.5 && rr.bottom > lr.top + 0.5) hit = true;
+          bottom = Math.max(bottom, rr.bottom);
+        });
         if (!hit) return;
         const baseTop = parseFloat(getComputedStyle(rail).top) || 0;
-        const shift = (rr.bottom + 2) - lr.top;
-        if (shift > 0) rail.style.setProperty('top', (baseTop + shift).toFixed(1) + 'px', 'important');
+        let shift = (bottom + 2) - lr.top;
+        if (shift <= 0) return;
+        let newTop = baseTop + shift;
+        const panelTop = panelR ? panelR.top : innerHeight;
+        if (newTop + lr.height > panelTop - 4) newTop = baseTop - shift;
+        rail.style.setProperty('top', newTop.toFixed(1) + 'px', 'important');
       });
     });
   }
@@ -3170,7 +3322,6 @@
 
       const badges = [];
       if (p.chained) badges.push('<span class="badge-mini is-chain">横置</span>');
-      if (p.flipped) badges.push('<span class="badge-mini is-flip">翻面</span>');
       if (p.marks && p.marks.tian) badges.push('<span class="badge-mini is-tian">田×' + p.marks.tian + '</span>');
       if (p.marks && Array.isArray(p.marks.buqu) && p.marks.buqu.length) {
         const buquTxt = p.marks.buqu.map(function (c) { return suitCnOf(c) + rankCn(c.rank); }).join(' ');
@@ -3397,7 +3548,6 @@
 
     const st = [];
     if (me.chained) st.push('<span class="badge-mini is-chain">横置</span>');
-    if (me.flipped) st.push('<span class="badge-mini is-flip">翻面</span>');
     if (me.alive && me.hp <= 0) st.push('<span class="badge-mini is-buqu">濒死</span>');
     setHTML(els.meStatus, st.join(''));
 

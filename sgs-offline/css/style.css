@@ -446,7 +446,6 @@ img { display: block; }
   color: #d8cfba; background: rgba(6, 8, 10, .6); border: 1px solid rgba(255,255,255,.1);
 }
 .badge-mini.is-chain { color: #9fd0e8; border-color: rgba(120,180,210,.4); }
-.badge-mini.is-flip { color: #e0b48a; border-color: rgba(200,140,90,.4); }
 .badge-mini.is-tian { color: #c7e0a0; border-color: rgba(160,200,110,.4); }
 .badge-mini.is-buqu { color: #e6a8a0; border-color: rgba(220,120,110,.4); }
 .badge-mini.is-mark-label { color: var(--muted); border-color: transparent; background: transparent; padding-left: 0; letter-spacing: .1em; }
@@ -4411,6 +4410,44 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   #screen-game .seat .seat-role { right: calc(8px - var(--bead-d) / 2) !important; top: calc(8px - var(--bead-d) / 2) !important; }
   #screen-game .seat .seat-kingdom { left: calc(4px - var(--kd-d) / 2) !important; top: calc(4px - var(--kd-d) / 2) !important; }
 }
+/* Y4：双将势力珠第二档——座位下沿外侧居中（eq-left / 贴屏边 / 左侧放不下）。
+   只此一条位置覆盖，其余双将竖条、右下外挂等旧规则已删除。 */
+#screen-game .seat.seat-dual.kd-below .seat-kingdom {
+  left: 50% !important;
+  right: auto !important;
+  top: 100% !important;
+  bottom: auto !important;
+  transform: translateX(-50%) !important;
+}
+/* Y4 附：eq-left 底排、座位下沿放不下时退回左上骑边（仍属同一档，不用右下/竖条）。 */
+#screen-game .seat.seat-dual.kd-left-out .seat-kingdom {
+  left: calc(0px - var(--kd-d) / 2) !important;
+  right: auto !important;
+  top: calc(0px - var(--kd-d) / 2) !important;
+  bottom: auto !important;
+  transform: none !important;
+}
+/* 贴左屏边且下沿也放不下：横向收到 2px，向上抬到座位外，仍是左上骑边，
+   不把整颗珠子压进立绘，也不让珠子出屏。 */
+#screen-game .seat.seat-dual.kd-left-clamp .seat-kingdom {
+  left: 2px !important;
+  right: auto !important;
+  top: calc(0px - var(--kd-d)) !important;
+  bottom: auto !important;
+  transform: none !important;
+}
+
+/* Y4：只对双将座位把尺寸/位置统一到 --kd-d，单将保持原有像素。 */
+@media (min-width: 1101px) and (max-width: 1440px) {
+  #screen-game .seat.seat-dual { --kd-d: 24px; }
+  #screen-game .seat.seat-dual .seat-kingdom { width: var(--kd-d) !important; height: var(--kd-d) !important; }
+}
+@media (max-height: 640px) {
+  #screen-game .seat.seat-dual .seat-kingdom { left: calc(0px - var(--kd-d) / 2) !important; top: calc(0px - var(--kd-d) / 2) !important; }
+}
+@media (min-width: 1101px) and (max-width: 1400px) {
+  #screen-game .seat.seat-dual .seat-kingdom { left: calc(0px - var(--kd-d) / 2) !important; top: calc(0px - var(--kd-d) / 2) !important; }
+}
 /* 相邻座位极紧时，珠子压在邻座上的部分是座位层内部叠放；珠子降到座位层内，
    邻座立绘会自然遮住伸出部分，避免珠子盖住邻座身份/血量等可读信息 */
 #screen-game .seat .seat-role,
@@ -4563,90 +4600,12 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 /* ============================================================
    复核5 X6 附：双将立绘不被势力珠/势力色边遮挡（2026-11-30 用户实测）
    单将保持原样；只改 .seat-dual 与 #human-panel.is-dual-human。
-   - 座位势力珠保留势力色，移到座位外左侧；eq-left 座位再抬到外挂装备栏上方；
-     贴屏幕左/上边放不下的座位改为骑座位左上角的小珠（不压脸区、不压名字条）。
+   - 座位势力珠保留势力色，位置由 JS 两档决定：默认左上外侧骑边；
+     eq-left / 贴屏边 / 左侧放不下时放到座位下沿外侧居中（复核6 Y4）。
    - 玩家区双将头像保留 5px 势力色条，但移到立绘外侧（left:-5px），
      立绘层 overflow:visible，左右两半各自圆角，色条不再覆盖主将画面。
    - 座位不再叠 .seat-veil 色边（色由座位外势力珠表示），避免色边贴左半立绘。
    ============================================================ */
-#screen-game .seat.seat-dual .seat-kingdom {
-  /* 双将：势力珠移到座位外左侧（装备在左的放右下），完全不压左右两半立绘 */
-  right: calc(100% + 2px) !important;
-  left: auto !important;
-  top: calc(0px - var(--kd-d) / 2) !important;
-  bottom: auto !important;
-}
-#screen-game .seat.seat-dual.eq-left .seat-kingdom {
-  right: auto !important;
-  left: calc(100% + 2px) !important;
-  top: auto !important;
-  bottom: 2px !important;
-}
-/* 8p 座位更密、更贴屏边：改用座位外窄竖条，任何视口都不会出屏或压立绘 */
-#screen-game.mode-8p .seat.seat-dual .seat-kingdom {
-  right: 100% !important;
-  left: auto !important;
-  top: 2px !important;
-  bottom: auto !important;
-  width: 7px !important;
-  height: 18px !important;
-  min-width: 0 !important;
-  padding: 0 !important;
-  display: grid !important;
-  place-items: center !important;
-  border: 0 !important;
-  border-radius: 2px 0 0 2px !important;
-  font-size: 7px !important;
-  line-height: 1 !important;
-  writing-mode: vertical-rl !important;
-  text-orientation: upright !important;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, .55) !important;
-  z-index: 2 !important;
-}
-#screen-game.mode-8p .seat.seat-dual.eq-left .seat-kingdom {
-  right: auto !important;
-  left: 100% !important;
-  top: auto !important;
-  bottom: 2px !important;
-  border-radius: 0 2px 2px 0 !important;
-}
-@media (min-width: 1101px) {
-  #screen-game.mode-8p .seat.seat-dual .seat-kingdom {
-    width: 10px !important;
-    height: 22px !important;
-    font-size: 9px !important;
-  }
-}
-/* 窄视口（720×619 等）：座位更贴屏边，同样用座位外窄竖条，避免珠子出屏 */
-@media (max-width: 760px) {
-  #screen-game .seat.seat-dual .seat-kingdom {
-    right: 100% !important;
-    left: auto !important;
-    top: 2px !important;
-    bottom: auto !important;
-    width: 7px !important;
-    height: 18px !important;
-    min-width: 0 !important;
-    padding: 0 !important;
-    display: grid !important;
-    place-items: center !important;
-    border: 0 !important;
-    border-radius: 2px 0 0 2px !important;
-    font-size: 7px !important;
-    line-height: 1 !important;
-    writing-mode: vertical-rl !important;
-    text-orientation: upright !important;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, .55) !important;
-    z-index: 2 !important;
-  }
-  #screen-game .seat.seat-dual.eq-left .seat-kingdom {
-    right: auto !important;
-    left: 100% !important;
-    top: auto !important;
-    bottom: 2px !important;
-    border-radius: 0 2px 2px 0 !important;
-  }
-}
 #screen-game .seat.seat-dual .seat-veil {
   border-left-width: 0 !important;
   box-shadow: none !important;
@@ -4664,61 +4623,28 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 
 
 
-/* 复核5 修正：761～1100 的 3v3/1v1/2v2 双将座位贴屏边，座位左右没有空间。
-   势力珠放到座位正下方外侧、水平居中：可见、不出屏、不压立绘/名字条/顶栏。 */
-@media (min-width: 761px) and (max-width: 1100px) {
-  #screen-game.mode-3v3 .seat.seat-dual .seat-kingdom,
-  #screen-game.mode-1v1 .seat.seat-dual .seat-kingdom,
-  #screen-game.mode-2v2 .seat.seat-dual .seat-kingdom {
-    left: 50% !important;
-    right: auto !important;
-    top: 100% !important;
-    bottom: auto !important;
-    transform: translateX(-50%) !important;
-    width: 14px !important;
-    height: 14px !important;
-    min-width: 0 !important;
-    padding: 0 !important;
-    display: grid !important;
-    place-items: center !important;
-    border-radius: 50% !important;
-    border: 1px solid rgba(255,255,255,.55) !important;
-    font-size: 8px !important;
-    line-height: 1 !important;
-    writing-mode: horizontal-tb !important;
-    text-orientation: mixed !important;
-    z-index: 12 !important;
-  }
-}
-
-/* 复核5 后用户实测：翻面不能只靠小徽章，武将牌要翻到背面。
-   座位/自己头像用同一张牌背盖住立绘，并做 90°→0 的翻面动画。 */
+/* 复核6 Y1：官方翻面资源（原版 models_others_fx_paiju_fanmian 的 128×256 古纸卡，
+   经 alpha 归一化并裁成 2:3）作为静态牌背。牌背只盖立绘：
+   z-index:0，身份珠/势力珠（z-index:1）、名字条/体力/手牌数/距离/判定/装备都在它之上。
+   官方贴图自带「翻面」二字，不再另写文字，也不再用 badge-mini.is-flip。 */
 #screen-game .seat.is-flipped .seat-art img,
 #screen-game #me-portrait.is-flipped #me-art img { visibility: hidden; }
 #screen-game .seat.is-flipped .seat-art::after,
 #screen-game #me-portrait.is-flipped #me-art::before {
-  content: "翻 面";
-  position: absolute; inset: 0; z-index: 4;
-  display: grid; place-items: center;
-  font-family: var(--font-kai); font-size: 15px; letter-spacing: .18em;
-  color: rgba(232,201,138,.92);
-  background:
-    linear-gradient(180deg, rgba(8,14,14,.18), rgba(8,14,14,.55)),
-    url("../assets/cardback_baseCardType.png") center / cover no-repeat,
-    #101816;
+  content: "";
+  position: absolute; inset: 0; z-index: 1;
+  background: #cbb89d url("../assets/seat/fanmian_card.png") center / 100% 100% no-repeat;
   border-radius: inherit;
-  text-shadow: 0 2px 8px #000;
   pointer-events: none;
   animation: flipReveal .38s ease-out both;
 }
-#screen-game #me-portrait.is-flipped #me-art::before { border-radius: 8px; font-size: 18px; }
+#screen-game #me-portrait.is-flipped #me-art::before { border-radius: 8px; }
+/* WebView 会把 z-index:0 的伪元素压在座位底色之下；翻面座位的珠子统一提到 z2，确保仍可点。 */
+#screen-game .seat.is-flipped .seat-role,
+#screen-game .seat.is-flipped .seat-kingdom { z-index: 2 !important; }
 @keyframes flipReveal {
   from { transform: rotateY(90deg); opacity: .25; }
   to { transform: rotateY(0); opacity: 1; }
 }
 body.no-anim #screen-game .seat.is-flipped .seat-art::after,
 body.no-anim #screen-game #me-portrait.is-flipped #me-art::before { animation: none; }
-@media (max-height: 640px) {
-  #screen-game .seat.is-flipped .seat-art::after { font-size: 9px; letter-spacing: .08em; }
-  #screen-game #me-portrait.is-flipped #me-art::before { font-size: 13px; }
-}

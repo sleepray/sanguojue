@@ -11,8 +11,13 @@ for d in ['js','assets/icons','assets/cards','assets/seat','assets/big','assets/
             p=os.path.relpath(os.path.join(dirpath,n),ROOT).replace(os.sep,'/')
             files.append(p)
 files=sorted(set(files))
-# 用 index.html 的 md5 前 8 位做缓存版本；资源变化时重新生成
-h=hashlib.md5(open(os.path.join(ROOT,'index.html'),'rb').read()).hexdigest()[:8]
+# 用全部缓存文件的 md5 做版本；任何 js/css/资源变化都会换缓存 key，避免 PWA 继续用旧代码
+hh=hashlib.md5()
+for f in files:
+    hh.update(f.encode('utf-8'))
+    with open(os.path.join(ROOT,f),'rb') as fh:
+        hh.update(fh.read())
+h=hh.hexdigest()[:8]
 js=f'''/* 自动生成：{h} */
 const CACHE='sgs-offline-{h}';
 const CORE={json.dumps(files,ensure_ascii=False)};

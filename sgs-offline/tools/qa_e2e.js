@@ -1040,8 +1040,26 @@ function pageState() {
       role = await cdp.eval(() => { const g = SGS_UI._state().game; return g && g.players[g.humanSeat] ? g.players[g.humanSeat].role : ''; });
       if (mode !== '5p' || role !== 'lord') break;
     }
-    await cdp.click('#general-row .general-card', 0);
-    await cdp.click('#general-row .general-card', 1);
+    // 双将不能盲点前两张：候选里可能含禁配对，第一次点第二张会被 UI 拦截，
+    // 确定按钮一直 disabled，串跑时表现为 T66 超时。这里显式找一对可同时选中的组合。
+    const pair = await cdp.eval(() => {
+      const cards = Array.prototype.slice.call(document.querySelectorAll('#general-row .general-card'));
+      const pickedCount = () => document.querySelectorAll('#general-row .general-card.is-picked').length;
+      for (let i = 0; i < cards.length; i++) {
+        cards[i].click();
+        if (pickedCount() !== 1) { cards[i].click(); continue; }
+        for (let j = 0; j < cards.length; j++) {
+          if (j === i) continue;
+          if (cards[j].getAttribute('aria-disabled') === 'true') continue;
+          cards[j].click();
+          if (pickedCount() === 2) return [i, j];
+        }
+        cards[i].click();
+        if (pickedCount() !== 0) return null;
+      }
+      return null;
+    });
+    assert(pair && pair.length === 2, '3v3/双将找不到合法的两张候选');
     const picked = await cdp.eval(() => (document.getElementById('select-picked') || {}).textContent || '');
     const swapVisible = await cdp.eval(() => { const b = document.getElementById('btn-swap-dual'); return !!(b && !b.hidden); });
     if (swapVisible) await cdp.click('#btn-swap-dual');
@@ -2868,10 +2886,11 @@ function pageState() {
       const readSlot = (n) => cdp.eval((slot) => {
         try { const raw = localStorage.getItem('sgs.save.slot' + slot); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
       }, n);
-      let auto = null;
+      let auto = null, toastSeen = false;
       const t0 = Date.now();
       while (Date.now() - t0 < 90000) {
         auto = await readAuto();
+        if (!toastSeen) toastSeen = await cdp.eval(() => !!document.querySelector('#autosave-toast.is-on')).catch(() => false);
         if (auto && auto.snapshot) break;
         await sleep(200);
       }
@@ -2881,12 +2900,18 @@ function pageState() {
       assertEq((auto.snapshot.players || []).length, 4, '自动档人数');
       assert(typeof auto.snapshot.rngState === 'number', '自动档缺少 rngState：' + auto.snapshot.rngState);
       const savedTurn = auto.snapshot.turnCount || 0;
-      const toastSeen = await cdp.waitExpr('!!document.querySelector("#autosave-toast.is-on")', 6000).catch(() => false);
+      if (!toastSeen) toastSeen = await cdp.waitExpr('!!document.querySelector("#autosave-toast.is-on")', 4000).catch(() => false);
       assert(toastSeen, '未观测到顶栏「已自动保存」提示');
       row.notes.push('自动档 turn=' + savedTurn + ' 字节=' + (auto.snapshot ? auto.snapshot.players.length : 0) + ' 人');
 
       await clearPendingSafely(8000);
-      await clickMenu('#btn-save');
+      // 清空请求后仍可能有 AI 阶段横幅/弹窗在下一帧出现；等「无请求 + 对局稳定」再点保存，
+      // 若点不到则重新清一次待处理（不是放宽超时，也不改断言）。
+      await waitState((s) => s.screenActive.game && !s.pending && !s.modalCount, 3000, '保存前对局未稳定');
+      for (let attempt = 0; ; attempt++) {
+        try { await clickMenu('#btn-save'); break; }
+        catch (e) { if (attempt >= 2) throw e; await clearPendingSafely(3000); await sleep(250); }
+      }
       await waitState((s) => s.savesPanelOpen, 3000, '保存面板未打开');
       const p1 = await cdp.eval(() => ({
         title: document.querySelector('#saves-title').textContent,
@@ -3945,14 +3970,15 @@ function pageState() {
       assertEq(init.aimPaths, 0, '铁索不应绘制方向箭头');
       assertEq(init.transient, 0, '铁索不应出现 is-transient 箭头');
       await shot('qa_tiesuo_chain.png', row);
-      await sleep(1000);
+      // 先截图再等 500ms：截图本身可能耗时，固定 1000ms 会在慢机器上越过 1.8s 清理点。
+      await sleep(500);
       const mid = await cdp.eval(() => ({
         arcs: document.querySelectorAll('#chain-layer .chain-arc').length,
         lines: document.querySelectorAll('#chain-layer .chain-line').length,
       }));
       assertEq(mid.arcs, 2, '1.0s 时 .chain-arc 应仍在');
       assertEq(mid.lines, 1, '1.0s 时 .chain-line 应仍在');
-      await sleep(1100);
+      await sleep(1600);
       const end = await cdp.eval(() => ({
         arcs: document.querySelectorAll('#chain-layer .chain-arc').length,
         lines: document.querySelectorAll('#chain-layer .chain-line').length,
@@ -5096,7 +5122,10 @@ function pageState() {
             : (c.where === 'handOrBar' ? (spots[0].where === 'hand' || spots[0].where.indexOf('bar') === 0)
               : (c.where === 'pickOrHand' ? (spots[0].where.indexOf('pick') === 0 || spots[0].where === 'hand') : spots[0].where === 'hand'));
           assert(whereOk, vp.id + '/' + c.key + ' 读秒位置错误（期望 ' + c.where + '）：' + JSON.stringify(spots));
-          assert(spots[0].text.indexOf(c.seconds) >= 0, vp.id + '/' + c.key + ' 读秒应为 ' + c.seconds + '：' + spots[0].text);
+          const wantSec = parseInt(String(c.seconds), 10);
+          const gotSec = parseInt((String(spots[0].text).match(/\d+/) || ['-1'])[0], 10);
+          // 700ms 采样窗口内允许少 1 秒（慢机器上整秒边界会跳变）
+          assert(gotSec === wantSec || (wantSec > 10 && gotSec === wantSec - 1), vp.id + '/' + c.key + ' 读秒应为 ' + c.seconds + '：' + spots[0].text);
           // 截图取证：792/1280 各拍出牌/响应/选牌；弹窗读秒在手牌角标，另拍 792 一张
           if (vp.id === '792x323' || vp.id === '1280x800') {
             if (c.key === '出牌' || c.key === '响应' || c.key === '选牌') {

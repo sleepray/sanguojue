@@ -40,7 +40,7 @@ const HIGH_RES_IDS = ['1067x480', '1280x576', '1600x720'];
 const MOBILE_LANDSCAPE = OLD_MOBILE_IDS.concat(HIGH_RES_IDS);
 const FULL_MODES = ['8p', '3v3'];
 const MINI_MODES = ['1v1', '5p', '2v2'];
-const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'skill4', 'skills', 'select', 'dead', 'realtarget', 'judges', 'maxhp', 'hpwrap'];
+const FULL_SCENES = ['play1', 'play5', 'play10', 'play15', 'target', 'response', 'discard', 'wugu', 'rescue', 'pindian', 'hidden', 'judge', 'intro', 'skilldesc', 'log', 'settings', 'pause', 'dying', 'liftbar', 'dual', 'skill4', 'skills', 'dead', 'realtarget', 'judges', 'maxhp', 'hpwrap'];
 const MINI_SCENES = ['play5', 'target', 'dual', 'skill4', 'dead']; // realtarget/judges/maxhp 只适用于 5p/8p 身份局
 const SELECTOR_TEXT = '.seat-name,.seat-role,.seat-hand,.seat-hp,.seat-distance,.tb-item,.tb-btn,.bar-title,.bar-sub,.skill-btn,.equip-slot,.gc-name,.gc-skill,.gc-skill-descs,.gc-pack,.modal-title,.modal-reason,.modal-body,.modal-foot,.option-btn,.rp-name,.rp-info,.rp-role,.result-title,.result-sub,.log-line,.wugu-card,.judge-card,.judge-meta,.pindian-card,.rescue-banner,.hand-reveal,#skill-banner,.select-title,.select-meta,.menu-label';
 const SELECTOR_INTERACTIVE = 'button,.btn,.tb-btn,.skill-btn,.equip-slot,.hand-card,.seat,.gc-skill,.role-mark-btn';
@@ -255,6 +255,11 @@ async function main() {
     args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--hidden-scrollbars', '--force-device-scale-factor=1'],
   });
   let page = await browser.newPage();
+  // 持久 profile 里的旧 Service Worker 会继续吐旧 JS/CSS，必须先绕过，否则测到的不是当前代码。
+  try { await page.setBypassServiceWorker(true); } catch (e) { /* 旧 puppeteer */ }
+  try { await page.setCacheEnabled(false); } catch (e) { /* 旧 puppeteer */ }
+  const _goto = page.goto.bind(page);
+  page.goto = (u, o) => _goto(String(u) + (String(u).indexOf('?') >= 0 ? '&' : '?') + 'cb=' + Date.now() + Math.random().toString(36).slice(2, 6), o);
   page.on('pageerror', e => console.error('PAGEERROR', e.message));
   let report = { generated: new Date().toISOString(), viewports: [], issues: [], notes: [], audits: [], seatmax: [], highres: [], judgeShots: [], shots8: [], judgeGeo: [], skillMatrix: [] };
   if (!full) {
@@ -350,6 +355,85 @@ async function main() {
       console.log('MENU_NO_P0_P1', 'rows=' + matrix.length);
     }
     shots.forEach(s => console.log('SHOT', s.path));
+    console.log('REPORT', path.relative(ROOT, outFile));
+    await browser.close();
+    try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch (e) { /* ignore */ }
+    return;
+  }
+  /* 复核6 Y2：选将页 9 视口 × 7 状态矩阵。
+   *   node tools/layout_check.js --scene=select
+   * 状态：1v1/3v3/5p/8p 双将 5 张、身份局主公第一步、主公第二步、禁配态。
+   * 每个状态断言卡片完整可点、底栏单行、「还有 N 张」按实际裁切计数，并各拍 1 张图。 */
+  if (A.scene === 'select') {
+    const animOff = A.anim === 'off' || A['no-anim'];
+    const states = [
+      { state: '1v1', mode: '1v1', seed: 3, dual: true, expectCards: 5 },
+      { state: '3v3', mode: '3v3', seed: 3, dual: true, expectCards: 5 },
+      { state: '5p', mode: '5p', seed: 1, dual: true, expectCards: 5 },
+      { state: '8p', mode: '8p', seed: 1, dual: true, expectCards: 5 },
+      { state: 'lord-main', mode: '8p', seed: 8, dual: true, lord: true, expectCards: 10 },
+      { state: 'lord-sub', mode: '8p', seed: 8, dual: true, lord: true, expectCards: 5 },
+      { state: 'ban', mode: '8p', seed: 1, dual: true, expectMin: 4 },
+    ];
+    const vps = A.viewport ? VIEWPORTS.filter(v => v.id === A.viewport || String(v.width) === A.viewport) : VIEWPORTS;
+    if (!vps.length) { console.error('SELECT: 未知视口', A.viewport); process.exit(2); }
+    const issues = [], rows = [], shots = [];
+    for (const vp of vps) {
+      await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.width < 800, hasTouch: vp.width < 800 });
+      for (const st of states) {
+        const one = await runSelectScene(page, vp, animOff, Object.assign({}, st, { shot: true, noV4: true }));
+        one.issues.forEach(i => issues.push(Object.assign({}, i, { viewport: vp.id, state: st.state, scene: 'select' })));
+        const row = { viewport: vp.id, width: vp.width, height: vp.height, state: st.state, mode: st.mode, cards: one.select.cards, role: one.select.role, more: one.select.more, idle: !!(one.idle && one.idle.idle), shot: one.shotPath };
+        rows.push(row);
+        if (one.shotPath) shots.push(one.shotPath);
+        console.log('SELECT_STATE', JSON.stringify({ vp: vp.id, state: st.state, cards: row.cards, role: row.role, more: row.more, idle: row.idle, shot: row.shot }));
+      }
+    }
+    const outFile = path.join(LATEST, 'r6_select_matrix.json');
+    fs.writeFileSync(outFile, JSON.stringify({ generated: new Date().toISOString(), viewports: vps.map(v => v.id), states, rows, issues, shots }, null, 2));
+    const bad = issues.filter(x => x.level === 'P0' || x.level === 'P1');
+    console.log('SELECT_SUMMARY', JSON.stringify({ rows: rows.length, shots: shots.length, P0: bad.filter(x => x.level === 'P0').length, P1: bad.filter(x => x.level === 'P1').length }));
+    if (bad.length) {
+      bad.slice(0, 120).forEach(i => console.log(i.level, i.type, i.viewport, i.state, i.selector, i.measure));
+      process.exitCode = 1;
+    } else {
+      console.log('SELECT_NO_P0_P1', 'rows=' + rows.length);
+    }
+    console.log('REPORT', path.relative(ROOT, outFile));
+    await browser.close();
+    try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch (e) { /* ignore */ }
+    return;
+  }
+  /* 复核6 Y1：翻面 9 视口 × {单将座位、双将座位、自己}；珠子命中 + 单处「翻面」+ 对照组。 */
+  if (A.scene === 'flip') {
+    const states = [
+      { state: 'seat', label: '单将座位翻面' },
+      { state: 'dual', label: '双将座位翻面' },
+      { state: 'self', label: '自己翻面' },
+    ];
+    const vps = A.viewport ? VIEWPORTS.filter(v => v.id === A.viewport || String(v.width) === A.viewport) : VIEWPORTS;
+    if (!vps.length) { console.error('FLIP: 未知视口', A.viewport); process.exit(2); }
+    const issues = [], rows = [], shots = [];
+    const shotVps = ['792x323', '997x448', '1280x800', '1376x1032'];
+    for (const vp of vps) {
+      await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.width < 800, hasTouch: vp.width < 800 });
+      for (let i = 0; i < states.length; i++) {
+        const st = states[i];
+        const wantShot = shotVps.indexOf(vp.id) >= 0 && (st.state === 'seat' || st.state === 'self' || st.state === 'dual');
+        const one = await runFlipScene(page, vp, st.state, { shot: wantShot, control: i === 0 });
+        one.issues.forEach(([label, msg]) => issues.push({ level: 'P1', type: msg, selector: label, viewport: vp.id, state: st.state, scene: 'flip', measure: '' }));
+        const row = { viewport: vp.id, state: st.state, count: one.count, idle: one.idle, shot: one.shotPath, setup: one.setup, states: one.states.map(s => ({ label: s.label, dual: s.dual, name: s.name, issues: s.issues, pseudo: s.pseudo })), control: one.control };
+        rows.push(row);
+        if (one.shotPath) shots.push(one.shotPath);
+        console.log('FLIP_STATE', JSON.stringify({ vp: vp.id, state: st.state, count: one.count, idle: one.idle, shot: one.shotPath, issues: one.issues.length }));
+      }
+    }
+    const outFile = path.join(LATEST, 'r6_flip_matrix.json');
+    fs.writeFileSync(outFile, JSON.stringify({ generated: new Date().toISOString(), viewports: vps.map(v => v.id), states, rows, issues, shots }, null, 2));
+    const bad = issues.filter(x => x.level === 'P0' || x.level === 'P1');
+    console.log('FLIP_SUMMARY', JSON.stringify({ rows: rows.length, shots: shots.length, P0: bad.filter(x => x.level === 'P0').length, P1: bad.filter(x => x.level === 'P1').length }));
+    if (bad.length) { bad.slice(0, 120).forEach(i => console.log(i.level, i.type, i.viewport, i.state, i.selector, i.measure)); process.exitCode = 1; }
+    else console.log('FLIP_NO_P0_P1', 'rows=' + rows.length);
     console.log('REPORT', path.relative(ROOT, outFile));
     await browser.close();
     try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch (e) { /* ignore */ }
@@ -466,6 +550,10 @@ async function main() {
             try {
               await page.close().catch(() => {});
               page = await browser.newPage();
+              try { await page.setBypassServiceWorker(true); } catch (e) { /* 旧 puppeteer */ }
+              try { await page.setCacheEnabled(false); } catch (e) { /* 旧 puppeteer */ }
+              const _goto2 = page.goto.bind(page);
+              page.goto = (u, o) => _goto2(String(u) + (String(u).indexOf('?') >= 0 ? '&' : '?') + 'cb=' + Date.now() + Math.random().toString(36).slice(2, 6), o);
               page.on('pageerror', err => console.error('PAGEERROR', err.message));
               await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.width < 800, hasTouch: vp.width < 800 });
               one = await runScene(page, vp, mode, scene, whitelist);
@@ -601,11 +689,51 @@ async function runSelectScene(page, vp, animOff, opts) {
   const issues = [];
   const push = (level, type, selector, measure) => issues.push({ level, type, selector, measure: measure || '', rect: null });
   const seed = opts.seed || 20261119;
-  const url = BASE + '?screen=select&seed=' + seed + (animOff ? '&nofx=1' : '');
+  const mode = opts.mode || '8p';
+  const q = ['screen=select', 'seed=' + seed, 'mode=' + encodeURIComponent(mode)];
+  if (opts.dual) q.push('dual=1');
+  if (opts.dualGod) q.push('dualGod=1');
+  if (opts.packs && opts.packs.length) q.push('packs=' + encodeURIComponent(opts.packs.join(',')));
+  const url = BASE + '?' + q.join('&') + (animOff ? '&nofx=1' : '');
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
   await page.waitForSelector('#general-row .gcard', { timeout: 15000 });
   await sleep(400);
-  const idle = await waitForIdle(page, 4000);
+  let idle = await waitForIdle(page, 4000);
+  // 主公两步：第一步选一张并确定，进入第二步副将候选
+  if (opts.state === 'lord-sub') {
+    await page.evaluate(() => { const c = document.querySelector('#general-row .gcard'); if (c) c.click(); });
+    await sleep(180);
+    const entered = await page.evaluate(() => {
+      const b = document.getElementById('btn-general-confirm');
+      if (!b || b.disabled) return false;
+      b.click(); return true;
+    });
+    if (!entered) push('P1', '主公第二步：第一步卡片/确定按钮不可用', '#btn-general-confirm', '');
+    try {
+      await page.waitForFunction(() => {
+        const s = window.SGS_UI && SGS_UI._state && SGS_UI._state();
+        return !!(s && s.pending && s.pending.req && s.pending.req.dualStep === 'sub');
+      }, { timeout: 10000 });
+    } catch (e) { push('P1', '主公第二步请求未出现', '#general-row', String(e.message || e)); }
+    await sleep(320);
+    idle = await waitForIdle(page, 4000);
+  }
+  // 禁配态：注入一组必含禁配组合的候选，点第一张后让其余卡显示禁用原因
+  if (opts.state === 'ban') {
+    await page.evaluate(() => {
+      const s = SGS_UI._state(); const g = s.game; const me = g.players[g.humanSeat];
+      const all = Object.keys(SGS_DATA.GENERALS || {}).map((k) => SGS_DATA.GENERALS[k]).filter((x) => x && x.name && Array.isArray(x.skills));
+      const by = (n) => all.find((x) => x.name === n);
+      const taken = (g.takenPersons && g.takenPersons(me)) || new Set();
+      const pairs = (SGS_DATA.DUAL_BAN && SGS_DATA.DUAL_BAN.forbidden) || [];
+      const pair = pairs.find((p) => p && by(p[0]) && by(p[1]) && !taken.has(p[0]) && !taken.has(p[1])) || ['刘备', '陆逊'];
+      const cands = [by(pair[0]), by(pair[1]), by('关羽'), by('张飞'), by('赵云')].filter(Boolean);
+      SGS_UI.request({ type: 'chooseGeneral', player: me, candidates: cands, dual: true, count: 2, reason: '禁配态布局自检' }, function () {});
+    });
+    await sleep(320);
+    await page.evaluate(() => { const c = document.querySelectorAll('#general-row .gcard')[0]; if (c) c.click(); });
+    await sleep(260);
+  }
 
   const r = await page.evaluate(() => {
     const out = { cards: 0, issues: [], more: null, fonts: [], buttons: {} };
@@ -679,6 +807,11 @@ async function runSelectScene(page, vp, animOff, opts) {
       const b = document.getElementById(id);
       if (!b) { out.issues.push(['P0', '底部按钮缺失', '#' + id, '']); return; }
       const r2 = b.getBoundingClientRect();
+      // 切换主副只在普通双将选满两张时出现；两步选将/未选满时隐藏是设计行为。
+      if (id === 'btn-swap-candidates' && (b.hidden || r2.width < 1 || r2.height < 1 || getComputedStyle(b).display === 'none')) {
+        out.buttons[id] = { hidden: true };
+        return;
+      }
       out.buttons[id] = { w: Math.round(r2.width), h: Math.round(r2.height), disabled: !!b.disabled };
       if (r2.height < 44 - 0.5) out.issues.push(['P1', '按钮高度<44', '#' + id, Math.round(r2.height) + 'px']);
       if (r2.left < -1 || r2.right > innerWidth + 1 || r2.top < -1 || r2.bottom > innerHeight + 1) {
@@ -708,6 +841,10 @@ async function runSelectScene(page, vp, animOff, opts) {
         if (n !== clippedCards) out.issues.push(['P2', '还有N张计数不符', '#select-more-n', 'shown=' + (nEl ? nEl.textContent : '?') + ' want=' + clippedCards]);
       }
     }
+    out.banReasons = Array.from(document.querySelectorAll('#general-row .gcard .gc-disabled-reason')).filter((e) => {
+      const cs = getComputedStyle(e), b = e.getBoundingClientRect();
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && b.width > 1 && b.height > 1;
+    }).map((e) => String(e.textContent || '').trim());
     return out;
   });
 
@@ -750,28 +887,208 @@ async function runSelectScene(page, vp, animOff, opts) {
     });
     return { issues: out, cards: cards.length, tags: tagCount };
   };
-  await page.evaluate(() => {
-    const s = SGS_UI._state(); const g = s.game; const me = g.players[g.humanSeat];
-    const all = Object.keys(SGS_DATA.GENERALS || {}).map((k) => SGS_DATA.GENERALS[k]).filter((x) => x && x.name && Array.isArray(x.skills));
-    const by = (n) => all.find((x) => x.name === n);
-    const cands = [by('刘备'), by('神关羽') || by('神吕布'), by('陆逊'), by('关羽')].filter(Boolean);
-    SGS_UI.request({ type: 'chooseGeneral', player: me, candidates: cands, dual: true, count: 2, reason: 'V4 布局自检' }, function () {});
-  });
-  await sleep(320);
-  const v4a = await page.evaluate(auditTagRects);
-  await page.evaluate(() => { const c = document.querySelectorAll('#general-row .gcard')[0]; if (c) c.click(); });
-  await sleep(240);
-  const v4b = await page.evaluate(auditTagRects);
-  await page.evaluate(() => { const cs = document.querySelectorAll('#general-row .gcard'); if (cs[3]) cs[3].click(); });
-  await sleep(240);
-  const v4c = await page.evaluate(auditTagRects);
-  [v4a, v4b, v4c].forEach((x, idx) => x.issues.forEach(([level, type, sel, measure]) => push(level, type, sel, 'phase=' + 'ABC'[idx] + ' ' + measure)));
-  if (!v4a.tags && !v4b.tags && !v4c.tags) push('P1', 'V4 取证未出现角标/禁用原因', '#general-row', 'A/B/C 三态均无可见标签');
-  console.log('SELECT_V4', vp.id, JSON.stringify({ cards: v4a.cards, tags: [v4a.tags, v4b.tags, v4c.tags] }));
+  // 截图在状态断言之后、V4 注入之前拍，保证画面就是被检测的那一态。
+  let shotPath = '';
+  if (opts.shot && !A['no-shot']) {
+    const cond = await page.evaluate(() => {
+      const screens = Array.from(document.querySelectorAll('.screen')).filter((e) => getComputedStyle(e).display !== 'none');
+      const live = (sel) => Array.from(document.querySelectorAll(sel)).filter((e) => {
+        const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+        return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01;
+      }).length;
+      return { screens: screens.map((e) => e.id), cards: document.querySelectorAll('#general-row .gcard').length, toast: live('.toast'), banner: live('.phase-banner.is-on') };
+    });
+    const okShot = idle.idle && cond.screens.length === 1 && cond.screens[0] === 'screen-select' && cond.cards > 0 && !cond.toast && !cond.banner;
+    if (!okShot) {
+      push('P1', '选将截图条件不满足', '#screen-select', JSON.stringify({ idle: idle.idle, cond }));
+    } else {
+      const f = path.join(LATEST, 'r6_select_' + (opts.state || 'base') + '_' + vp.id + '.jpg');
+      await page.screenshot({ path: f, type: 'jpeg', quality: 70, fullPage: false });
+      shotPath = path.relative(ROOT, f);
+      console.log('SELECT_SHOT', shotPath);
+    }
+  }
+  let v4a = { issues: [], cards: r.cards, tags: 0 }, v4b = { issues: [], cards: r.cards, tags: 0 }, v4c = { issues: [], cards: r.cards, tags: 0 };
+  if (!opts.noV4) {
+    await page.evaluate(() => {
+      const s = SGS_UI._state(); const g = s.game; const me = g.players[g.humanSeat];
+      const all = Object.keys(SGS_DATA.GENERALS || {}).map((k) => SGS_DATA.GENERALS[k]).filter((x) => x && x.name && Array.isArray(x.skills));
+      const by = (n) => all.find((x) => x.name === n);
+      const cands = [by('刘备'), by('神关羽') || by('神吕布'), by('陆逊'), by('关羽')].filter(Boolean);
+      SGS_UI.request({ type: 'chooseGeneral', player: me, candidates: cands, dual: true, count: 2, reason: 'V4 布局自检' }, function () {});
+    });
+    await sleep(320);
+    v4a = await page.evaluate(auditTagRects);
+    await page.evaluate(() => { const c = document.querySelectorAll('#general-row .gcard')[0]; if (c) c.click(); });
+    await sleep(240);
+    v4b = await page.evaluate(auditTagRects);
+    await page.evaluate(() => { const cs = document.querySelectorAll('#general-row .gcard'); if (cs[3]) cs[3].click(); });
+    await sleep(240);
+    v4c = await page.evaluate(auditTagRects);
+    [v4a, v4b, v4c].forEach((x, idx) => x.issues.forEach(([level, type, sel, measure]) => push(level, type, sel, 'phase=' + 'ABC'[idx] + ' ' + measure)));
+    if (!v4a.tags && !v4b.tags && !v4c.tags) push('P1', 'V4 取证未出现角标/禁用原因', '#general-row', 'A/B/C 三态均无可见标签');
+    console.log('SELECT_V4', vp.id, JSON.stringify({ cards: v4a.cards, tags: [v4a.tags, v4b.tags, v4c.tags] }));
+  }
   // 7.3 场景自检：种子必须落在主公身份，候选数量不能退化成普通 5 张
   if (opts.lord && !/主公/.test(r.role || '')) push('P1', '选将场景不是主公', '#select-role', String(r.role || '').trim());
-  if (opts.expectMin && r.cards < opts.expectMin) push('P1', '主公候选数不足', '#general-row', 'cards=' + r.cards);
-  return { issues, idle, select: { cards: r.cards, role: String(r.role || '').trim(), more: r.more, cardsNotIn: r.cardsNotIn, tabletVertical: r.tabletVertical, v4Tags: [v4a.tags, v4b.tags, v4c.tags] } };
+  if (opts.expectMin && r.cards < opts.expectMin) push('P1', '候选数不足', '#general-row', 'cards=' + r.cards);
+  if (opts.expectCards != null && r.cards !== opts.expectCards) push('P1', '候选数不符', '#general-row', 'cards=' + r.cards + ' want=' + opts.expectCards);
+  if (opts.state === 'ban') {
+    const bans = r.banReasons || [];
+    if (!bans.some((x) => /禁配/.test(x))) push('P1', '禁配态未显示「与X禁配」', '#general-row', JSON.stringify(bans));
+  }
+  return { issues, idle, shotPath, banReasons: r.banReasons || [], select: { cards: r.cards, role: String(r.role || '').trim(), more: r.more, cardsNotIn: r.cardsNotIn, tabletVertical: r.tabletVertical, v4Tags: [v4a.tags, v4b.tags, v4c.tags] } };
+}
+
+/* 复核6 Y1：翻面场景。用曹仁【据守】真实触发 p.flipped（不直接改 p.flipped），
+ * 再断言牌背只盖立绘、珠子/名字条在牌背之上、DOM 里没有第二处「翻面」文字。
+ * 对照组：把牌背 z-index 临时提到 12，珠子命中检测必须报错。 */
+async function runFlipScene(page, vp, state, opts) {
+  opts = opts || {};
+  const mode = state === 'dual' ? '5p' : '8p';
+  const dual = state === 'dual' ? 1 : 0;
+  const seed = 3;
+  const url = BASE + '?demo=1&freeze=play&mode=' + mode + '&seed=' + seed + '&speed=0&nofx=1' + (dual ? '&dual=1' : '');
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  await page.waitForFunction(() => {
+    const s = window.SGS_UI && SGS_UI._state && SGS_UI._state();
+    return !!(s && s.game && s.game.players && s.game.players.length);
+  }, { timeout: 25000 });
+  await sleep(700);
+  const setup = await page.evaluate(async (state) => {
+    const s = SGS_UI._state(), g = s.game;
+    const caoren = Object.keys(SGS_DATA.GENERALS).map((k) => SGS_DATA.GENERALS[k]).find((x) => x && x.name === '曹仁');
+    const target = state === 'self' ? g.players[g.humanSeat] : g.players.find((x) => !x.isHuman && x.alive);
+    if (!target || !caoren) return { ok: false, why: 'no target/caoren' };
+    // 让目标只保留曹仁，避免其他武将的结束阶段技能干扰；翻面仍由【据守】代码设置。
+    const second = target.secondGeneral;
+    g.players.forEach((q) => { if (q !== target) q.skills = []; });
+    target.general = caoren;
+    target.secondGeneral = state === 'dual' ? second : null;
+    target.skills = ['jushou'];
+    target.flipped = false;
+    target.flags = target.flags || {};
+    if (state !== 'dual') { target.maxHp = 4; target.hp = 4; }
+    const origAsk = g.ask, origOpt = g.askOption;
+    g.ask = async () => null;
+    g.askOption = async (_p, text) => (/据守/.test(String(text || '')) ? 'yes' : null);
+    try { await g.phaseEnd(target); } finally { g.ask = origAsk; g.askOption = origOpt; g.setPaused(true); }
+    // 冻结后给一个稳定的顶栏提示，避免截图停在 AI「思考中」；翻面结果不因此改变。
+    g.phase = 'play'; g.currentSeat = g.humanSeat;
+    SGS_UI.render(g);
+    return { ok: true, seat: target.seat, isHuman: !!target.isHuman, flipped: !!target.flipped, dual: !!target.secondGeneral, general: target.general.name, second: target.secondGeneral && target.secondGeneral.name };
+  }, state);
+  // 等阶段大字退场；翻面状态本身保持。
+  await sleep(2600);
+  const idle = await waitForIdle(page, 6000);
+  const audit = await page.evaluate(() => {
+    const issues = [];
+    const live = (el) => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+      return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01;
+    };
+    const hitInside = (el, art) => {
+      if (!live(el)) return { ok: false, hit: 'hidden' };
+      const r = el.getBoundingClientRect();
+      let x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (art) {
+        // 珠子骑在座位外沿，中心可能落在立绘外；取珠子与立绘的交集中心，才能真正测到「牌背压珠」。
+        const a = art.getBoundingClientRect();
+        const ix = Math.max(r.left, a.left), iy = Math.max(r.top, a.top);
+        const ax = Math.min(r.right, a.right), ay = Math.min(r.bottom, a.bottom);
+        if (ax > ix + 1 && ay > iy + 1) { x = (ix + ax) / 2; y = (iy + ay) / 2; }
+      }
+      const hit = document.elementFromPoint(x, y);
+      return { ok: !!(hit && (hit === el || el.contains(hit))), hit: hit ? (hit.className || hit.tagName) : 'null', point: [Math.round(x), Math.round(y)] };
+    };
+    const items = [];
+    document.querySelectorAll('#seats .seat.is-flipped').forEach((root) => items.push({ kind: 'seat', root, art: root.querySelector('.seat-art'), role: root.querySelector('.seat-role'), king: root.querySelector('.seat-kingdom'), name: root.querySelector('.seat-name') }));
+    const mp = document.getElementById('me-portrait');
+    if (mp && mp.classList.contains('is-flipped')) items.push({ kind: 'me', root: mp, art: document.getElementById('me-art'), role: mp.querySelector('.pf-role'), king: mp.querySelector('.pf-kingdom'), name: mp.querySelector('.pf-name') });
+    const states = [];
+    items.forEach((it) => {
+      const label = it.kind + ':' + (it.root.dataset.seat != null ? 'seat' + it.root.dataset.seat : 'me');
+      const st = { label, kind: it.kind, dual: it.root.classList.contains('seat-dual') || it.root.classList.contains('is-dual-human'), name: it.name ? it.name.textContent.trim() : '', issues: [] };
+      const pseudo = it.kind === 'me' ? '::before' : '::after';
+      const cs = getComputedStyle(it.art, pseudo);
+      st.pseudo = { z: cs.zIndex, bg: cs.backgroundImage, content: cs.content, w: cs.width, h: cs.height };
+      if (!/fanmian_card\.png/.test(cs.backgroundImage)) st.issues.push('牌背不是 fanmian_card：' + cs.backgroundImage.slice(0, 80));
+      if (parseInt(cs.zIndex, 10) > 1) st.issues.push('牌背 z-index=' + cs.zIndex + '，应不高于 1');
+      const artRect = it.art.getBoundingClientRect();
+      if (cs.width && parseFloat(cs.width) > 0 && Math.abs(parseFloat(cs.width) - artRect.width) > 2) st.issues.push('牌背宽度未覆盖立绘：' + cs.width + '/' + artRect.width);
+      [['identity', it.role], ['kingdom', it.king]].forEach(([kind, el]) => {
+        const h = hitInside(el, it.art);
+        st[kind + 'Hit'] = h.hit;
+        if (!h.ok) st.issues.push((kind === 'identity' ? '身份珠' : '势力珠') + '中心命中 ' + h.hit + '，不是珠子本身');
+      });
+      if (!live(it.name)) st.issues.push('名字条不可见');
+      else if (!String(it.name.textContent || '').trim()) st.issues.push('名字条为空');
+      // 牌背只盖立绘：珠子/名字条/体力/手牌数/距离/判定/装备都必须可见
+      const info = it.root.querySelectorAll('.seat-hp,.seat-hand,.seat-distance,.seat-judges,.seat-equip-list,.seat-name');
+      st.infoVisible = Array.from(info).filter(live).length;
+      // 双将：左右两半立绘都被牌背覆盖（seat-half 存在且不可见 img），名字仍可读
+      if (st.dual) {
+        const halves = it.root.querySelectorAll('.seat-half,.pf-half');
+        st.halves = halves.length;
+        if (halves.length < 2) st.issues.push('双将翻面缺少左右两半');
+        halves.forEach((h) => { if (!live(h)) st.issues.push('双将翻面某一半不可见'); });
+        if (!/[\u4e00-\u9fa5]/.test(st.name)) st.issues.push('双将名字条不可读：' + st.name);
+      }
+      // DOM 里不得再出现「翻面」文字（官方牌背自带文字，重复即叠字）
+      const walker = document.createTreeWalker(it.root, NodeFilter.SHOW_TEXT);
+      let n, texts = [];
+      while ((n = walker.nextNode())) if (/翻\s*面/.test(n.nodeValue || '')) texts.push(n.nodeValue.trim());
+      st.domFlipTexts = texts;
+      if (texts.length) st.issues.push('DOM 内仍有「翻面」文字：' + texts.join('|'));
+      states.push(st);
+      st.issues.forEach((x) => issues.push([label, x]));
+    });
+    return { count: items.length, states, issues };
+  });
+
+  let controlCaught = null;
+  if (opts.control) {
+    controlCaught = await page.evaluate(() => {
+      const st = document.createElement('style');
+      st.id = '__flip_control__';
+      st.textContent = '#screen-game .seat.is-flipped .seat-art{z-index:12!important;overflow:visible!important}#screen-game .seat.is-flipped .seat-art::after,#screen-game #me-portrait.is-flipped #me-art::before{z-index:12!important}';
+      document.head.appendChild(st);
+      const out = [];
+      document.querySelectorAll('#seats .seat.is-flipped').forEach((root) => {
+        const role = root.querySelector('.seat-role'), king = root.querySelector('.seat-kingdom');
+        const art = root.querySelector('.seat-art');
+        [role, king].forEach((el) => {
+          if (!el || !art) return;
+          const r = el.getBoundingClientRect(), a = art.getBoundingClientRect();
+          const ix = Math.max(r.left, a.left), iy = Math.max(r.top, a.top);
+          const ax = Math.min(r.right, a.right), ay = Math.min(r.bottom, a.bottom);
+          const x = ax > ix + 1 ? (ix + ax) / 2 : r.left + r.width / 2;
+          const y = ay > iy + 1 ? (iy + ay) / 2 : r.top + r.height / 2;
+          const hit = document.elementFromPoint(x, y);
+          out.push({ ok: !!(hit && (hit === el || el.contains(hit))), hit: hit ? (hit.className || hit.tagName) : 'null' });
+        });
+      });
+      st.remove();
+      return out;
+    });
+    if (controlCaught.length && controlCaught.every((x) => x.ok)) {
+      audit.issues.push(['control', '对照组（牌背 z-index=12）没有被珠子命中检测拦住']);
+    }
+  }
+
+  let shotPath = '';
+  if (opts.shot) {
+    const okShot = idle.idle && audit.count > 0;
+    if (!okShot) audit.issues.push(['shot', '翻面截图条件不满足 idle=' + idle.idle + ' count=' + audit.count]);
+    else {
+      const f = path.join(LATEST, 'r6_flip_' + state + '_' + vp.id + '.jpg');
+      await page.screenshot({ path: f, type: 'jpeg', quality: 70, fullPage: false });
+      shotPath = path.relative(ROOT, f);
+      console.log('FLIP_SHOT', shotPath);
+    }
+  }
+  return { issues: audit.issues, setup, idle: idle.idle, count: audit.count, states: audit.states, control: controlCaught, shotPath };
 }
 
 // E1/E8/E9：新增场景需要真实对局（等引擎把人类出牌请求送上来），不再用 demo/freeze 伪造。
@@ -1129,8 +1446,8 @@ function auditAimState(opts) {
     endChecks.push({ tipD: +bestD.toFixed(2), seat: bestSeat.dataset.seat, mw: mw });
   });
 
-  /* ---------- 避让：膨胀后的线与脸/名字条/序号/选中手牌牌名区不相交 ---------- */
-  const obstacles = [];
+  /* ---------- 避让：膨胀后的线与硬避让区不相交；软避让（其他手牌牌名条）尽量避开并计数 ---------- */
+  const obstacles = [], softObstacles = [];
   allSeats.forEach((seat) => {
     const r = R(seat);
     obstacles.push({ kind: '目标/座位武将脸', seat: seat.dataset.seat, r: { l: r.l + r.w * 0.2, t: r.t + r.h * 0.15, r: r.l + r.w * 0.8, b: r.t + r.h * 0.7 } });
@@ -1143,8 +1460,21 @@ function auditAimState(opts) {
   if (selCard) {
     const nm = selCard.querySelector('.hc-name');
     if (nm && vis(nm)) obstacles.push({ kind: '选中手牌牌名区', seat: null, r: R(nm) });
+    const ck = selCard.querySelector('.hc-check');
+    if (ck && vis(ck)) obstacles.push({ kind: '选中手牌✓角标', seat: null, r: R(ck) });
   }
-  let avoidPass = 0, avoidFail = 0;
+  const ab = document.getElementById('action-bar');
+  if (ab && vis(ab)) {
+    Array.prototype.forEach.call(ab.querySelectorAll('.bar-title,.bar-sub'), (line) => {
+      if (vis(line)) obstacles.push({ kind: '操作提示文字', seat: null, r: R(line) });
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('#hand .hand-card'), (card) => {
+    if (card === selCard || !vis(card)) return;
+    const r = R(card);
+    softObstacles.push({ kind: '其他手牌牌名条', seat: null, soft: true, r: { l: r.l, t: r.t, r: r.r, b: r.t + r.h * 0.25 } });
+  });
+  let avoidPass = 0, avoidFail = 0, softHitLines = 0;
   linePaths.forEach((p) => {
     const cls = String(p.getAttribute('class') || '');
     if (!/(^|\s)(is-picked|is-hover|is-candidate|is-transient)(\s|$)/.test(cls)) return;
@@ -1155,8 +1485,9 @@ function auditAimState(opts) {
     let glow = 0;
     const m = /drop-shadow\([^)]*?(\d+(?:\.\d+)?)px\)/.exec(cs.filter || '');
     if (m) glow = parseFloat(m[1]) || 0;
-    const inflate = sw / 2 + glow;
+    const inflate = sw / 2 + glow + 2; // Y3 口径：膨胀后线宽再 +2px
     let bad = null;
+    const softSeen = new Set();
     const n = Math.max(8, Math.ceil(total / 3));
     for (let i = 0; i <= n && !bad; i++) {
       const pt = p.getPointAtLength(total * i / n);
@@ -1165,10 +1496,17 @@ function auditAimState(opts) {
         const r = obstacles[k].r;
         if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) { bad = obstacles[k]; break; }
       }
+      if (bad) break;
+      for (let k = 0; k < softObstacles.length; k++) {
+        const r = softObstacles[k].r;
+        if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) softSeen.add(k);
+      }
     }
     if (bad) { avoidFail += 1; out.push(['P1', '瞄准线穿过' + bad.kind + '（避让失败）', '#screen-game .aim-layer path', cls + ' seat=' + (bad.seat || 'self') + ' inflate=' + inflate.toFixed(1) + ' phase=' + opts.phase]); }
     else avoidPass += 1;
+    if (softSeen.size) softHitLines += 1;
   });
+  if (softHitLines) out.push(['P2', '瞄准线未避开其他手牌顶部牌名条（已计数）', '#screen-game .aim-layer path', 'lines=' + softHitLines + ' phase=' + opts.phase]);
 
   /* ---------- 层级：层在座位/玩家区之上、按钮/横幅/弹窗之下 ---------- */
   const zOf = (sel) => { const el = document.querySelector(sel); if (!el) return null; const z = parseInt(getComputedStyle(el).zIndex, 10); return isNaN(z) ? null : z; };
@@ -1216,6 +1554,9 @@ function auditAimState(opts) {
   if (stats && Number(stats.fallback) > 0) {
     out.push(['P2', '避让两侧都不行退回只显示金圈+序号', '#seats .seat-picked', 'count=' + stats.fallback + ' kinds=' + JSON.stringify(stats.fallbackKinds) + ' phase=' + opts.phase]);
   }
+  if (stats && Number(stats.softMiss) > 0) {
+    out.push(['P2', '软避让未避开次数', '#screen-game .aim-layer path', 'count=' + stats.softMiss + ' kinds=' + JSON.stringify(stats.softKinds) + ' phase=' + opts.phase]);
+  }
   if (opts.phase === 'single') {
     const pickedLineSeats = new Set();
     linePaths.forEach((p) => {
@@ -1262,7 +1603,7 @@ function auditAimState(opts) {
     });
   }
 
-  const meta = { arrowCount: arrowCount, markers: markerInfo, startChecks: startChecks, endChecks: endChecks, avoidPass: avoidPass, avoidFail: avoidFail, hierarchy: { hitSelf: hitSelf, hitAllowed: hitAllowed, hitMiss: hitMiss }, layerZ: layerZ, seatZ: seatZ, humanZ: humanZ, actionZ: actionZ, bannerZ: bannerZ, modalZ: modalZ, toastZ: toastZ, stats: stats };
+  const meta = { arrowCount: arrowCount, markers: markerInfo, startChecks: startChecks, endChecks: endChecks, avoidPass: avoidPass, avoidFail: avoidFail, softHitLines: softHitLines, hierarchy: { hitSelf: hitSelf, hitAllowed: hitAllowed, hitMiss: hitMiss }, layerZ: layerZ, seatZ: seatZ, humanZ: humanZ, actionZ: actionZ, bannerZ: bannerZ, modalZ: modalZ, toastZ: toastZ, stats: stats };
   return { issues: out, meta: meta };
 }
 async function runSpecialScene(page, vp, mode, scene, whitelist) {
@@ -1276,6 +1617,7 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
   if (!started) throw lastErr;
   await page.evaluate(async (arg) => {
     const scene = arg.scene, mode = arg.mode, aim8p = !!arg.aim8p;
+    if (arg.aimControl) window.__AIM_NO_NEW_AVOID = true;
     if (scene === 'realtarget' && mode === '8p' && arg.aim8p) {
       // W1 8p 候选态夹具：只验瞄准线，隐藏本轮不归属 W1 的距离角标（792/720 的 8p
       // 全座位距离角标与手牌数/珠子有既有几何，不混进箭头断言；单独记录在报告里）。
@@ -1327,7 +1669,7 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       SGS_UI.render(g);
       await sleep(300);
     }
-  }, { scene: scene, mode: mode, aim8p: !!A.aim8p });
+  }, { scene: scene, mode: mode, aim8p: !!A.aim8p, aimControl: !!A['aim-control'] });
   await sleep(350);
   const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
   found.idle = { idle: true, residue: [] };
@@ -2981,7 +3323,11 @@ function auditPage(opts) {
         // A3-2：珠子中心被其他座位盖住 = 用邻座挡住伸出的部分，而不是消除重叠
         const hit = document.elementFromPoint(Math.max(0, Math.min(innerWidth - 1, cx)), Math.max(0, Math.min(innerHeight - 1, cy)));
         const hitSeat = hit && hit.closest ? hit.closest('.seat') : null;
-        if (hitSeat && hitSeat !== s) {
+        // 只有中心真的落在邻座立绘上才算被盖住；落在座位外框的空白（如上方间隙）不算。
+        const hitArt = hitSeat && hitSeat !== s ? hitSeat.querySelector('.seat-art') : null;
+        const hitArtR = hitArt ? rect(hitArt) : null;
+        const centerOnArt = hitArtR && cx >= hitArtR.left && cx <= hitArtR.right && cy >= hitArtR.top && cy <= hitArtR.bottom;
+        if (hitSeat && hitSeat !== s && centerOnArt) {
           beadAudit.push({ kind, seat: Number(s.dataset.seat), coveredBy: Number(hitSeat.dataset.seat), center: [Math.round(cx), Math.round(cy)] });
           add('P1', isRole ? '身份珠中心被邻座遮挡' : '势力珠中心被邻座遮挡', pathOf(el), `seat=${s.dataset.seat} over=${hitSeat.dataset.seat} center=${Math.round(cx)},${Math.round(cy)}`);
         }
@@ -3216,22 +3562,27 @@ function auditPage(opts) {
         add('P1', '双将座位势力珠不可见（势力标识丢失）', pathOf(seat), king ? 'hidden' : 'missing');
       } else {
         const kr = rect(king);
-        const clamped = seat.classList.contains('bead-clamp-left') || seat.classList.contains('bead-clamp-top') || seat.classList.contains('bead-clamp-right');
-        if (clamped) {
-          // 贴屏边：允许骑座位角，但不得压脸区 / 名字条
-          const face = { left: kr.left, top: kr.top, right: kr.right, bottom: kr.bottom };
-          const sr = rect(seat);
-          const faceRect = { left: sr.left + sr.width * 0.2, right: sr.left + sr.width * 0.8, top: sr.top + sr.height * 0.15, bottom: sr.top + sr.height * 0.7 };
-          if (intersects(kr, faceRect)) add('P1', '双将座位势力珠压脸', pathOf(king), JSON.stringify(kr));
-          const name = seat.querySelector('.seat-name');
-          if (name && visible(name) && intersects(kr, rect(name))) add('P1', '双将座位势力珠压名字条', pathOf(king), '');
-        } else {
-          [['主将', mainHalf], ['副将', subHalf]].forEach((pair) => {
-            if (intersects(kr, rect(pair[1]))) add('P1', '双将座位势力珠压' + pair[0] + '立绘', pathOf(king), JSON.stringify(kr));
-          });
-          const art = seat.querySelector('.seat-art');
-          if (art && visible(art) && intersects(kr, rect(art))) add('P1', '双将座位势力珠压座位立绘', pathOf(king), JSON.stringify(kr));
+        const sr = rect(seat);
+        // Y4：双将势力珠允许左上骑边（最多半个珠径压在立绘角上），但不得压脸/名字/手牌数/装备/判定，
+        // 也不得被邻座盖住中心。下沿居中档不与立绘相交。
+        const half = kr.width / 2 + 3;
+        const art = seat.querySelector('.seat-art');
+        if (art && visible(art)) {
+          const ar = rect(art);
+          const ix = Math.min(kr.right, ar.right) - Math.max(kr.left, ar.left);
+          const iy = Math.min(kr.bottom, ar.bottom) - Math.max(kr.top, ar.top);
+          if (ix > 0.5 && iy > 0.5 && (ix > half || iy > half)) add('P1', '双将座位势力珠压座位立绘', pathOf(king), JSON.stringify({ ix: Math.round(ix), iy: Math.round(iy), half: Math.round(half) }));
         }
+        const faceRect = { left: sr.left + sr.width * 0.2, right: sr.left + sr.width * 0.8, top: sr.top + sr.height * 0.15, bottom: sr.top + sr.height * 0.7 };
+        if (intersects(kr, faceRect)) add('P1', '双将座位势力珠压脸', pathOf(king), JSON.stringify(kr));
+        [['名字条', '.seat-name'], ['手牌数', '.seat-hand'], ['体力', '.seat-hp'], ['装备', '.seat-equip-list'], ['判定', '.seat-judges']].forEach(([label, sel]) => {
+          const el = seat.querySelector(sel);
+          if (el && visible(el) && intersects(kr, rect(el))) add('P1', '双将座位势力珠压' + label, pathOf(king), sel);
+        });
+        const hit = document.elementFromPoint(kr.left + kr.width / 2, kr.top + kr.height / 2);
+        const hitCs = hit ? getComputedStyle(hit) : null;
+        const hitLive = !!(hitCs && hitCs.display !== 'none' && hitCs.visibility !== 'hidden' && Number(hitCs.opacity) > 0.01);
+        if (hitLive && !(hit === king || king.contains(hit))) add('P1', '双将座位势力珠中心被遮挡', pathOf(king), hit.className || hit.tagName);
         if (kr.left < -0.5 || kr.right > vw + 0.5 || kr.top < -0.5 || kr.bottom > vh + 0.5) add('P1', '双将座位势力珠出屏', pathOf(king), JSON.stringify(kr));
       }
       const veil = seat.querySelector('.seat-veil');

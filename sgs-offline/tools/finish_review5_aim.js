@@ -232,8 +232,19 @@ function captureState() {
     if (od && Number(getComputedStyle(od).opacity) > 0.5) obstacles.push({ kind: 'order', seat: seat.dataset.seat, r: RR(od) });
   });
   const selCard = document.querySelector('#hand .hand-card.is-selected');
-  if (selCard) { const nm = selCard.querySelector('.hc-name'); if (nm) obstacles.push({ kind: 'handname', seat: null, r: RR(nm) }); }
-  let avoidHits = 0;
+  if (selCard) {
+    const nm = selCard.querySelector('.hc-name'); if (nm) obstacles.push({ kind: 'handname', seat: null, r: RR(nm) });
+    const ck = selCard.querySelector('.hc-check'); if (ck) obstacles.push({ kind: 'handcheck', seat: null, r: RR(ck) });
+  }
+  const ab = document.getElementById('action-bar');
+  if (ab) Array.from(ab.querySelectorAll('.bar-title,.bar-sub')).forEach((line) => obstacles.push({ kind: 'prompt', seat: null, r: RR(line) }));
+  const soft = [];
+  Array.from(document.querySelectorAll('#hand .hand-card')).forEach((card) => {
+    if (card === selCard) return;
+    const r = RR(card);
+    if (r) soft.push({ kind: 'handtop', seat: null, r: [r[0], r[1], r[2], r[1] + (r[3] - r[1]) * 0.25] });
+  });
+  let avoidHits = 0, softHits = 0;
   outPaths.forEach((p) => {
     if (!/(^|\s)(is-picked|is-hover|is-candidate|is-transient)(\s|$)/.test(p.cls)) return;
     const inflate = (parseFloat(p.strokeWidth) || 0) / 2 + (function () { const m = /drop-shadow\([^)]*?(\d+(?:\.\d+)?)px\)/.exec(p.filter || ''); return m ? parseFloat(m[1]) : 0; })();
@@ -251,6 +262,17 @@ function captureState() {
       }
     }
     if (bad) avoidHits += 1;
+    let sb = false;
+    for (let i = 0; i <= 60 && !sb; i++) {
+      const t = i / 60, mt = 1 - t;
+      const x = mt * mt * v[0] + 2 * mt * t * v[2] + t * t * v[4];
+      const y = mt * mt * v[1] + 2 * mt * t * v[3] + t * t * v[5];
+      for (let k = 0; k < soft.length; k++) {
+        const r = soft[k].r;
+        if (x > r[0] - inflate && x < r[2] + inflate && y > r[1] - inflate && y < r[3] + inflate) { sb = true; break; }
+      }
+    }
+    if (sb) softHits += 1;
   });
   const geom = (typeof SGS_UI._aimGeom === 'function') ? SGS_UI._aimGeom() : null;
   const stats = (typeof SGS_UI._aimStats === 'function') ? SGS_UI._aimStats() : null;
@@ -262,7 +284,7 @@ function captureState() {
     picked: !!picked, orderVisible: !!(picked && picked.querySelector('.seat-target-order') && Number(getComputedStyle(picked.querySelector('.seat-target-order')).opacity) > 0.5),
     selAction: el && el.action ? { as: el.action.as, targets: (el.targets || []).slice() } : null,
     targetable: Array.from(document.querySelectorAll('#seats .seat-targetable')).map((x) => x.dataset.seat),
-    paths: outPaths, panelSamples: panelSamples, obstacles: obstacles, avoidHits: avoidHits,
+    paths: outPaths, panelSamples: panelSamples, obstacles: obstacles, avoidHits: avoidHits, softHits: softHits,
     geom: geom, stats: stats,
     z: {
       layer: getComputedStyle(layer).zIndex, seat: getComputedStyle(document.querySelector('#seats .seat') || document.querySelector('#seats')).zIndex,
@@ -505,12 +527,13 @@ print(json.dumps(out, ensure_ascii=False))
       for (let attempt = 0; attempt < 4 && !ok; attempt++) {
         try {
           const seed = await startGame(page, '5p');
+          if (argv.control) await page.evaluate(() => { window.__AIM_NO_NEW_AVOID = true; });
           const sha = await ensureSha(page, false);
           if (sha.error) throw new Error(sha.error);
           if (!sha.targetable) throw new Error('选目标态未建立 targetable=0');
           const base = 'r5_aim_' + PHASE + '_' + vp.join('x');
-          // 1280×800 候选态（before/after 各 1）
-          if (vp[0] === 1280) {
+          // 复核6 Y3：三个视口都拍候选态（before/after 各 3）
+          if (true) {
             const f = path.join(OUT, base + '_candidate.jpg');
             const info = await shotIndexed(page, f, 'X6 候选态 ' + PHASE + ' ' + vp.join('x'), path.join(TMP, base + '_candidate.check.png'));
             rows.push(Object.assign({ phase: PHASE, base: BASE, codeCommit: COMMIT, viewport: vp.join('x'), case: 'candidate', seed: seed, injected: sha.injected, file: info.file, checkPng: info.checkPng, state: info.state }));
@@ -524,11 +547,11 @@ print(json.dumps(out, ensure_ascii=False))
             const f = path.join(OUT, base + '_' + which + '.jpg');
             const info = await shotIndexed(page, f, 'X1/X6 ' + which + ' ' + PHASE + ' ' + vp.join('x'), path.join(TMP, base + '_' + which + '.check.png'));
             let clip = null;
-            if (PHASE === 'after' && which === 'far') {
+            if (PHASE.indexOf('after') === 0 && which === 'far') {
               clip = await arrowClip(page, info, path.join(OUT, base + '_' + which));
               if (clip) pixelEntries.push({ id: vp.join('x') + '-' + which, fullPng: path.join(ROOT, info.checkPng), samples: info.state.panelSamples, arrow: { clipPng: clip.clipPng, zoomPng: clip.zoomPng, box: clip.box }, tip: clip.far.tip, end: clip.far.end, dir: clip.far.dir, markerWidth: clip.far.markerWidth, strokeWidth: parseFloat(clip.far.strokeWidth) || 0 });
             }
-            if (PHASE === 'after' && which === 'close') pixelEntries.push({ id: vp.join('x') + '-close-panel', fullPng: path.join(ROOT, info.checkPng), samples: info.state.panelSamples });
+            if (PHASE.indexOf('after') === 0 && which === 'close') pixelEntries.push({ id: vp.join('x') + '-close-panel', fullPng: path.join(ROOT, info.checkPng), samples: info.state.panelSamples });
             rows.push(Object.assign({ phase: PHASE, base: BASE, codeCommit: COMMIT, viewport: vp.join('x'), case: which, seed: seed, injected: sha.injected, ranked: sel.ranked, file: info.file, checkPng: info.checkPng, zoom: clip ? rel(clip.zoomPng) : null, state: info.state }));
             console.log('SHOT', PHASE, vp.join('x'), which, 'target=' + info.state.target + '/' + (info.state.targetGeneral || ''), 'paths=' + info.state.paths.length, 'bend=' + info.state.paths.filter((p) => p.bend > 1).length, 'fallback=' + (info.state.stats && info.state.stats.fallback), info.file);
           }
@@ -567,7 +590,7 @@ print(json.dumps(out, ensure_ascii=False))
       return;
     }
     // 8p：有途中座位需要绕开的局面（after 才拍；before 无此要求）
-    if (PHASE === 'after') {
+    if (PHASE.indexOf('after') === 0) {
       for (const vp of [[792, 323], [1280, 800]].filter((v) => !argv.vp || argv.vp === v.join('x'))) {
         await page.setViewport({ width: vp[0], height: vp[1], deviceScaleFactor: 1 });
         let ok = false, lastErr = null;
@@ -596,7 +619,7 @@ print(json.dumps(out, ensure_ascii=False))
   } finally { await browser.close(); }
 
   // 像素校验（after）：箭头形状 / 尖端外无线色 / 线经过立绘与玩家区取色 / 8x 放大
-  if (PHASE === 'after') {
+  if (PHASE.indexOf('after') === 0) {
     const checks = pixelChecks(pixelEntries);
     checks.forEach((c) => {
       let row = rows.find((r) => (r.viewport + '-' + r.case) === c.id);
