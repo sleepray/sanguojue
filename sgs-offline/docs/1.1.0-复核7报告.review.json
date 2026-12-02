@@ -186,7 +186,7 @@
    "pass": 68,
    "fail": 0,
    "control_group": null,
-   "note": "START 2026-12-02T08:05:50+08:00 / END 08:25:36；RESULT PASS；归档 0（旧图已在前次归档）"
+   "note": "START 2026-12-02T08:05:50+08:00 / END 08:25:36；RESULT PASS；[ARCHIVE] 旧失败截图 2 张 -> out/qa_fail_archive/20261202-000550（即 5.3 的 T52/T63）"
   },
   {
    "name": "qa_e2e_run2",
@@ -998,5 +998,13 @@
   "只开标准包 8p 双将只有 2 张候选：接受 2 张，或改为官方「主公选完再发其他人」的顺序（可做到 3 张），需用户决定。",
   "玩家区左上角圆势力珠位置沿用复核5 口径，等用户决定。",
   "主公第二步选将页没有「换一批」按钮，沿用现有设计，不改。"
+ ],
+ "artifacts": [
+  {
+   "path": "sgs-offline-apk/artifacts/sgs-offline-1.1.0-v23.apk",
+   "bytes": 144026069,
+   "md5": "d85176ad21f1af9f50cb156ae5a983bd",
+   "sha256": "1a7d26d4c44c81dd99e4d5ca12210c4709204d0a98b9c2cc9df07224c7e8c82d"
+  }
  ]
 }
