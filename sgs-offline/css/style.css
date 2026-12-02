@@ -524,6 +524,9 @@ img { display: block; }
 
 /* ---------- 桌面中心 ---------- */
 .table-center { position: absolute; left: 50%; top: 58%; transform: translate(-50%, -50%); width: 0; height: 0; z-index: 1; }
+/* 复核7 Z3：中央展示牌/判定牌出现时，把整个 table-center 提到瞄准层（z-index 8）之上。
+   这样 AI 多目标瞬时指示线不会压住牌面；没有展示牌时保持 z-index 1，不遮挡飞行牌。 */
+.table-center:has(.played-cards:not(:empty)) { z-index: 9; }
 .phase-orbit {
   position: absolute; left: 50%; top: 50%; width: 150px; height: 150px;
   transform: translate(-50%, -50%); border-radius: 50%;
