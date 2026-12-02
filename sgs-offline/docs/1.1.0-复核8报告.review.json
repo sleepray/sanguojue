@@ -2,9 +2,9 @@
  "round": "复核8",
  "branch": "fix/1.1.0-finish1",
  "base": "f8fc657",
- "head": "TBD",
+ "head": "3779ae1",
  "pushed": {
-  "remote_head": "d119efb",
+  "remote_head": "3779ae1",
   "ahead_after_push": 0,
   "force": false
  },
