@@ -571,6 +571,8 @@ function archiveFailShots() {
   const results = [];
   const exceptions = [];
   const screenshots = [];
+  // 复核9 V3：本次运行已用过的截图文件名（重复即判 FAIL，防止后截的覆盖前一张证据）。
+  const usedShotNames = new Set();
   let chromeProc = null;
   let profileDir = null;
   let cdp = null;
@@ -606,8 +608,123 @@ function archiveFailShots() {
     return last || { ok: false, why: 'timeout' };
   }
 
+  /* ---------- 复核9 V3：截图取证必须自证「画面里真的有东西」 ----------
+   * 1) 本次运行内截图名唯一：后截的同名文件会覆盖前一张证据，重复直接判 FAIL。
+   * 2) opts.require：截图前逐条断言选择器命中的元素确实可见：
+   *    a. 布局可见：rect 宽高 > 0、display/visibility 正常、computed opacity > 0；
+   *    b. 未被裁剪/压住：把元素临时设为 pointer-events:auto，在元素矩形内取 5 个采样点做
+   *       elementFromPoint，至少一点命中的是元素自身或其子节点才算「真的露在屏幕上」。
+   *       被祖先 overflow 裁掉（792 选牌读秒只露出 1px）或被座位立绘压住（铁索弧低于座位）
+   *       都取不到命中，直接判 FAIL；采样点在元素自身矩形内而不是「裁剪框交集」，
+   *       这样 position:fixed 逃出祖先 overflow 的选目标 pick-bar 不会被误判。
+   *    选择器可写成字符串，或 { sel, hit:false }（只查 a + 是否在视口内：如 SVG 线 path 的
+   *    白色芯线是同层兄弟，不能按「最上层」判定）。
+   * 3) 对照组开关（仅测试，不改正常口径）：
+   *    QA_NO_SHOT_REQUIRE=1          关闭可见性断言
+   *    QA_SHOT_REQUIRE_BREAK=<名字>  截图前把 require 命中的元素隐藏，证明断言会拦下
+   */
+  async function checkShotRequire(name, selectors) {
+    if (!selectors || !selectors.length) return;
+    if (process.env.QA_NO_SHOT_REQUIRE === '1') {
+      log('[SHOT_REQUIRE_SKIP] ' + name + '（QA_NO_SHOT_REQUIRE=1：跳过可见性断言）');
+      return;
+    }
+    const breakList = String(process.env.QA_SHOT_REQUIRE_BREAK || '').split(',')
+      .map((s) => s.trim().replace(/\.png$/, '')).filter(Boolean);
+    const doBreak = breakList.indexOf(name.replace(/\.png$/, '')) >= 0;
+    if (doBreak) log('[SHOT_REQUIRE_BREAK] ' + name + '（对照组：截图前隐藏 require 元素）');
+    const specs = selectors.map((s) => (typeof s === 'string' ? { sel: s, hit: true } : { hit: true, ...s }));
+    const res = await cdp.eval((items, brk) => {
+      const label = (el) => {
+        if (!el) return 'null';
+        const raw = el.className && el.className.baseVal != null ? el.className.baseVal : el.className;
+        const cls = String(raw || '').split(/\s+/).filter(Boolean).slice(0, 3).join('.');
+        return (el.id ? '#' + el.id : el.tagName.toLowerCase()) + (cls ? '.' + cls : '');
+      };
+      const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+      const out = [];
+      for (const it of items) {
+        const all = Array.from(document.querySelectorAll(it.sel));
+        // 对照组：把命中元素隐藏，模拟「截图时弹窗已经关掉」
+        if (brk) all.forEach((el) => { el.style.display = 'none'; });
+        if (!all.length) {
+          out.push({ sel: it.sel, ok: false, why: '元素不存在', detail: 'querySelectorAll 结果为空' });
+          continue;
+        }
+        if (it.min != null && all.length < it.min) {
+          out.push({ sel: it.sel, ok: false, why: '元素数量不足', detail: '命中 ' + all.length + ' 个，要求 ≥' + it.min });
+          continue;
+        }
+        const rows = [];
+        for (const el of all) {
+          const cs = getComputedStyle(el);
+          const r = box(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.001 || r.w <= 0 || r.h <= 0) {
+            rows.push({ el: label(el), ok: false, why: '样式不可见', detail: 'display=' + cs.display + ' visibility=' + cs.visibility + ' opacity=' + cs.opacity + ' rect=' + Math.round(r.w) + 'x' + Math.round(r.h) });
+            continue;
+          }
+          const inter = { l: r.l, t: r.t, r: r.r, b: r.b };
+          const clippers = [];
+          let p = el.parentElement;
+          while (p && p !== document.documentElement) {
+            const pcs = getComputedStyle(p);
+            const ox = pcs.overflowX, oy = pcs.overflowY;
+            if (ox !== 'visible' || oy !== 'visible') {
+              const pr = box(p);
+              clippers.push({ el: label(p), overflow: ox + '/' + oy, rect: [pr.l, pr.t, pr.r, pr.b].map(Math.round) });
+            }
+            p = p.parentElement;
+          }
+          if (it.hit === false) {
+            // 只查「在视口内且不被裁剪成一条线」：SVG 线 path 的白色芯线是同层兄弟，
+            // 不能按「最上层」判定；裁剪判定交给下面的命中采样。
+            const vis = { l: Math.max(0, r.l), t: Math.max(0, r.t), r: Math.min(innerWidth, r.r), b: Math.min(innerHeight, r.b) };
+            const vw = Math.max(0, vis.r - vis.l), vh = Math.max(0, vis.b - vis.t);
+            rows.push({ el: label(el), ok: vw > 4 && vh > 4, why: vw > 4 && vh > 4 ? '可见(样式+视口)' : '不在视口内/尺寸过小', detail: 'rect=[' + [r.l, r.t, r.r, r.b].map(Math.round).join(',') + ']' });
+            continue;
+          }
+          const prevPE = el.style.pointerEvents;
+          el.style.pointerEvents = 'auto';
+          // 采样点用元素自身矩形（不用「裁剪框交集」）：被祖先裁掉的部分 elementFromPoint
+          // 本来就取不到，这样 position:fixed 逃出祖先 overflow 的情况也不会误报。
+          const pts = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].map((f) => [r.l + r.w * f[0], r.t + r.h * f[1]]);
+          const hits = [];
+          let onTop = false;
+          for (const pt of pts) {
+            const top = document.elementFromPoint(pt[0], pt[1]);
+            const ok = !!(top && (top === el || el.contains(top)));
+            if (ok) onTop = true;
+            hits.push({ x: Math.round(pt[0]), y: Math.round(pt[1]), top: label(top), ok: ok });
+          }
+          el.style.pointerEvents = prevPE;
+          rows.push({
+            el: label(el), ok: onTop, why: onTop ? '可见(命中 ' + hits.filter((h) => h.ok).length + '/5)' : '被裁剪或压住(命中 0/5)',
+            detail: onTop ? '' : JSON.stringify({ hits: hits, clippers: clippers }),
+          });
+        }
+        const bad = rows.filter((x) => !x.ok);
+        out.push(bad.length
+          ? { sel: it.sel, ok: false, why: bad[0].why, detail: JSON.stringify(bad[0]) }
+          : { sel: it.sel, ok: true, why: 'ok', detail: rows.map((x) => x.el + ':' + x.why).join(' / ') });
+      }
+      return out;
+    }, specs, doBreak);
+    const bad = (res || []).filter((x) => !x.ok);
+    if (bad.length) {
+      log('[SHOT_REQUIRE] ' + name + ' FAIL ' + JSON.stringify(bad).slice(0, 1200));
+      throw new Error('截图可见性断言失败（' + name + '）：' + bad.map((b) => b.sel + ' → ' + b.why + '（' + String(b.detail).slice(0, 240) + '）').join('；'));
+    }
+    log('[SHOT_REQUIRE] ' + name + ' OK ' + (res || []).map((x) => x.sel).join(', '));
+  }
+
   async function shot(name, row, opts) {
     if (!/^qa_[a-z0-9_]+\.png$/.test(name)) throw new Error('截图名不合规: ' + name);
+    if (usedShotNames.has(name)) {
+      log('[SHOT_DUP] ' + name + ' 本次运行已截过同名文件，后一张会覆盖前一张证据');
+      throw new Error('截图文件名重复（' + name + '）：本次运行已使用过该名字，禁止覆盖前一张证据');
+    }
+    if (opts && opts.require && opts.require.length) await checkShotRequire(name, opts.require);
+    usedShotNames.add(name);
     const r = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
     const file = path.join(OUT_DIR, name);
     fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
@@ -644,6 +761,8 @@ function archiveFailShots() {
 
   async function shotClip(name, clip, row) {
     if (!/^qa_[a-z0-9_]+\.png$/.test(name)) throw new Error('截图名不合规: ' + name);
+    if (usedShotNames.has(name)) throw new Error('截图文件名重复（' + name + '）：本次运行已使用过该名字，禁止覆盖前一张证据');
+    usedShotNames.add(name);
     const x = Math.max(0, Math.floor(clip.x));
     const y = Math.max(0, Math.floor(clip.y));
     const width = Math.max(1, Math.min(1600 - x, Math.ceil(clip.width)));
@@ -667,6 +786,8 @@ function archiveFailShots() {
   async function countdownSpots() {
     return await cdp.eval(() => {
       const out = [];
+      // 复核9 V3：给命中的读秒元素打标记，截图可见性断言用 [data-qa-timer]
+      Array.prototype.forEach.call(document.querySelectorAll('[data-qa-timer]'), (el) => el.removeAttribute('data-qa-timer'));
       const add = (el, name) => {
         if (!el) return;
         const cs = getComputedStyle(el);
@@ -674,6 +795,7 @@ function archiveFailShots() {
         const r = el.getBoundingClientRect();
         if (r.width < 1 || r.height < 1) return;
         if (!/\d+\s*s/.test(el.textContent || '')) return;
+        el.setAttribute('data-qa-timer', name);
         out.push({ where: name, text: el.textContent.replace(/\s+/g, ' ').trim(), warn: el.classList.contains('is-warn') });
       };
       Array.prototype.forEach.call(document.querySelectorAll('#action-bar .bar-btn'), (b, i) => add(b, 'bar' + i));
@@ -683,6 +805,58 @@ function archiveFailShots() {
       add(document.querySelector('#orbit-timer'), 'orbit');
       return out;
     });
+  }
+
+  /* ---------- 复核9 V1：瞄准线新口径断言 ----------
+   * 口径：所有 #aim-layer .aim-stroke 目标线只能是 M x y L x y 单段直线（不得含 Q/C/A/S）；
+   * 箭头（固定像素 marker，refX=0 三角朝外）尖离目标座位外沿 6px±1。
+   * 对照组：QA_AIM_FORCE_CURVE=1 → 置 window.__AIM_FORCE_CURVE=true 并重绘，
+   * js/ui.js 会把 picked 线画成二次贝塞尔，直线断言必须 FAIL。
+   */
+  async function assertAimStraight(seat, label) {
+    const res = await cdp.eval((seatNo) => {
+      const layer = document.querySelector('#aim-layer');
+      const lr = layer ? layer.getBoundingClientRect() : { left: 0, top: 0 };
+      const paths = Array.prototype.map.call(document.querySelectorAll('#aim-layer path.aim-stroke'), (p) => ({
+        cls: p.getAttribute('class') || '',
+        d: (p.getAttribute('d') || '').trim(),
+      }));
+      const seatEl = document.querySelector('#seats .seat[data-seat="' + seatNo + '"]');
+      const sr = seatEl ? seatEl.getBoundingClientRect() : null;
+      const geom = (window.SGS_UI && SGS_UI._aimGeom) ? SGS_UI._aimGeom() : null;
+      let tip = null;
+      const isHover = (p) => /(^|\s)is-hover(\s|$)/.test(p.cls);
+      const isPicked = (p) => /(^|\s)is-picked(\s|$)/.test(p.cls);
+      const target = paths.filter(isHover).pop() || paths.filter(isPicked).pop();
+      if (target && sr && geom) {
+        const m = /^M\s+(-?[\d.]+)\s+(-?[\d.]+)\s+L\s+(-?[\d.]+)\s+(-?[\d.]+)$/.exec(target.d);
+        if (m) {
+          const x1 = Number(m[1]), y1 = Number(m[2]), x2 = Number(m[3]), y2 = Number(m[4]);
+          const dx = x2 - x1, dy = y2 - y1;
+          const len = Math.sqrt(dx * dx + dy * dy) || 1;
+          const ux = dx / len, uy = dy / len;
+          const phone = innerHeight <= 640;
+          const arrow = isHover(target) ? (phone ? geom.hoverPhone : geom.arrowTablet)
+            : (phone ? geom.arrowPhone : geom.arrowTablet);
+          const tx = x2 + ux * arrow, ty = y2 + uy * arrow;
+          // SVG user unit == CSS px（#aim-layer 无 viewBox 缩放），换算成相对图层坐标
+          const left = sr.left - lr.left, top = sr.top - lr.top, right = sr.right - lr.left, bottom = sr.bottom - lr.top;
+          const ddx = Math.max(left - tx, 0, tx - right);
+          const ddy = Math.max(top - ty, 0, ty - bottom);
+          tip = { x: Math.round(tx), y: Math.round(ty), dist: Math.round(Math.sqrt(ddx * ddx + ddy * ddy) * 10) / 10, arrow: arrow, cls: target.cls, d: target.d };
+        }
+      }
+      return { count: paths.length, paths: paths, tip: tip, phone: innerHeight <= 640 };
+    }, String(seat));
+    assert(res.count >= 1, label + '：#aim-layer 没有 .aim-stroke 路径（瞄准线未绘制）');
+    const straight = /^M\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+L\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?$/;
+    res.paths.forEach((p) => {
+      assert(straight.test(p.d), label + '：瞄准线不是单段直线（要求 M x y L x y，不得含 Q/C/A/S）：class=' + p.cls + ' d=' + p.d);
+    });
+    assert(!!res.tip, label + '：找不到 is-hover/is-picked 瞄准线，无法核对箭头尖距离（paths=' + JSON.stringify(res.paths.map((p) => p.cls)) + '）');
+    assert(Math.abs(res.tip.dist - 6) <= 1, label + '：箭头尖离目标座位外沿 ' + res.tip.dist + 'px，要求 6px±1：' + JSON.stringify(res.tip));
+    log('[AIM_STRAIGHT] ' + label + ' 直线 ' + res.count + ' 条，tip=' + res.tip.dist + 'px arrow=' + res.tip.arrow + (res.phone ? '（手机档）' : '（平板/大屏档）'));
+    return res;
   }
 
   async function setQaViewport(width, height) {
@@ -1199,6 +1373,13 @@ function archiveFailShots() {
   async function startFrozenDemo8p(animated) {
     await cdp.navigate(BASE + (animated ? '?demo=1&freeze=play&mode=8p&seed=2026' : '?nofx=1&demo=1&freeze=play&mode=8p&seed=2026'));
     return await waitState((s) => s.screenActive.game && s.seats === 7, 8000, '冻结演示 8p');
+  }
+
+  // 冻结 8p 并等到 se0 的真实出牌请求：中央特效类用例（T48a～T48f）用它保证每张截图都是独立帧
+  async function startFrozenPlay8p(label) {
+    await startFrozenDemo8p();
+    return await waitState((s) => s.screenActive.game && s.seats === 7 &&
+      s.pending && s.pending.type === 'play' && s.pending.seat === 0, 35000, label || '冻结出牌请求');
   }
 
   // 8p 局仍在进行且没有待处理请求时复用，否则重开；避免每条 UI 用例都等一次完整开局
@@ -1831,7 +2012,7 @@ function archiveFailShots() {
         assertEq(s0.sfx, '70', '音效滑杆初始值');
         assert(s0.anim, '动画开关初始应为开');
         assertEq(s0.paceOn, 'fast', '设置内节奏应反映菜单当前快节奏');
-        await shot('qa_settings.png', row);
+        await shot('qa_settings.png', row, { require: ['#settings-panel.is-open'] });
 
         // 设置里的“节奏”改的是 AI 行动间隔（game.agents[].speed），不是引擎 pause 系数
         const aiSpeeds = () => cdp.eval(() => {
@@ -2111,7 +2292,7 @@ function archiveFailShots() {
       assert(dlg.present, '点击“投降”后确认框未出现（待处理请求期间）');
       assert(dlg.reason.indexOf('确定投降') >= 0, '投降确认文案异常：' + dlg.reason);
       assert(dlg.buttons.indexOf('取消') >= 0 && dlg.buttons.indexOf('投降') >= 0, '投降确认按钮异常：' + dlg.buttons.join('/'));
-      await shot('qa_surrender_confirm.png', row);
+      await shot('qa_surrender_confirm.png', row, { require: ['#modal-root .modal'] });
       await cdp.click('[data-c="0"]', 0, { wait: 30 });
       await waitGone('#modal-root .modal', 2000, '取消后弹窗未关闭');
       const st2 = await state();
@@ -2246,7 +2427,7 @@ function archiveFailShots() {
         await sleep(50);
         reason = await cdp.eval(() => (document.querySelector('#modal-root .modal-reason') || {}).textContent || '');
         assert(reason.indexOf('退出本局将判负') >= 0, '退出确认文案异常：' + reason);
-        await shot('qa_quit_confirm.png', row);
+        await shot('qa_quit_confirm.png', row, { require: ['#modal-root .modal'] });
         await cdp.click('[data-c="0"]', 0, { wait: 30 });
         await waitGone('#modal-root .modal', 2000, '取消退出后弹窗未关闭');
         const st2 = await state();
@@ -2678,7 +2859,15 @@ function archiveFailShots() {
       await sleep(300);
       const hover = await state();
       assert(hover.aimPaths >= 1, '悬停目标时未绘制目标箭头（aim-layer path=' + hover.aimPaths + '）');
-      await shot('qa_target_arrow.png', row);
+      if (process.env.QA_AIM_FORCE_CURVE === '1') {
+        // 对照组：曲线只作用于 is-picked 线，先真实点选目标让 picked 线出现，再打开开关重绘
+        await cdp.click('.seat[data-seat="' + targetSeat + '"]');
+        await sleep(150);
+        await cdp.eval(() => { window.__AIM_FORCE_CURVE = true; if (SGS_UI._redrawAim) SGS_UI._redrawAim(); });
+        log('[AIM_CURVE_CONTROL] T24 对照组：点选目标后置 window.__AIM_FORCE_CURVE=true 重绘（picked 线应为二次贝塞尔）');
+      }
+      const aim24 = await assertAimStraight(targetSeat, 'T24 悬停座位 ' + targetSeat);
+      await shot('qa_target_arrow.png', row, { require: [{ sel: '#aim-layer path.aim-stroke', hit: false }] });
       await cdp.click('.seat[data-seat="' + targetSeat + '"]');
       const pickedState = await state();
       assert(pickedState.picked >= 1, '点击目标座位后未出现 seat-picked');
@@ -2696,7 +2885,7 @@ function archiveFailShots() {
       assertEq(after.handDom, before.handDom - 1, '确认出牌后手牌数');
       await resetMenu();
       row.notes.push('出牌=【' + cardName + '】→座位 ' + targetSeat + '，悬停箭头 ' + hover.aimPaths + ' 条');
-      return { actual: '【' + cardName + '】→座位 ' + targetSeat + '，箭头=' + hover.aimPaths + '，答案 subcards=' + JSON.stringify(ans.subcards) + ' as=' + ans.as + ' targets=' + JSON.stringify(ans.targets) + '，手牌 ' + before.handDom + '→' + after.handDom };
+      return { actual: '【' + cardName + '】→座位 ' + targetSeat + '，箭头=' + hover.aimPaths + '（单段直线，tip 离座位外沿 ' + aim24.tip.dist + 'px），答案 subcards=' + JSON.stringify(ans.subcards) + ' as=' + ans.as + ' targets=' + JSON.stringify(ans.targets) + '，手牌 ' + before.handDom + '→' + after.handDom };
     });
 
     /* ---------- T25 1v1 结算一致性 ---------- */
@@ -2796,14 +2985,22 @@ function archiveFailShots() {
         await sleep(250);
         const hover = await state();
         if (hover.aimPaths < 1) continue;
-        await shot('qa_target_arrow.png', row);
+        if (process.env.QA_AIM_FORCE_CURVE === '1') {
+          await cdp.click('.seat[data-seat="' + seat + '"]');
+          await sleep(150);
+          await cdp.eval(() => { window.__AIM_FORCE_CURVE = true; if (SGS_UI._redrawAim) SGS_UI._redrawAim(); });
+          log('[AIM_CURVE_CONTROL] T24b 对照组：点选目标后置 window.__AIM_FORCE_CURVE=true 重绘（picked 线应为二次贝塞尔）');
+        }
+        // 复核9 V3：T24b 用自己的文件名，避免覆盖 T24 的 qa_target_arrow.png
+        const aim24b = await assertAimStraight(seat, 'T24b 悬停座位 ' + seat);
+        await shot('qa_target_arrow_t24b.png', row, { require: [{ sel: '#aim-layer path.aim-stroke', hit: false }] });
         await cdp.click('.seat[data-seat="' + seat + '"]');
         const picked = await state();
-        tested = { seed, cardName, seat, aimPaths: hover.aimPaths, picked: picked.picked };
+        tested = { seed, cardName, seat, aimPaths: hover.aimPaths, picked: picked.picked, tip: aim24b.tip.dist };
       }
       if (!tested) return { skip: '12 个 seed 的冻结出牌画面均无指向性卡牌' };
       assert(tested.picked >= 1, '点击目标座位后未出现 seat-picked');
-      return { actual: 'seed=' + tested.seed + '，【' + tested.cardName + '】→ 座位 ' + tested.seat + '，箭头 ' + tested.aimPaths + ' 条，seat-picked=' + tested.picked };
+      return { actual: 'seed=' + tested.seed + '，【' + tested.cardName + '】→ 座位 ' + tested.seat + '，箭头 ' + tested.aimPaths + ' 条（单段直线，tip ' + tested.tip + 'px），seat-picked=' + tested.picked };
     });
 
     /* ---------- T27 自动演示 ---------- */
@@ -2852,7 +3049,22 @@ function archiveFailShots() {
       }
       assert(found, '8s 内未捕获到阶段横幅');
       assert(found.display !== 'none', '阶段横幅 is-on 但被 CSS 隐藏');
-      await shot('qa_phase_banner.png', row);
+      // 复核9 V3：横幅有淡入动画，轮询会在 opacity=0 的首帧命中；等它真的亮起来（opacity≥0.6）再截
+      let banner = null;
+      const tb = Date.now();
+      while (Date.now() - tb < 800) {
+        banner = await cdp.eval(() => {
+          const el = document.querySelector('#phase-banner');
+          if (!el || !el.classList.contains('is-on')) return { on: false, opacity: 0 };
+          const cs = getComputedStyle(el);
+          return { on: true, opacity: Number(cs.opacity), display: cs.display };
+        });
+        if (banner.on && banner.opacity >= 0.6) break;
+        await sleep(30);
+      }
+      assert(banner && banner.on, '阶段横幅在等待可见性时已消失（' + JSON.stringify(banner) + '）');
+      assert(banner.opacity >= 0.6, '阶段横幅未真正显示：opacity=' + banner.opacity);
+      await shot('qa_phase_banner.png', row, { require: ['#phase-banner.is-on'] });
       return { actual: '捕获阶段横幅：“' + found.title + '”' };
     });
 
@@ -2915,7 +3127,7 @@ function archiveFailShots() {
       const logOwner = normOwner((/^(.+?)\s*发动【/.exec(lastSkillLog) || [])[1] || '');
       assert(bannerOwner, '技能横幅未解析出发动者：' + found.title);
       if (lastSkillLog) assertEq(bannerOwner, logOwner, '技能横幅发动者与战报不一致');
-      await shot('qa_skill_banner.png', row);
+      await shot('qa_skill_banner.png', row, { require: ['#skill-banner .skill-line'] });
       return { actual: '捕获技能横幅：“' + found.title + '”；战报发动者=' + (logOwner || '未取到') + '（技能日志 ' + skillLogs + ' 条）' };
     });
 
@@ -3852,12 +4064,26 @@ function archiveFailShots() {
         }) : [];
         const mePanel = document.querySelector('#me-equips');
         const slots = mePanel ? mePanel.querySelectorAll('.equip-slot') : [];
+        // 复核9 V2：所有座位外挂栏必须完整落在牌桌区域内（不能只测宽高）
+        const tableEl = document.querySelector('#screen-game .table');
+        const humanEl = document.querySelector('#human-panel');
+        const tableRect = rect(tableEl);
+        const humanRect = rect(humanEl);
+        const rails = Array.prototype.map.call(document.querySelectorAll('#seats .seat .seat-equip-list'), (el) => ({
+          seat: el.closest('.seat') ? el.closest('.seat').dataset.seat : '?',
+          rect: rect(el),
+        })).filter((x) => x.rect && x.rect.w > 0 && x.rect.h > 0);
         return {
           vp: { w: innerWidth, h: innerHeight },
           seatClass: seat ? seat.className : '',
           seatRect: rect(seat),
           bar: barRect,
           rows: rows,
+          table: tableRect,
+          human: humanRect,
+          rails: rails,
+          railOutTable: rails.filter((x) => x.rect.left < tableRect.left - 1 || x.rect.top < tableRect.top - 1 || x.rect.right > tableRect.right + 1 || x.rect.bottom > tableRect.bottom + 1).map((x) => 'seat' + x.seat + '[' + [x.rect.left, x.rect.top, x.rect.right, x.rect.bottom].map(Math.round).join(',') + ']'),
+          railHitHuman: rails.filter((x) => area(x.rect, humanRect) > 0).map((x) => 'seat' + x.seat + '∩human=' + Math.round(area(x.rect, humanRect))),
           railShort: !!(seat && seat.classList.contains('rail-short')),
           railTypeOnly: !!(seat && seat.classList.contains('rail-type-only')),
           overlapOwnArt: area(barRect, rect(ownArt)) > 4,
@@ -3872,6 +4098,9 @@ function archiveFailShots() {
       });
       const assertView = (d, label, expectH, expectTotal, wide) => {
         assert(d.bar && d.bar.w > 0 && d.bar.h > 0, label + '：外挂栏不可见');
+        // 复核9 V2：所有座位外挂栏（不只是座位 1）必须完整落在牌桌矩形内，且不与玩家区相交
+        assertEq(d.railOutTable.length, 0, label + '：外挂栏越出牌桌区域：' + d.railOutTable.join('；') + '；牌桌=' + JSON.stringify(d.table));
+        assertEq(d.railHitHuman.length, 0, label + '：外挂栏与玩家区矩形相交：' + d.railHitHuman.join('；') + '；玩家区=' + JSON.stringify(d.human));
         assert(d.bar.left >= -1 && d.bar.top >= -1 && d.bar.right <= d.vp.w + 1 && d.bar.bottom <= d.vp.h + 1,
           label + '：外挂栏越出视口 ' + JSON.stringify(d.bar) + ' / ' + JSON.stringify(d.vp));
         assertEq(d.rows.length, 4, label + '：装备行数');
@@ -3917,12 +4146,25 @@ function archiveFailShots() {
         await sleep(700);
         await equipSeat(1);
         await sleep(400);
+        // 对照组（仅测试）：render 会重建 rail，注入必须放在 equipSeat 之后；
+        // b4-hud 用 !important 写死了 rail 的 top/transform，所以用内联 !important 覆盖，
+        // 把每个外挂栏推到座位下方 400px（等价于修复前越出牌桌）。
+        if (process.env.QA_EQUIP_STRIP_BREAK === '1') {
+          await cdp.eval(() => {
+            Array.prototype.forEach.call(document.querySelectorAll('#seats .seat .seat-equip-list'), (el) => {
+              el.style.setProperty('top', '400px', 'important');
+              el.style.setProperty('bottom', 'auto', 'important');
+              el.style.setProperty('transform', 'none', 'important');
+            });
+          });
+          log('[EQUIP_STRIP_CONTROL] 792×323 内联覆盖：每个 .seat-equip-list top:400px!important（模拟修复前越出牌桌）');
+        }
         const phone = await inspect();
         assertView(phone, '792×323', 14, 59, false);
         await shot('qa_equip_strip_792.png', row);
         row.notes.push('1600 宽=' + wide.bar.w + ' 高=' + wide.bar.h + '；792 宽=' + phone.bar.w + ' 高=' + phone.bar.h +
-          '；1600 行宽=' + wide.rows.map((r) => Math.round(r.w)).join('/'));
-        return { actual: '1600 外挂栏 ' + Math.round(wide.bar.w) + '×' + Math.round(wide.bar.h) + '（4 行 17px，方向 ' + wide.seatClass.split(' ').filter((c) => c.indexOf('eq-') === 0).join('') + '）；792 外挂栏 ' + Math.round(phone.bar.w) + '×' + Math.round(phone.bar.h) + '（4 行 14px）；结束出牌中心+四角可点' };
+          '；1600 行宽=' + wide.rows.map((r) => Math.round(r.w)).join('/') + '；792 外挂栏全部落在牌桌内（' + phone.rails.length + ' 个座位）');
+        return { actual: '1600 外挂栏 ' + Math.round(wide.bar.w) + '×' + Math.round(wide.bar.h) + '（4 行 17px，方向 ' + wide.seatClass.split(' ').filter((c) => c.indexOf('eq-') === 0).join('') + '）；792 外挂栏 ' + Math.round(phone.bar.w) + '×' + Math.round(phone.bar.h) + '（4 行 14px，' + phone.rails.length + ' 个座位外挂栏均在牌桌内、不与玩家区相交）；结束出牌中心+四角可点' };
       } finally {
         await setQaViewport(1600, 900);
       }
@@ -3977,7 +4219,7 @@ function archiveFailShots() {
       assertEq(picked.order, '1', '点选后座位目标序号');
       assert(picked.barText.indexOf('1 / 1') >= 0, '点选后计数不是 1/1：' + picked.barText);
       assert(!picked.okDisabled, '点选后确认按钮仍禁用');
-      await shot('qa_liuli_table_pick.png', row);
+      await shot('qa_liuli_table_pick.png', row, { require: ['#pick-bar .pick-bar-inner'] });
       await cdp.eval(() => { const b = document.querySelector('#pick-bar [data-pick="ok"]'); if (b) b.click(); });
       await sleep(160);
       let retryAns = await cdp.eval(() => window.__qaPickAns);
@@ -4040,7 +4282,8 @@ function archiveFailShots() {
       assertEq(init.lines, 1, '双目标 .chain-line 数量');
       assertEq(init.aimPaths, 0, '铁索不应绘制方向箭头');
       assertEq(init.transient, 0, '铁索不应出现 is-transient 箭头');
-      await shot('qa_tiesuo_chain.png', row);
+      // 复核9 V3：截图那一刻必须真的能看到 2 条弧 + 1 条连线（不能只在 DOM 里存在）
+      await shot('qa_tiesuo_chain.png', row, { require: [{ sel: '#chain-layer .chain-arc', min: 2 }, { sel: '#chain-layer .chain-line', min: 1 }] });
       // 先截图再等 500ms：截图本身可能耗时，固定 1000ms 会在慢机器上越过 1.8s 清理点。
       await sleep(500);
       const mid = await cdp.eval(() => ({
@@ -4178,7 +4421,7 @@ function archiveFailShots() {
       assertEq(after.picked, 1, '点击后选牌高亮数量');
       assert(after.cls.indexOf('is-refresh') >= 0 || after.anim !== 'fadeIn', '点击后仍重播 fadeIn：class=' + after.cls + ' anim=' + after.anim);
       assertEq(after.anim, 'none', '点击后 modal-mask 的 animation-name 应为 none');
-      await shot('qa_modal_refresh.png', row);
+      await shot('qa_modal_refresh.png', row, { require: ['#modal-root .modal'] });
       const confirmPoint = await cdp.eval(() => {
         window.__qaClicks = [];
         const root = document.querySelector('#modal-root');
@@ -4437,23 +4680,17 @@ function archiveFailShots() {
       const span = Math.max.apply(null, snap.cards.map((c) => c.rect.right)) - Math.min.apply(null, snap.cards.map((c) => c.rect.x));
       const ratio = span / snap.wrap.w;
       row.notes.push('手牌铺满率=' + ratio.toFixed(3) + '（span=' + span.toFixed(1) + ' wrap=' + snap.wrap.w.toFixed(1) + '）');
-      await shot('qa_hand_fan.png', row);
+      await shot('qa_hand_fan.png', row, { require: ['#hand .hand-card'] });
       return { actual: '5 张手牌 ' + handW + '×' + handH + '，居中扇形（rot=' + rots.join('/') + '，y=' + ys.join('/') + '），左右均未越界；铺满率=' + ratio.toFixed(3) + '；截图 qa_hand_fan.png' };
     });
 
-    /* ---------- T48 判定/五谷/无懈/仁德/中央牌/读秒 ---------- */
-    await runCase('T48', '判定牌/五谷托盘/无懈中央牌/仁德飞牌/中央角标/90-45读秒', [
-      '冻结 8p 局依次注入 judge/五谷/无懈/仁德日志并 render',
-      '读秒位置统计 countdownSpots（允许 0/1 处）',
-      '读取判定浮层、五谷托盘、无懈 reveal、flow 卡、played-card 角标',
-      '合成 play/response 请求验证 90s/45s 读秒、10s 红色与超时 AI 代操作',
-    ], '判定牌显示花色/点数/结果；五谷托盘逐张减少；无懈中央牌显示抵消；仁德有飞牌；中央牌图片 naturalWidth/宽高比与手牌一致、顶部不裁；读秒各请求仅 1 处且位于主操作按钮/手牌角标、10s 红色、超时清空；截图 qa_judge_card/qa_wugu_tray/qa_wuxie_center/qa_rende_flow/qa_center_card/qa_countdown_ring.png', 'P1', async (row) => {
-      await startFrozenDemo8p();
-      // freeze=play 到 seat0 的出牌请求才真正冻结引擎；先等到该请求，避免合成的
-      // judge/五谷/无懈日志与真实牌局日志并发，导致五谷托盘被重新渲染
-      await waitState((s) => s.screenActive.game && s.seats === 7 &&
-        s.pending && s.pending.type === 'play' && s.pending.seat === 0,
-        35000, 'T48 冻结出牌请求');
+    /* ---------- T48a 判定牌（独立帧） ---------- */
+    await runCase('T48a', '判定牌：花色/点数/结果/牌名（独立帧）', [
+      '冻结 8p 局，清空 logs 后注入一条 judge 日志并 render',
+      '断言 #judge-overlay 显示、♥K、判定成功、牌名八卦阵',
+      '判定帧内断言五谷托盘/无懈 reveal 都不在，再截图 qa_judge_card.png',
+    ], '判定牌浮层显示 ♥K、结果=判定成功、牌名【八卦阵】；截图为判定浮层可见、无其它中央叠层的独立帧', 'P1', async (row) => {
+      await startFrozenPlay8p('T48a 冻结出牌请求');
       const judge = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         g.logs = [];
@@ -4465,6 +4702,8 @@ function archiveFailShots() {
           rank: (document.querySelector('#judge-rank') || {}).textContent || '',
           result: (document.querySelector('#judge-result') || {}).textContent || '',
           name: (document.querySelector('#judge-name') || {}).textContent || '',
+          wugu: document.querySelector('#wugu-tray').classList.contains('is-on'),
+          reveal: document.querySelector('#reveal-box').classList.contains('is-on'),
         };
       });
       assert(judge.on, '判定牌浮层未显示');
@@ -4472,8 +4711,25 @@ function archiveFailShots() {
       assertEq(judge.rank, 'K', '判定牌点数');
       assert(judge.result.indexOf('判定成功') >= 0, '八卦红判定结果：' + judge.result);
       assertEq(judge.name, '八卦阵', '判定牌名');
-      await shot('qa_judge_card.png', row);
+      // 复核9 V4：判定帧独立，不能叠五谷托盘 / 无懈 reveal
+      assert(!judge.wugu && !judge.reveal, 'T48a 判定帧不应叠五谷/无懈：' + JSON.stringify({ wugu: judge.wugu, reveal: judge.reveal }));
+      await shot('qa_judge_card.png', row, { require: ['#judge-overlay.is-on', '#judge-name', '#judge-result'] });
+      return { actual: '判定 ' + judge.suit + judge.rank + '，' + judge.result + '，牌名=' + judge.name + '（独立帧，无五谷/无懈叠层）' };
+    });
 
+    /* ---------- T48b 五谷托盘（独立帧） ---------- */
+    await runCase('T48b', '五谷托盘：亮出 3 张 / 逐张减少 / 获得提示（独立帧）', [
+      '冻结 8p 局，断言判定浮层、无懈 reveal 都已关闭',
+      '注入五谷亮出日志并 render，读取托盘张数/计数',
+      '截图 qa_wugu_tray.png；再注入获得日志，断言托盘减少与「获得」提示',
+    ], '五谷托盘显示 3 张、计数=3 张待选；获得后 ≤2 张且出现「获得」提示；截图为托盘可见、无判定/无懈叠层的独立帧', 'P1', async (row) => {
+      await startFrozenPlay8p('T48b 冻结出牌请求');
+      const clean = await cdp.eval(() => ({
+        judge: document.querySelector('#judge-overlay').classList.contains('is-on'),
+        reveal: document.querySelector('#reveal-box').classList.contains('is-on'),
+      }));
+      assert(!clean.judge, 'T48b 五谷帧不应还有判定浮层：' + JSON.stringify(clean));
+      assert(!clean.reveal, 'T48b 五谷帧不应还有无懈 reveal：' + JSON.stringify(clean));
       const wugu = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         g.logs = [];
@@ -4483,12 +4739,14 @@ function archiveFailShots() {
           on: document.querySelector('#wugu-tray').classList.contains('is-on'),
           count: document.querySelectorAll('#wugu-cards .wugu-card').length,
           text: (document.querySelector('#wugu-count') || {}).textContent || '',
+          head: (document.querySelector('#wugu-tray .wugu-head') || {}).textContent || '',
         };
       });
       assert(wugu.on, '五谷托盘未显示');
       assertEq(wugu.count, 3, '五谷亮牌数量');
+      assert(wugu.head.indexOf('五谷丰登') >= 0, '五谷托盘标题缺失：' + wugu.head);
       assert(wugu.text.indexOf('3 张待选') >= 0, '五谷计数：' + wugu.text);
-      await shot('qa_wugu_tray.png', row);
+      await shot('qa_wugu_tray.png', row, { require: ['#wugu-tray.is-on', '#wugu-cards .wugu-card'] });
       const wuguGain = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         const p = g.players[1];
@@ -4523,27 +4781,110 @@ function archiveFailShots() {
       }
       assert(wuguLast.indexOf('获得') >= 0,
         '五谷拿牌提示：' + wuguLast + '（before=' + wuguGain.last + '，after=' + wuguAfter.last + '）');
+      return { actual: '五谷亮出 3 张 → 获得后 ' + wuguAfter.count + ' 张，提示="' + wuguLast + '"' };
+    });
 
+    /* ---------- T48c 无懈中央牌：与五谷托盘共存（真实对局场景） ---------- */
+    await runCase('T48c', '无懈中央牌：与五谷托盘共存且不盖托盘标题/牌名', [
+      '冻结 8p 局，先注入五谷亮出日志（托盘亮起）',
+      '同一帧再注入无懈抵消五谷日志并 render（真实对局：resolveWugu 先亮托盘再判无懈）',
+      '断言 reveal 显示、托盘仍在，且 reveal 矩形与托盘标题/牌名矩形不相交',
+    ], 'reveal 显示「无懈可击 / 抵消」且托盘保持 is-on；reveal 矩形与托盘标题、牌名矩形均无交叠；截图 qa_wuxie_center.png', 'P1', async (row) => {
+      await startFrozenPlay8p('T48c 冻结出牌请求');
       const wx = await cdp.eval(() => {
         const g = SGS_UI._state().game;
-        g.discardPile.push({ id: 99001, name: 'wuxie', suit: 'spade', rank: 7 });
         g.logs = [];
+        g.logs.push({ type: 'info', text: '【五谷丰登】亮出：【杀】♠7、【闪】♥2、【桃】♦3' });
+        SGS_UI.render(g);
+        const trayOnBefore = document.querySelector('#wugu-tray').classList.contains('is-on');
+        // 真实对局顺序：五谷托盘先亮出，同一次结算里无懈把五谷抵消，托盘不会立刻收起
+        g.discardPile.push({ id: 99001, name: 'wuxie', suit: 'spade', rank: 7 });
         g.logs.push({ type: 'wuxie', text: '测试 使用【无懈可击】抵消了 【五谷丰登】' });
         SGS_UI.render(g);
+        const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+        const area = (a, b) => {
+          if (!a || !b) return 0;
+          const w = Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l));
+          const h = Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t));
+          return Math.round(w * h);
+        };
+        const reveal = document.querySelector('#reveal-box');
+        const tray = document.querySelector('#wugu-tray');
+        const head = document.querySelector('#wugu-tray .wugu-head');
+        const cards = Array.prototype.slice.call(document.querySelectorAll('#wugu-cards .wugu-card'));
+        const revealRect = rect(reveal);
+        const headRect = rect(head);
+        const cardRects = cards.map(rect);
         return {
-          on: document.querySelector('#reveal-box').classList.contains('is-on'),
+          trayOnBefore: trayOnBefore,
+          trayOn: tray.classList.contains('is-on'),
+          on: reveal.classList.contains('is-on'),
           title: (document.querySelector('#reveal-title') || {}).textContent || '',
           sub: (document.querySelector('#reveal-sub') || {}).textContent || '',
           suit: (document.querySelector('#reveal-suit') || {}).textContent || '',
           rank: (document.querySelector('#reveal-rank') || {}).textContent || '',
+          headText: (head || {}).textContent || '',
+          cards: cards.length,
+          revealRect: revealRect,
+          headRect: headRect,
+          overlapHead: area(revealRect, headRect),
+          overlapCards: cardRects.reduce((s, r) => s + area(revealRect, r), 0),
         };
       });
       assert(wx.on, '无懈中央牌面未显示');
+      assert(wx.trayOnBefore, 'T48c 五谷托盘未先亮出（真实场景前提不成立）');
+      assert(wx.trayOn, 'T48c 无懈抵消后五谷托盘不应消失（真实对局共存）');
       assertEq(wx.title, '无懈可击', '无懈中央牌标题');
       assert(wx.sub.indexOf('抵消') >= 0, '无懈中央牌副标题：' + wx.sub);
       assert(wx.suit && wx.rank, '无懈中央牌缺少花色/点数：' + JSON.stringify(wx));
-      await shot('qa_wuxie_center.png', row);
+      // 复核9 V4：reveal 不得压住托盘标题「五谷丰登」与牌名
+      assertEq(wx.overlapHead, 0, '无懈 reveal 盖住五谷托盘标题：reveal=' + JSON.stringify(wx.revealRect) + ' head=' + JSON.stringify(wx.headRect));
+      assertEq(wx.overlapCards, 0, '无懈 reveal 盖住五谷托盘牌名：reveal=' + JSON.stringify(wx.revealRect) + ' 交叠面积=' + wx.overlapCards);
+      await shot('qa_wuxie_center.png', row, { require: ['#reveal-box.is-on', '#wugu-tray.is-on'] });
+      row.notes.push('无懈 reveal 与五谷托盘：' + JSON.stringify({ reveal: wx.revealRect, head: wx.headRect, overlapHead: wx.overlapHead, overlapCards: wx.overlapCards }));
+      // 复核9 V4：792×323 再验一次（css-ui 反馈该视口 reveal 可能压托盘标题/牌名）
+      await setQaViewport(792, 323);
+      await startFrozenPlay8p('T48c 792 冻结出牌请求');
+      const wx792 = await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        g.logs = [];
+        g.logs.push({ type: 'info', text: '【五谷丰登】亮出：【杀】♠7、【闪】♥2、【桃】♦3' });
+        SGS_UI.render(g);
+        g.discardPile.push({ id: 99001, name: 'wuxie', suit: 'spade', rank: 7 });
+        g.logs.push({ type: 'wuxie', text: '测试 使用【无懈可击】抵消了 【五谷丰登】' });
+        SGS_UI.render(g);
+        const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; };
+        const area = (a, b) => {
+          if (!a || !b) return 0;
+          const w = Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l));
+          const h = Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t));
+          return Math.round(w * h);
+        };
+        const reveal = rect(document.querySelector('#reveal-box'));
+        const head = rect(document.querySelector('#wugu-tray .wugu-head'));
+        const cards = Array.prototype.slice.call(document.querySelectorAll('#wugu-cards .wugu-card')).map(rect);
+        return { revealOn: document.querySelector('#reveal-box').classList.contains('is-on'), trayOn: document.querySelector('#wugu-tray').classList.contains('is-on'), reveal: reveal, head: head, overlapHead: area(reveal, head), overlapCards: cards.reduce((s, r) => s + area(reveal, r), 0) };
+      });
+      assert(wx792.revealOn && wx792.trayOn, 'T48c 792：reveal 或五谷托盘未显示：' + JSON.stringify(wx792));
+      assertEq(wx792.overlapHead, 0, '792 无懈 reveal 盖住五谷托盘标题：reveal=' + JSON.stringify(wx792.reveal) + ' head=' + JSON.stringify(wx792.head));
+      assertEq(wx792.overlapCards, 0, '792 无懈 reveal 盖住五谷托盘牌名：交叠面积=' + wx792.overlapCards);
+      row.notes.push('792 无懈 reveal 与五谷托盘：' + JSON.stringify({ reveal: wx792.reveal, head: wx792.head, overlapHead: wx792.overlapHead, overlapCards: wx792.overlapCards }));
+      await setQaViewport(1600, 900);
+      return { actual: '无懈' + wx.suit + wx.rank + ' 抵消五谷，托盘仍在（标题"五谷丰登"、' + wx.cards + ' 张牌）；reveal 与标题交叠 1600=' + wx.overlapHead + '/792=' + wx792.overlapHead + '、与牌名交叠 1600=' + wx.overlapCards + '/792=' + wx792.overlapCards };
+    });
 
+    /* ---------- T48d 仁德飞牌（独立帧） ---------- */
+    await runCase('T48d', '仁德飞牌：独立帧（无 reveal/五谷残留）', [
+      '冻结 8p 局，断言无懈 reveal 与五谷托盘都已消失',
+      '注入仁德技能日志并 render，读取 #flow-layer .flow-card 数量',
+      '截图 qa_rende_flow.png（飞牌可见时）',
+    ], '飞牌出现（flow-card ≥1）且截图为独立帧（无 reveal/五谷叠层）', 'P1', async (row) => {
+      await startFrozenPlay8p('T48d 冻结出牌请求');
+      const clean = await cdp.eval(() => ({
+        reveal: document.querySelector('#reveal-box').classList.contains('is-on'),
+        wugu: document.querySelector('#wugu-tray').classList.contains('is-on'),
+      }));
+      assert(!clean.reveal && !clean.wugu, 'T48d 仁德帧不应还有 reveal/五谷：' + JSON.stringify(clean));
       const rende = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         g.logs = [];
@@ -4556,8 +4897,28 @@ function archiveFailShots() {
       await sleep(120);
       const flowCount = await cdp.eval(() => document.querySelectorAll('#flow-layer .flow-card').length);
       assert(rende > 0 || flowCount > 0, '仁德飞牌未出现');
-      await shot('qa_rende_flow.png', row);
+      await shot('qa_rende_flow.png', row, { require: [{ sel: '#flow-layer .flow-card', hit: false }] });
+      return { actual: '仁德发动后飞牌 ' + Math.max(rende, flowCount) + ' 张（独立帧）' };
+    });
 
+    /* ---------- T48e 中央牌（独立帧） ---------- */
+    await runCase('T48e', '中央牌：花色/点数/牌名/图片比例（独立帧）', [
+      '冻结 8p 局，清空 logs 并 render，断言五谷/无懈/判定都不在',
+      '设置 g.table 为一张 ♥10【杀】并 render',
+      '断言角标/牌名/图片 naturalWidth 与宽高比，截图 qa_center_card.png',
+    ], '中央牌左上 ♥ 且不叠点数、牌名=杀、点数含 10、图片已加载且宽高比与手牌一致、顶部不裁切；截图为独立帧', 'P1', async (row) => {
+      await startFrozenPlay8p('T48e 冻结出牌请求');
+      const clean = await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        g.logs = [];
+        SGS_UI.render(g);
+        return {
+          reveal: document.querySelector('#reveal-box').classList.contains('is-on'),
+          wugu: document.querySelector('#wugu-tray').classList.contains('is-on'),
+          judge: document.querySelector('#judge-overlay').classList.contains('is-on'),
+        };
+      });
+      assert(!clean.reveal && !clean.wugu && !clean.judge, 'T48e 中央牌帧不应还有 reveal/五谷/判定：' + JSON.stringify(clean));
       const center = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         g.table = [{ id: 99002, name: 'sha', suit: 'heart', rank: '10', type: 'basic', color: 'red' }];
@@ -4570,7 +4931,6 @@ function archiveFailShots() {
         const handImg = document.querySelector('.hand-card img');
         const pr = pc.getBoundingClientRect();
         const ir = img ? img.getBoundingClientRect() : null;
-        const hr = handImg ? handImg.getBoundingClientRect() : null;
         return {
           cards: document.querySelectorAll('#played-cards .played-card').length,
           tl: tl ? tl.textContent.trim() : '',
@@ -4596,8 +4956,18 @@ function archiveFailShots() {
       assert(center.imgClient[1] >= center.cardClient[1] - 2, '中央牌图片容器高度不足：' + JSON.stringify(center.imgClient));
       assert(center.imgTop >= center.cardTop - 1, '中央牌图片顶部被裁出容器：' + center.imgTop + ' < ' + center.cardTop);
       assert(center.overflow !== 'hidden', '中央牌容器 overflow:hidden 会裁切卡图');
-      await shot('qa_center_card.png', row);
+      await shot('qa_center_card.png', row, { require: ['#played-cards .played-card'] });
+      return { actual: '中央牌 ♥10【杀】角标齐全、图片 ' + center.imgClient.join('×') + ' 与手牌同比例（' + center.ratio.toFixed(3) + '）' };
+    });
 
+    /* ---------- T48f 读秒（90s/45s、10s 红色、超时 AI 代操作） ---------- */
+    await runCase('T48f', '读秒：90s/45s 单处显示、10s 红色、超时 AI 代操作', [
+      '冻结 8p 局，确认空闲态无读秒',
+      '注入 play 请求：90s 在主操作按钮内；截 qa_countdown_ring.png',
+      '把 Date.now 推到最后 10s 断言红色；再推超时，断言清空并提示 AI 代操作',
+      '注入 response 请求：44-45s，回答后清空',
+    ], '读秒各请求仅 1 处且位于主操作按钮/手牌角标、10s 红色、超时清空并提示 AI 代操作；截图 qa_countdown_ring.png', 'P1', async (row) => {
+      await startFrozenPlay8p('T48f 冻结出牌请求');
       // 读秒：AI/冻结态不显示；任何请求只显示一处；play 90s；10s 红色；超时清空；response 45s
       const beforeSpots = await countdownSpots();
       assertEq(beforeSpots.length, 0, 'AI/冻结态不应显示读秒：' + JSON.stringify(beforeSpots));
@@ -4611,7 +4981,7 @@ function archiveFailShots() {
       assert(playSpots[0] && playSpots[0].where.indexOf('bar') === 0, '出牌读秒应在主操作按钮内：' + JSON.stringify(playSpots));
       assert(playSpots[0].text.indexOf('90s') >= 0, '出牌读秒应为 90s：' + playSpots[0].text);
       assert(!playSpots[0].warn, '90s 不应红色');
-      await shot('qa_countdown_ring.png', row);
+      await shot('qa_countdown_ring.png', row, { require: ['[data-qa-timer]'] });
       const warn = await cdp.eval(async () => {
         window.__qaRealNow = Date.now;
         window.__qaOffset = 82000;
@@ -4658,7 +5028,7 @@ function archiveFailShots() {
       await sleep(200);
       const hiddenSpots = await countdownSpots();
       assertEq(hiddenSpots.length, 0, '响应结束后读秒未清空：' + JSON.stringify(hiddenSpots));
-      return { actual: '判定 ♥K 成功；五谷 3→≤2；无懈中央牌抵消+花色点数；仁德飞牌；中央 ♥10 角标；读秒各请求仅 1 处（按钮/角标）、10s 红色、超时 AI 清空；截图已生成' };
+      return { actual: '读秒：出牌 90s（主按钮内）→ 10s 红色（' + warn.text + '）→ 超时清空并提示 AI；响应 ' + respSpots[0].text + ' 单处显示后清空；截图 qa_countdown_ring.png' };
     });
 
     /* ---------- T49 无懈男女声强制校验 ---------- */
@@ -5064,14 +5434,17 @@ function archiveFailShots() {
         await sleep(140);
         const picked = await cdp.eval(() => document.querySelectorAll('#modal-root .pick-card.is-picked').length);
         assertEq(picked, 1, reason + ' 装备牌选中数');
+        // 复核9 V3：弹窗开着、装备牌已选中时截图（旧写法在确认关闭后才截，图里没有弹窗）
+        if (reason === reasons[0]) {
+          await shot('qa_choosecards_equip.png', row, { require: ['#modal-root .modal', '#modal-root .pick-card.is-picked'] });
+        }
         await cdp.click('#modal-root [data-m="confirm"]');
         await sleep(240);
         const ans = await cdp.eval(() => (window.__qaCCAns || []).slice());
         assert(ans[0] && ans[0].indexOf(setup.eq) >= 0, reason + ' 答案未含装备牌：' + JSON.stringify(ans));
         answers.push(reason + '→' + JSON.stringify(ans[0]));
       }
-      await shot('qa_choosecards_equip.png', row);
-      return { actual: '三类 chooseCards 均可选装备牌：' + answers.join('；') + '；截图 qa_choosecards_equip.png' };
+      return { actual: '三类 chooseCards 均可选装备牌：' + answers.join('；') + '；截图在弹窗打开且装备牌选中时' };
     });
 
     /* ---------- T61 说明浮层行为 ---------- */
@@ -5203,12 +5576,14 @@ function archiveFailShots() {
           const gotSec = parseInt((String(spots[0].text).match(/\d+/) || ['-1'])[0], 10);
           // 700ms 采样窗口内允许少 1 秒（慢机器上整秒边界会跳变）
           assert(gotSec === wantSec || (wantSec > 10 && gotSec === wantSec - 1), vp.id + '/' + c.key + ' 读秒应为 ' + c.seconds + '：' + spots[0].text);
+          // 复核9 V3：读秒不能只是「DOM 里有」——必须真的看得见（未被祖先裁剪、未被座位/弹层压住）
+          await checkShotRequire(vp.id + '/' + c.key + ' 读秒', ['[data-qa-timer]']);
           // 截图取证：792/1280 各拍出牌/响应/选牌；弹窗读秒在手牌角标，另拍 792 一张
           if (vp.id === '792x323' || vp.id === '1280x800') {
             if (c.key === '出牌' || c.key === '响应' || c.key === '选牌') {
-              await shot('qa_countdown_single_' + vp.id + '_' + c.en + '.png', row);
+              await shot('qa_countdown_single_' + vp.id + '_' + c.en + '.png', row, { require: ['[data-qa-timer]'] });
             } else if (vp.id === '792x323') {
-              await shot('qa_countdown_single_' + vp.id + '_' + c.en + '.png', row);
+              await shot('qa_countdown_single_' + vp.id + '_' + c.en + '.png', row, { require: ['[data-qa-timer]'] });
             }
           }
         }
@@ -5278,6 +5653,8 @@ function archiveFailShots() {
         };
       });
       assert(all.unique, '全场人物重复：' + all.dup.join(','));
+      // 复核9 V3：详情弹窗必须「开着」截图；固定取第一个非人类座位的详情（含两将技能列表）
+      let dualShotDone = false;
       for (const ss of all.seats) {
         const sel = ss.seat === all.humanSeat ? '#me-portrait' : '#seats .seat[data-seat="' + ss.seat + '"]';
         // 详情入口可能在座位重绘/淡入期间短暂不可见：显式重试，避免 null.x。
@@ -5307,11 +5684,16 @@ function archiveFailShots() {
         assertEq(Number(fm[3]) + Number(fm[4]) - 3 + (ss.role === 'lord' ? 1 : 0), Number(fm[5]), 'seat' + ss.seat + ' 算式左边≠右边');
         assertEq(Number(fm[5]), ss.maxHp, 'seat' + ss.seat + ' 算式右边≠maxHp');
         assertEq(dd.count, ss.expected, 'seat' + ss.seat + ' 详情技能数≠两将之和');
+        if (!dualShotDone && ss.seat !== all.humanSeat) {
+          await shot('qa_dual_detail.png', row, { require: ['.general-info-modal', '.general-info-modal .gi-skill'] });
+          dualShotDone = true;
+          row.notes.push('双将详情截图：seat' + ss.seat + ' ' + ss.general + '/' + ss.second + '（弹窗打开时截图）');
+        }
         await cdp.eval(() => { const b = document.querySelector('[data-gi-close]'); if (b) b.click(); });
         await sleep(120);
       }
+      assert(dualShotDone, '双将详情截图未生成：没有非人类座位可截详情弹窗');
       row.notes.push('全座位详情核对：' + all.seats.map((x) => 'seat' + x.seat + '=' + x.general + '/' + x.second + ' ' + x.maxHp).join('；'));
-      await shot('qa_dual_detail.png', row);
       return { actual: '主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.hp + '/' + r.info.maxHp + '，技能=' + r.info.skills.join('/') + '；详情技能=' + det.names.join('/') + '（' + det.count + ' 条，无主副标签）' };
     });
 
