@@ -61,6 +61,18 @@ def cmd_sample(path, points, box):
     return 0
 
 
+def cmd_stats(path):
+    with Image.open(path) as im:
+        g = im.convert('L')
+        h = g.histogram()
+        mx = max(i for i, c in enumerate(h) if c)
+        # 平均亮度同样输出，便于报告记录；最大值用于结算截图判黑。
+        total = sum(i * c for i, c in enumerate(h))
+        n = g.size[0] * g.size[1]
+        print(json.dumps({'max': mx, 'mean': round(total / max(1, n), 2), 'size': list(g.size)}))
+    return 0
+
+
 def cmd_rects(inp, outp, spec):
     with open(spec, 'r', encoding='utf-8') as f:
         rects = json.load(f)
@@ -102,6 +114,8 @@ def main(argv):
             x, y = a.split(',')
             pts.append((float(x), float(y)))
         return cmd_sample(args[0], pts, box)
+    if cmd == 'stats':
+        return cmd_stats(args[0])
     if cmd == 'rects':
         return cmd_rects(args[0], args[1], args[2])
     if cmd == 'size':

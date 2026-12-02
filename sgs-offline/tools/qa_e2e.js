@@ -23,7 +23,7 @@
 
 'use strict';
 
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
@@ -582,14 +582,62 @@ function archiveFailShots() {
   else if (failArchive.moved) log('[ARCHIVE] 旧失败截图 ' + failArchive.moved + ' 张 -> ' + failArchive.dir);
   else log('[ARCHIVE] 没有旧失败截图需要归档');
 
-  async function shot(name, row) {
+  /* 复核8 X3：结算层 .result-wrap 用 fadeUp .5s 淡入；截图必须等 opacity 到 1 且动画结束，
+     否则会截到半透明/全黑的结算页（复核7 qa_3v3_result.png 亮度最大值只有 34/255）。
+     QA_NO_RESULT_WAIT=1 是对照组：跳过等待，亮度检查必须拦下。 */
+  async function waitResultSettled(timeout) {
+    const end = Date.now() + (timeout || 5000);
+    let last = null;
+    while (Date.now() < end) {
+      last = await cdp.eval(() => {
+        const wr = document.querySelector('#screen-result .result-wrap');
+        if (!wr) return { ok: false, why: 'no-result-wrap' };
+        const cs = getComputedStyle(wr);
+        const anims = wr.getAnimations ? wr.getAnimations() : [];
+        const running = anims.filter((a) => a.playState === 'running').length;
+        const op = Number(cs.opacity);
+        return { ok: op >= 0.995 && running === 0, opacity: op, running: running };
+      });
+      if (last && last.ok) return last;
+      await sleep(60);
+    }
+    return last || { ok: false, why: 'timeout' };
+  }
+
+  async function shot(name, row, opts) {
     if (!/^qa_[a-z0-9_]+\.png$/.test(name)) throw new Error('截图名不合规: ' + name);
     const r = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
     const file = path.join(OUT_DIR, name);
     fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
     screenshots.push(name);
     if (row) row.screenshots.push(name);
+    if (opts && opts.minMaxLuma != null) {
+      let st = null;
+      try {
+        st = JSON.parse(execFileSync('python3', [path.join(__dirname, 'png_probe.py'), 'stats', file], { encoding: 'utf8' }));
+      } catch (e) {
+        throw new Error('亮度检查失败（' + name + '）：' + (e.message || e));
+      }
+      const maxLuma = Number(st.max);
+      if (!(maxLuma > opts.minMaxLuma)) {
+        throw new Error('截图亮度不足（' + name + '）：亮度最大值 ' + maxLuma + '/255，要求 >' + opts.minMaxLuma + '；结算页可能仍在淡入');
+      }
+      log('[SHOT_BRIGHT] ' + name + ' maxLuma=' + maxLuma + ' mean=' + st.mean);
+      if (row) row.notes.push('亮度最大值 ' + maxLuma + '/255');
+    }
     return name;
+  }
+
+  async function shotResult(name, row) {
+    let settled = null;
+    if (process.env.QA_NO_RESULT_WAIT === '1') {
+      log('[RESULT_WAIT_SKIP] ' + name + '（对照组：跳过淡入等待）');
+    } else {
+      settled = await waitResultSettled(5000);
+      if (!settled || !settled.ok) throw new Error('结算层淡入未完成（' + name + '）：' + JSON.stringify(settled));
+      log('[RESULT_SETTLED] ' + name + ' opacity=' + settled.opacity + ' running=' + settled.running);
+    }
+    return shot(name, row, { minMaxLuma: 150 });
   }
 
   async function shotClip(name, clip, row) {
@@ -2107,7 +2155,7 @@ function archiveFailShots() {
         assert(!you.winner, '投降玩家被标记为获胜方');
       }
       assert(st.resultPlayers.some((p) => p.winner), '结算页没有获胜方标记');
-      await shot('qa_result_8p.png', row);
+      await shotResult('qa_result_8p.png', row);
       return { actual: '标题=' + st.resultTitle + '，玩家=8，你=' + (you.dead ? '阵亡' : '存活') + '，' + truncate(st.resultSub, 60) };
     });
 
@@ -2691,7 +2739,7 @@ function archiveFailShots() {
         assertEq(aliveGame.length, 0, '平局时引擎仍有存活者');
       }
       assert(you.text.indexOf(you.dead ? '阵亡' : '存活') >= 0, '“你”的卡片存活文案与状态不符：' + you.text);
-      await shot('qa_1v1_result.png', row);
+      await shotResult('qa_1v1_result.png', row);
       row.notes.push('结算：' + st.resultTitle + '；存活座位=' + JSON.stringify(aliveGame));
       return { actual: '标题=' + st.resultTitle + '，你=' + (you.dead ? '阵亡' : '存活') + '，对手=' + (foe.dead ? '阵亡' : '存活') + '，引擎存活=' + JSON.stringify(aliveGame) };
     });
@@ -3454,7 +3502,7 @@ function archiveFailShots() {
       assert(['胜利', '失败', '平局'].indexOf(st.resultTitle) >= 0, '2v2 结算标题异常：' + st.resultTitle);
       if (st.resultTitle === '胜利') assertEq(st.role, st.winner, '2v2 胜利队伍不一致');
       if (st.resultTitle === '失败') assert(st.role !== st.winner, '2v2 失败但人类队伍=winner');
-      await shot('qa_result_2v2.png', row);
+      await shotResult('qa_result_2v2.png', row);
       return { actual: '玩家=4，标题=' + st.resultTitle + '，' + truncate(st.resultSub, 60) };
     });
 
@@ -3492,7 +3540,7 @@ function archiveFailShots() {
       assert(/蓝队|红队/.test(end.resultSub) && /获胜/.test(end.resultSub), '3v3 结算缺少队伍获胜文案：' + end.resultSub);
       if (end.resultTitle === '胜利') assertEq(end.role, end.winner, '3v3 胜利队伍不一致');
       if (end.resultTitle === '失败') assert(end.role !== end.winner, '3v3 失败但人类队伍=winner');
-      await shot('qa_result_3v3.png', row);
+      await shotResult('qa_result_3v3.png', row);
       return { actual: '候选=3；座位=5；标签=' + texts.join('/') + '；结算=6 人，' + truncate(end.resultSub, 50) };
     });
 
@@ -4280,7 +4328,7 @@ function archiveFailShots() {
       assert(result.resultSub.indexOf('倍率 ×' + started.multiplier) >= 0, '地主胜文案缺少倍率 ×' + started.multiplier + '：' + result.resultSub);
       assertEq(result.resultPlayers.length, 3, '地主胜结算人数');
       assertEq(result.resultTitle, forced.humanRole === 'landlord' ? '胜利' : '失败', '地主胜结算标题');
-      await shot('qa_ddz_landlord_win.png', row);
+      await shotResult('qa_ddz_landlord_win.png', row);
       return { actual: '拍卖弹窗 ' + started.auction.length + ' 次（' + auctionLabels.join('/') + '）；候选 3、3 人、公开 1 地主+2 农民、地主 6 手牌/体力 4/地契/第二武将；倍率 ×' + started.multiplier + '；地主胜结算 3 人，标题 ' + result.resultTitle + '，文案“' + result.resultSub + '”' };
     });
 
@@ -4306,7 +4354,7 @@ function archiveFailShots() {
       assert(result.resultSub.indexOf('倍率 ×' + started.multiplier) >= 0, '农民胜文案缺少倍率 ×' + started.multiplier + '：' + result.resultSub);
       assertEq(result.resultPlayers.length, 3, '农民胜结算人数');
       assertEq(result.resultTitle, forced.humanRole === 'farmer' ? '胜利' : '失败', '农民胜结算标题');
-      await shot('qa_ddz_farmer_win.png', row);
+      await shotResult('qa_ddz_farmer_win.png', row);
       return { actual: '倍率 ×' + started.multiplier + '；农民胜结算 3 人，标题 ' + result.resultTitle + '，文案“' + result.resultSub + '”' };
     });
 
@@ -4769,7 +4817,7 @@ function archiveFailShots() {
       const st = await waitState((s) => s.screenActive.result, 240000, '3v3 等待结算超时');
       assertEq(st.resultPlayers.length, 6, '3v3 结算人数');
       assert(/蓝队|红队/.test(st.resultSub) && /获胜/.test(st.resultSub), '3v3 结算文案：' + st.resultSub);
-      await shot('qa_3v3_result.png', row);
+      await shotResult('qa_3v3_result.png', row);
       return { actual: '6 人结算，标题=' + st.resultTitle + '，文案=' + truncate(st.resultSub, 80) + '；截图 qa_3v3_result.png' };
     });
 
