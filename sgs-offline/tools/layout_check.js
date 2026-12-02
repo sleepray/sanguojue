@@ -8,6 +8,9 @@
  *   node tools/layout_check.js --scene=judge       # 只跑判定浮层，遍历全部 10 个视口
  *   node tools/layout_check.js --scene=menu        # 主菜单 5 短横屏 × 6 模式可达性 + b8j/9b 截图
  *   node tools/layout_check.js --scene=menu --viewport=998x448 --no-shot
+ *   node tools/layout_check.js --scene=realtarget --mode=5p --viewport=792x323 --aim-far
+ *     # 复核7 Z2：候选扩到全部存活座位，远目标座位挂青釭剑+仁王盾两个外挂标签并点它，
+ *     # 断言瞄准线/箭头不压装备标签；再加 --aim-control 为「UI 不避让新障碍」的对照组（必须报 P1）。
  * 说明：puppeteer-core 启动本机 Chrome，不下载 Chromium；只读页面，不修改业务源码。
  */
 'use strict';
@@ -1446,8 +1449,8 @@ function auditAimState(opts) {
     endChecks.push({ tipD: +bestD.toFixed(2), seat: bestSeat.dataset.seat, mw: mw });
   });
 
-  /* ---------- 避让：膨胀后的线与硬避让区不相交；软避让（其他手牌牌名条）尽量避开并计数 ---------- */
-  const obstacles = [], softObstacles = [];
+  /* ---------- 避让：膨胀后的线与硬避让区不相交；软避让（其他手牌牌名条 / 选中牌花色点数）尽量避开并计数 ---------- */
+  const obstacles = [], softObstacles = [], equipLabels = [];
   allSeats.forEach((seat) => {
     const r = R(seat);
     obstacles.push({ kind: '目标/座位武将脸', seat: seat.dataset.seat, r: { l: r.l + r.w * 0.2, t: r.t + r.h * 0.15, r: r.l + r.w * 0.8, b: r.t + r.h * 0.7 } });
@@ -1455,6 +1458,14 @@ function auditAimState(opts) {
     if (nm && vis(nm)) obstacles.push({ kind: '名字条', seat: seat.dataset.seat, r: R(nm) });
     const od = seat.querySelector('.seat-target-order');
     if (od && vis(od)) obstacles.push({ kind: '目标序号', seat: seat.dataset.seat, r: R(od) });
+    // Z2：座位外挂装备栏的文字（武器/防具/坐骑名、花色点数）也是硬避让，与 UI 端同口径。
+    // 控制组（--aim-control）下 UI 不再避让这些文字，这里仍然断言，才能证明新增断言抓得住问题。
+    Array.prototype.forEach.call(seat.querySelectorAll('.seat-equip-list .eq-name,.seat-equip-list .eq-sr'), (tag) => {
+      if (!vis(tag)) return;
+      const rec = { kind: /(^|\s)eq-sr(\s|$)/.test(String(tag.className)) ? '装备标签·花色点数' : '装备标签·装备名', seat: seat.dataset.seat, r: R(tag) };
+      obstacles.push(rec);
+      equipLabels.push(rec);
+    });
   });
   const selCard = document.querySelector('#hand .hand-card.is-selected');
   if (selCard) {
@@ -1462,6 +1473,10 @@ function auditAimState(opts) {
     if (nm && vis(nm)) obstacles.push({ kind: '选中手牌牌名区', seat: null, r: R(nm) });
     const ck = selCard.querySelector('.hc-check');
     if (ck && vis(ck)) obstacles.push({ kind: '选中手牌✓角标', seat: null, r: R(ck) });
+    // Z2：选中手牌左上花色 / 点数角标是软避让（UI 端 kind=handcorner），避不开只计数。
+    Array.prototype.forEach.call(selCard.querySelectorAll('.hc-suit,.hc-rank'), (tag) => {
+      if (vis(tag)) softObstacles.push({ kind: '选中手牌花色点数角标', seat: null, soft: true, r: R(tag) });
+    });
   }
   const ab = document.getElementById('action-bar');
   if (ab && vis(ab)) {
@@ -1474,7 +1489,7 @@ function auditAimState(opts) {
     const r = R(card);
     softObstacles.push({ kind: '其他手牌牌名条', seat: null, soft: true, r: { l: r.l, t: r.t, r: r.r, b: r.t + r.h * 0.25 } });
   });
-  let avoidPass = 0, avoidFail = 0, softHitLines = 0;
+  let avoidPass = 0, avoidFail = 0, softHitLines = 0, softCornerLines = 0;
   linePaths.forEach((p) => {
     const cls = String(p.getAttribute('class') || '');
     if (!/(^|\s)(is-picked|is-hover|is-candidate|is-transient)(\s|$)/.test(cls)) return;
@@ -1488,6 +1503,7 @@ function auditAimState(opts) {
     const inflate = sw / 2 + glow + 2; // Y3 口径：膨胀后线宽再 +2px
     let bad = null;
     const softSeen = new Set();
+    const softKinds = {};
     const n = Math.max(8, Math.ceil(total / 3));
     for (let i = 0; i <= n && !bad; i++) {
       const pt = p.getPointAtLength(total * i / n);
@@ -1499,14 +1515,53 @@ function auditAimState(opts) {
       if (bad) break;
       for (let k = 0; k < softObstacles.length; k++) {
         const r = softObstacles[k].r;
-        if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) softSeen.add(k);
+        if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) {
+          softSeen.add(k);
+          softKinds[softObstacles[k].kind] = (softKinds[softObstacles[k].kind] || 0) + 1;
+        }
       }
     }
     if (bad) { avoidFail += 1; out.push(['P1', '瞄准线穿过' + bad.kind + '（避让失败）', '#screen-game .aim-layer path', cls + ' seat=' + (bad.seat || 'self') + ' inflate=' + inflate.toFixed(1) + ' phase=' + opts.phase]); }
     else avoidPass += 1;
-    if (softSeen.size) softHitLines += 1;
+    if (softSeen.size) {
+      softHitLines += 1;
+      if (softKinds['选中手牌花色点数角标']) softCornerLines += 1;
+    }
   });
   if (softHitLines) out.push(['P2', '瞄准线未避开其他手牌顶部牌名条（已计数）', '#screen-game .aim-layer path', 'lines=' + softHitLines + ' phase=' + opts.phase]);
+  // Z2：选中手牌的花色 / 点数角标是软避让，避不开只计数（UI 端 kind=handcorner）。
+  if (softCornerLines) out.push(['P2', '瞄准线未避开选中手牌花色点数角标（已计数）', '#screen-game .aim-layer path', 'lines=' + softCornerLines + ' phase=' + opts.phase]);
+
+  /* Z2：箭头三角（path 终点 → 尖端）同样不得压在装备标签文字上。
+     线 path 的采样停在箭头底边，只查 path 会漏掉压在标签上的三角；这里按三角形范围逐像素判定。 */
+  if (equipLabels.length) {
+    linePaths.forEach((p) => {
+      const mm = /url\(#([^)]+)\)/.exec(String(p.getAttribute('marker-end') || ''));
+      if (!mm) return;
+      const mk = document.getElementById(mm[1]);
+      if (!mk) return;
+      const mw = parseFloat(mk.getAttribute('markerWidth')) || 0;
+      const total = p.getTotalLength ? p.getTotalLength() : 0;
+      if (!(mw > 0) || !(total > 1)) return;
+      const e0 = p.getPointAtLength(total), back = p.getPointAtLength(Math.max(0, total - 1.5));
+      const ang = Math.atan2(e0.y - back.y, e0.x - back.x);
+      const ux = Math.cos(ang), uy = Math.sin(ang), vx = -uy, vy = ux;
+      const baseW = phone ? 11 : 16; // 箭头底边档位（手机 11 / 平板 16 @markerUnits=userSpaceOnUse）
+      let bad = null;
+      for (let s = 0; s <= mw + 0.5 && !bad; s += 1) {
+        const half = (baseW / 2) * Math.max(0, 1 - s / mw);
+        for (let o = -half; o <= half + 0.01 && !bad; o += 1) {
+          const x = L.left + e0.x + ux * s + vx * o;
+          const y = L.top + e0.y + uy * s + vy * o;
+          for (let k = 0; k < equipLabels.length; k++) {
+            const r = equipLabels[k].r;
+            if (x > r.l - 0.5 && x < r.r + 0.5 && y > r.t - 0.5 && y < r.b + 0.5) { bad = equipLabels[k]; break; }
+          }
+        }
+      }
+      if (bad) out.push(['P1', '瞄准箭头压在装备标签文字上', '#seats .seat[data-seat="' + bad.seat + '"]', bad.kind + ' tip=' + Math.round(L.left + e0.x + ux * mw) + ',' + Math.round(L.top + e0.y + uy * mw) + ' phase=' + opts.phase]);
+    });
+  }
 
   /* ---------- 层级：层在座位/玩家区之上、按钮/横幅/弹窗之下 ---------- */
   const zOf = (sel) => { const el = document.querySelector(sel); if (!el) return null; const z = parseInt(getComputedStyle(el).zIndex, 10); return isNaN(z) ? null : z; };
@@ -1603,12 +1658,15 @@ function auditAimState(opts) {
     });
   }
 
-  const meta = { arrowCount: arrowCount, markers: markerInfo, startChecks: startChecks, endChecks: endChecks, avoidPass: avoidPass, avoidFail: avoidFail, softHitLines: softHitLines, hierarchy: { hitSelf: hitSelf, hitAllowed: hitAllowed, hitMiss: hitMiss }, layerZ: layerZ, seatZ: seatZ, humanZ: humanZ, actionZ: actionZ, bannerZ: bannerZ, modalZ: modalZ, toastZ: toastZ, stats: stats };
+  const meta = { arrowCount: arrowCount, markers: markerInfo, startChecks: startChecks, endChecks: endChecks, avoidPass: avoidPass, avoidFail: avoidFail, softHitLines: softHitLines, softCornerLines: softCornerLines, equipLabels: equipLabels.length, hierarchy: { hitSelf: hitSelf, hitAllowed: hitAllowed, hitMiss: hitMiss }, layerZ: layerZ, seatZ: seatZ, humanZ: humanZ, actionZ: actionZ, bannerZ: bannerZ, modalZ: modalZ, toastZ: toastZ, stats: stats };
   return { issues: out, meta: meta };
 }
 async function runSpecialScene(page, vp, mode, scene, whitelist) {
   if ((scene === 'realtarget' || scene === 'judges' || scene === 'hpwrap') && mode !== '5p' && mode !== '8p') return { issues: [], beadAudit: [], idle: { idle: true, residue: [] } };
   const dual = true; // 判定牌/选目标都按双将覆盖，单将由 maxhp 场景另行覆盖
+  // Z2 定向夹具：--aim-far = 候选扩到全部存活座位 + 目标座位挂青釭剑/仁王盾两个外挂装备，
+  // 然后点最远的目标座位，复现「远目标瞄准线压目标装备标签」；控制组再加 --aim-control。
+  const aimFar = !!A['aim-far'];
   let started = false, lastErr = null;
   for (let attempt = 0; attempt < 3 && !started; attempt++) {
     try { await startRealGameForScene(page, mode, dual, 20261126 + attempt, 0, ROLE_REQ); started = true; }
@@ -1616,7 +1674,7 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
   }
   if (!started) throw lastErr;
   await page.evaluate(async (arg) => {
-    const scene = arg.scene, mode = arg.mode, aim8p = !!arg.aim8p;
+    const scene = arg.scene, mode = arg.mode, aim8p = !!arg.aim8p, aimFar = !!arg.aimFar;
     if (arg.aimControl) window.__AIM_NO_NEW_AVOID = true;
     if (scene === 'realtarget' && mode === '8p' && arg.aim8p) {
       // W1 8p 候选态夹具：只验瞄准线，隐藏本轮不归属 W1 的距离角标（792/720 的 8p
@@ -1640,17 +1698,37 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       // 5p 保持历史「距离内目标」；8p 首回合常常一个合法目标都没有，8p 候选态由
       // `--aim8p` 定向夹具覆盖（见 README/报告），默认特殊场景不注入，避免 8p 所有存活座位
       // 同时显示距离角标时，既有「距离角标压手牌数」几何混进 W1 断言。
+      const allAlive = g.players.filter((q) => q.seat !== me.seat && q.alive);
       const fixtureCands = (mode === '8p' && aim8p)
-        ? g.players.filter((q) => q.seat !== me.seat && q.alive)
-            .sort((a, b) => g.distance(me, a) - g.distance(me, b)).slice(0, 2).map((q) => q.seat)
-        : cands;
-      if ((mode === '5p' || (mode === '8p' && aim8p)) && req && Array.isArray(req.actions) && fixtureCands.length) {
+        ? allAlive.slice().sort((a, b) => g.distance(me, a) - g.distance(me, b)).slice(0, 2).map((q) => q.seat)
+        : (aimFar ? allAlive.map((q) => q.seat) : cands);
+      // Z2：远目标夹具——目标座位同时挂武器（青釭剑）和防具（仁王盾）两个外挂标签，
+      // 选中「离自己立绘最远、且在 792 会产生左外侧装备栏」的座位，复现线压标签。
+      if (aimFar && allAlive.length) {
+        const pr0 = document.getElementById('me-portrait');
+        const pr0r = pr0 ? pr0.getBoundingClientRect() : { left: innerWidth / 2, top: innerHeight, width: 0, height: 0 };
+        const px0 = pr0r.left + pr0r.width / 2, py0 = pr0r.top + pr0r.height / 2;
+        const rankedSeats = Array.from(document.querySelectorAll('#seats .seat')).map((el) => {
+          const r = el.getBoundingClientRect();
+          const pl = g.players.find((q) => String(q.seat) === String(el.dataset.seat));
+          return { seat: el.dataset.seat, alive: !!(pl && pl.alive), d: Math.hypot(r.left + r.width / 2 - px0, r.top + r.height / 2 - py0) };
+        }).filter((x) => x.alive).sort((a, b) => b.d - a.d);
+        const farSeat = rankedSeats.length ? rankedSeats[0].seat : null;
+        const tp = farSeat == null ? null : g.players.find((q) => String(q.seat) === String(farSeat));
+        if (tp) {
+          tp.equips = tp.equips || {};
+          if (!tp.equips.weapon) tp.equips.weapon = mk('qinggang', 'spade', 6);
+          if (!tp.equips.armor) tp.equips.armor = mk('renwang', 'club', 2);
+          window.__aimFar = { seat: farSeat, weapon: 'qinggang', armor: 'renwang' };
+        }
+      }
+      if ((mode === '5p' || (mode === '8p' && aim8p) || aimFar) && req && Array.isArray(req.actions) && fixtureCands.length) {
         req.actions.push({ kind: 'card', subcards: [sha.id], as: 'sha', skill: null, label: '【杀】', targetCandidates: fixtureCands, minTargets: 1, maxTargets: 1, needsTargets: true });
       }
       SGS_UI.render(g);
       await sleep(150);
       const el = document.querySelector('.hand-card[data-cid="' + sha.id + '"]');
-      if (el) { el.click(); window.__aimDbg = { found: true, cls: el.className, vis: getComputedStyle(el).visibility }; }
+      if (el) { el.click(); window.__aimDbg = { found: true, cls: el.className, vis: getComputedStyle(el).visibility, far: window.__aimFar || null }; }
       else window.__aimDbg = { found: false, hand: me.hand.length, cards: document.querySelectorAll('.hand-card').length };
       await sleep(250);
     } else if (scene === 'judges') {
@@ -1669,7 +1747,7 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       SGS_UI.render(g);
       await sleep(300);
     }
-  }, { scene: scene, mode: mode, aim8p: !!A.aim8p, aimControl: !!A['aim-control'] });
+  }, { scene: scene, mode: mode, aim8p: !!A.aim8p, aimControl: !!A['aim-control'], aimFar: aimFar });
   await sleep(350);
   const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
   found.idle = { idle: true, residue: [] };
@@ -1705,13 +1783,29 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       const res = await page.evaluate(auditAimState, { phase: phase });
       pushAim(res && res.issues);
       const m = res && res.meta;
-      if (m) console.log('AIM_AUDIT', vp.id, phase, JSON.stringify({ arrows: m.arrowCount, start: m.startChecks, end: m.endChecks, avoidPass: m.avoidPass, avoidFail: m.avoidFail, hit: m.hierarchy, z: [m.layerZ, m.seatZ, m.humanZ, m.actionZ, m.bannerZ, m.modalZ, m.toastZ], stats: m.stats && { drawn: m.stats.drawn, skipped: m.stats.skippedNear, fallback: m.stats.fallback, kinds: m.stats.fallbackKinds } }));
+      if (m) console.log('AIM_AUDIT', vp.id, phase, JSON.stringify({ arrows: m.arrowCount, equipLabels: m.equipLabels, softCorner: m.softCornerLines, start: m.startChecks, end: m.endChecks, avoidPass: m.avoidPass, avoidFail: m.avoidFail, hit: m.hierarchy, z: [m.layerZ, m.seatZ, m.humanZ, m.actionZ, m.bannerZ, m.modalZ, m.toastZ], stats: m.stats && { drawn: m.stats.drawn, skipped: m.stats.skippedNear, fallback: m.stats.fallback, kinds: m.stats.fallbackKinds } }));
       return res;
     };
-    const clickTargetable = () => page.evaluate(() => { const el = document.querySelector('#seats .seat.seat-targetable'); if (!el) return false; el.click(); return true; });
+    const clickTargetable = (pickFar) => page.evaluate((pickFar) => {
+      const list = Array.from(document.querySelectorAll('#seats .seat.seat-targetable'));
+      if (!list.length) return false;
+      let el = list[0];
+      if (pickFar) {
+        // Z2：优先点夹具指定的远目标座位；找不到时按离自己立绘最远重排。
+        const want = window.__aimFar && window.__aimFar.seat != null ? document.querySelector('#seats .seat[data-seat="' + window.__aimFar.seat + '"]') : null;
+        if (want && want.classList.contains('seat-targetable')) el = want;
+        else {
+          const pr = document.getElementById('me-portrait');
+          const prr = pr ? pr.getBoundingClientRect() : { left: innerWidth / 2, top: innerHeight, width: 0, height: 0 };
+          const px = prr.left + prr.width / 2, py = prr.top + prr.height / 2;
+          el = list.map((s) => { const r = s.getBoundingClientRect(); return { s: s, d: Math.hypot(r.left + r.width / 2 - px, r.top + r.height / 2 - py) }; }).sort((a, b) => b.d - a.d)[0].s;
+        }
+      }
+      el.click(); return true;
+    }, !!pickFar);
     await runAudit('candidate');
     console.log('AIM_STATE candidate', vp.id, JSON.stringify(await aimDbg()));
-    if (await clickTargetable()) {
+    if (await clickTargetable(aimFar)) {
       await sleep(340);
       await runAudit('single');
       console.log('AIM_STATE single', vp.id, JSON.stringify(await aimDbg()));
@@ -1816,7 +1910,7 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
   if (scene === 'realtarget' && mode === '8p') {
     const cAudit = await page.evaluate(auditAimState, { phase: 'candidate' });
     ((cAudit && cAudit.issues) || []).forEach((it) => found.issues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3], rect: null }));
-    if (cAudit && cAudit.meta) console.log('AIM_AUDIT', vp.id, 'candidate-8p', JSON.stringify({ arrows: cAudit.meta.arrowCount, start: cAudit.meta.startChecks, end: cAudit.meta.endChecks, avoidPass: cAudit.meta.avoidPass, avoidFail: cAudit.meta.avoidFail, hit: cAudit.meta.hierarchy, z: [cAudit.meta.layerZ, cAudit.meta.seatZ, cAudit.meta.humanZ, cAudit.meta.actionZ, cAudit.meta.bannerZ, cAudit.meta.modalZ, cAudit.meta.toastZ], stats: cAudit.meta.stats && { drawn: cAudit.meta.stats.drawn, skipped: cAudit.meta.stats.skippedNear, fallback: cAudit.meta.stats.fallback } }));
+    if (cAudit && cAudit.meta) console.log('AIM_AUDIT', vp.id, 'candidate-8p', JSON.stringify({ arrows: cAudit.meta.arrowCount, equipLabels: cAudit.meta.equipLabels, softCorner: cAudit.meta.softCornerLines, start: cAudit.meta.startChecks, end: cAudit.meta.endChecks, avoidPass: cAudit.meta.avoidPass, avoidFail: cAudit.meta.avoidFail, hit: cAudit.meta.hierarchy, z: [cAudit.meta.layerZ, cAudit.meta.seatZ, cAudit.meta.humanZ, cAudit.meta.actionZ, cAudit.meta.bannerZ, cAudit.meta.modalZ, cAudit.meta.toastZ], stats: cAudit.meta.stats && { drawn: cAudit.meta.stats.drawn, skipped: cAudit.meta.stats.skippedNear, fallback: cAudit.meta.stats.fallback } }));
     const cDbg = await page.evaluate(() => {
       const s = SGS_UI._state(), req = s.pending && s.pending.req;
       return {

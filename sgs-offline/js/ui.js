@@ -2454,9 +2454,9 @@
   function aimFaceRect(r) {
     return { l: r.l + r.w * 0.2, t: r.t + r.h * 0.15, r: r.l + r.w * 0.8, b: r.t + r.h * 0.7 };
   }
-  // Y3 避让清单：硬避让（不够就绕弧/换起点，避不开退回金圈+序号）与软避让（尽量避开并计数）。
-  // 硬：座位脸/名字条/目标序号、选中手牌牌名区与 ✓ 角标、操作提示条的文字行。
-  // 软：其他手牌顶部约 25% 的牌名条。
+  // Y3 避让清单：硬避让（不够就绕弧/换起点/换终点边，避不开退回金圈+序号）与软避让（尽量避开并计数）。
+  // 硬：座位脸/名字条/目标序号、座位外挂装备栏的文字（Z2）、选中手牌牌名区与 ✓ 角标、操作提示条的文字行。
+  // 软：其他手牌顶部约 25% 的牌名条、选中手牌的花色/点数角标（Z2，kind=handcorner）。
   function aimObstacles() {
     const out = [];
     seatEls.forEach(function (el, seat) {
@@ -2467,7 +2467,17 @@
       const name = el.querySelector('.seat-name');
       if (name && aimVisEl(name)) out.push({ kind: 'name', seat: seat, r: aimLocalRect(name) });
       const order = el.querySelector('.seat-target-order');
-      if (order && aimVisEl(order)) out.push({ kind: 'order', seat: seat, r: aimLocalRect(order) });
+      // 选中座位的目标序号有 .15s 淡入：绘制发生在 class 刚加上的那一帧，此时 opacity 还是 0，
+      // 若按可见性跳过，线会直接压在终态可见的序号上。选中座位按 rect 无条件计入（只加序号本身）。
+      if (order && (aimVisEl(order) || el.classList.contains('seat-picked'))) out.push({ kind: 'order', seat: seat, r: aimLocalRect(order) });
+      // Z2：外挂装备栏的牌名与花色点数文字是硬避让（只避文字矩形，不整条 rail，
+      // 否则本来能走的外沿也会被堵死）。目标座位最关键，途中座位同样加，避免线擦过装备标签。
+      if (!global.__AIM_NO_NEW_AVOID) {
+        Array.prototype.forEach.call(el.querySelectorAll('.seat-equip-list .eq-name,.seat-equip-list .eq-sr'), function (tag) {
+          if (!aimVisEl(tag)) return;
+          out.push({ kind: tag.classList.contains('eq-sr') ? 'eqsr' : 'eqname', seat: seat, r: aimLocalRect(tag) });
+        });
+      }
     });
     const selCard = document.querySelector('#hand .hand-card.is-selected');
     if (selCard) {
@@ -2477,6 +2487,10 @@
       if (!global.__AIM_NO_NEW_AVOID) {
         const ck = selCard.querySelector('.hc-check');
         if (ck && aimVisEl(ck)) out.push({ kind: 'handcheck', seat: null, r: aimLocalRect(ck) });
+        // Z2：选中手牌左上花色 / 点数角标改软避让（避不开只计数，kind=handcorner）。
+        Array.prototype.forEach.call(selCard.querySelectorAll('.hc-suit,.hc-rank'), function (tag) {
+          if (aimVisEl(tag)) out.push({ kind: 'handcorner', seat: null, soft: true, r: aimLocalRect(tag) });
+        });
       }
     }
     if (!global.__AIM_NO_NEW_AVOID) {
@@ -2611,22 +2625,57 @@
     return { hit: null, soft: softSeen.size, softKinds: softKinds };
   }
 
+  // 射线在目标「膨胀矩形」的对角处会落在角上，离座位可达 8.5px（超过箭头尖 4～8px 口径）；
+  // 终点统一钳到最近的外沿外 pad px（方向不变，只收距离）。
+  function aimSnapEndPoint(p, r, pad) {
+    const want = pad == null ? AIM_END_PAD : pad;
+    const nx = Math.min(Math.max(p.x, r.l), r.r), ny = Math.min(Math.max(p.y, r.t), r.b);
+    let dx = p.x - nx, dy = p.y - ny;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (!(d > 0) || d <= want + 0.5) return { x: p.x, y: p.y };
+    return { x: nx + dx / d * want, y: ny + dy / d * want };
+  }
+
+  // Z2：终点候选 = 来向射线的角度微调（原有 AIM_END_EPS）+ 目标左/右侧沿中点、上/下沿中点（rect 边 ±6）。
+  // 终点落在目标侧边、装备标签堵住这一侧时，另一侧与上（下）沿仍是备选；顺序按「另一侧 → 同侧 → 上沿 → 下沿」。
+  function aimEndCandidates(sx, sy, targetRect) {
+    const cx = (targetRect.l + targetRect.r) / 2, cy = (targetRect.t + targetRect.b) / 2;
+    const baseAng = Math.atan2(sy - cy, sx - cx);
+    const out = [];
+    for (let e = 0; e < AIM_END_EPS.length; e++) {
+      const ang = baseAng + AIM_END_EPS[e];
+      const raw = aimRayPoint(targetRect, Math.cos(ang), Math.sin(ang), AIM_END_PAD);
+      const p = aimSnapEndPoint(raw, targetRect, AIM_END_PAD);
+      out.push({ x: p.x, y: p.y, eps: AIM_END_EPS[e], edge: 'ray' });
+    }
+    const midX = (targetRect.l + targetRect.r) / 2, midY = (targetRect.t + targetRect.b) / 2;
+    const nearSide = sx >= cx ? 'right' : 'left';
+    const farSide = nearSide === 'right' ? 'left' : 'right';
+    [farSide, nearSide].forEach(function (side) {
+      out.push({ x: side === 'right' ? targetRect.r + AIM_END_PAD : targetRect.l - AIM_END_PAD, y: midY, edge: side });
+    });
+    out.push({ x: midX, y: targetRect.t - AIM_END_PAD, edge: 'top' });
+    out.push({ x: midX, y: targetRect.b + AIM_END_PAD, edge: 'bottom' });
+    return { ends: out, cx: cx, cy: cy };
+  }
+
   // 尝试一条线：直的先，再左右加弧；返回 {curve,soft} / {near} / null（两侧都不行）。
   // 手机 near：起点改到立绘侧沿、终点改到目标同侧侧沿，用向外鼓的短弧补长度。
   function aimBuildLine(sx, sy, targetRect, cls, arrow, obstacles) {
-    const cx = (targetRect.l + targetRect.r) / 2, cy = (targetRect.t + targetRect.b) / 2;
-    const baseAng = Math.atan2(sy - cy, sx - cx);
+    const cands = aimEndCandidates(sx, sy, targetRect);
+    const cx = cands.cx;
     const need = (arrow || 0) + 8;
     let nearAny = false;
     let bestSoft = null;
-    for (let e = 0; e < AIM_END_EPS.length; e++) {
-      const ang = baseAng + AIM_END_EPS[e];
-      let tx = aimRayPoint(targetRect, Math.cos(ang), Math.sin(ang), AIM_END_PAD).x;
-      let ty = aimRayPoint(targetRect, Math.cos(ang), Math.sin(ang), AIM_END_PAD).y;
+    for (let i = 0; i < cands.ends.length; i++) {
+      const end = cands.ends[i];
+      let tx = end.x;
+      let ty = end.y;
       let dist = Math.sqrt((tx - sx) * (tx - sx) + (ty - sy) * (ty - sy));
       const close = dist < need;
       if (close) {
-        if (e > 0) continue;
+        // 目标紧贴只对原射线的正角度做同侧侧沿处理，其余候选长度不够就不画。
+        if (!(end.edge === 'ray' && end.eps === 0)) continue;
         // 目标紧贴：终点改到目标同侧侧沿，与起点侧沿对齐，向外鼓弧。
         const right = sx >= cx;
         tx = right ? targetRect.r + AIM_END_PAD : targetRect.l - AIM_END_PAD;
@@ -2642,7 +2691,9 @@
         let short = null;
         if (arrow > 0) {
           let ex = tx, ey = ty;
-          for (let it = 0; it < 3; it++) {
+          // 迭代次数 8：短距离 + 大弧度时 3 次回投会残留 2px+，箭头尖可能落到目标外沿 8px 外；
+          // 这里只是把「端点 + 切线×箭头长度」收敛到目标点，不改变端点本身。
+          for (let it = 0; it < 8; it++) {
             const cand = aimQuadRetract(aimQuad(sx, sy, ex, ey, bend), arrow);
             if (!cand) { short = null; break; }
             const dxe = cand.p1[0] - cand.c[0], dye = cand.p1[1] - cand.c[1];
@@ -2665,12 +2716,12 @@
         const p1 = function () { return [Math.round(short.p1[0]), Math.round(short.p1[1])]; };
         const hit = aimCurveHits(short, aimInflatePx(cls), obstacles);
         if (hit.hit) {
-          if (!aimStats.lastFallback) aimStats.lastFallback = { cls: cls, kind: hit.hit.kind, seat: hit.hit.seat, bend: bend, eps: AIM_END_EPS[e], dist: Math.round(dist), rect: hit.hit.r && { l: Math.round(hit.hit.r.l), t: Math.round(hit.hit.r.t), r: Math.round(hit.hit.r.r), b: Math.round(hit.hit.r.b) }, s: [Math.round(sx), Math.round(sy)], t: [Math.round(tx), Math.round(ty)], inflate: aimInflatePx(cls), q: { p0: q0(), c: c0(), p1: p1() } };
+          if (!aimStats.lastFallback) aimStats.lastFallback = { cls: cls, kind: hit.hit.kind, seat: hit.hit.seat, edge: end.edge, bend: bend, eps: end.eps, dist: Math.round(dist), rect: hit.hit.r && { l: Math.round(hit.hit.r.l), t: Math.round(hit.hit.r.t), r: Math.round(hit.hit.r.r), b: Math.round(hit.hit.r.b) }, s: [Math.round(sx), Math.round(sy)], t: [Math.round(tx), Math.round(ty)], inflate: aimInflatePx(cls), q: { p0: q0(), c: c0(), p1: p1() } };
           continue;
         }
-        if (!hit.soft) return { curve: short, soft: 0 };
+        if (!hit.soft) return { curve: short, soft: 0, edge: end.edge };
         if (!bestSoft || hit.soft < bestSoft.soft) {
-          bestSoft = { curve: short, soft: hit.soft, softKinds: hit.softKinds };
+          bestSoft = { curve: short, soft: hit.soft, softKinds: hit.softKinds, edge: end.edge };
         }
       }
     }
