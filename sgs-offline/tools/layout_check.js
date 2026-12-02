@@ -8,9 +8,18 @@
  *   node tools/layout_check.js --scene=judge       # 只跑判定浮层，遍历全部 10 个视口
  *   node tools/layout_check.js --scene=menu        # 主菜单 5 短横屏 × 6 模式可达性 + b8j/9b 截图
  *   node tools/layout_check.js --scene=menu --viewport=998x448 --no-shot
- *   node tools/layout_check.js --scene=realtarget --mode=5p --viewport=792x323 --aim-far
- *     # 复核7 Z2：候选扩到全部存活座位，远目标座位挂青釭剑+仁王盾两个外挂标签并点它，
- *     # 断言瞄准线/箭头不压装备标签；再加 --aim-control 为「UI 不避让新障碍」的对照组（必须报 P1）。
+ *   node tools/layout_check.js --scene=realtarget --mode=5p --viewport=792x323 --no-shot
+ *     # 复核9 V1：目标线必须是单段直线（M x y L x y），箭头尖距目标外沿 6px±1；
+ *     # --curve-control 把 picked 线强制画成二次贝塞尔（对照组，必须报 P1「不是单段直线」）。
+ *   node tools/layout_check.js --scene=transient --mode=3v3 --viewport=792x323 --transient-control
+ *     # 复核9 V1 对照组：瞬时线端点抬进顶栏文字中心（必须报 P1「AI 瞬时指示线压顶栏文字」）。
+ *   node tools/layout_check.js --scene=seatmax_rail --mode=8p --viewport=792x323 --v2-control --no-shot
+ *     # 复核9 V2 对照组：全部座位满 4 件装备，eq-right 栏回旧位置
+ *     #（792 必须报 P1「座位外挂装备栏超出牌桌 / 压玩家区」）。
+ *   node tools/layout_check.js --scene=judge --viewport=792x323 --v4-control --no-shot
+ *     # 复核9 V4 对照组：判定标签回 left:6/bottom:6（必须报 P1「判定标签压牌名文字」）。
+ *   node tools/layout_check.js --scene=flip --viewport=792x323 --v5-control --no-shot
+ *     # 复核9 V5 对照组：去掉翻面名字条深色底（792 对比度必须 <4.5:1，报 P1）。
  * 说明：puppeteer-core 启动本机 Chrome，不下载 Chromium；只读页面，不修改业务源码。
  */
 'use strict';
@@ -96,6 +105,185 @@ function ensureDirs() {
 function readWhitelist() {
   try { return JSON.parse(fs.readFileSync(WHITE, 'utf8')); } catch (e) { return []; }
 }
+/* ---------- 复核9 V2/V4/V5 对照组：把「撤掉修复」的覆盖写成 CSS，在每个新文档里注入 ----------
+ * 只影响检测进程，不写业务源码；覆盖内容与 tools/finish_review9_v4.js / v5.js 头注释一致。
+ *   --v2-control：792 档 eq-right 外挂栏回 left:calc(100% + 2px)/top:10px（会被身份珠下推、越桌底）
+ *   --v4-control：判定标签回 left:6/bottom:6（重新压住底部居中的牌名文字）
+ *   --v5-control：去掉翻面名字条的深色底/描边/阴影，文字回浅色（对比度必须 <4.5:1）
+ */
+function controlCss() {
+  const css = [];
+  if (A['v2-control']) {
+    css.push('#screen-game #seats .seat.eq-right .seat-equip-list{left:calc(100% + 2px)!important;top:10px!important}');
+  }
+  if (A['v4-control']) {
+    css.push('#screen-game .judge-stamp{top:auto!important;bottom:6px!important;left:6px!important}');
+  }
+  if (A['v5-control']) {
+    css.push('#screen-game .seat.is-flipped .seat-name,#screen-game .seat.is-flipped .seat-name *,#screen-game #me-portrait.is-flipped .pf-name,#screen-game #me-portrait.is-flipped .pf-name *{background:transparent!important;box-shadow:none!important;color:#f4ecd8!important;text-shadow:0 2px 5px #000!important}');
+  }
+  return css.join('\n');
+}
+async function installControls(page) {
+  const css = controlCss();
+  if (!css) return;
+  await page.evaluateOnNewDocument((cssText) => {
+    const add = () => {
+      if (document.getElementById('__layout_control_css__')) return;
+      const st = document.createElement('style');
+      st.id = '__layout_control_css__';
+      st.textContent = cssText;
+      (document.head || document.documentElement).appendChild(st);
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  }, css);
+}
+
+/* ---------- 复核9 V5：PNG 像素解码 + WCAG 2.x 相对亮度 / 对比度 ----------
+ * 只用 Node 自带 zlib，不引入第三方图像库；Chrome 截图是 8bit 非隔行 RGB/RGBA。
+ */
+const zlib = require('zlib');
+function decodePng(buf) {
+  if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not png');
+  let pos = 8; let width = 0, height = 0, bitDepth = 0, colorType = 0; const idat = [];
+  while (pos + 8 <= buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString('ascii', pos + 4, pos + 8);
+    const data = buf.slice(pos + 8, pos + 8 + len);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0); height = data.readUInt32BE(4);
+      bitDepth = data[8]; colorType = data[9];
+      if (data[12] !== 0) throw new Error('interlaced png unsupported');
+    } else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    pos += 12 + len;
+  }
+  if (bitDepth !== 8) throw new Error('bit depth ' + bitDepth + ' unsupported');
+  const ch = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 0 ? 1 : colorType === 4 ? 2 : 0;
+  if (!ch) throw new Error('color type ' + colorType + ' unsupported');
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = width * ch;
+  const out = Buffer.alloc(height * stride);
+  let p = 0;
+  for (let y = 0; y < height; y++) {
+    const filter = raw[p++];
+    const rowStart = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const cur = raw[p++];
+      const a = x >= ch ? out[rowStart + x - ch] : 0;
+      const b = y > 0 ? out[rowStart - stride + x] : 0;
+      const c = (x >= ch && y > 0) ? out[rowStart - stride + x - ch] : 0;
+      let v;
+      if (filter === 0) v = cur;
+      else if (filter === 1) v = cur + a;
+      else if (filter === 2) v = cur + b;
+      else if (filter === 3) v = cur + ((a + b) >> 1);
+      else if (filter === 4) {
+        const pp = a + b - c;
+        const pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c);
+        v = cur + (pa <= pb && pa <= pc ? a : (pb <= pc ? b : c));
+      } else throw new Error('png filter ' + filter);
+      out[rowStart + x] = v & 0xff;
+    }
+  }
+  return { width: width, height: height, channels: ch, data: out };
+}
+function srgbChannel(v) {
+  const c = v / 255;
+  return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+function wcagLum(rgb) {
+  return 0.2126 * srgbChannel(rgb[0]) + 0.7152 * srgbChannel(rgb[1]) + 0.0722 * srgbChannel(rgb[2]);
+}
+function contrastRatio(a, b) {
+  const la = wcagLum(a), lb = wcagLum(b);
+  const hi = Math.max(la, lb), lo = Math.min(la, lb);
+  return (hi + 0.05) / (lo + 0.05);
+}
+function parseRgb(str) {
+  const m = /rgba?\(([^)]+)\)/.exec(String(str || ''));
+  if (!m) return null;
+  const parts = m[1].split(',').map((x) => parseFloat(x));
+  if (parts.length < 3 || parts.some((x) => isNaN(x))) return null;
+  return [parts[0], parts[1], parts[2]];
+}
+function medianOf(vals) {
+  if (!vals.length) return 0;
+  const a = vals.slice().sort((x, y) => x - y);
+  const n = a.length;
+  return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
+}
+/* 截图裁出名字条矩形（此时文字已隐藏 = 纯背景帧），返回背景中位色 + 每种文字色的
+   WCAG 对比度（中位色口径）与逐像素 p10。 */
+async function measureNameContrast(page, nameRect, colors) {
+  const pad = 0;
+  const clip = {
+    x: Math.max(0, Math.floor(nameRect.x - pad)),
+    y: Math.max(0, Math.floor(nameRect.y - pad)),
+  };
+  clip.width = Math.max(1, Math.min(PageViewportWidth() - clip.x, Math.ceil(nameRect.w + pad * 2)));
+  clip.height = Math.max(1, Math.min((PAGE_VIEWPORT.height || 4000) - clip.y, Math.ceil(nameRect.h + pad * 2)));
+  const b64 = await page.screenshot({ encoding: 'base64', type: 'png', clip: clip });
+  const img = decodePng(Buffer.from(b64, 'base64'));
+  const px = [];
+  for (let y = 0; y < img.height; y++) {
+    for (let x = 0; x < img.width; x++) {
+      const i = (y * img.width + x) * img.channels;
+      if (img.channels >= 3) px.push([img.data[i], img.data[i + 1], img.data[i + 2]]);
+      else px.push([img.data[i], img.data[i], img.data[i]]);
+    }
+  }
+  if (!px.length) return { error: 'empty crop', clip: clip };
+  const bg = [0, 1, 2].map((k) => Math.round(medianOf(px.map((p) => p[k]))));
+  const out = { clip: clip, pixels: px.length, bgMedian: bg, colors: [] };
+  (colors || []).forEach((c) => {
+    const tc = parseRgb(c.color);
+    if (!tc) return;
+    const ratios = px.map((p) => contrastRatio(tc, p)).sort((a, b) => a - b);
+    const n = ratios.length;
+    out.colors.push({
+      role: c.role,
+      textColor: c.color,
+      bgMedianContrast: +contrastRatio(tc, bg).toFixed(3),
+      p10: +ratios[Math.max(0, Math.floor(n * 0.1) - 1)].toFixed(3),
+      median: +ratios[Math.floor(n / 2)].toFixed(3),
+      max: +ratios[n - 1].toFixed(3),
+    });
+  });
+  return out;
+}
+let PAGE_VIEWPORT = { width: 0, height: 0 };
+function PageViewportWidth() { return PAGE_VIEWPORT.width || 4000; }
+function setPageViewport(vp) { PAGE_VIEWPORT = { width: vp.width, height: vp.height }; }
+/* 3 倍放大图：把截图裁块画到 canvas 再导出 PNG（不依赖 PIL / sharp）。 */
+async function saveZoom(page, rect, outFile, scale) {
+  const pad = 6;
+  const clip = {
+    x: Math.max(0, Math.floor(rect.x - pad)),
+    y: Math.max(0, Math.floor(rect.y - pad)),
+  };
+  clip.width = Math.max(1, Math.min(PAGE_VIEWPORT.width - clip.x, Math.ceil(rect.w + pad * 2)));
+  clip.height = Math.max(1, Math.ceil(rect.h + pad * 2));
+  const b64 = await page.screenshot({ encoding: 'base64', type: 'png', clip: clip });
+  const zoomB64 = await page.evaluate(async (arg) => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + arg.b64;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth * arg.scale;
+    c.height = img.naturalHeight * arg.scale;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/png').split(',')[1];
+  }, { b64: b64, scale: scale });
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  fs.writeFileSync(outFile, Buffer.from(zoomB64, 'base64'));
+  return { clip: clip, file: path.relative(ROOT, outFile), bytes: fs.statSync(outFile).size };
+}
+
 function cssPath(el) {
   if (!el || el.nodeType !== 1) return '';
   if (el.id) return '#' + el.id;
@@ -262,6 +450,7 @@ async function main() {
   // 持久 profile 里的旧 Service Worker 会继续吐旧 JS/CSS，必须先绕过，否则测到的不是当前代码。
   try { await page.setBypassServiceWorker(true); } catch (e) { /* 旧 puppeteer */ }
   try { await page.setCacheEnabled(false); } catch (e) { /* 旧 puppeteer */ }
+  await installControls(page);
   const _goto = page.goto.bind(page);
   page.goto = (u, o) => _goto(String(u) + (String(u).indexOf('?') >= 0 ? '&' : '?') + 'cb=' + Date.now() + Math.random().toString(36).slice(2, 6), o);
   page.on('pageerror', e => console.error('PAGEERROR', e.message));
@@ -527,6 +716,7 @@ async function main() {
   const runJudgeVps = new Set();
   for (const vp of onlyVp) {
     await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.width < 800, hasTouch: vp.width < 800 });
+    setPageViewport(vp);
     // 尝试 safe-area；Chrome 不支持时记录，不影响检查。
     let safeOK = false;
     try {
@@ -558,6 +748,7 @@ async function main() {
               page = await browser.newPage();
               try { await page.setBypassServiceWorker(true); } catch (e) { /* 旧 puppeteer */ }
               try { await page.setCacheEnabled(false); } catch (e) { /* 旧 puppeteer */ }
+              await installControls(page);
               const _goto2 = page.goto.bind(page);
               page.goto = (u, o) => _goto2(String(u) + (String(u).indexOf('?') >= 0 ? '&' : '?') + 'cb=' + Date.now() + Math.random().toString(36).slice(2, 6), o);
               page.on('pageerror', err => console.error('PAGEERROR', err.message));
@@ -954,6 +1145,7 @@ async function runSelectScene(page, vp, animOff, opts) {
  * 对照组：把牌背 z-index 临时提到 12，珠子命中检测必须报错。 */
 async function runFlipScene(page, vp, state, opts) {
   opts = opts || {};
+  setPageViewport(vp);
   const mode = state === 'dual' ? '5p' : '8p';
   const dual = state === 'dual' ? 1 : 0;
   const seed = 3;
@@ -1019,6 +1211,14 @@ async function runFlipScene(page, vp, state, opts) {
     items.forEach((it) => {
       const label = it.kind + ':' + (it.root.dataset.seat != null ? 'seat' + it.root.dataset.seat : 'me');
       const st = { label, kind: it.kind, dual: it.root.classList.contains('seat-dual') || it.root.classList.contains('is-dual-human'), name: it.name ? it.name.textContent.trim() : '', issues: [] };
+      st.nameRect = it.name ? (function () { const r = it.name.getBoundingClientRect(); return { x: +r.left.toFixed(2), y: +r.top.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2) }; })() : null;
+      st.nameColors = (function () {
+        if (!it.name) return [];
+        const arr = [{ role: 'main', color: getComputedStyle(it.name).color }];
+        const sub = it.name.querySelector('.seat-sub-name,.pf-sub-name');
+        if (sub) arr.push({ role: 'sub', color: getComputedStyle(sub).color });
+        return arr;
+      })();
       const pseudo = it.kind === 'me' ? '::before' : '::after';
       const cs = getComputedStyle(it.art, pseudo);
       st.pseudo = { z: cs.zIndex, bg: cs.backgroundImage, content: cs.content, w: cs.width, h: cs.height };
@@ -1055,6 +1255,48 @@ async function runFlipScene(page, vp, state, opts) {
     });
     return { count: items.length, states, issues };
   });
+
+  /* 复核9 V5：翻面名字条「文字 / 背景」像素对比度（WCAG 2.x），9 视口都断言。
+     背景帧 = 注入 color:transparent 去掉文字与文字阴影（不改布局）后截图；文字色取 computed color。
+     断言口径：背景中位色对比度与逐像素 p10 都必须 ≥4.5:1。对照组 --v5-control 去掉深色底，
+     792 双将名条必须报 P1。 */
+  const nameContrast = [];
+  if (audit.states.length) {
+    await page.evaluate(() => {
+      if (document.getElementById('__v5_hide_name__')) return;
+      const el = document.createElement('style');
+      el.id = '__v5_hide_name__';
+      el.textContent = '#screen-game .seat.is-flipped .seat-name,#screen-game .seat.is-flipped .seat-name *,#screen-game #me-portrait.is-flipped .pf-name,#screen-game #me-portrait.is-flipped .pf-name *{color:transparent !important;text-shadow:none !important}';
+      document.head.appendChild(el);
+    });
+    for (const st of audit.states) {
+      if (!st.nameRect || !(st.nameRect.w > 1) || !(st.nameRect.h > 1)) continue;
+      let res = null;
+      try { res = await measureNameContrast(page, st.nameRect, st.nameColors); }
+      catch (e) { res = { error: e.message }; }
+      st.contrast = res;
+      nameContrast.push({ label: st.label, text: st.name, rect: st.nameRect, bgMedian: res && res.bgMedian, colors: (res && res.colors) || [] });
+      if (!res || res.error) { audit.issues.push([st.label, '翻面名字对比度测量失败：' + (res && res.error)]); continue; }
+      (res.colors || []).forEach((c) => {
+        if (c.bgMedianContrast < 4.5 || c.p10 < 4.5) {
+          audit.issues.push([st.label, '翻面名字对比度不足 ' + c.role + ' bgMedian=' + c.bgMedianContrast + ':1 p10=' + c.p10 + ':1 <4.5:1 bg=' + JSON.stringify(res.bgMedian) + ' textColor=' + c.textColor]);
+        }
+      });
+    }
+    await page.evaluate(() => { const el = document.getElementById('__v5_hide_name__'); if (el) el.remove(); });
+    // 792×323 双将翻面名字条 3 倍放大：--v5-control 那次是 before，正常跑是 after。
+    if (vp.id === '792x323' && state === 'dual') {
+      const st = audit.states[0];
+      if (st && st.nameRect && st.nameRect.w > 1) {
+        const outName = A['v5-control'] ? 'r9_v5_flip_name_before_3x.png' : 'r9_v5_flip_name_after_3x.png';
+        try {
+          const z = await saveZoom(page, st.nameRect, path.join(LATEST, outName), 3);
+          console.log('V5_ZOOM', outName, JSON.stringify(z), 'label=' + st.label);
+        } catch (e) { audit.issues.push([st.label, '翻面名字条放大图失败：' + e.message]); }
+      }
+    }
+    nameContrast.forEach((c) => console.log('V5_CONTRAST', vp.id, state, JSON.stringify(c)));
+  }
 
   let controlCaught = null;
   if (opts.control) {
@@ -1342,6 +1584,19 @@ function auditAimState(opts) {
     out.push(['P1', '瞄准线 path 缺少 aim-stroke 类', '#screen-game .aim-layer path', 'class=' + (p.getAttribute('class') || '') + ' phase=' + opts.phase]);
   });
 
+  /* ---------- 复核9 V1：目标线必须是单段直线 M x y L x y，不得含 Q/C/A ----------
+     picked / hover / candidate / transient / 借刀两段、以及白芯 is-core 全部按同一口径。
+     --curve-control 时 UI 用 __AIM_FORCE_CURVE 把 picked 线画成二次贝塞尔，本断言必须报 P1。 */
+  let straightOk = 0, straightBad = 0;
+  const straightSamples = [];
+  linePaths.forEach((p) => {
+    const d = String(p.getAttribute('d') || '').trim();
+    if (/^M\s*-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+L\s*-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?$/.test(d)) { straightOk += 1; return; }
+    straightBad += 1;
+    if (straightSamples.length < 3) straightSamples.push(d);
+    out.push(['P1', '瞄准线不是单段直线（含曲线或多余段）', '#screen-game .aim-layer path.aim-stroke', 'd=' + d + ' phase=' + opts.phase]);
+  });
+
   /* ---------- marker：计算样式 + 三角形几何 + 底边尺寸 ---------- */
   const markerSeen = new Set();
   const markerInfo = [];
@@ -1456,52 +1711,17 @@ function auditAimState(opts) {
     let bestSeat = null, bestD = Infinity;
     allSeats.forEach((seat) => { const d = distToRect(tipX, tipY, R(seat)); if (d < bestD) { bestD = d; bestSeat = seat; } });
     if (bestD > 60) { out.push(['P1', '瞄准线终点不在目标座位外沿附近', '#screen-game .aim-layer path', 'tip=' + Math.round(tipX) + ',' + Math.round(tipY) + ' bestD=' + bestD.toFixed(1) + ' phase=' + opts.phase]); return; }
-    if (inRect(tipX, tipY, R(bestSeat))) out.push(['P1', '箭头尖落在座位内', '#seats .seat[data-seat="' + bestSeat.dataset.seat + '"]', 'tip=' + Math.round(tipX) + ',' + Math.round(tipY) + ' phase=' + opts.phase]);
-    else if (bestD < 4 - 0.1 || bestD > 8 + 0.1) out.push(['P1', '箭头尖不在目标外沿外4~8px', '#seats .seat[data-seat="' + bestSeat.dataset.seat + '"]', 'tipD=' + bestD.toFixed(2) + ' phase=' + opts.phase]);
+    /* V1：两座位过近（直线 < 8px）时 UI 只能画「很短的线/只画箭头」，箭头尖必然落进目标边沿，
+       这是 spec 允许的降级；正常长度线段（≥8px）仍严格断言尖端在目标外沿外 6px±1。 */
+    const shortLine = total < 8;
+    if (!shortLine) {
+      if (inRect(tipX, tipY, R(bestSeat))) out.push(['P1', '箭头尖落在座位内', '#seats .seat[data-seat="' + bestSeat.dataset.seat + '"]', 'tip=' + Math.round(tipX) + ',' + Math.round(tipY) + ' phase=' + opts.phase]);
+      else if (bestD < 5 - 0.1 || bestD > 7 + 0.1) out.push(['P1', '箭头尖不在目标外沿外5~7px（6±1）', '#seats .seat[data-seat="' + bestSeat.dataset.seat + '"]', 'tipD=' + bestD.toFixed(2) + ' phase=' + opts.phase]);
+    }
     // 起点到终点不足「箭头长度 + 8px」才允许不画；足够长却没有 picked 线时由近目标断言兜住。
-    endChecks.push({ tipD: +bestD.toFixed(2), seat: bestSeat.dataset.seat, mw: mw });
+    endChecks.push({ tipD: +bestD.toFixed(2), seat: bestSeat.dataset.seat, mw: mw, short: shortLine });
   });
 
-  /* ---------- 避让：膨胀后的线与硬避让区不相交；软避让（其他手牌牌名条 / 选中牌花色点数）尽量避开并计数 ---------- */
-  const obstacles = [], softObstacles = [], equipLabels = [];
-  allSeats.forEach((seat) => {
-    const r = R(seat);
-    obstacles.push({ kind: '目标/座位武将脸', seat: seat.dataset.seat, r: { l: r.l + r.w * 0.2, t: r.t + r.h * 0.15, r: r.l + r.w * 0.8, b: r.t + r.h * 0.7 } });
-    const nm = seat.querySelector('.seat-name');
-    if (nm && vis(nm)) obstacles.push({ kind: '名字条', seat: seat.dataset.seat, r: R(nm) });
-    const od = seat.querySelector('.seat-target-order');
-    if (od && vis(od)) obstacles.push({ kind: '目标序号', seat: seat.dataset.seat, r: R(od) });
-    // Z2：座位外挂装备栏的文字（武器/防具/坐骑名、花色点数）也是硬避让，与 UI 端同口径。
-    // 控制组（--aim-control）下 UI 不再避让这些文字，这里仍然断言，才能证明新增断言抓得住问题。
-    Array.prototype.forEach.call(seat.querySelectorAll('.seat-equip-list .eq-name,.seat-equip-list .eq-sr'), (tag) => {
-      if (!vis(tag)) return;
-      const rec = { kind: /(^|\s)eq-sr(\s|$)/.test(String(tag.className)) ? '装备标签·花色点数' : '装备标签·装备名', seat: seat.dataset.seat, r: R(tag) };
-      obstacles.push(rec);
-      equipLabels.push(rec);
-    });
-  });
-  const selCard = document.querySelector('#hand .hand-card.is-selected');
-  if (selCard) {
-    const nm = selCard.querySelector('.hc-name');
-    if (nm && vis(nm)) obstacles.push({ kind: '选中手牌牌名区', seat: null, r: R(nm) });
-    const ck = selCard.querySelector('.hc-check');
-    if (ck && vis(ck)) obstacles.push({ kind: '选中手牌✓角标', seat: null, r: R(ck) });
-    // Z2：选中手牌左上花色 / 点数角标是软避让（UI 端 kind=handcorner），避不开只计数。
-    Array.prototype.forEach.call(selCard.querySelectorAll('.hc-suit,.hc-rank'), (tag) => {
-      if (vis(tag)) softObstacles.push({ kind: '选中手牌花色点数角标', seat: null, soft: true, r: R(tag) });
-    });
-  }
-  const ab = document.getElementById('action-bar');
-  if (ab && vis(ab)) {
-    Array.prototype.forEach.call(ab.querySelectorAll('.bar-title,.bar-sub'), (line) => {
-      if (vis(line)) obstacles.push({ kind: '操作提示文字', seat: null, r: R(line) });
-    });
-  }
-  Array.prototype.forEach.call(document.querySelectorAll('#hand .hand-card'), (card) => {
-    if (card === selCard || !vis(card)) return;
-    const r = R(card);
-    softObstacles.push({ kind: '其他手牌牌名条', seat: null, soft: true, r: { l: r.l, t: r.t, r: r.r, b: r.t + r.h * 0.25 } });
-  });
   /* ---------- 复核8 X1：AI 瞬时指示线（is-transient）不得与顶栏文字矩形相交 ----------
      顶栏文字包含阶段/提示/读秒/左右两侧计数。膨胀口径与 Y3 相同（线宽/2 + 发光 + 2px）。 */
   const topbarTexts = [];
@@ -1545,81 +1765,6 @@ function auditAimState(opts) {
       }
     });
   }
-  let avoidPass = 0, avoidFail = 0, softHitLines = 0, softCornerLines = 0;
-  linePaths.forEach((p) => {
-    const cls = String(p.getAttribute('class') || '');
-    if (!/(^|\s)(is-picked|is-hover|is-candidate|is-transient)(\s|$)/.test(cls)) return;
-    const total = p.getTotalLength ? p.getTotalLength() : 0;
-    if (!total) return;
-    const cs = getComputedStyle(p);
-    const sw = parseFloat(cs.strokeWidth) || 0;
-    // 历史口径：只按 drop-shadow 的紧邻 px 值（rgba 写法解析不到时 glow=0），保持既有基线不漂移。
-    let glow = 0;
-    const m = /drop-shadow\([^)]*?(\d+(?:\.\d+)?)px\)/.exec(cs.filter || '');
-    if (m) glow = parseFloat(m[1]) || 0;
-    const inflate = sw / 2 + glow + 2; // Y3 口径：膨胀后线宽再 +2px
-    let bad = null;
-    const softSeen = new Set();
-    const softKinds = {};
-    const n = Math.max(8, Math.ceil(total / 3));
-    for (let i = 0; i <= n && !bad; i++) {
-      const pt = p.getPointAtLength(total * i / n);
-      const x = L.left + pt.x, y = L.top + pt.y;
-      for (let k = 0; k < obstacles.length; k++) {
-        const r = obstacles[k].r;
-        if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) { bad = obstacles[k]; break; }
-      }
-      if (bad) break;
-      for (let k = 0; k < softObstacles.length; k++) {
-        const r = softObstacles[k].r;
-        if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) {
-          softSeen.add(k);
-          softKinds[softObstacles[k].kind] = (softKinds[softObstacles[k].kind] || 0) + 1;
-        }
-      }
-    }
-    if (bad) { avoidFail += 1; out.push(['P1', '瞄准线穿过' + bad.kind + '（避让失败）', '#screen-game .aim-layer path', cls + ' seat=' + (bad.seat || 'self') + ' inflate=' + inflate.toFixed(1) + ' phase=' + opts.phase]); }
-    else avoidPass += 1;
-    if (softSeen.size) {
-      softHitLines += 1;
-      if (softKinds['选中手牌花色点数角标']) softCornerLines += 1;
-    }
-  });
-  if (softHitLines) out.push(['P2', '瞄准线未避开其他手牌顶部牌名条（已计数）', '#screen-game .aim-layer path', 'lines=' + softHitLines + ' phase=' + opts.phase]);
-  // Z2：选中手牌的花色 / 点数角标是软避让，避不开只计数（UI 端 kind=handcorner）。
-  if (softCornerLines) out.push(['P2', '瞄准线未避开选中手牌花色点数角标（已计数）', '#screen-game .aim-layer path', 'lines=' + softCornerLines + ' phase=' + opts.phase]);
-
-  /* Z2：箭头三角（path 终点 → 尖端）同样不得压在装备标签文字上。
-     线 path 的采样停在箭头底边，只查 path 会漏掉压在标签上的三角；这里按三角形范围逐像素判定。 */
-  if (equipLabels.length) {
-    linePaths.forEach((p) => {
-      const mm = /url\(#([^)]+)\)/.exec(String(p.getAttribute('marker-end') || ''));
-      if (!mm) return;
-      const mk = document.getElementById(mm[1]);
-      if (!mk) return;
-      const mw = parseFloat(mk.getAttribute('markerWidth')) || 0;
-      const total = p.getTotalLength ? p.getTotalLength() : 0;
-      if (!(mw > 0) || !(total > 1)) return;
-      const e0 = p.getPointAtLength(total), back = p.getPointAtLength(Math.max(0, total - 1.5));
-      const ang = Math.atan2(e0.y - back.y, e0.x - back.x);
-      const ux = Math.cos(ang), uy = Math.sin(ang), vx = -uy, vy = ux;
-      const baseW = phone ? 11 : 16; // 箭头底边档位（手机 11 / 平板 16 @markerUnits=userSpaceOnUse）
-      let bad = null;
-      for (let s = 0; s <= mw + 0.5 && !bad; s += 1) {
-        const half = (baseW / 2) * Math.max(0, 1 - s / mw);
-        for (let o = -half; o <= half + 0.01 && !bad; o += 1) {
-          const x = L.left + e0.x + ux * s + vx * o;
-          const y = L.top + e0.y + uy * s + vy * o;
-          for (let k = 0; k < equipLabels.length; k++) {
-            const r = equipLabels[k].r;
-            if (x > r.l - 0.5 && x < r.r + 0.5 && y > r.t - 0.5 && y < r.b + 0.5) { bad = equipLabels[k]; break; }
-          }
-        }
-      }
-      if (bad) out.push(['P1', '瞄准箭头压在装备标签文字上', '#seats .seat[data-seat="' + bad.seat + '"]', bad.kind + ' tip=' + Math.round(L.left + e0.x + ux * mw) + ',' + Math.round(L.top + e0.y + uy * mw) + ' phase=' + opts.phase]);
-    });
-  }
-
   /* ---------- 层级：层在座位/玩家区之上、按钮/横幅/弹窗之下 ---------- */
   const zOf = (sel) => { const el = document.querySelector(sel); if (!el) return null; const z = parseInt(getComputedStyle(el).zIndex, 10); return isNaN(z) ? null : z; };
   const layerZ = zOf('#aim-layer');
@@ -1661,14 +1806,9 @@ function auditAimState(opts) {
   });
   if (hitMiss > 0) out.push(['P1', '瞄准线被座位或玩家区遮挡', '#screen-game .aim-layer path', 'miss=' + hitMiss + ' first=' + JSON.stringify(firstMiss) + ' phase=' + opts.phase]);
 
-  /* ---------- 近目标：足够长就必须有 picked 线和三角；避让退回要计数 ---------- */
+  /* ---------- 近目标：足够长就必须有 picked 线和三角 ----------
+     V1 起 UI 不再避让障碍（只画起点→目标外沿的单段直线），因此只统计 drawn/skippedNear。 */
   const stats = (typeof SGS_UI !== 'undefined' && SGS_UI._aimStats) ? SGS_UI._aimStats() : null;
-  if (stats && Number(stats.fallback) > 0) {
-    out.push(['P2', '避让两侧都不行退回只显示金圈+序号', '#seats .seat-picked', 'count=' + stats.fallback + ' kinds=' + JSON.stringify(stats.fallbackKinds) + ' phase=' + opts.phase]);
-  }
-  if (stats && Number(stats.softMiss) > 0) {
-    out.push(['P2', '软避让未避开次数', '#screen-game .aim-layer path', 'count=' + stats.softMiss + ' kinds=' + JSON.stringify(stats.softKinds) + ' phase=' + opts.phase]);
-  }
   if (opts.phase === 'single') {
     const pickedLineSeats = new Set();
     linePaths.forEach((p) => {
@@ -1709,21 +1849,20 @@ function auditAimState(opts) {
         nearD = Math.sqrt((tip.x - start.x) * (tip.x - start.x) + (tip.y - start.y) * (tip.y - start.y));
       }
       const need = (phone ? geom.arrowPhone : geom.arrowTablet) + 8;
-      if (nearD >= need - 0.2 && (!stats || Number(stats.fallback) === 0)) {
+      if (nearD >= need - 0.2) {
         out.push(['P1', '近目标应有完整短线+三角但未画', '#seats .seat[data-seat="' + seat.dataset.seat + '"]', 'startToTip=' + nearD.toFixed(1) + ' need>=' + need + ' phase=' + opts.phase]);
       }
     });
   }
 
-  const meta = { arrowCount: arrowCount, markers: markerInfo, startChecks: startChecks, endChecks: endChecks, avoidPass: avoidPass, avoidFail: avoidFail, softHitLines: softHitLines, softCornerLines: softCornerLines, equipLabels: equipLabels.length, hierarchy: { hitSelf: hitSelf, hitAllowed: hitAllowed, hitMiss: hitMiss }, layerZ: layerZ, seatZ: seatZ, humanZ: humanZ, actionZ: actionZ, bannerZ: bannerZ, modalZ: modalZ, toastZ: toastZ, stats: stats, topbarTexts: topbarTexts.map((t) => ({ text: t.text, r: t.r })), transientLines: transientLines, transientTopbarHits: transientTopbarHits, transientTopbarSample: transientTopbarSample };
+  const meta = { arrowCount: arrowCount, markers: markerInfo, startChecks: startChecks, endChecks: endChecks, straight: { ok: straightOk, bad: straightBad, samples: straightSamples, lines: linePaths.length }, hierarchy: { hitSelf: hitSelf, hitAllowed: hitAllowed, hitMiss: hitMiss }, layerZ: layerZ, seatZ: seatZ, humanZ: humanZ, actionZ: actionZ, bannerZ: bannerZ, modalZ: modalZ, toastZ: toastZ, stats: stats, topbarTexts: topbarTexts.map((t) => ({ text: t.text, r: t.r })), transientLines: transientLines, transientTopbarHits: transientTopbarHits, transientTopbarSample: transientTopbarSample };
   return { issues: out, meta: meta };
 }
 async function runSpecialScene(page, vp, mode, scene, whitelist) {
   if ((scene === 'realtarget' || scene === 'judges' || scene === 'hpwrap') && mode !== '5p' && mode !== '8p') return { issues: [], beadAudit: [], idle: { idle: true, residue: [] } };
   const dual = true; // 判定牌/选目标都按双将覆盖，单将由 maxhp 场景另行覆盖
-  // Z2 定向夹具：--aim-far = 候选扩到全部存活座位 + 目标座位挂青釭剑/仁王盾两个外挂装备，
-  // 然后点最远的目标座位，复现「远目标瞄准线压目标装备标签」；控制组再加 --aim-control。
-  const aimFar = !!A['aim-far'];
+  // V1 定向夹具：--aim8p 把 8p 候选扩到最近两个座位；--curve-control 让 picked 线画成
+  // 二次贝塞尔（对照组，直线断言必须报 P1）。旧的 --aim-far / --aim-control 随避让断言一起删除。
   let started = false, lastErr = null;
   for (let attempt = 0; attempt < 3 && !started; attempt++) {
     try { await startRealGameForScene(page, mode, dual, 20261126 + attempt, 0, ROLE_REQ); started = true; }
@@ -1731,8 +1870,7 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
   }
   if (!started) throw lastErr;
   await page.evaluate(async (arg) => {
-    const scene = arg.scene, mode = arg.mode, aim8p = !!arg.aim8p, aimFar = !!arg.aimFar;
-    if (arg.aimControl) window.__AIM_NO_NEW_AVOID = true;
+    const scene = arg.scene, mode = arg.mode, aim8p = !!arg.aim8p;
     if (scene === 'realtarget' && mode === '8p' && arg.aim8p) {
       // W1 8p 候选态夹具：只验瞄准线，隐藏本轮不归属 W1 的距离角标（792/720 的 8p
       // 全座位距离角标与手牌数/珠子有既有几何，不混进箭头断言；单独记录在报告里）。
@@ -1758,34 +1896,14 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       const allAlive = g.players.filter((q) => q.seat !== me.seat && q.alive);
       const fixtureCands = (mode === '8p' && aim8p)
         ? allAlive.slice().sort((a, b) => g.distance(me, a) - g.distance(me, b)).slice(0, 2).map((q) => q.seat)
-        : (aimFar ? allAlive.map((q) => q.seat) : cands);
-      // Z2：远目标夹具——目标座位同时挂武器（青釭剑）和防具（仁王盾）两个外挂标签，
-      // 选中「离自己立绘最远、且在 792 会产生左外侧装备栏」的座位，复现线压标签。
-      if (aimFar && allAlive.length) {
-        const pr0 = document.getElementById('me-portrait');
-        const pr0r = pr0 ? pr0.getBoundingClientRect() : { left: innerWidth / 2, top: innerHeight, width: 0, height: 0 };
-        const px0 = pr0r.left + pr0r.width / 2, py0 = pr0r.top + pr0r.height / 2;
-        const rankedSeats = Array.from(document.querySelectorAll('#seats .seat')).map((el) => {
-          const r = el.getBoundingClientRect();
-          const pl = g.players.find((q) => String(q.seat) === String(el.dataset.seat));
-          return { seat: el.dataset.seat, alive: !!(pl && pl.alive), d: Math.hypot(r.left + r.width / 2 - px0, r.top + r.height / 2 - py0) };
-        }).filter((x) => x.alive).sort((a, b) => b.d - a.d);
-        const farSeat = rankedSeats.length ? rankedSeats[0].seat : null;
-        const tp = farSeat == null ? null : g.players.find((q) => String(q.seat) === String(farSeat));
-        if (tp) {
-          tp.equips = tp.equips || {};
-          if (!tp.equips.weapon) tp.equips.weapon = mk('qinggang', 'spade', 6);
-          if (!tp.equips.armor) tp.equips.armor = mk('renwang', 'club', 2);
-          window.__aimFar = { seat: farSeat, weapon: 'qinggang', armor: 'renwang' };
-        }
-      }
-      if ((mode === '5p' || (mode === '8p' && aim8p) || aimFar) && req && Array.isArray(req.actions) && fixtureCands.length) {
+        : cands;
+      if ((mode === '5p' || (mode === '8p' && aim8p)) && req && Array.isArray(req.actions) && fixtureCands.length) {
         req.actions.push({ kind: 'card', subcards: [sha.id], as: 'sha', skill: null, label: '【杀】', targetCandidates: fixtureCands, minTargets: 1, maxTargets: 1, needsTargets: true });
       }
       SGS_UI.render(g);
       await sleep(150);
       const el = document.querySelector('.hand-card[data-cid="' + sha.id + '"]');
-      if (el) { el.click(); window.__aimDbg = { found: true, cls: el.className, vis: getComputedStyle(el).visibility, far: window.__aimFar || null }; }
+      if (el) { el.click(); window.__aimDbg = { found: true, cls: el.className, vis: getComputedStyle(el).visibility }; }
       else window.__aimDbg = { found: false, hand: me.hand.length, cards: document.querySelectorAll('.hand-card').length };
       await sleep(250);
     } else if (scene === 'judges') {
@@ -1804,10 +1922,11 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       SGS_UI.render(g);
       await sleep(300);
     }
-  }, { scene: scene, mode: mode, aim8p: !!A.aim8p, aimControl: !!A['aim-control'], aimFar: aimFar });
+  }, { scene: scene, mode: mode, aim8p: !!A.aim8p });
   await sleep(350);
   const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
   found.idle = { idle: true, residue: [] };
+  if (found.railAudit) console.log('V2_RAIL', vp.id, mode, scene, JSON.stringify(found.railAudit));
   if (scene === 'realtarget' && mode === '5p') {
     const aimIssues = [];
     const aimDbg = () => page.evaluate(() => {
@@ -1840,35 +1959,40 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
       const res = await page.evaluate(auditAimState, { phase: phase });
       pushAim(res && res.issues);
       const m = res && res.meta;
-      if (m) console.log('AIM_AUDIT', vp.id, phase, JSON.stringify({ arrows: m.arrowCount, equipLabels: m.equipLabels, softCorner: m.softCornerLines, start: m.startChecks, end: m.endChecks, avoidPass: m.avoidPass, avoidFail: m.avoidFail, hit: m.hierarchy, z: [m.layerZ, m.seatZ, m.humanZ, m.actionZ, m.bannerZ, m.modalZ, m.toastZ], stats: m.stats && { drawn: m.stats.drawn, skipped: m.stats.skippedNear, fallback: m.stats.fallback, kinds: m.stats.fallbackKinds } }));
+      if (m) console.log('AIM_AUDIT', vp.id, phase, JSON.stringify({ arrows: m.arrowCount, straight: m.straight, start: m.startChecks, end: m.endChecks, hit: m.hierarchy, z: [m.layerZ, m.seatZ, m.humanZ, m.actionZ, m.bannerZ, m.modalZ, m.toastZ], stats: m.stats && { drawn: m.stats.drawn, skipped: m.stats.skippedNear } }));
       return res;
     };
-    const clickTargetable = (pickFar) => page.evaluate((pickFar) => {
+    const clickTargetable = () => page.evaluate(() => {
       const list = Array.from(document.querySelectorAll('#seats .seat.seat-targetable'));
       if (!list.length) return false;
-      let el = list[0];
-      if (pickFar) {
-        // Z2：优先点夹具指定的远目标座位；找不到时按离自己立绘最远重排。
-        const want = window.__aimFar && window.__aimFar.seat != null ? document.querySelector('#seats .seat[data-seat="' + window.__aimFar.seat + '"]') : null;
-        if (want && want.classList.contains('seat-targetable')) el = want;
-        else {
-          const pr = document.getElementById('me-portrait');
-          const prr = pr ? pr.getBoundingClientRect() : { left: innerWidth / 2, top: innerHeight, width: 0, height: 0 };
-          const px = prr.left + prr.width / 2, py = prr.top + prr.height / 2;
-          el = list.map((s) => { const r = s.getBoundingClientRect(); return { s: s, d: Math.hypot(r.left + r.width / 2 - px, r.top + r.height / 2 - py) }; }).sort((a, b) => b.d - a.d)[0].s;
-        }
-      }
-      el.click(); return true;
-    }, !!pickFar);
+      list[0].click(); return true;
+    });
     await runAudit('candidate');
     console.log('AIM_STATE candidate', vp.id, JSON.stringify(await aimDbg()));
-    if (await clickTargetable(aimFar)) {
+    if (await clickTargetable()) {
       await sleep(340);
       await runAudit('single');
       console.log('AIM_STATE single', vp.id, JSON.stringify(await aimDbg()));
     } else {
       const dbg = await page.evaluate(() => { const s = SGS_UI._state(); return { sel: !!(s.sel && s.sel.action), as: s.sel && s.sel.action && s.sel.action.as, req: s.pending && s.pending.req && s.pending.req.type, actions: (s.pending && s.pending.req && (s.pending.req.actions || []).length) || 0, targetable: document.querySelectorAll('#seats .seat-targetable').length, pickedCards: (s.sel && s.sel.cards || []).length, mode: s.game && s.game.mode, dbg: window.__aimDbg }; });
       aimIssues.push({ level: 'P1', type: '选目标态没有可点候选座位', selector: '#seats .seat-targetable', measure: 'phase=single ' + JSON.stringify(dbg), rect: null });
+    }
+    // V1 对照组：--curve-control 时把 picked 线强制画成二次贝塞尔，直线断言必须报 P1。
+    // 在 picked 线还没被取消前做，断完立即恢复直线；没画出 picked 线就没法证明断言有效，记 P1。
+    let caughtCurve = null;
+    if (A['curve-control']) {
+      const pickedN = await page.evaluate(() => document.querySelectorAll('#aim-layer path.is-picked').length);
+      await page.evaluate(() => { window.__AIM_FORCE_CURVE = true; if (SGS_UI._redrawAim) SGS_UI._redrawAim(); });
+      await sleep(140);
+      const curveAudit = await page.evaluate(auditAimState, { phase: 'control-curve' });
+      const curveD = (((curveAudit && curveAudit.meta) || {}).straight || {});
+      const curveIssues = ((curveAudit && curveAudit.issues) || []).filter((i) => i[1] === '瞄准线不是单段直线（含曲线或多余段）');
+      caughtCurve = curveIssues.length > 0;
+      // 对照组命中的 P1 原样计入本次结果：这是「检测有效」的正向证据，不是产品回归。
+      curveIssues.forEach((it) => aimIssues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3], rect: null }));
+      console.log('V1_CURVE_CONTROL', vp.id, JSON.stringify({ pickedLines: pickedN, caught: caughtCurve, straight: curveD, sample: (curveIssues[0] || [])[3] || null }));
+      await page.evaluate(() => { window.__AIM_FORCE_CURVE = false; if (SGS_UI._redrawAim) SGS_UI._redrawAim(); });
+      if (!caughtCurve) aimIssues.push({ level: 'P1', type: 'V1 曲线对照组未被直线断言拦住', selector: '#aim-layer path.aim-stroke', measure: 'pickedLines=' + pickedN + ' straight=' + JSON.stringify(curveD) + ' phase=control-curve', rect: null });
     }
     // 借刀两目标：给一名 AI 真实武器 + 人类手牌加借刀
     await page.evaluate(() => { const b = document.querySelector('#action-bar [data-act="play-cancel"]'); if (b) b.click(); });
@@ -1956,9 +2080,9 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
     const startAudit = await page.evaluate(auditAimState, { phase: 'control-start' });
     const caughtStart = ((startAudit && startAudit.issues) || []).some((i) => i[1] === '起点在立绘内');
     await page.evaluate(() => { const p = document.querySelector('#aim-layer [data-aim-control="start"]'); if (p) p.remove(); });
-    console.log('AIM_CONTROL', vp.id, JSON.stringify({ oldCss: caughtHitStyle && caughtShape, caughtHitStyle: caughtHitStyle, caughtShape: caughtShape, z1: caughtZ, start: caughtStart, startPrepared: startPrepared }));
-    if (!caughtHitStyle || !caughtShape || !caughtZ || !caughtStart) {
-      aimIssues.push({ level: 'P1', type: 'X1/X6 对照组未被断言拦住', selector: '#aim-layer', measure: JSON.stringify({ caughtHitStyle: caughtHitStyle, caughtShape: caughtShape, caughtZ: caughtZ, caughtStart: caughtStart }) + ' phase=control', rect: null });
+    console.log('AIM_CONTROL', vp.id, JSON.stringify({ oldCss: caughtHitStyle && caughtShape, caughtHitStyle: caughtHitStyle, caughtShape: caughtShape, z1: caughtZ, start: caughtStart, startPrepared: startPrepared, curve: caughtCurve }));
+    if (!caughtHitStyle || !caughtShape || !caughtZ || !caughtStart || (A['curve-control'] && !caughtCurve)) {
+      aimIssues.push({ level: 'P1', type: 'X1/X6 对照组未被断言拦住', selector: '#aim-layer', measure: JSON.stringify({ caughtHitStyle: caughtHitStyle, caughtShape: caughtShape, caughtZ: caughtZ, caughtStart: caughtStart, caughtCurve: caughtCurve }) + ' phase=control', rect: null });
     }
     aimIssues.forEach((it) => found.issues.push(it));
   }
@@ -1967,7 +2091,7 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
   if (scene === 'realtarget' && mode === '8p') {
     const cAudit = await page.evaluate(auditAimState, { phase: 'candidate' });
     ((cAudit && cAudit.issues) || []).forEach((it) => found.issues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3], rect: null }));
-    if (cAudit && cAudit.meta) console.log('AIM_AUDIT', vp.id, 'candidate-8p', JSON.stringify({ arrows: cAudit.meta.arrowCount, equipLabels: cAudit.meta.equipLabels, softCorner: cAudit.meta.softCornerLines, start: cAudit.meta.startChecks, end: cAudit.meta.endChecks, avoidPass: cAudit.meta.avoidPass, avoidFail: cAudit.meta.avoidFail, hit: cAudit.meta.hierarchy, z: [cAudit.meta.layerZ, cAudit.meta.seatZ, cAudit.meta.humanZ, cAudit.meta.actionZ, cAudit.meta.bannerZ, cAudit.meta.modalZ, cAudit.meta.toastZ], stats: cAudit.meta.stats && { drawn: cAudit.meta.stats.drawn, skipped: cAudit.meta.stats.skippedNear, fallback: cAudit.meta.stats.fallback } }));
+    if (cAudit && cAudit.meta) console.log('AIM_AUDIT', vp.id, 'candidate-8p', JSON.stringify({ arrows: cAudit.meta.arrowCount, straight: cAudit.meta.straight, start: cAudit.meta.startChecks, end: cAudit.meta.endChecks, hit: cAudit.meta.hierarchy, z: [cAudit.meta.layerZ, cAudit.meta.seatZ, cAudit.meta.humanZ, cAudit.meta.actionZ, cAudit.meta.bannerZ, cAudit.meta.modalZ, cAudit.meta.toastZ], stats: cAudit.meta.stats && { drawn: cAudit.meta.stats.drawn, skipped: cAudit.meta.stats.skippedNear } }));
     const cDbg = await page.evaluate(() => {
       const s = SGS_UI._state(), req = s.pending && s.pending.req;
       return {
@@ -2034,7 +2158,8 @@ function auditExpandedSkillMore() {
 /* 复核8 X1：AI 瞬时指示线（demo 模式真实 AI 出多目标牌）对顶栏文字的断言场景。
  *   node tools/layout_check.js --scene=transient --mode=3v3 --viewport=792x323 --no-shot
  *   node tools/layout_check.js --scene=transient --mode=3v3 --viewport=792x323 --no-shot --transient-control
- * 控制组把顶栏钳制临时撤掉（__AIM_NO_TOPBAR_CLAMP），同一场景必须报「AI 瞬时指示线压顶栏文字」。 */
+ * 控制组把瞬时线端点抬进顶栏文字中心（__AIM_TRANSIENT_RAISE_TOPBAR），同一场景必须报
+ * 「AI 瞬时指示线压顶栏文字」；V1 起线一律直线，两端都在顶栏下方的直线天然不压文字。 */
 async function runTransientScene(page, vp, mode, scene, whitelist) {
   const empty = { issues: [], beadAudit: [], idle: { idle: true, residue: [] } };
   if (['3v3', '5p', '8p'].indexOf(mode) < 0) return empty;
@@ -2058,12 +2183,12 @@ async function runTransientScene(page, vp, mode, scene, whitelist) {
         sawTransient += 1;
         if (control) {
           // 撤掉顶栏钳制后重画同一批瞬时线，再审计；命中一次即可证明断言有效。
-          await page.evaluate(() => { window.__AIM_NO_TOPBAR_CLAMP = true; SGS_UI._redrawAim(); });
+          await page.evaluate(() => { window.__AIM_TRANSIENT_RAISE_TOPBAR = true; SGS_UI._redrawAim(); });
           const res = await page.evaluate(auditAimState, { phase: 'transient-control', assertTopbar: true });
           const hit = ((res && res.issues) || []).some((i) => i[1] === 'AI 瞬时指示线压顶栏文字');
           if (hit) { audited = { res, hit: true }; break; }
           // 未命中说明这一帧本来就不穿顶栏，恢复钳制继续等下一帧。
-          await page.evaluate(() => { window.__AIM_NO_TOPBAR_CLAMP = false; SGS_UI._redrawAim(); });
+          await page.evaluate(() => { window.__AIM_TRANSIENT_RAISE_TOPBAR = false; SGS_UI._redrawAim(); });
         } else {
           // 非对照组：不是只看第一帧，而是在 6s 内持续审计有瞬时线的帧，取最差结果。
           const merged = [];
@@ -2095,7 +2220,7 @@ async function runTransientScene(page, vp, mode, scene, whitelist) {
     } else {
       // 对照组按预期报错：把命中的 P1 原样计入本次结果（这是检测有效的正向证据，不是产品回归）。
       ((audited.res && audited.res.issues) || []).filter((it) => it[1] === 'AI 瞬时指示线压顶栏文字').forEach((it) => issues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3] + ' phase=control', rect: null }));
-      await page.evaluate(() => { window.__AIM_NO_TOPBAR_CLAMP = false; SGS_UI._redrawAim(); }).catch(() => {});
+      await page.evaluate(() => { window.__AIM_TRANSIENT_RAISE_TOPBAR = false; SGS_UI._redrawAim(); }).catch(() => {});
       console.log('X1_CONTROL_CAUGHT', vp.id, mode, 'seed=' + usedSeed, JSON.stringify(audited.res.meta && audited.res.meta.transientTopbarSample));
     }
   } else if (!audited) {
@@ -2103,7 +2228,7 @@ async function runTransientScene(page, vp, mode, scene, whitelist) {
   } else {
     ((audited.res && audited.res.issues) || []).forEach((it) => issues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3], rect: null }));
     const m = audited.res.meta || {};
-    console.log('AIM_TRANSIENT', vp.id, mode, JSON.stringify({ seed: usedSeed, lines: m.transientLines, topbarHits: m.transientTopbarHits, sample: m.transientTopbarSample, texts: (m.topbarTexts || []).map((t) => t.text), stats: m.stats && { drawn: m.stats.drawn, fallback: m.stats.fallback, ends: m.stats.ends } }));
+    console.log('AIM_TRANSIENT', vp.id, mode, JSON.stringify({ seed: usedSeed, lines: m.transientLines, topbarHits: m.transientTopbarHits, sample: m.transientTopbarSample, texts: (m.topbarTexts || []).map((t) => t.text), stats: m.stats && { drawn: m.stats.drawn, skippedNear: m.stats.skippedNear } }));
   }
   return { issues, beadAudit: [], idle: { idle: true, residue: [] } };
 }
@@ -2453,6 +2578,7 @@ async function runScene(page, vp, mode, scene, whitelist) {
       console.log('JUDGE_GEO', vp.id, mode, JSON.stringify({
         card: judgeMeasured.geo.card, meta: judgeMeasured.geo.meta,
         topRow: judgeMeasured.geo.topRowNames, human: judgeMeasured.geo.human,
+        stamp: judgeMeasured.geo.judgeStamp, nameText: judgeMeasured.geo.judgeNameText, name: judgeMeasured.geo.judgeNameTextValue,
       }));
     }
   }
@@ -2467,6 +2593,7 @@ async function runScene(page, vp, mode, scene, whitelist) {
   await sleep(80);
   const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
   found.idle = idle;
+  if (found.railAudit) console.log('V2_RAIL', vp.id, mode, scene, JSON.stringify(found.railAudit));
   if (skillMoreAudit) {
     if (skillMoreAudit.issues && skillMoreAudit.issues.length) found.issues = found.issues.concat(skillMoreAudit.issues);
     found.skillMore = skillMoreAudit.metrics;
@@ -2547,7 +2674,29 @@ function measureJudgeGeometry() {
     const name = s.el.querySelector('.seat-name');
     if (visible(name)) names.push({ seat: s.seat, rect: rect(name) });
   });
-  const geo = { overlay: o, card: cr, meta: mr, human: hr, topRowSeats: topRow.map((s) => s.seat), topRowNames: names, size: [innerWidth, innerHeight] };
+  /* 复核9 V4：「判定」标签矩形不得与底部居中的牌名文字矩形相交。
+     牌名用 Range 紧框（文字本身），不用 .judge-name 的 padding/渐变背景盒，
+     否则标签贴到渐变色也会误报；对照组 --v4-control 把标签放回 left:6/bottom:6。 */
+  const stamp = document.querySelector('#judge-card .judge-stamp');
+  const jname = document.getElementById('judge-name');
+  const tightTextRect = (el) => {
+    if (!el) return null;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rs = Array.from(range.getClientRects()).filter((r) => r.width > 0.5 && r.height > 0.5);
+    if (!rs.length) return null;
+    const l = Math.min.apply(null, rs.map((r) => r.left)), t = Math.min.apply(null, rs.map((r) => r.top));
+    const rr = Math.max.apply(null, rs.map((r) => r.right)), b = Math.max.apply(null, rs.map((r) => r.bottom));
+    return { left: +l.toFixed(1), top: +t.toFixed(1), right: +rr.toFixed(1), bottom: +b.toFixed(1), width: +(rr - l).toFixed(1), height: +(b - t).toFixed(1) };
+  };
+  const stampR = stamp ? rect(stamp) : null;
+  const nameTextR = tightTextRect(jname);
+  const nameBoxR = jname ? rect(jname) : null;
+  const geo = { overlay: o, card: cr, meta: mr, human: hr, topRowSeats: topRow.map((s) => s.seat), topRowNames: names, judgeStamp: stampR, judgeNameText: nameTextR, judgeNameBox: nameBoxR, judgeNameTextValue: jname ? String(jname.textContent || '').trim() : '', size: [innerWidth, innerHeight] };
+  if (stampR && nameTextR && intersects(stampR, nameTextR)) {
+    issues.push({ level: 'P1', type: '判定标签压牌名文字', selector: '#judge-card .judge-stamp',
+      measure: 'stamp=' + fmt(stampR) + ' | nameText=' + fmt(nameTextR) + ' | name="' + String(jname.textContent || '').trim() + '"', rect: stampR });
+  }
 
   names.forEach((n) => {
     if (intersects(cr, n.rect)) {
@@ -3848,7 +3997,42 @@ function auditPage(opts) {
       }
     }
   }
-  return { issues, beadAudit };
+  /* ---------- 复核9 V2：座位外挂装备栏必须完整落在牌桌内 ----------
+     792 档修复：eq-right 栏右移（left:calc(100%+9px)）+ top:4px，不再被身份珠下推，
+     4 行 59px 仍留在桌底之上。断言两个口径：
+       1) 栏矩形完整落在 #table 内（四边各留 0.5px 容差）；
+       2) 不与 #human-panel 相交（玩家区上沿就是桌底可视边界）。
+     对照组 --v2-control 注入旧 left/top（见 controlCss()），792 必须报 P1。 */
+  let railAudit = null;
+  {
+    const table = document.getElementById('table');
+    const panel = document.getElementById('human-panel');
+    if (table) {
+      const tr = rect(table);
+      const pr = panel && visible(panel) ? rect(panel) : null;
+      const tol = 0.5;
+      const rails = Array.from(document.querySelectorAll('#seats .seat .seat-equip-list')).filter(visible);
+      const bad = [];
+      const fmtr = (r) => '[' + [r.left, r.top, r.right, r.bottom].map((v) => v.toFixed(1)).join(',') + ']';
+      rails.forEach((rail) => {
+        const rr = rect(rail);
+        const seat = rail.closest('.seat');
+        const sid = seat ? (seat.dataset.seat || '?') : '?';
+        if (rr.left < tr.left - tol || rr.right > tr.right + tol || rr.top < tr.top - tol || rr.bottom > tr.bottom + tol) {
+          bad.push({ seat: sid, why: 'out-of-table', rail: fmtr(rr), table: fmtr(tr) });
+          add('P1', '座位外挂装备栏超出牌桌', '#seats .seat[data-seat="' + sid + '"] .seat-equip-list',
+            'rail=' + fmtr(rr) + ' table=' + fmtr(tr));
+        }
+        if (pr && intersects(rr, pr)) {
+          bad.push({ seat: sid, why: 'human-panel', rail: fmtr(rr), human: fmtr(pr) });
+          add('P1', '座位外挂装备栏压玩家区', '#seats .seat[data-seat="' + sid + '"] .seat-equip-list',
+            'rail=' + fmtr(rr) + ' human=' + fmtr(pr));
+        }
+      });
+      railAudit = { rails: rails.length, bad: bad.length, sample: bad.slice(0, 4) };
+    }
+  }
+  return { issues, beadAudit, railAudit };
 }
 
 main().catch(async e => { console.error('FATAL', e && e.stack || e); process.exit(2); });
