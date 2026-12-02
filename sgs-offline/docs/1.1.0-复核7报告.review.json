@@ -2,9 +2,9 @@
  "round": "复核7",
  "branch": "fix/1.1.0-finish1",
  "base": "91028ea",
- "head": "722cf7b",
+ "head": "ce00ddb",
  "pushed": {
-  "remote_head": "722cf7b",
+  "remote_head": "ce00ddb",
   "ahead_after_push": 0,
   "force": false
  },
