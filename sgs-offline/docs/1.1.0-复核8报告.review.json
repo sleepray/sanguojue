@@ -3,10 +3,12 @@
  "branch": "fix/1.1.0-finish1",
  "base": "f8fc657",
  "head": "3779ae1",
+ "head_note": "head 是复核8 报告与 review.json 所在 commit，经 git log 核对为 3779ae15d958bd2d43b11cc9f020fef23a1a39f6（短哈希 3779ae1，只新增这两份文档），不是远端 HEAD；远端 HEAD 见 pushed.remote_head。",
  "pushed": {
-  "remote_head": "80b7f93",
+  "remote_head": "1d1179a",
   "ahead_after_push": 0,
-  "force": false
+  "force": false,
+  "note": "复核8 报告（3779ae1）推送后另有元数据 commit：80b7f93 记录报告哈希、436dcbb 记录推送 head、1d1179a finalize status lines；最终远端 HEAD 为 1d1179a（git rev-parse --short origin/fix/1.1.0-finish1 实测），复核8 报告的 remote_head 原写 80b7f93 已过时。"
  },
  "items": [
   {
@@ -33,7 +35,7 @@
   {
    "id": "X2",
    "title": "Z2 的「换另一侧/上沿」分支一次都没被触发过",
-   "status": "done",
+   "status": "partial",
    "commits": [
     "79fd23f",
     "0d15470"
@@ -45,8 +47,9 @@
     "docs/1.1.0-设计决策记录.md"
    ],
    "deviations": [
-    "上沿分支仍未正向触发：目标序号骑边上沿占据该落点，只能证明结构原因",
-    "APK 998×448 同一四标签夹具走 ray（近侧），未走另一侧；另一侧正向证据只有 web 792×323",
+    "上沿分支未触发（无正向证据）：目标座位骑边上沿的目标序号占据该落点，本轮只能证明结构原因，不能算已修复",
+    "915×412、997×448 与 APK 998×448 实测均走 ray（近侧），未走另一侧；另一侧的正向证据只有 web 792×323 一档",
+    "APK 图 r8_apk_x2_switch.png 实际是近侧，不是换边：它只证明四个装备标签文字未被压，不能作为换边分支的正向证据；图保留不删，仅注明",
     "侧沿新增 0.78h/0.22h 落点与绕行控制点（bend=999）属 UI 瞄准几何改动"
    ],
    "md_section": "三、X2 换边/上沿分支的行为级触发"
@@ -802,7 +805,7 @@
   {
    "path": "out/ui/b10b/r8_apk_x2_switch.png",
    "item": "APK v24",
-   "expect": "APK v24 实机 5p 四标签目标瞄准线：四个装备标签文字取色无橙色线色（0 像素）；实际候选 ray（近侧）",
+   "expect": "APK v24 实机 5p 四标签目标瞄准线：四个装备标签文字取色无橙色线色（0 像素）；实际候选 ray（近侧），不是换边。图保留不删，仅注明内容为近侧",
    "viewport": "998×448 DPR3",
    "source": "apk"
   },
@@ -1014,8 +1017,9 @@
  "emulator_closed": true,
  "unfinished": [
   "X1 的 5p 1280×800 未复现顶栏压字，只能作为对照",
-  "X2「上沿」分支仍未构造出正向触发；APK 998×448 同夹具走 ray 未走另一侧",
-  "本轮未跑平衡 1000 局与 ai_vision_check（未改 js/game.js 规则逻辑、js/ai.js 与平衡参数）"
+  "X2「上沿」分支仍未构造出正向触发；APK 998×448 同夹具走 ray 未走另一侧，APK 图 r8_apk_x2_switch.png 实际是近侧（X2 仅 partial）",
+  "本轮未跑平衡 1000 局与 ai_vision_check（未改 js/game.js 规则逻辑、js/ai.js 与平衡参数）",
+  "js/ai.js:2317 的 chooseCardFrom（js/ai.js:2292 定义）在 5p 平衡测试中约 1% 的对局崩溃，是既有问题，复核8 未修"
  ],
  "need_user_decision": [
   "5p 双将内奸胜率：复核7 12.7% vs 平衡第三轮 7.8%，是否调复核4 B9 内奸 AI",
