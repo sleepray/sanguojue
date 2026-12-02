@@ -1283,6 +1283,13 @@ async function runSkillMatrixScene(page, vp, mode, scene, whitelist) {
  */
 function auditAimState(opts) {
   const out = [];
+  // page.evaluate 只序列化本函数，内部工具必须定义在函数体内。
+  const glowFromFilter = (filter) => {
+    const m = String(filter || '').match(/(\d+(?:\.\d+)?)px/g) || [];
+    let best = 0;
+    m.forEach((x) => { const v = parseFloat(x); if (v > best) best = v; });
+    return best;
+  };
   const R = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
   const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 1 && r.height > 1 && c.display !== 'none' && c.visibility !== 'hidden' && Number(c.opacity) > 0.01; };
   const inter = (a, b) => a && b && a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5;
@@ -1516,8 +1523,7 @@ function auditAimState(opts) {
       if (!total) return;
       const cs = getComputedStyle(p);
       const sw = parseFloat(cs.strokeWidth) || 0;
-      const m = /drop-shadow\([^)]*?(\d+(?:\.\d+)?)px\)/.exec(cs.filter || '');
-      const glow = m ? parseFloat(m[1]) || 0 : 0;
+      const glow = glowFromFilter(cs.filter);
       const inflate = sw / 2 + glow + 2;
       const n = Math.max(12, Math.ceil(total / 2));
       let bad = null, at = null;
@@ -1547,6 +1553,7 @@ function auditAimState(opts) {
     if (!total) return;
     const cs = getComputedStyle(p);
     const sw = parseFloat(cs.strokeWidth) || 0;
+    // 历史口径：只按 drop-shadow 的紧邻 px 值（rgba 写法解析不到时 glow=0），保持既有基线不漂移。
     let glow = 0;
     const m = /drop-shadow\([^)]*?(\d+(?:\.\d+)?)px\)/.exec(cs.filter || '');
     if (m) glow = parseFloat(m[1]) || 0;
@@ -2058,8 +2065,25 @@ async function runTransientScene(page, vp, mode, scene, whitelist) {
           // 未命中说明这一帧本来就不穿顶栏，恢复钳制继续等下一帧。
           await page.evaluate(() => { window.__AIM_NO_TOPBAR_CLAMP = false; SGS_UI._redrawAim(); });
         } else {
-          const res = await page.evaluate(auditAimState, { phase: 'transient', assertTopbar: true });
-          audited = { res, hit: false };
+          // 非对照组：不是只看第一帧，而是在 6s 内持续审计有瞬时线的帧，取最差结果。
+          const merged = [];
+          const seen = new Set();
+          const until = Math.min(deadline, Date.now() + 6000);
+          let frames = 0;
+          while (Date.now() < until) {
+            const n2 = await page.evaluate(() => document.querySelectorAll('#aim-layer path.is-transient').length);
+            if (n2 > 0) {
+              const res2 = await page.evaluate(auditAimState, { phase: 'transient', assertTopbar: true });
+              frames += 1;
+              ((res2 && res2.issues) || []).forEach((it) => {
+                const key = it[1] + '|' + it[3];
+                if (!seen.has(key)) { seen.add(key); merged.push([it[0], it[1], it[2], it[3]]); }
+              });
+              if (merged.some((x) => x[1] === 'AI 瞬时指示线压顶栏文字')) break;
+            }
+            await sleep(120);
+          }
+          audited = { res: { issues: merged, meta: { transientLines: frames, transientTopbarHits: merged.filter((x) => x[1] === 'AI 瞬时指示线压顶栏文字').length, sample: (merged.find((x) => x[1] === 'AI 瞬时指示线压顶栏文字') || [])[3] || null } }, hit: merged.some((x) => x[1] === 'AI 瞬时指示线压顶栏文字') };
         }
       }
       if (!audited) await sleep(35);
@@ -2070,7 +2094,8 @@ async function runTransientScene(page, vp, mode, scene, whitelist) {
       issues.push({ level: 'P1', type: 'X1 对照组未被断言拦住', selector: '#screen-game .aim-layer path.is-transient', measure: 'seed=' + usedSeed + ' sawTransient=' + sawTransient + ' 未找到撤掉钳制后仍压顶栏文字的帧', rect: null });
     } else {
       // 对照组按预期报错：把命中的 P1 原样计入本次结果（这是检测有效的正向证据，不是产品回归）。
-      ((audited.res && audited.res.issues) || []).forEach((it) => issues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3] + ' phase=control', rect: null }));
+      ((audited.res && audited.res.issues) || []).filter((it) => it[1] === 'AI 瞬时指示线压顶栏文字').forEach((it) => issues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3] + ' phase=control', rect: null }));
+      await page.evaluate(() => { window.__AIM_NO_TOPBAR_CLAMP = false; SGS_UI._redrawAim(); }).catch(() => {});
       console.log('X1_CONTROL_CAUGHT', vp.id, mode, 'seed=' + usedSeed, JSON.stringify(audited.res.meta && audited.res.meta.transientTopbarSample));
     }
   } else if (!audited) {

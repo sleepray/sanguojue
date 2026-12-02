@@ -590,13 +590,15 @@ function archiveFailShots() {
     let last = null;
     while (Date.now() < end) {
       last = await cdp.eval(() => {
+        const scr = document.getElementById('screen-result');
         const wr = document.querySelector('#screen-result .result-wrap');
-        if (!wr) return { ok: false, why: 'no-result-wrap' };
+        if (!wr || !scr || !scr.classList.contains('is-active')) return { ok: false, why: 'result-screen-not-active' };
+        const rect = wr.getBoundingClientRect();
         const cs = getComputedStyle(wr);
         const anims = wr.getAnimations ? wr.getAnimations() : [];
         const running = anims.filter((a) => a.playState === 'running').length;
         const op = Number(cs.opacity);
-        return { ok: op >= 0.995 && running === 0, opacity: op, running: running };
+        return { ok: op >= 0.995 && running === 0 && rect.width > 1 && rect.height > 1, opacity: op, running: running, w: rect.width, h: rect.height };
       });
       if (last && last.ok) return last;
       await sleep(60);
@@ -5279,18 +5281,24 @@ function archiveFailShots() {
       for (const ss of all.seats) {
         const sel = ss.seat === all.humanSeat ? '#me-portrait' : '#seats .seat[data-seat="' + ss.seat + '"]';
         // 详情入口可能在座位重绘/淡入期间短暂不可见：显式重试，避免 null.x。
-        let pt = null;
-        for (let k = 0; k < 10 && !pt; k++) { pt = await cdp.point(sel); if (!pt) await sleep(200); }
-        if (!pt) throw new Error('座位详情目标不可见/不可点：' + sel);
-        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
-        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1 });
-        await sleep(700);
-        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', buttons: 0, clickCount: 1 });
-        await sleep(200);
-        const dd = await cdp.eval(() => {
-          const root = document.querySelector('.general-info-modal');
-          return { open: !!root, stats: root ? (root.querySelector('.gi-stats') || {}).innerText || '' : '', count: document.querySelectorAll('.gi-skill').length };
-        });
+        // 上一座位的详情若未关干净，pointerdown 会被 generalInfoOpen 直接吞掉；每座位最多重试 2 次。
+        let dd = null;
+        for (let attempt = 0; attempt < 2 && !(dd && dd.open); attempt++) {
+          await cdp.eval(() => { const b = document.querySelector('[data-gi-close]'); if (b) b.click(); });
+          await sleep(180);
+          let pt = null;
+          for (let k = 0; k < 10 && !pt; k++) { pt = await cdp.point(sel); if (!pt) await sleep(200); }
+          if (!pt) throw new Error('座位详情目标不可见/不可点：' + sel);
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1 });
+          await sleep(700);
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', buttons: 0, clickCount: 1 });
+          await sleep(260);
+          dd = await cdp.eval(() => {
+            const root = document.querySelector('.general-info-modal');
+            return { open: !!root, stats: root ? (root.querySelector('.gi-stats') || {}).innerText || '' : '', count: document.querySelectorAll('.gi-skill').length };
+          });
+        }
         assert(dd.open, 'seat' + ss.seat + ' 详情未打开');
         assert(new RegExp('势力\\s*' + ss.kingdom).test(dd.stats), 'seat' + ss.seat + ' 详情势力≠主将势力 ' + ss.kingdom + '：' + dd.stats);
         const fm = dd.stats.match(/体力\s*(\d+)\s*\/\s*(\d+)\s*（\s*(\d+)\s*\+\s*(\d+)\s*[−-]\s*3\s*(?:\+1)?\s*=\s*(\d+)\s*）/);

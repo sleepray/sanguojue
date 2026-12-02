@@ -1842,7 +1842,7 @@
         if (sourceSeat != null && targetSeat != null && sourceSeat !== targetSeat) {
           const now = Date.now();
           transientAim = transientAim.filter(function (a) { return a.until > now; });
-          transientAim.push({ from: sourceSeat, to: targetSeat, until: now + 1200 });
+          transientAim.push({ from: sourceSeat, to: targetSeat, until: now + (Number(global.__AIM_TRANSIENT_MS) || 1200) });
           drawAim();
           if (flashAimTimer) clearTimeout(flashAimTimer);
           flashAimTimer = setTimeout(function () { flashAimTimer = 0; drawAim(); }, 1250);
@@ -2668,36 +2668,40 @@
   // 只有控制点能把它抬进顶栏；这里按「顶栏下沿 / 顶栏文字下沿 + 线膨胀 + 2px」求出弧顶下限，
   // 反解控制点 y，把弧压平到下限以下。只改曲线几何，不新建组件、不调层级。
   // 对照组：window.__AIM_NO_TOPBAR_CLAMP = true 时退回复核7 行为。
+  // 每次 drawAim 只量一次顶栏/文字几何（此前在候选最内层循环里反复读 DOM，手机上会掉帧）。
+  let aimTopbarMeasure = { seq: -1, lrTop: 0, barBottom: 0, textBottom: 0 };
   function aimTopbarGuard(cls) {
     if (global.__AIM_NO_TOPBAR_CLAMP) return 0;
-    const tb = document.querySelector('#screen-game .topbar');
-    if (!tb || !els.aim) return 0;
-    const tr = tb.getBoundingClientRect();
-    if (!(tr.height > 1)) return 0;
-    const lr = els.aim.getBoundingClientRect();
-    let textBottom = 0;
-    Array.prototype.forEach.call(tb.querySelectorAll('.tb-phase,.tb-prompt,.tb-count,.tb-item'), function (el) {
-      const r = el.getBoundingClientRect();
-      if (r.width > 1 && r.height > 1 && r.bottom > textBottom) textBottom = r.bottom;
-    });
-    const limit = Math.max(tr.bottom + 2, textBottom + aimInflatePx(cls) + 2) - lr.top;
+    if (!els.aim) return 0;
+    if (aimTopbarMeasure.seq !== aimDrawSeq) {
+      const tb = document.querySelector('#screen-game .topbar');
+      const tr = tb ? tb.getBoundingClientRect() : null;
+      const lr = els.aim.getBoundingClientRect();
+      let textBottom = 0;
+      if (tb) {
+        Array.prototype.forEach.call(tb.querySelectorAll('.tb-phase,.tb-prompt,.tb-count,.tb-item'), function (el) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 1 && r.height > 1 && r.bottom > textBottom) textBottom = r.bottom;
+        });
+      }
+      aimTopbarMeasure = { seq: aimDrawSeq, lrTop: lr.top, barBottom: tr && tr.height > 1 ? tr.bottom : 0, textBottom: textBottom };
+    }
+    if (!(aimTopbarMeasure.barBottom > 0)) return 0;
+    const limit = Math.max(aimTopbarMeasure.barBottom + 2, aimTopbarMeasure.textBottom + aimInflatePx(cls) + 2) - aimTopbarMeasure.lrTop;
     return Math.max(0, limit);
   }
   function aimClampCurveBelowTopbar(q, cls) {
     const minY = aimTopbarGuard(cls);
     if (!(minY > 0)) return q;
     const y0 = q.p0[1], y1 = q.p1[1], cy = q.c[1];
-    // 两端本身已在顶栏内/上沿以上时无法只靠控制点修正，保持原曲线交给避让断言处理。
-    if (y0 < minY || y1 < minY) return q;
-    // 只有控制点比两端更高（y 更小）才会向上鼓；否则曲线最低点就是端点，天然安全。
-    if (!(cy < Math.min(y0, y1))) return q;
-    const denom = y0 + y1 - 2 * cy;
-    if (!(denom > 1e-6)) return q;
-    const min = (y0 * y1 - cy * cy) / denom;
-    if (min >= minY - 0.01) return q;
-    // 反解：min = m 时 cy = m ± sqrt((y0-m)(y1-m))；取更小的控制点 y（弧顶正好压到 m）。
-    const d = Math.sqrt(Math.max(0, (y0 - minY) * (y1 - minY)));
-    return { p0: q.p0, c: [q.c[0], minY - d], p1: q.p1, dist: q.dist };
+    // 用「弧顶下限与两端最小值」的较小者求控制点，端点落在下限附近时公式连续，
+    // 不会在 y1 跨越 minY 时让控制点跳变（避免箭头尖回投震荡）。
+    const m = Math.min(minY, y0, y1);
+    if (!(cy < m)) return q;
+    const d = Math.sqrt(Math.max(0, y0 - m) * Math.max(0, y1 - m));
+    const cy2 = m - d;
+    if (cy >= cy2) return q;
+    return { p0: q.p0, c: [q.c[0], cy2], p1: q.p1, dist: q.dist };
   }
 
   // 尝试一条线：直的先，再左右加弧；返回 {curve,soft} / {near} / null（两侧都不行）。
@@ -2858,7 +2862,7 @@
     transientAim = transientAim.filter(function (a) { return a.until > now; });
     toSeats.forEach(function (to) {
       if (to == null || to === fromSeat) return;
-      transientAim.push({ from: fromSeat, to: to, until: now + 900 });
+      transientAim.push({ from: fromSeat, to: to, until: now + (Number(global.__AIM_TRANSIENT_MS) || 900) });
     });
     drawAim();
     if (flashAimTimer) clearTimeout(flashAimTimer);
@@ -2884,6 +2888,7 @@
     const req = pending && pending.req;
     const active = req && req.type === 'play' && sel.action && actionHasTargets(sel.action);
     if ((!active && !trans.length) || !game || screen !== 'game' || (els.modalRoot && els.modalRoot.children.length)) {
+      aimStatReset();
       if (els.aim.childNodes.length) els.aim.innerHTML = '';
       if (els.dragon && els.dragon.childNodes.length) els.dragon.innerHTML = '';
       return;
@@ -4359,8 +4364,8 @@
     if (t.kind === 'card' && t.as === 'jiedao' && t.secondStage === 'jiedao' && sel.targets.length === 2) {
       const now = Date.now();
       transientAim = transientAim.filter(function (a) { return a.until > now; });
-      transientAim.push({ from: humanSeat, to: sel.targets[0], until: now + 1500 });
-      transientAim.push({ from: sel.targets[0], to: sel.targets[1], until: now + 1500 });
+      transientAim.push({ from: humanSeat, to: sel.targets[0], until: now + (Number(global.__AIM_TRANSIENT_MS) || 1500) });
+      transientAim.push({ from: sel.targets[0], to: sel.targets[1], until: now + (Number(global.__AIM_TRANSIENT_MS) || 1500) });
       drawAim();
       if (flashAimTimer) clearTimeout(flashAimTimer);
       flashAimTimer = setTimeout(function () { flashAimTimer = 0; drawAim(); }, 1550);

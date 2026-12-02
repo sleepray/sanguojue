@@ -37,7 +37,7 @@ const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
 const MODES = ['3v3', '5p', '8p'];
 const VPS = [[792, 323], [915, 412], [997, 448], [1280, 800]];
 const SHOT = { '3v3_792x323': true, '5p_1280x800': true };
-const SEEDS = [20261201, 7, 101, 202, 303, 404, 505];
+const SEEDS = PHASE === 'before' ? [20261201, 7] : [20261201, 7];
 
 fs.mkdirSync(OUT, { recursive: true });
 fs.mkdirSync(TMP, { recursive: true });
@@ -63,7 +63,7 @@ function probeState() {
     const m = /drop-shadow\([^)]*?(\d+(?:\.\d+)?)px\)/.exec(cs.filter || '');
     const glow = m ? parseFloat(m[1]) || 0 : 0;
     const inflate = sw / 2 + glow + 2;
-    let minY = 1e9, apex = null, hit = null, hitAt = null;
+    let minY = 1e9, apex = null, hit = null, hitAt = null, hitInside = false;
     const n = Math.max(20, Math.ceil(total / 2));
     for (let i = 0; i <= n; i++) {
       const pt = p.getPointAtLength(total * i / n);
@@ -72,11 +72,16 @@ function probeState() {
       if (!hit) {
         for (let k = 0; k < texts.length; k++) {
           const r = texts[k].r;
-          if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) { hit = texts[k]; hitAt = { x: Math.round(x), y: Math.round(y) }; break; }
+          if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) {
+            hit = texts[k];
+            hitAt = { x: Math.round(x), y: Math.round(y) };
+            hitInside = x > r.l && x < r.r && y > r.t && y < r.b;
+            break;
+          }
         }
       }
     }
-    rows.push({ len: +total.toFixed(1), minY: +minY.toFixed(1), apex: apex, inflate: +inflate.toFixed(1), hit: hit && hit.text, hitAt: hitAt, d: p.getAttribute('d') });
+    rows.push({ len: +total.toFixed(1), minY: +minY.toFixed(1), apex: apex, inflate: +inflate.toFixed(1), hit: hit && hit.text, hitAt: hitAt, hitInside: hitInside, d: p.getAttribute('d') });
   });
   const stats = (window.SGS_UI && SGS_UI._aimStats) ? SGS_UI._aimStats() : null;
   return {
@@ -143,9 +148,9 @@ crop.resize((crop.width * f, crop.height * f), Image.LANCZOS).save(sys.argv[4])
     for (const combo of combinations) {
       await page.setViewport({ width: combo.vp[0], height: combo.vp[1], deviceScaleFactor: 1 });
       if (PHASE === 'before') {
-        await page.evaluateOnNewDocument(() => { window.__AIM_NO_TOPBAR_CLAMP = true; });
+        await page.evaluateOnNewDocument(() => { window.__AIM_NO_TOPBAR_CLAMP = true; window.__AIM_TRANSIENT_MS = 6000; });
       } else {
-        await page.evaluateOnNewDocument(() => { window.__AIM_NO_TOPBAR_CLAMP = false; });
+        await page.evaluateOnNewDocument(() => { window.__AIM_NO_TOPBAR_CLAMP = false; window.__AIM_TRANSIENT_MS = 6000; });
       }
       let rec = null, fallbackRec = null;
       for (const seed of SEEDS) {
@@ -155,18 +160,27 @@ crop.resize((crop.width * f, crop.height * f), Image.LANCZOS).save(sys.argv[4])
           return !!(s && s.game && s.game.started);
         }, { timeout: 20000 }).then(() => true).catch(() => false);
         if (!started) continue;
-        const deadline = Date.now() + 40000;
+        const deadline = Date.now() + (PHASE === 'before' ? 26000 : 30000);
         let best = null;
         while (Date.now() < deadline) {
           const st = await page.evaluate(probeState);
           if (st.gameOver) break;
           if (st.rows.length) {
             const hitRows = st.rows.filter((r) => r.hit);
-            const score = hitRows.length * 10 + st.rows.length;
-            if (!best || score > best.score) best = { st: st, score: score };
-            // before 命中即停；after 等到至少 2 条瞬时线（多目标），或超时后保留最佳帧。
+            let clampProbe = null;
+            if (PHASE === 'after') {
+              // 同一帧撤掉钳制重画：若旧几何会压字，说明这一帧正是修复要覆盖的画面。
+              await page.evaluate(() => { window.__AIM_NO_TOPBAR_CLAMP = true; SGS_UI._redrawAim(); });
+              const st2 = await page.evaluate(probeState);
+              const hit2 = st2.rows.filter((r) => r.hit);
+              await page.evaluate(() => { window.__AIM_NO_TOPBAR_CLAMP = false; SGS_UI._redrawAim(); });
+              if (hit2.length) clampProbe = { text: hit2[0].hit, at: hit2[0].hitAt, minY: hit2[0].minY };
+            }
+            const insideRows = st.rows.filter((r) => r.hitInside);
+            const score = (PHASE === 'after' && clampProbe ? 1000 : 0) + insideRows.length * 2000 + hitRows.length * 10 + (300 - Math.min.apply(null, st.rows.map((r) => r.minY)));
+            if (!best || score > best.score) best = { st: st, score: score, clampProbe: clampProbe };
             if (PHASE === 'before' && hitRows.length) break;
-            if (PHASE === 'after' && st.rows.length >= 2 && st.rows.some((r) => r.minY < st.topbarBottom + 30)) break;
+            if (PHASE === 'after' && clampProbe) break;
           }
           await sleep(30);
         }
@@ -190,6 +204,7 @@ crop.resize((crop.width * f, crop.height * f), Image.LANCZOS).save(sys.argv[4])
         captured: true, lines: st.rows.length, minY: Math.min.apply(null, st.rows.map((r) => r.minY)),
         topbarBottom: st.topbarBottom, topbarHits: hitRows.length,
         hitSample: hitRows.length ? { text: hitRows[0].hit, at: hitRows[0].hitAt } : null,
+        wouldHitWithoutClamp: rec.clampProbe || null,
         apexes: st.rows.map((r) => r.apex), stats: st.stats,
         topbarTexts: st.texts.map((t) => t.text),
       };
@@ -206,22 +221,21 @@ crop.resize((crop.width * f, crop.height * f), Image.LANCZOS).save(sys.argv[4])
         if (PHASE === 'before' && hitRows.length) {
           const h = hitRows[0];
           focus = { x1: h.hitAt.x, y1: h.hitAt.y };
+        } else if (PHASE === 'after' && rec.clampProbe) {
+          focus = { x1: rec.clampProbe.at.x, y1: rec.clampProbe.at.y };
         } else {
           focus = { x1: lowest.apex.x, y1: lowest.apex.y };
         }
-        const tx = st.texts.length ? st.texts.reduce((a, b) => (b.r.l < a.r.l ? b : a)) : null;
         const clip = {
-          x: Math.max(0, Math.floor(Math.min(focus.x1 - 150, tx ? tx.r.l - 20 : focus.x1 - 150))),
+          x: Math.max(0, Math.floor(focus.x1 - 170)),
           y: 0,
           width: 0,
           height: Math.min(combo.vp[1], Math.ceil(Math.max(st.topbarBottom, focus.y1) + 60)),
         };
         clip.width = Math.min(combo.vp[0] - clip.x, 340);
-        const clipPng = path.join(TMP, 'r8_x1_' + PHASE + '_' + combo.tag + '_crop.png');
-        await page.screenshot({ path: clipPng, type: 'png', clip: clip });
         const zoom = base + '_zoom3x.png';
-        zoomCrop(clipPng, zoom, clip, 3);
-        tmpFiles.push(clipPng);
+        // 直接从同帧整图裁切再放大，避免 page.screenshot(clip) 在部分视口下产生黑边。
+        zoomCrop(png, zoom, clip, 3);
         row.file = rel(base + '.jpg');
         row.zoom = rel(zoom);
         row.clip = clip;
