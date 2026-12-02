@@ -4516,9 +4516,16 @@ function lastRescueSave(g) {
   }
 
   // T274 不足一批/非人类：标准包 8p 失败且不改状态；AI 不得换
+  // 复核7 Z1 后标准包 8p 每人只有 2 张、池里仍有余量，正常是可换的；
+  // 这里让其他玩家把剩余池全部占住（测试夹具），构造真正的「没有更多」分支。
   {
     const g = draftGame({ mode: '8p', seed: 20261119, packs: ['标准'] });
     const p = g.players[0], before = idsOf(p.candidates);
+    {
+      const mine = new Set(p.candidates.map((x) => x.id));
+      const rest = g.candidatePool().filter((x) => !mine.has(x.id));
+      for (const q of g.players.slice(1)) q.candidates = rest.slice();
+    }
     const can = g.canSwapCandidates(p);
     const r = g.swapCandidates(p);
     const unchanged = before.join(',') === idsOf(p.candidates).join(',');

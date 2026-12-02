@@ -209,65 +209,127 @@
       return this.dualFilterPool(pool);
     }
 
-    // 候选数：默认按池子均分，牌池不足时自动降档。
+    // 身份局主公候选：全部主公技武将 + 恰好 2 名随机非主公武将（按人物去重）。
+    // 返回候选数量口径与 setup 一致；菜单预览只关心数量，不消耗随机数。
+    draftLordInfo(pool) {
+      const unique = this.dedupeByPerson(Array.isArray(pool) ? pool : []);
+      const lordBase = unique.filter((g) => this.hasLordSkill(g));
+      const nonLord = unique.filter((g) => !this.hasLordSkill(g));
+      return { unique: unique, lordBase: lordBase, nonLord: nonLord, extraCount: Math.min(2, nonLord.length) };
+    }
+    draftLordCandidateCount(pool) {
+      const info = this.draftLordInfo(pool);
+      return Math.min(info.unique.length, info.lordBase.length + info.extraCount);
+    }
+
+    // 候选数：牌池不足时自动降档，保证「所有人当前候选并集 ≤ 牌池」，互不重复。
     // 双将所有模式统一 5 选 2（用户 2026-12-01 决定，撤回 5p/8p 的 6 选 2）。
-    // 身份局主公候选本就是「全部主公技武将 + 2 名陪选」，第二步副将候选数与其他角色一致。
-    draftPerFor(poolSize) {
+    // 身份局双将有两批候选：主公第一步 + 主公第二步（副将），第二步候选数与其他角色一致，
+    // 因此分母是 n（n-1 名其他角色 + 主公第二步）；单将身份局没有第二步，分母是 n-1。
+    // 公式：per = min(5, floor((去重将池 - 主公候选) / 候选批次数))，最低 1。
+    draftPerFor(pool) {
+      const isArray = Array.isArray(pool);
+      const unique = isArray ? this.dedupeByPerson(pool) : null;
+      const size = isArray ? unique.length : Math.max(0, Number(pool) || 0);
       const def = this.modeDef;
       const n = def.roles.length;
-      let per = Math.min(5, Math.max(1, Math.floor(poolSize / n)));
-      if (this.mode === '1v1') per = Math.min(4, per);
+      const identity = this.mode === '5p' || this.mode === '8p';
+      let per = Math.min(5, Math.max(1, Math.floor(size / n)));
+      if (this.mode === '1v1' && !this.dualMode) per = Math.min(4, per);
       if (def.team) per = 3;
       if (def.ddz) per = 3;
-      if (this.dualMode) {
-        const identity = this.mode === '5p' || this.mode === '8p';
-        if (identity) per = Math.min(5, per + 1);
-        else per = 5;
+      // 双将默认 5；独立将池只有标准包时 3v3（25/6）也必须降档，避免后置座位没有候选。
+      if (this.dualMode) per = Math.min(5, Math.max(1, Math.floor(size / n)));
+      if (identity) {
+        const lordCount = isArray ? this.draftLordCandidateCount(unique) : 0;
+        const batches = this.dualMode ? n : (n - 1);
+        per = Math.min(per, Math.floor((size - lordCount) / Math.max(1, batches)));
       }
       return Math.max(1, per);
     }
 
     // 菜单预览：不启动牌局，只按当前设置算实际候选数。
     previewDraftPer() {
-      return this.draftPerFor(this.draftPool().length);
+      return this.draftPerFor(this.draftPool());
     }
 
     setup() {
       const def = this.modeDef;
       const n = def.roles.length;
       const roles = this.mode === 'ddz' ? ['farmer', 'farmer', 'farmer'] : ((this.mode === '1v1' || def.team) ? def.roles.slice() : this.shuffle(def.roles.slice()));
-      // 武将池：按模式/双将规则决定候选数（互不重复）
+      // 武将池：先按人物去重，再按「互不重复」的连续切片发放（同一人物不会同时出现在两份候选里）。
       this._isIdentityDraft = this.mode === '5p' || this.mode === '8p';
-      const pool = this.shuffle(this.draftPool());
-      const per = this.draftPerFor(pool.length);
+      const unique = this.dedupeByPerson(this.shuffle(this.draftPool()));
+      const per = this.draftPerFor(unique);
       this._draftPer = per;
       this._lordCandidatesFixed = 0;
       let candidates = [];
       if (this._isIdentityDraft) {
-        // 原版身份局：主公候选 = 全部已启用主公技武将 + 恰好 2 名随机非主公武将
-        const lordBase = pool.filter((g) => this.hasLordSkill(g));
-        const nonLord = pool.filter((g) => !this.hasLordSkill(g));
+        // 原版身份局：主公候选 = 全部已启用主公技武将 + 恰好 2 名随机非主公武将（按人物去重）。
+        const info = this.draftLordInfo(unique);
+        const nonLord = info.nonLord.slice();
         const extra = [];
         while (extra.length < 2 && nonLord.length) {
           const idx = this.rand(nonLord.length);
           extra.push(nonLord.splice(idx, 1)[0]);
         }
-        const lordCandidates = this.dedupeByPerson(lordBase.concat(extra));
+        const lordCandidates = this.dedupeByPerson(info.lordBase.concat(extra));
         // 固定段 = 去重后仍带主公技的武将数（去重可能少掉同人物的另一个版本）
         this._lordCandidatesFixed = lordCandidates.filter((g) => this.hasLordSkill(g)).length;
-        // 抽出主公候选后，其余武将先给其他人；主公未选中的主公武将仍在池中，
-        // 可在主公选将后进入他人候选（由 syncCandidatesAfterPick 负责补位）。
-        const extraIds = new Set(extra.map((g) => g.id));
-        const rest = pool.filter((g) => !extraIds.has(g.id));
+        // 主公的整份候选先全部扣掉，其他角色只能从未占用的武将里切片；
+        // 主公没选中的武将在本局不会再发给其他人（候选互不重复），见设计决策记录复核7 Z1。
+        const lordPersons = new Set(lordCandidates.map((g) => this.dualBaseName(g)));
+        const rest = unique.filter((g) => !lordPersons.has(this.dualBaseName(g)));
         const lordSeat = roles.indexOf('lord');
         let k = 0;
         for (let seat = 0; seat < n; seat++) {
           if (seat === lordSeat) { candidates[seat] = lordCandidates.slice(); continue; }
-          candidates[seat] = this.fillCandidates(rest.slice(k * per, (k + 1) * per), rest, per);
+          const slice = rest.slice(k * per, (k + 1) * per);
+          // 对照组（仅 tools/audit_dual.js 使用）：重放旧算法「切片后从整池补足」，用于证明去重断言会报错。
+          candidates[seat] = this._draftLegacyAllocation
+            ? this.fillCandidates(slice, rest, per)
+            : slice;
           k++;
         }
       } else {
-        for (let i = 0; i < n; i++) candidates.push(this.fillCandidates(pool.slice(i * per, (i + 1) * per), pool, per));
+        for (let i = 0; i < n; i++) candidates.push(unique.slice(i * per, (i + 1) * per));
+      }
+      // 双将身份局降档到 2 张时，两名候选可能恰好是禁配对（标准包 8p 约 12%）。
+      // 在保持「全局互不重复」和每人张数不变的前提下，用池中未发放的武将置换一张，
+      // 保证每组候选至少有一对合法配将。
+      if (this.dualMode && this._isIdentityDraft && per >= 2) {
+        const hasPair = (list) => {
+          for (let i = 0; i < list.length; i++) {
+            for (let j = i + 1; j < list.length; j++) {
+              if (!this.dualForbidden(list[i], list[j])) return true;
+            }
+          }
+          return false;
+        };
+        const assigned = new Set();
+        for (const list of candidates) for (const g of (list || [])) assigned.add(this.dualBaseName(g));
+        const unused = unique.filter((g) => !assigned.has(this.dualBaseName(g)));
+        for (let seat = 0; seat < n; seat++) {
+          if (seat === roles.indexOf('lord')) continue;
+          const list = candidates[seat] || [];
+          if (list.length < 2 || hasPair(list)) continue;
+          let fixed = false;
+          for (let ui = 0; ui < unused.length && !fixed; ui++) {
+            const x = unused[ui];
+            for (let ci = 0; ci < list.length && !fixed; ci++) {
+              const trial = list.slice();
+              trial[ci] = x;
+              if (!hasPair(trial)) continue;
+              const oldName = this.dualBaseName(list[ci]);
+              assigned.delete(oldName);
+              assigned.add(this.dualBaseName(x));
+              unused.splice(ui, 1);
+              unused.push(list[ci]);
+              list[ci] = x;
+              fixed = true;
+            }
+          }
+        }
       }
       this.players = [];
       for (let seat = 0; seat < n; seat++) {
@@ -438,9 +500,17 @@
       return this.dualFilterPool(pool);
     }
 
+    // 主公第一步已选出主将：其余候选回池，可进入第二步副将候选；本局不再作为第一步候选展示。
+    // 官方流程会把主公不要的牌混回再发给其他人（见设计决策记录复核7 Z1）；本项目为保证
+    // 「所有角色候选同时互不重复」，其他角色的候选已在 setup 一次性发定，这里不换发。
+    releaseLordFirstStep(lord, mainGeneral) {
+      if (!lord) return;
+      lord.candidates = mainGeneral ? [mainGeneral] : [];
+    }
+
     // 身份局双将主公第二步（副将）候选：非主公技武将，数量同其他角色候选数。
     // 动态生成，不写回 player.candidates（第一步的主将候选保持不变）。
-    // 按人物去重，排除第一步主将候选里的全部人物、主公已选主将、其他角色已选人物；
+    // 按人物去重，排除第一步主将候选里的全部人物、主公已选主将、其他角色候选/已选人物；
     // 已选主将确定后再过滤掉与其禁配的武将，保证第二步只能选合法配将。
     lordSubCandidates(lord, mainGeneral) {
       if (!this._isIdentityDraft || !lord) return [];
@@ -452,6 +522,8 @@
       for (const p of this.players) {
         if (!p || p === lord) continue;
         for (const g of [p.general, p.secondGeneral]) if (g) exclude.add(this.dualBaseName(g));
+        // 其他人的整份候选也要排除，保证第二步候选与其他人候选互不重复。
+        for (const g of (p.candidates || [])) exclude.add(this.dualBaseName(g));
       }
       for (const k of (this._draftTaken || [])) exclude.add(k);
       const pool = this.dedupeByPerson(this.shuffle(this.candidatePool().slice()))
@@ -566,10 +638,16 @@
         let guard = 0;
         while (p.candidates.length < per && guard++ < 80) {
           const seen = new Set(p.candidates.map((g) => this.dualBaseName(g)));
+          // 补位不能拿其他人当前候选里的武将，否则会把「互不重复」重新破坏。
+          const held = new Set();
+          for (const q of this.players) {
+            if (q === p || q === picker || q.general) continue;
+            for (const g of (q.candidates || [])) held.add(this.dualBaseName(g));
+          }
           const pool = this.dedupeByPerson(this.candidatePool())
             .filter((g) => {
               const k = this.dualBaseName(g);
-              return !this._draftTaken.has(k) && !seen.has(k);
+              return !this._draftTaken.has(k) && !seen.has(k) && !held.has(k);
             });
           if (!pool.length) break;
           p.candidates.push(pool[this.rand(pool.length)]);
@@ -628,6 +706,7 @@
             if (alt >= 0) mainIdx = alt;
           }
           const gMain = mainCands[mainIdx] || null;
+          this.releaseLordFirstStep(p, gMain);
           const subCands = gMain ? this.lordSubCandidates(p, gMain) : [];
           let gSub = null;
           if (gMain && subCands.length) {

@@ -217,3 +217,9 @@
 #screen-menu .b5-scroll-hint.is-on { display: block; }
 
 #screen-menu .b5-hint { font-size: 11px; line-height: 1.6; color: #c9b98f; padding: 7px 10px; border: 1px dashed rgba(201,185,143,.35); border-radius: 8px; }
+
+/* 复核7 Z1：桌面/平板主菜单恢复候选数摘要（#menu-note 由引擎 previewDraftPer() 生成）。
+   手机短横屏（height<=640）仍隐藏，避免挤压单屏菜单。 */
+@media (min-width: 1101px) and (min-height: 641px) {
+  #screen-menu .b5-note { display: block !important; }
+}

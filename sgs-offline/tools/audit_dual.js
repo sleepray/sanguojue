@@ -99,36 +99,65 @@ function initPair(mode, aName, bName, opt = {}) {
   t('D5b 8p 非主公候选 5', other8.candidates.length === 5, '非主公=' + other8.candidates.length);
 }
 
-// D5e 双将统一 5 选 2 的默认/最小卡包与降档规则（含为主公第二步动态候选）
+// D5e 身份局双将候选：全局互不重复、按容量降档、菜单预览与实际一致（复核7 Z1）
 {
-  const counts = (mode, packs, override) => {
-    const g = new SGS.Game({ mode, dual: true, dualGod: false, humanSeat: 0, seed: 3, packs: packs.slice(), onUpdate() {} });
-    g.pause = async () => {};
-    if (override) g.draftPerFor = () => override;
-    g.setup();
-    const lord = g.players.find((p) => p.role === 'lord');
-    const other = g.players.find((p) => p !== lord) || g.players[1];
-    let subs = 0;
-    if (lord) {
-      const main = lord.candidates[0];
-      subs = g.lordSubCandidates(lord, main).length;
-    }
-    return { per: g._draftPer, lord: lord ? lord.candidates.length : 0, other: other.candidates.length, subs };
-  };
   const DEFAULT = ['标准', '风', '火', '林', '山'];
-  const c5 = counts('5p', DEFAULT);
-  const c8 = counts('8p', DEFAULT);
-  t('D5e 默认五包 5p 双将 5 选 2', c5.other === 5 && c5.subs === 5, JSON.stringify(c5));
-  t('D5e 默认五包 8p 双将 5 选 2', c8.other === 5 && c8.subs === 5, JSON.stringify(c8));
-  const m5 = counts('5p', ['标准']);
-  const m8 = counts('8p', ['标准']);
-  t('D5e 只开标准包 5p 降档后仍 5', m5.other === 5 && m5.subs === 5, JSON.stringify(m5));
-  t('D5e 只开标准包 8p 降档为 4（副将候选同数）', m8.other === 4 && m8.subs === 4, JSON.stringify(m8));
-  // 对照组：把 per 临时改回 6，上面的 5 选 2 断言必须不成立
-  const bad5 = counts('5p', DEFAULT, 6);
-  const bad8 = counts('8p', DEFAULT, 6);
-  const okCount = (c) => c.other === 5 && c.subs === 5;
-  t('D5e 对照组（per=6）必须不满足 5 选 2', !okCount(bad5) && !okCount(bad8), JSON.stringify({ bad5, bad8 }));
+  const cases = [
+    ['5p', DEFAULT, 5, 10, '默认五包'],
+    ['8p', DEFAULT, 5, 10, '默认五包'],
+    ['5p', ['标准'], 4, 5, '只开标准包'],
+    ['8p', ['标准'], 2, 5, '只开标准包'],
+  ];
+  const dupPersons = (g) => {
+    const seen = new Map();
+    const dup = [];
+    for (const p of g.players) {
+      for (const cand of (p.candidates || [])) {
+        const k = g.dualBaseName(cand);
+        const seat = seen.get(k);
+        if (seat != null && seat !== p.seat) dup.push(k + ':' + seat + '=' + p.seat);
+        else seen.set(k, p.seat);
+      }
+    }
+    return dup;
+  };
+  for (const seed of [3, 7, 11]) {
+    for (const [mode, packs, wantPer, wantLord, tag] of cases) {
+      const g = new SGS.Game({ mode, dual: true, dualGod: false, humanSeat: 0, seed, packs: packs.slice(), onUpdate() {} });
+      g.pause = async () => {};
+      g.setup();
+      const lord = g.players.find((p) => p.role === 'lord');
+      const others = g.players.filter((p) => p !== lord);
+      const dup = dupPersons(g);
+      t(`D5e ${tag} ${mode} seed=${seed} 所有候选互不重复`, dup.length === 0, dup.length ? dup.join(',') : '无重复');
+      t(`D5e ${tag} ${mode} seed=${seed} 候选张数=${wantPer}`, g._draftPer === wantPer && others.every((p) => p.candidates.length === wantPer),
+        'per=' + g._draftPer + ' others=' + others.map((p) => p.candidates.length).join(','));
+      t(`D5e ${tag} ${mode} seed=${seed} 主公候选=${wantLord}`, lord.candidates.length === wantLord, 'lord=' + lord.candidates.length);
+      t(`D5e ${tag} ${mode} seed=${seed} 菜单预览与实际一致`, g.previewDraftPer() === g._draftPer,
+        'preview=' + g.previewDraftPer() + ' actual=' + g._draftPer);
+      // 主公第二步：释放未选中的第一步候选后，副将候选仍与其他所有人（含主公主将）互不重复。
+      const main = lord.candidates[0];
+      g.releaseLordFirstStep(lord, main);
+      const subs = g.lordSubCandidates(lord, main);
+      const held = new Set([g.dualBaseName(main)]);
+      for (const p of others) for (const cand of (p.candidates || [])) held.add(g.dualBaseName(cand));
+      const subDup = subs.filter((x) => held.has(g.dualBaseName(x))).map((x) => g.dualBaseName(x));
+      t(`D5e ${tag} ${mode} seed=${seed} 主公第二步候选=${wantPer} 且不与他人重复`,
+        subs.length === wantPer && subDup.length === 0, 'subs=' + subs.length + ' dup=' + JSON.stringify(subDup));
+    }
+  }
+  // 对照组：把旧算法（floor(pool/n)+1）加回去，并用旧「切片后从整池补足」分配，
+  // 8p 标准包的候选必然跨玩家重复；主用例的去重断言必须能报错。
+  {
+    const g = new SGS.Game({ mode: '8p', dual: true, dualGod: false, humanSeat: 0, seed: 3, packs: ['标准'], onUpdate() {} });
+    g.pause = async () => {};
+    const oldPer = Math.min(5, Math.floor(g.draftPool().length / 8) + 1);
+    g.draftPerFor = () => oldPer;
+    g._draftLegacyAllocation = true;
+    g.setup();
+    const dup = dupPersons(g);
+    t('D5e 对照组旧算法（8p 标准包 per=' + oldPer + '）必须产生跨玩家重复', dup.length > 0, dup.slice(0, 6).join(','));
+  }
 }
 // D5c 快照恢复副将
 {
@@ -253,6 +282,57 @@ async function d8() {
     '样本=' + found + ' 检查角色=' + checked + (bad ? ' ' + bad : ' 无刘备'));
 }
 
+// D12 复核7 Z1：只开标准包、8p 双将，AI 整局 200 局；统计「同一局里出现相同武将」次数。
+// 与 D8 不同：这里同时检查跨玩家候选并集，并真的把整局跑完（选将 + 牌局）。
+async function d12() {
+  const person = (g) => String((g && g.name) || '').replace(/^(界|神|SP|谋)[·.]?/, '');
+  for (const mode of ['8p', '5p']) {
+    let candDupGames = 0, pickDupGames = 0, badPairGames = 0, missingSecond = 0, badExample = '', over = 0;
+    for (let seed = 1; seed <= 200; seed++) {
+      const g = new SGS.Game({ mode, dual: true, dualGod: false, humanSeat: -1, seed, packs: ['标准'], onUpdate() {} });
+      g.pause = async () => {};
+      g.setup();
+      const candSeen = new Set();
+      let candDup = false;
+      for (const p of g.players) {
+        for (const c of (p.candidates || [])) {
+          const k = person(c);
+          if (candSeen.has(k)) { candDup = true; badExample = badExample || (mode + ' seed' + seed + ' 候选 ' + k); }
+          candSeen.add(k);
+        }
+      }
+      if (candDup) candDupGames++;
+      for (const p of g.players) {
+        const c = p.candidates || [];
+        if (c.length < 2) continue;
+        let ok = false;
+        for (let i = 0; i < c.length && !ok; i++) for (let j = i + 1; j < c.length; j++) if (!g.dualForbidden(c[i], c[j])) { ok = true; break; }
+        if (!ok) { badPairGames++; badExample = badExample || (mode + ' seed' + seed + ' 无合法配将'); }
+      }
+      g.agents = [];
+      for (let i = 0; i < g.players.length; i++) g.agents.push(new SGS.AI(g, i, { speed: 0 }));
+      await g.start();
+      if (g.over) over++;
+      const picked = new Set();
+      let pickDup = false;
+      for (const p of g.players) {
+        if (p.general && !p.secondGeneral) { missingSecond++; badExample = badExample || (mode + ' seed' + seed + ' 缺副将'); }
+        for (const gg of [p.general, p.secondGeneral]) {
+          if (!gg) continue;
+          const k = person(gg);
+          if (picked.has(k)) { pickDup = true; badExample = badExample || (mode + ' seed' + seed + ' 阵容 ' + k); }
+          picked.add(k);
+        }
+      }
+      if (pickDup) pickDupGames++;
+    }
+    t('D12 只开标准包 ' + mode + ' 双将 200 局同局无相同武将',
+      candDupGames === 0 && pickDupGames === 0 && badPairGames === 0 && missingSecond === 0 && over === 200,
+      'candDupGames=' + candDupGames + ' pickDupGames=' + pickDupGames + ' badPairGames=' + badPairGames +
+      ' missingSecond=' + missingSecond + ' over=' + over + '/200' + (badExample ? ' 例：' + badExample : ''));
+  }
+}
+
 // D9 人类主公两步选将：请求契约、固定段、副将候选构成与全场人物唯一（5p/8p 各 150 局）
 const D9_PACKS = ['标准', '风', '火', '林', '山'];
 const personOf = (g) => String((g && g.name) || '').replace(/^(界|神|SP|谋)[·.]?/, '');
@@ -272,6 +352,7 @@ async function d9() {
       const otherPer = g.players.find((p) => p !== lord).candidates.length;
       const reqs = [];
       let step1Ids = lord.candidates.map((x) => x.id).join(',');
+      let step1Main = null;
       let subSwap = null, mainSwap = null;
       g.agents = [];
       g.agents[lord.seat] = {
@@ -286,6 +367,7 @@ async function d9() {
               ? { ok: true, changed: sw.candidates.map((x) => x.id).join(',') !== before, ids: sw.candidates.map((x) => x.id) }
               : { ok: false, reason: sw.reason };
             if (sw.ok) step1Ids = sw.candidates.map((x) => x.id).join(',');
+            step1Main = (sw.ok ? sw.candidates : (req.candidates || []))[0] || null;
           }
           if (req.dualStep === 'sub') {
             // 第二步进行中：换一批必须被拒绝，且不能把动态副将候选写回第一步
@@ -293,7 +375,8 @@ async function d9() {
             const can = g.canSwapCandidates(lord);
             const sw = g.swapCandidates(lord);
             subSwap = { can: can.ok, sw: sw.ok, sameReq: (req.candidates || []).map((x) => x.id).join(',') === before,
-              sameStep1: lord.candidates.map((x) => x.id).join(',') === step1Ids };
+              // 主将已选定：第一步其余候选按官方规则回池，第一步数组只保留已选主将，不能被副将候选覆盖
+              sameStep1: lord.candidates.length === 1 && lord.candidates[0] === step1Main };
           }
           return { index: 0 };
         },
@@ -320,8 +403,8 @@ async function d9() {
       // 第二步候选：全部非主公技、数量=其他角色候选数、与主将人物无重叠
       if (subCands.some((x) => g.hasLordSkill(x))) candBad = candBad || (mode + ' seed' + seed + ' 副将候选含主公武将');
       if (subCands.length !== per || subCands.length !== otherPer) candBad = candBad || (mode + ' seed' + seed + ' 副将候选数=' + subCands.length + '/' + per + '/' + otherPer);
-      const mainPersons = new Set(mainCands.map(personOf));
-      if (subCands.some((x) => mainPersons.has(personOf(x)))) candBad = candBad || (mode + ' seed' + seed + ' 副将候选与第一步候选人物重叠');
+      // 复核7 Z1：主公选定主将后，第一步未选中的候选按官方规则回池，可再次进入副将候选；
+      // 这里只要求副将候选不含已选主将人物，且不与其他玩家候选重叠（后者由 D5e 的全局去重断言覆盖）。
       if (subCands.some((x) => personOf(x) === personOf(mainCands[0]))) candBad = candBad || (mode + ' seed' + seed + ' 副将候选含主将人物');
       // 第一步换一批后主将必须来自新候选（索引不按旧数组解释）
       if (!mainSwap || !mainSwap.ok || !mainSwap.changed || !lord.general || mainSwap.ids[0] !== lord.general.id) {
@@ -330,7 +413,7 @@ async function d9() {
       }
       // 第二步进行中换一批被拒绝、第一步候选未被覆盖
       if (!subSwap || subSwap.can || subSwap.sw || !subSwap.sameReq || !subSwap.sameStep1 ||
-          lord.candidates.map((x) => x.id).join(',') !== step1Ids) {
+          lord.candidates.length !== 1 || lord.candidates[0] !== step1Main) {
         swapBad = swapBad || (mode + ' seed' + seed + ' 第二步换批=' + JSON.stringify(subSwap));
       }
       // 两步都完成后：主/副正确落地，全场人物唯一
@@ -463,6 +546,7 @@ async function d11() {
 (async () => {
   await d7();
   await d8();
+  await d12();
   await d9();
   await d10();
   await d11();
