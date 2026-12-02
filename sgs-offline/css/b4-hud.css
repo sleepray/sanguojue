@@ -1030,3 +1030,20 @@
   #screen-game .me-skills-block { overflow-x: hidden !important; }
   #screen-game .me-skills-block .skill-row { width: 100% !important; }
 }
+
+/* ===== V2（复核9）：792×323 座位外挂装备栏第 4 行被玩家区上沿切掉 =====
+ * 复现：.seat.eq-right 的外挂栏 left 紧贴座位右侧，与右上身份珠（20px，向外探出约 6px）
+ * 横向重叠；clampSeatBeads() 按「珠下沿 +2px」把整栏下推（内联 top !important），
+ * 4×14px 行 + 3px 间距 = 59px，在 792 底排座位（seat top 142.16）下沿到 216.66，
+ * 越过桌底 212，被玩家区上沿裁掉 4.66px。CSS 覆盖不了内联 !important，所以改
+ * 「避开重叠」：只在这一档把 eq-right 栏右移，身份珠与栏不再横向相交，JS 不下推；
+ * 同时把基准 top 从 style.css:4383 的 10px 降到 4px（eq-right 栏在座位右侧，
+ * 不需要为左上势力珠留 10px），底排 rail 到 147.16→206.16，桌内余量 5.84px。
+ * 行高/字号/行数与其它 8 个视口都不动；eq-left / eq-bottom 本就没越界，不改。
+ */
+@media (orientation: landscape) and (max-height: 360px) and (max-width: 820px) {
+  #screen-game #seats .seat.eq-right .seat-equip-list {
+    left: calc(100% + 9px) !important;
+    top: 4px !important;
+  }
+}
