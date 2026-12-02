@@ -20,6 +20,7 @@ const puppeteer = require('puppeteer-core');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'out', 'ui');
+const TMP_OUT = path.join(ROOT, 'out', 'tmp');
 const LATEST = path.join(OUT, 'latest');
 const PREV = path.join(OUT, 'prev');
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -542,6 +543,8 @@ async function main() {
       const scenes = (mode === '5p' || mode === '8p')
         ? FULL_SCENES
         : (mode === '1v1' ? MINI_SCENES.concat(['central4']) : MINI_SCENES);
+      // 复核8：允许按 --scene 直接跑未列入 FULL_SCENES 的定向场景（transient）。
+      if (onlyScene) onlyScene.forEach((s) => { if (scenes.indexOf(s) < 0) scenes.push(s); });
       for (const scene of scenes) {
         if (onlyScene && !onlyScene.includes(scene)) continue;
         let one;
@@ -586,7 +589,8 @@ async function main() {
         }
         if (!vpShot && !A['no-shot']) {
           try {
-            await page.screenshot({ path: path.join(LATEST, `full_${vp.id}.jpg`), type: 'jpeg', quality: 70, fullPage: false });
+            fs.mkdirSync(TMP_OUT, { recursive: true });
+            await page.screenshot({ path: path.join(TMP_OUT, `full_${vp.id}.jpg`), type: 'jpeg', quality: 70, fullPage: false });
             vpShot = true;
             if (HIGH_RES_IDS.indexOf(vp.id) >= 0) {
               const B8 = path.join(OUT, 'b8'); fs.mkdirSync(B8, { recursive: true });
@@ -661,6 +665,8 @@ async function main() {
   const outFile = path.join(LATEST, 'layout-report.json');
   fs.writeFileSync(outFile, JSON.stringify(report, null, 2));
   await browser.close();
+  // 复核8 X5：full_*.jpg 只是每次运行的中间帧，写到 out/tmp/ 并在结束时删除。
+  try { fs.readdirSync(TMP_OUT).filter((f) => /^full_.*\.jpg$/.test(f)).forEach((f) => fs.rmSync(path.join(TMP_OUT, f), { force: true })); } catch (e) { /* ignore */ }
   try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch (e) { /* Chrome may still hold profile */ }
   const judgeVps = Array.from(new Set((report.judgeGeo || []).map(g => g.viewport)));
   console.log('JUDGE_COVERAGE', JSON.stringify({
@@ -1489,6 +1495,50 @@ function auditAimState(opts) {
     const r = R(card);
     softObstacles.push({ kind: '其他手牌牌名条', seat: null, soft: true, r: { l: r.l, t: r.t, r: r.r, b: r.t + r.h * 0.25 } });
   });
+  /* ---------- 复核8 X1：AI 瞬时指示线（is-transient）不得与顶栏文字矩形相交 ----------
+     顶栏文字包含阶段/提示/读秒/左右两侧计数。膨胀口径与 Y3 相同（线宽/2 + 发光 + 2px）。 */
+  const topbarTexts = [];
+  if (opts.assertTopbar) {
+    const topbar = document.querySelector('#screen-game .topbar');
+    if (topbar) {
+      Array.prototype.forEach.call(topbar.querySelectorAll('.tb-phase,.tb-prompt,.tb-count,.tb-item'), (el) => {
+        if (vis(el)) topbarTexts.push({ kind: '顶栏文字', r: R(el), text: String(el.textContent || '').trim().slice(0, 24) });
+      });
+    }
+  }
+  let transientLines = 0, transientTopbarHits = 0, transientTopbarSample = null;
+  if (opts.assertTopbar) {
+    linePaths.forEach((p) => {
+      const cls = String(p.getAttribute('class') || '');
+      if (!/(^|\s)is-transient(\s|$)/.test(cls)) return;
+      transientLines += 1;
+      const total = p.getTotalLength ? p.getTotalLength() : 0;
+      if (!total) return;
+      const cs = getComputedStyle(p);
+      const sw = parseFloat(cs.strokeWidth) || 0;
+      const m = /drop-shadow\([^)]*?(\d+(?:\.\d+)?)px\)/.exec(cs.filter || '');
+      const glow = m ? parseFloat(m[1]) || 0 : 0;
+      const inflate = sw / 2 + glow + 2;
+      const n = Math.max(12, Math.ceil(total / 2));
+      let bad = null, at = null;
+      for (let i = 0; i <= n && !bad; i++) {
+        const pt = p.getPointAtLength(total * i / n);
+        const x = L.left + pt.x, y = L.top + pt.y;
+        for (let k = 0; k < topbarTexts.length; k++) {
+          const r = topbarTexts[k].r;
+          if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) {
+            bad = topbarTexts[k]; at = [Math.round(x), Math.round(y)];
+            break;
+          }
+        }
+      }
+      if (bad) {
+        transientTopbarHits += 1;
+        if (!transientTopbarSample) transientTopbarSample = { text: bad.text, at: at, cls: cls };
+        out.push(['P1', 'AI 瞬时指示线压顶栏文字', '#screen-game .aim-layer path.is-transient', 'text="' + bad.text + '" at=' + at.join(',') + ' inflate=' + inflate.toFixed(1) + ' cls=' + cls + ' phase=' + opts.phase]);
+      }
+    });
+  }
   let avoidPass = 0, avoidFail = 0, softHitLines = 0, softCornerLines = 0;
   linePaths.forEach((p) => {
     const cls = String(p.getAttribute('class') || '');
@@ -1658,7 +1708,7 @@ function auditAimState(opts) {
     });
   }
 
-  const meta = { arrowCount: arrowCount, markers: markerInfo, startChecks: startChecks, endChecks: endChecks, avoidPass: avoidPass, avoidFail: avoidFail, softHitLines: softHitLines, softCornerLines: softCornerLines, equipLabels: equipLabels.length, hierarchy: { hitSelf: hitSelf, hitAllowed: hitAllowed, hitMiss: hitMiss }, layerZ: layerZ, seatZ: seatZ, humanZ: humanZ, actionZ: actionZ, bannerZ: bannerZ, modalZ: modalZ, toastZ: toastZ, stats: stats };
+  const meta = { arrowCount: arrowCount, markers: markerInfo, startChecks: startChecks, endChecks: endChecks, avoidPass: avoidPass, avoidFail: avoidFail, softHitLines: softHitLines, softCornerLines: softCornerLines, equipLabels: equipLabels.length, hierarchy: { hitSelf: hitSelf, hitAllowed: hitAllowed, hitMiss: hitMiss }, layerZ: layerZ, seatZ: seatZ, humanZ: humanZ, actionZ: actionZ, bannerZ: bannerZ, modalZ: modalZ, toastZ: toastZ, stats: stats, topbarTexts: topbarTexts.map((t) => ({ text: t.text, r: t.r })), transientLines: transientLines, transientTopbarHits: transientTopbarHits, transientTopbarSample: transientTopbarSample };
   return { issues: out, meta: meta };
 }
 async function runSpecialScene(page, vp, mode, scene, whitelist) {
@@ -1974,9 +2024,69 @@ function auditExpandedSkillMore() {
   return out;
 }
 
+/* 复核8 X1：AI 瞬时指示线（demo 模式真实 AI 出多目标牌）对顶栏文字的断言场景。
+ *   node tools/layout_check.js --scene=transient --mode=3v3 --viewport=792x323 --no-shot
+ *   node tools/layout_check.js --scene=transient --mode=3v3 --viewport=792x323 --no-shot --transient-control
+ * 控制组把顶栏钳制临时撤掉（__AIM_NO_TOPBAR_CLAMP），同一场景必须报「AI 瞬时指示线压顶栏文字」。 */
+async function runTransientScene(page, vp, mode, scene, whitelist) {
+  const empty = { issues: [], beadAudit: [], idle: { idle: true, residue: [] } };
+  if (['3v3', '5p', '8p'].indexOf(mode) < 0) return empty;
+  const control = !!A['transient-control'];
+  const seeds = [20261201, 7, 101, 202, 303, 404, 505, 606];
+  const issues = [];
+  let audited = null, usedSeed = null, sawTransient = 0;
+  for (let si = 0; si < seeds.length && !audited; si++) {
+    usedSeed = seeds[si];
+    try {
+      await page.goto(BASE + '?demo=1&mode=' + mode + '&pace=fast&seed=' + usedSeed, { waitUntil: 'domcontentloaded', timeout: 20000 });
+      await page.waitForFunction(() => {
+        const s = window.SGS_UI && SGS_UI._state && SGS_UI._state();
+        return !!(s && s.game && s.game.started);
+      }, { timeout: 20000 });
+    } catch (e) { continue; }
+    const deadline = Date.now() + (control ? 70000 : 45000);
+    while (Date.now() < deadline && !audited) {
+      const n = await page.evaluate(() => document.querySelectorAll('#aim-layer path.is-transient').length);
+      if (n > 0) {
+        sawTransient += 1;
+        if (control) {
+          // 撤掉顶栏钳制后重画同一批瞬时线，再审计；命中一次即可证明断言有效。
+          await page.evaluate(() => { window.__AIM_NO_TOPBAR_CLAMP = true; SGS_UI._redrawAim(); });
+          const res = await page.evaluate(auditAimState, { phase: 'transient-control', assertTopbar: true });
+          const hit = ((res && res.issues) || []).some((i) => i[1] === 'AI 瞬时指示线压顶栏文字');
+          if (hit) { audited = { res, hit: true }; break; }
+          // 未命中说明这一帧本来就不穿顶栏，恢复钳制继续等下一帧。
+          await page.evaluate(() => { window.__AIM_NO_TOPBAR_CLAMP = false; SGS_UI._redrawAim(); });
+        } else {
+          const res = await page.evaluate(auditAimState, { phase: 'transient', assertTopbar: true });
+          audited = { res, hit: false };
+        }
+      }
+      if (!audited) await sleep(35);
+    }
+  }
+  if (control) {
+    if (!audited || !audited.hit) {
+      issues.push({ level: 'P1', type: 'X1 对照组未被断言拦住', selector: '#screen-game .aim-layer path.is-transient', measure: 'seed=' + usedSeed + ' sawTransient=' + sawTransient + ' 未找到撤掉钳制后仍压顶栏文字的帧', rect: null });
+    } else {
+      // 对照组按预期报错：把命中的 P1 原样计入本次结果（这是检测有效的正向证据，不是产品回归）。
+      ((audited.res && audited.res.issues) || []).forEach((it) => issues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3] + ' phase=control', rect: null }));
+      console.log('X1_CONTROL_CAUGHT', vp.id, mode, 'seed=' + usedSeed, JSON.stringify(audited.res.meta && audited.res.meta.transientTopbarSample));
+    }
+  } else if (!audited) {
+    issues.push({ level: 'P1', type: '未捕获 AI 多目标瞬时线', selector: '#screen-game .aim-layer path.is-transient', measure: 'seed=' + usedSeed + ' mode=' + mode + ' vp=' + vp.id, rect: null });
+  } else {
+    ((audited.res && audited.res.issues) || []).forEach((it) => issues.push({ level: it[0], type: it[1], selector: it[2], measure: it[3], rect: null }));
+    const m = audited.res.meta || {};
+    console.log('AIM_TRANSIENT', vp.id, mode, JSON.stringify({ seed: usedSeed, lines: m.transientLines, topbarHits: m.transientTopbarHits, sample: m.transientTopbarSample, texts: (m.topbarTexts || []).map((t) => t.text), stats: m.stats && { drawn: m.stats.drawn, fallback: m.stats.fallback, ends: m.stats.ends } }));
+  }
+  return { issues, beadAudit: [], idle: { idle: true, residue: [] } };
+}
+
 async function runScene(page, vp, mode, scene, whitelist) {
   const animOff = A.anim === 'off' || A['no-anim'];
   if (scene === 'skills') return runSkillMatrixScene(page, vp, mode, scene, whitelist);
+  if (scene === 'transient') return runTransientScene(page, vp, mode, scene, whitelist);
   if (scene === 'realtarget' || scene === 'judges' || scene === 'maxhp' || scene === 'hpwrap') {
     return runSpecialScene(page, vp, mode, scene, whitelist);
   }

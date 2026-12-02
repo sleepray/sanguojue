@@ -28,7 +28,7 @@ const idle = require('./ui_idle');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'out', 'ui', 'latest');
-const TMP = path.join(OUT, 'r7_tmp');
+const TMP = path.join(ROOT, 'out', 'tmp');
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const argv = Object.fromEntries(process.argv.slice(2).map((a) => { const m = /^--([^=]+)(?:=(.*))?$/.exec(a); return m ? [m[1], m[2] == null ? true : m[2]] : [a, true]; }));
 const BASE = String(argv.base || process.env.QA_BASE || 'http://127.0.0.1:8899/');
@@ -429,6 +429,7 @@ im.resize((im.width*4, im.height*4), Image.LANCZOS).save(sys.argv[2])
     note: '5p 身份局；目标座位 = 离自己立绘最远的存活座位（792 下为左外侧装备栏），挂青釭剑 + 仁王盾；像素校验在 PNG 上取色，橙线口径 #E47816 / #E4BD26',
     records: rows,
   }, null, 1));
+  try { fs.readdirSync(TMP).filter((f) => /^r7_aim_far_.*\.(png|json)$/.test(f)).forEach((f) => fs.rmSync(path.join(TMP, f), { force: true })); } catch (e) { /* ignore */ }
   console.log('R7_PIXEL', JSON.stringify(px.map((c) => ({ vp: c.vp, orange: c.labelOrange, core: c.labelCore, pass: c.pass }))));
   console.log('R7_OK', rows.length, rel(idx));
 })().catch((e) => { console.error('FAILED', e.stack || e); process.exit(1); });
