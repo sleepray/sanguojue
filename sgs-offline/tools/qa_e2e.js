@@ -532,12 +532,30 @@ function pageState() {
   };
 }
 
+/* 全量开跑前把上一轮的失败截图移入 out/qa_fail_archive/<时间戳>/，
+ * 避免旧 qa_fail_*.png 与新失败混在一起；QA_ONLY 子集运行不归档。 */
+function archiveFailShots() {
+  if (process.env.QA_ONLY) return { skipped: true, moved: 0, dir: null };
+  if (!fs.existsSync(OUT_DIR)) return { skipped: false, moved: 0, dir: null };
+  const files = fs.readdirSync(OUT_DIR).filter((f) => /^qa_fail_.*\.png$/.test(f));
+  if (!files.length) return { skipped: false, moved: 0, dir: null };
+  const ts = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, '').replace('T', '-');
+  const dir = path.join(OUT_DIR, 'qa_fail_archive', ts);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const f of files) {
+    try { fs.renameSync(path.join(OUT_DIR, f), path.join(dir, f)); } catch (e) { /* 跨设备/权限失败时保留原图 */ }
+  }
+  return { skipped: false, moved: files.length, dir: dir };
+}
+
 /* ============================================================
    主流程
    ============================================================ */
 (async () => {
+  const failArchive = archiveFailShots();
   const meta = {
     startedAt: STARTED_AT.toISOString(),
+    failArchive: failArchive,
     baseUrl: BASE,
     node: process.version,
     chromeVersion: null,
@@ -560,6 +578,9 @@ function pageState() {
   let aborted = false;
 
   const log = (...a) => console.log(...a);
+  if (failArchive.skipped) log('[ARCHIVE] QA_ONLY 子集运行，不归档旧失败截图');
+  else if (failArchive.moved) log('[ARCHIVE] 旧失败截图 ' + failArchive.moved + ' 张 -> ' + failArchive.dir);
+  else log('[ARCHIVE] 没有旧失败截图需要归档');
 
   async function shot(name, row) {
     if (!/^qa_[a-z0-9_]+\.png$/.test(name)) throw new Error('截图名不合规: ' + name);
@@ -4711,14 +4732,20 @@ function pageState() {
         };
       });
       await cdp.move('#seats .seat[data-seat="1"] .eq-bar', 0);
-      await sleep(300);
-      const tip = await cdp.eval(() => {
-        const el = document.querySelector('.sgs-tooltip');
-        if (!el) return null;
-        const r = el.getBoundingClientRect();
-        const cs = getComputedStyle(el);
-        return { text: el.textContent, x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom, display: cs.display, visibility: cs.visibility, opacity: cs.opacity };
-      });
+      // tooltip 有淡入过渡：固定 sleep 300ms 在慢机器/并发负载下会读到 opacity=0。
+      // 显式等到可见（最多 2s），超时才判定为不可见。
+      let tip = null;
+      for (let i = 0; i < 20; i++) {
+        tip = await cdp.eval(() => {
+          const el = document.querySelector('.sgs-tooltip');
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return { text: el.textContent, x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom, display: cs.display, visibility: cs.visibility, opacity: cs.opacity };
+        });
+        if (tip && tip.display !== 'none' && tip.visibility !== 'hidden' && Number(tip.opacity) > 0.05) break;
+        await sleep(100);
+      }
       assert(tip, '悬停装备后未出现 .sgs-tooltip');
       assert(tip.display !== 'none' && tip.visibility !== 'hidden' && Number(tip.opacity) > 0, 'tooltip 不可见：' + JSON.stringify(tip));
       const overlap = !(tip.right <= prep.hand.x || tip.x >= prep.hand.right || tip.bottom <= prep.hand.y || tip.y >= prep.hand.bottom);
@@ -5203,7 +5230,10 @@ function pageState() {
       assert(all.unique, '全场人物重复：' + all.dup.join(','));
       for (const ss of all.seats) {
         const sel = ss.seat === all.humanSeat ? '#me-portrait' : '#seats .seat[data-seat="' + ss.seat + '"]';
-        const pt = await cdp.point(sel);
+        // 详情入口可能在座位重绘/淡入期间短暂不可见：显式重试，避免 null.x。
+        let pt = null;
+        for (let k = 0; k < 10 && !pt; k++) { pt = await cdp.point(sel); if (!pt) await sleep(200); }
+        if (!pt) throw new Error('座位详情目标不可见/不可点：' + sel);
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
         await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1 });
         await sleep(700);
