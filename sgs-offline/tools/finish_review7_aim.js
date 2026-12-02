@@ -1,6 +1,14 @@
 #!/usr/bin/env node
 /* 复核7 Z2：手机视口「远目标瞄准线压目标装备标签」取证。
  *
+ * 【复核9 V1 起 superseded】2026-12-02 用户决定「目标线一律直线，允许直接压过其他元素」：
+ *   - 复核5～8 的硬/软避让、终点多候选、绕行、顶栏钳制全部删除；__AIM_NO_NEW_AVOID 已不存在；
+ *   - 因此本文件的 hardFail / softMiss / arrowLabelHit / 标签像素「无橙色」都是历史口径，
+ *     只作为留档字段输出（键名统一加 superseded 前缀），不再作为通过/失败条件；
+ *   - 新口径断言：picked 线必须是单段直线（d 只能是 M…L…）+ 箭头尖离目标座位 DOM 矩形 6px；
+ *   - --control 改为 window.__AIM_FORCE_CURVE=true（把 picked 线强制画成二次贝塞尔），
+ *     必须让「单段直线」断言报错，否则退出码 1，证明新断言有效。
+ *
  * 夹具（与 tools/layout_check.js --aim-far 同口径）：
  *   5p 身份局，人类选【杀】后把候选扩到全部存活座位，给「离自己立绘最远」的目标座位
  *   挂青釭剑（武器）+ 仁王盾（防具）两个外挂装备标签，再点该远目标，进入静态选目标态。
@@ -9,12 +17,13 @@
  *   node tools/finish_review7_aim.js               # 3 视口：截图 + 像素校验 + 索引
  *   node tools/finish_review7_aim.js --vp=792x323  # 单视口
  *   node tools/finish_review7_aim.js --dump        # 只打印状态/几何，不截图
- *   node tools/finish_review7_aim.js --control     # 对照组：window.__AIM_NO_NEW_AVOID=true（不截图）
+ *   node tools/finish_review7_aim.js --control     # 对照组：window.__AIM_FORCE_CURVE=true（证明直线断言会报错，不截图）
  *
  * 产物（out/ui/latest/，不入库）：
  *   r7_aim_far_<vp>.jpg                  far 整图（JPEG q70，deviceScaleFactor 1）
  *   r7_aim_far_<vp>_arrow4x.png          箭头 + 目标装备标签区域 4 倍放大（LANCZOS）
- *   r7_aim_index.json                    每张图的像素校验与几何：箭头尖、终点边、硬/软避让、fallback
+ *   r7_aim_index.json                    每张图的像素校验与几何：箭头尖、是否单段直线、tip 距离、终点边
+ *                                        （superseded 历史字段：避让命中、标签像素橙色计数）
  *
  * 像素校验：在目标装备标签文字矩形取色，确认没有橙色线色（#E47816 / #E4BD26 及其近似）；
  * 另记箭头三角与标签矩形是否相交、选中【杀】花色/点数角标是否被线擦过（软避让计数）。
@@ -227,7 +236,8 @@ function captureState(control) {
     soft.push({ kind: 'handtop', seat: null, r: { l: r.l, t: r.t, r: r.r, b: r.t + r.h * 0.25 } });
   });
   // 与 layout_check 同口径重算：膨胀 = strokeWidth/2 + drop-shadow 半径 + 2
-  let hardFail = 0, softMiss = 0;
+  // 复核9 V1 superseded：避让命中只做诊断留档，变量名也去掉旧口径。
+  let supersededHardCount = 0, supersededSoftCount = 0;
   const hardHits = [], softHits = [];
   const pickedPath = outPaths.find((p) => /(^|\s)is-picked(\s|$)/.test(p.cls) && p.markerWidth > 0);
   outPaths.forEach((info) => {
@@ -255,8 +265,8 @@ function captureState(control) {
         if (x > r.l - inflate && x < r.r + inflate && y > r.t - inflate && y < r.b + inflate) seen.add(k);
       }
     }
-    if (bad) { hardFail += 1; hardHits.push({ cls: info.cls, kind: bad.kind, seat: bad.seat, inflate: +inflate.toFixed(1) }); }
-    if (seen.size) { softMiss += 1; softHits.push({ cls: info.cls, kinds: [...seen].map((k) => soft[k].kind) }); }
+    if (bad) { supersededHardCount += 1; hardHits.push({ cls: info.cls, kind: bad.kind, seat: bad.seat, inflate: +inflate.toFixed(1) }); }
+    if (seen.size) { supersededSoftCount += 1; softHits.push({ cls: info.cls, kinds: [...seen].map((k) => soft[k].kind) }); }
   });
   // 箭头三角（底边 → 尖端）与目标装备标签文字是否相交
   let arrowLabelHit = null;
@@ -282,6 +292,14 @@ function captureState(control) {
     const d = { left: Math.abs(t[0] - sr.l), right: Math.abs(t[0] - sr.r), top: Math.abs(t[1] - sr.t), bottom: Math.abs(t[1] - sr.b) };
     edge = Object.keys(d).sort((a, b) => d[a] - d[b])[0];
   }
+  // 复核9 V1 新口径：单段直线 + 箭头尖离目标座位 DOM 矩形 6px。
+  const straight = pickedPath ? /^M\s+-?[\d.]+\s+-?[\d.]+\s+L\s+-?[\d.]+\s+-?[\d.]+$/.test(String(pickedPath.d || '').trim()) : null;
+  let tipDist = null;
+  if (pickedPath && sr) {
+    const t = pickedPath.tip;
+    const dx = Math.max(sr.l - t[0], 0, t[0] - sr.r), dy = Math.max(sr.t - t[1], 0, t[1] - sr.b);
+    tipDist = +Math.sqrt(dx * dx + dy * dy).toFixed(2);
+  }
   const stats = (typeof SGS_UI._aimStats === 'function') ? SGS_UI._aimStats() : null;
   return {
     gameSeed: SGS_UI._state().game.seed,
@@ -291,11 +309,12 @@ function captureState(control) {
     orderVisible: !!(picked && picked.querySelector('.seat-target-order') && Number(getComputedStyle(picked.querySelector('.seat-target-order')).opacity) > 0.5),
     seatinfo: sr ? { l: +sr.l.toFixed(1), t: +sr.t.toFixed(1), r: +sr.r.toFixed(1), b: +sr.b.toFixed(1), eqClass: picked.className } : null,
     paths: outPaths, pickedTip: pickedPath ? pickedPath.tip : null, targetEdge: edge,
+    straight: straight, tipDist: tipDist,
     equipLabels: equipLabels, allEquipCount: allEquipLabels.length,
-    arrowLabelHit: arrowLabelHit,
-    hardFail: hardFail, hardHits: hardHits, softMiss: softMiss, softHits: softHits,
+    // 以下三项是复核5～8 的避让口径，复核9 V1 起 superseded，仅留档、不断言。
+    supersededAvoidance: { arrowLabelHit: arrowLabelHit, hardHitCount: supersededHardCount, hardHits: hardHits, softHitCount: supersededSoftCount, softHits: softHits },
     obstacles: obstacles.map((o) => ({ kind: o.kind, seat: o.seat })), soft: soft.map((o) => o.kind),
-    stats: stats ? { drawn: stats.drawn, skippedNear: stats.skippedNear, fallback: stats.fallback, fallbackKinds: stats.fallbackKinds, softMiss: stats.softMiss, softKinds: stats.softKinds } : null,
+    stats: stats ? { drawn: stats.drawn, skippedNear: stats.skippedNear } : null,
     seats: Array.from(document.querySelectorAll('#seats .seat')).filter(vis).map((el) => {
       const r = R(el); return { seat: el.dataset.seat, l: +r.l.toFixed(1), t: +r.t.toFixed(1), r: +r.r.toFixed(1), b: +r.b.toFixed(1), cls: el.className };
     }),
@@ -340,7 +359,9 @@ for e in json.load(open(sys.argv[1])):
     rec['labelOrange'] = sum(l['orangeLine'] for l in rec['labels'])
     rec['labelCore'] = sum(l['coreLine'] for l in rec['labels'])
     # 箭头三角区域（沿轴 base→tip）内是否出现标签文字的非橙像素统计，用于人工核对放大图
-    rec['pass'] = rec['labelOrange'] == 0
+    # 复核9 V1 superseded：直线允许压过装备标签，标签内出现橙色不再算失败，仅留档。
+    rec['pass'] = None
+    rec['supersededLabelOrangeZero'] = rec['labelOrange'] == 0
     out.append(rec)
 print(json.dumps(out, ensure_ascii=False))
 `;
@@ -362,19 +383,28 @@ print(json.dumps(out, ensure_ascii=False))
       for (let attempt = 0; attempt < 4 && !ok; attempt++) {
         try {
           const seed = await startGame(page);
-          if (CONTROL) await page.evaluate(() => { window.__AIM_NO_NEW_AVOID = true; });
+          if (CONTROL) await page.evaluate(() => { window.__AIM_FORCE_CURVE = true; });
           const fx = await buildFarAim(page);
           if (fx.error) throw new Error(fx.error + ' ' + JSON.stringify(fx));
           const st = await page.evaluate(captureState, CONTROL);
           if (!st.picked || !st.orderVisible) throw new Error('目标态未建立');
           if (!st.pickedTip) throw new Error('没有 picked 瞄准线');
           const id = vp.join('x');
+          if (CONTROL) {
+            // 对照组：强制弯曲后「单段直线」断言必须报错，否则检测无效。
+            const detected = st.straight === false;
+            console.log('R7_CONTROL', JSON.stringify({ switch: '__AIM_FORCE_CURVE', viewport: id, d: st.paths.find((p) => /(^|\s)is-picked(\s|$)/.test(p.cls) && p.markerWidth > 0).d, straight: st.straight, tipDist: st.tipDist, detected: detected }));
+            if (!detected) { console.log('R7_CONTROL_FAIL 强制弯曲后直线断言没有报错'); process.exit(1); }
+            ok = true; continue;
+          }
+          if (st.straight !== true) throw new Error('picked 线不是单段直线：' + ((st.paths.find((p) => /(^|\s)is-picked(\s|$)/.test(p.cls)) || {}).d));
+          if (!(st.tipDist >= 5.4 && st.tipDist <= 6.6)) throw new Error('箭头尖离目标座位外沿不是 6px：' + st.tipDist);
           if (DUMP) {
             console.log('R7_DUMP', id, JSON.stringify({
               seed: seed, fixture: fx, target: st.target, targetName: st.targetName, seatinfo: st.seatinfo,
               tip: st.pickedTip, edge: st.targetEdge, seats: st.seats, equipLabels: st.equipLabels.map((l) => ({ text: l.text, kind: l.kind, r: l.r })),
               paths: st.paths.map((p) => ({ cls: p.cls, len: p.len, start: p.start, end: p.end, tip: p.tip, dir: p.dir, mw: p.markerWidth, d: p.d })),
-              hardFail: st.hardFail, hardHits: st.hardHits, softMiss: st.softMiss, softHits: st.softHits, arrowLabelHit: st.arrowLabelHit, stats: st.stats,
+              straight: st.straight, tipDist: st.tipDist, supersededAvoidance: st.supersededAvoidance, stats: st.stats,
             }));
             ok = true; continue;
           }
@@ -407,18 +437,20 @@ im.resize((im.width*4, im.height*4), Image.LANCZOS).save(sys.argv[2])
           pixelEntries.push({ vp: id, png: png, labels: st.equipLabels });
           rows.push({ viewport: id, seed: seed, fixture: fx, target: st.target, targetName: st.targetName, seatinfo: st.seatinfo,
             file: rel(jpg), zoom: rel(zoomed), clip: clip, tip: st.pickedTip, edge: st.targetEdge,
-            hardFail: st.hardFail, hardHits: st.hardHits, softMiss: st.softMiss, softHits: st.softHits, arrowLabelHit: st.arrowLabelHit,
+            straight: st.straight, tipDist: st.tipDist, supersededAvoidance: st.supersededAvoidance,
             stats: st.stats, equipLabels: st.equipLabels.map((l) => ({ text: l.text, kind: l.kind, r: l.r })),
             paths: st.paths.map((p) => ({ cls: p.cls, len: p.len, start: p.start, end: p.end, tip: p.tip, markerWidth: p.markerWidth, strokeWidth: p.strokeWidth })) });
           console.log('R7_SHOT', id, 'target=' + st.target + '/' + (st.targetName || ''), 'edge=' + st.targetEdge,
-            'tip=' + st.pickedTip.join(','), 'hard=' + st.hardFail, 'soft=' + st.softMiss,
-            'fallback=' + (st.stats && st.stats.fallback), 'labels=' + st.equipLabels.map((l) => l.text).join('/'), rel(jpg), rel(zoomed));
+            'tip=' + st.pickedTip.join(','), 'straight=' + st.straight, 'tipDist=' + st.tipDist,
+            'skippedNear=' + (st.stats && st.stats.skippedNear), 'labels=' + st.equipLabels.map((l) => l.text).join('/'), rel(jpg), rel(zoomed));
           ok = true;
         } catch (e) { lastErr = e; console.log('RETRY', vp.join('x'), (e.message || '').slice(0, 300)); await sleep(400); }
       }
       if (!ok) throw new Error(vp.join('x') + ' 失败：' + (lastErr && lastErr.message));
     }
   } finally { await browser.close(); }
+  // 对照组只验证「直线断言会报错」，不写索引、不覆盖历史取证结果。
+  if (CONTROL) { console.log('R7_CONTROL_OK __AIM_FORCE_CURVE 已让「单段直线」断言报错，检测有效'); return; }
   if (DUMP) { console.log('R7_DUMP_OK', VPS.map((v) => v.join('x')).join(',')); return; }
   const px = pixelEntries.length ? pixelChecks(pixelEntries) : [];
   px.forEach((c) => { const row = rows.find((r) => r.viewport === c.vp); if (row) row.pixel = c; });
@@ -426,10 +458,11 @@ im.resize((im.width*4, im.height*4), Image.LANCZOS).save(sys.argv[2])
   fs.writeFileSync(idx, JSON.stringify({
     task: 'review7 Z2 远目标瞄准线 vs 目标外挂装备标签',
     generated: new Date().toISOString(), base: BASE, seed: SEED, control: CONTROL,
-    note: '5p 身份局；目标座位 = 离自己立绘最远的存活座位（792 下为左外侧装备栏），挂青釭剑 + 仁王盾；像素校验在 PNG 上取色，橙线口径 #E47816 / #E4BD26',
+    superseded: '复核9 V1 起目标线一律直线、允许压过装备标签：hardFail/softMiss/arrowLabelHit/标签像素无橙色均为历史口径，只留档',
+    note: '5p 身份局；目标座位 = 离自己立绘最远的存活座位（792 下为左外侧装备栏），挂青釭剑 + 仁王盾；像素校验在 PNG 上取色，橙线口径 #E47816 / #E4BD26；新断言 = 单段直线 + tip 6px',
     records: rows,
   }, null, 1));
   try { fs.readdirSync(TMP).filter((f) => /^r7_aim_far_.*\.(png|json)$/.test(f)).forEach((f) => fs.rmSync(path.join(TMP, f), { force: true })); } catch (e) { /* ignore */ }
-  console.log('R7_PIXEL', JSON.stringify(px.map((c) => ({ vp: c.vp, orange: c.labelOrange, core: c.labelCore, pass: c.pass }))));
+  console.log('R7_PIXEL', JSON.stringify(px.map((c) => ({ vp: c.vp, orange: c.labelOrange, core: c.labelCore, supersededPass: c.supersededLabelOrangeZero }))));
   console.log('R7_OK', rows.length, rel(idx));
 })().catch((e) => { console.error('FAILED', e.stack || e); process.exit(1); });

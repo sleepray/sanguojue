@@ -1,5 +1,11 @@
 #!/usr/bin/env node
 /* 复核8 APK v24 实机取证（证据帧一律 `adb exec-out screencap -p`，CDP 只驱动/断言）：
+ *
+ * 【复核9 V1 起 superseded（仅第 2 项）】目标线一律直线、允许直接压过装备标签：
+ *   终点候选 / lastEnds / bend=999 绕行 / 避让全部删除。第 2 项（X2 换边箭头）改为新口径：
+ *   断言 picked 线是单段直线 + 箭头尖离目标座位 DOM 矩形 6px；
+ *   原来「标签文字矩形不得出现橙色」的断言 superseded，只输出计数留档、不再 FAIL。
+ *   第 1 项（AI 瞬时线不压顶栏文字）口径不变，仍然有效。
  *   1) AI 多目标瞬时指示线：3v3 demo，等真实 AI 多目标线，顶栏文字矩形取色不得出现线色；
  *   2) X2 换边箭头：5p 人类出【杀】，目标 seat3 挂青釭剑/仁王盾/赤兔/的卢四个外挂标签，
  *      断言 picked 终点候选走「另一侧（right）」或至少不是压标签，标签文字矩形取色无线色。
@@ -154,30 +160,29 @@ print(json.dumps(out, ensure_ascii=False))
   if (!play) throw new Error('等待人类出牌超时');
   const fixture = await ev(`(async()=>{const sleep=ms=>new Promise(r=>setTimeout(r,ms));const s=SGS_UI._state(),g=s.game,me=g.players[g.humanSeat],req=s.pending&&s.pending.req;if(!req||req.type!=='play')return {error:'不是出牌请求'};const seq=(window.__r8apk=(window.__r8apk||998000));let n=seq;const mk=(name,suit,rank)=>g.makeCard(name,suit,rank,++n);const sha=mk('sha','club',7);me.hand.push(sha);const alive=g.players.filter(q=>q.seat!==me.seat&&q.alive);req.actions.push({kind:'card',subcards:[sha.id],as:'sha',skill:null,label:'【杀】',targetCandidates:alive.map(q=>q.seat),minTargets:1,maxTargets:1,needsTargets:true});const tp=g.players.find(q=>String(q.seat)==='${TARGET_SEAT}');if(!tp||!tp.alive)return {error:'目标座位不可用'};tp.equips=tp.equips||{};tp.equips.weapon=mk('qinggang','spade',6);tp.equips.armor=mk('renwang','club',2);tp.equips.offhorse=mk('chitu','heart',5);tp.equips.defhorse=mk('dilu','club',5);SGS_UI.render(g);await sleep(220);const shaEl=document.querySelector('.hand-card[data-cid="'+sha.id+'"]');if(!shaEl)return {error:'找不到杀'};shaEl.click();await sleep(300);const ch=document.getElementById('card-chooser');if(ch&&ch.classList.contains('is-open')){const o=[...ch.querySelectorAll('[data-cc]')].find(x=>/杀/.test(x.textContent));if(o){o.click();await sleep(300);}}const targetEl=document.querySelector('#seats .seat[data-seat="${TARGET_SEAT}"]');if(!targetEl)return {error:'找不到目标座位'};targetEl.click();await sleep(460);return {ok:true,seat:3};})()`, true);
   if (fixture.error) throw new Error('APK 换边夹具失败：' + JSON.stringify(fixture));
-  const aim = await ev(`(()=>{const picked=document.querySelector('#seats .seat-picked');if(!picked)return {error:'没有 picked 座位'};const seat=Number(picked.dataset.seat);const R=el=>{const r=el.getBoundingClientRect();return {l:r.left,t:r.top,r:r.right,b:r.bottom,w:r.width,h:r.height}};const labels=[...picked.querySelectorAll('.seat-equip-list .eq-name,.seat-equip-list .eq-sr')].filter(el=>el.getBoundingClientRect().width>1).map(el=>({text:String(el.textContent||'').trim(),r:R(el)}));const layer=document.getElementById('aim-layer');const lr=layer.getBoundingClientRect();const p=[...layer.querySelectorAll(':scope > path')].find(x=>/(^|\\s)is-picked(\\s|$)/.test(String(x.getAttribute('class')||'')));if(!p)return {error:'没有 picked 路径'};const total=p.getTotalLength();const e=p.getPointAtLength(total),b=p.getPointAtLength(Math.max(0,total-1.5));const ang=Math.atan2(e.y-b.y,e.x-b.x);const mm=/url\\(#([^)]+)\\)/.exec(String(p.getAttribute('marker-end')||''));const mk=mm?document.getElementById(mm[1]):null;const mw=mk?parseFloat(mk.getAttribute('markerWidth'))||0:0;const tip=[lr.left+e.x+Math.cos(ang)*mw,lr.top+e.y+Math.sin(ang)*mw];const sr=R(picked);const dx=Math.max(sr.l-tip[0],0,tip[0]-sr.r),dy=Math.max(sr.t-tip[1],0,tip[1]-sr.b);const tipDist=Math.sqrt(dx*dx+dy*dy);const stats=SGS_UI._aimStats();const end=((stats&&stats.lastEnds)||[]).filter(x=>x.tag==='picked:'+seat).slice(-1)[0]||null;return {seat:seat,seatRect:sr,labels:labels,tip:tip,tipDist:+tipDist.toFixed(2),pickedEnd:end,arrow:{l:tip[0]-18,t:tip[1]-18,r:tip[0]+18,b:tip[1]+18},paths:stats&&stats.ends,fallback:stats&&stats.fallback};})()`);
+  const aim = await ev(`(()=>{const picked=document.querySelector('#seats .seat-picked');if(!picked)return {error:'没有 picked 座位'};const seat=Number(picked.dataset.seat);const R=el=>{const r=el.getBoundingClientRect();return {l:r.left,t:r.top,r:r.right,b:r.bottom,w:r.width,h:r.height}};const labels=[...picked.querySelectorAll('.seat-equip-list .eq-name,.seat-equip-list .eq-sr')].filter(el=>el.getBoundingClientRect().width>1).map(el=>({text:String(el.textContent||'').trim(),r:R(el)}));const layer=document.getElementById('aim-layer');const lr=layer.getBoundingClientRect();const p=[...layer.querySelectorAll(':scope > path')].find(x=>/(^|\\s)is-picked(\\s|$)/.test(String(x.getAttribute('class')||'')));if(!p)return {error:'没有 picked 路径'};const total=p.getTotalLength();const e=p.getPointAtLength(total),b=p.getPointAtLength(Math.max(0,total-1.5));const ang=Math.atan2(e.y-b.y,e.x-b.x);const mm=/url\\(#([^)]+)\\)/.exec(String(p.getAttribute('marker-end')||''));const mk=mm?document.getElementById(mm[1]):null;const mw=mk?parseFloat(mk.getAttribute('markerWidth'))||0:0;const tip=[lr.left+e.x+Math.cos(ang)*mw,lr.top+e.y+Math.sin(ang)*mw];const sr=R(picked);const dx=Math.max(sr.l-tip[0],0,tip[0]-sr.r),dy=Math.max(sr.t-tip[1],0,tip[1]-sr.b);const tipDist=Math.sqrt(dx*dx+dy*dy);const d=String(p.getAttribute('d')||'');const straight=/^M\\s+-?[\\d.]+\\s+-?[\\d.]+\\s+L\\s+-?[\\d.]+\\s+-?[\\d.]+$/.test(d.trim());return {seat:seat,seatRect:sr,labels:labels,tip:tip,tipDist:+tipDist.toFixed(2),straight:straight,d:d,arrow:{l:tip[0]-18,t:tip[1]-18,r:tip[0]+18,b:tip[1]+18}};})()`);
   if (aim.error) throw new Error('APK 换边断言失败：' + JSON.stringify(aim));
   if (!aim.labels.length) throw new Error('目标座位没有可见装备标签');
-  const sideEntry = !!(aim.pickedEnd && (aim.pickedEnd.edge === 'right' || aim.pickedEnd.edge === 'left' || aim.pickedEnd.edge === 'top'));
-  if (!sideEntry) {
-    // 998×448 实机几何下同一夹具仍走 ray（近侧）；不伪造换边，如实记录实际候选。
-    console.log('APK_X2_EDGE ray', JSON.stringify(aim.pickedEnd), 'tipDist=' + aim.tipDist);
-  }
-  if (aim.tipDist < 5 || aim.tipDist > 8) throw new Error('APK 箭头尖离座位外沿不是 6px 档：' + aim.tipDist);
+  // 复核9 V1：终点候选已删除，picked 线只有唯一解；断言 = 单段直线 + 箭头尖离座位外沿 6px。
+  if (aim.straight !== true) throw new Error('APK picked 线不是单段直线：' + aim.d);
+  console.log('APK_X2_LINE straight=' + aim.straight, 'tipDist=' + aim.tipDist, 'd=' + aim.d);
+  if (aim.tipDist < 5.4 || aim.tipDist > 6.6) throw new Error('APK 箭头尖离座位外沿不是 6px：' + aim.tipDist);
   const labelRects = aim.labels.map((x, i) => rect(x.r, 'eq' + i, true));
   const seatRects = [rect(aim.seatRect, 'target', true), rect(aim.arrow, 'arrow', true)].concat(labelRects);
   await sleep(500);
   const switchShot = shot('x2_switch.png', seatRects);
   const px = countOrangeInRects(switchShot.file, aim.labels.map((x, i) => ({ l: Math.round(x.r.l * DPR), t: Math.round(x.r.t * DPR), r: Math.round(x.r.r * DPR), b: Math.round(x.r.b * DPR), label: 'eq' + i })));
   const orange = px.reduce((a, b) => a + b.orange, 0);
-  if (orange > 0) throw new Error('APK 目标装备标签文字区出现橙色线色：' + JSON.stringify(px));
+  // superseded（复核9 V1）：直线允许压过装备标签，标签内出现橙色不再 FAIL，只留档。
+  if (orange > 0) console.log('APK_X2_LABEL_ORANGE_SUPERSEDED', orange, JSON.stringify(px));
 
   const idx = {
-    sideEntry: sideEntry,
+    straight: aim.straight, aimD: aim.d,
     commit: (() => { try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch (e) { return null; } })(),
     viewport: { w: 998, h: 448 }, dpr: DPR,
     ai: { lines: aimState.paths.length, minY: Math.min.apply(null, aimState.paths.map((p) => p.minY)), topbarTexts: aimState.texts.map((t) => t.text), topbarHits: aimHits.length, shot: aiShot.rel, rects: aiShot.rects, pixel: aiPx, orange: aiOrange },
-    x2: { seat: aim.seat, labels: aim.labels.map((x) => x.text), tip: aim.tip, tipDist: aim.tipDist, pickedEnd: aim.pickedEnd, fallback: aim.fallback, shot: switchShot.rel, rects: switchShot.rects, pixel: px, orange: orange },
+    x2: { seat: aim.seat, labels: aim.labels.map((x) => x.text), tip: aim.tip, tipDist: aim.tipDist, straight: aim.straight, d: aim.d, labelOrangeSuperseded: orange, shot: switchShot.rel, rects: switchShot.rects, pixel: px },
   };
   fs.writeFileSync(path.join(OUT, 'index-apk-v24.json'), JSON.stringify(idx, null, 1));
-  console.log('APK_V24_OK', JSON.stringify({ ai: aiShot.rel, switch: switchShot.rel, aiOrange: aiOrange, x2Orange: orange, pickedEnd: aim.pickedEnd }));
+  console.log('APK_V24_OK', JSON.stringify({ ai: aiShot.rel, switch: switchShot.rel, aiOrange: aiOrange, x2LabelOrangeSuperseded: orange, straight: aim.straight, tipDist: aim.tipDist }));
 })().catch((e) => { console.error('FAILED', e.stack || e); process.exit(1); });

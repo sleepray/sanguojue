@@ -1,6 +1,15 @@
 #!/usr/bin/env node
 /* 复核8 X1：AI 瞬时指示线上弧压住顶栏阶段提示文字。
  *
+ * 【复核9 V1 起 superseded】2026-12-02 用户决定「目标线一律直线」，复核8 的顶栏钳制
+ *   （aimTopbarGuard / aimClampCurveBelowTopbar）与开关 window.__AIM_NO_TOPBAR_CLAMP 已删除，
+ *   弧顶这个概念不复存在。本脚本的 before/after 语义改为：
+ *     --phase=before  对照组：window.__AIM_TRANSIENT_RAISE_TOPBAR=true，把瞬时线起点抬进顶栏文字块
+ *                     → 必须报「压顶栏文字」（证明断言有效）
+ *     --phase=after   正常直线几何（开关 false）→ 12 组合都不压顶栏文字
+ *   数字口径也换成 drawn / skippedNear（fallback / ends / lastEnds 字段已随弧线逻辑删除）。
+ *   新口径的正式取证见 tools/finish_review9_v1.js。
+ *
  * 用法：
  *   node tools/finish_review8_x1.js --phase=before   # 撤离顶栏钳制，复现复核7 HEAD 行为
  *   node tools/finish_review8_x1.js --phase=after    # 钳制生效，验证 12 组合都不压顶栏文字
@@ -88,7 +97,7 @@ function probeState() {
     rows: rows,
     texts: texts,
     topbarBottom: tb ? +(tb.getBoundingClientRect().bottom - lr.top).toFixed(1) : null,
-    stats: stats ? { drawn: stats.drawn, fallback: stats.fallback, fallbackKinds: stats.fallbackKinds, ends: stats.ends, lastEnds: (stats.lastEnds || []).slice(-8) } : null,
+    stats: stats ? { drawn: stats.drawn, skippedNear: stats.skippedNear } : null,
     gameOver: !!(window.SGS_UI && SGS_UI._state().game && SGS_UI._state().game.over),
   };
 }
@@ -147,10 +156,11 @@ crop.resize((crop.width * f, crop.height * f), Image.LANCZOS).save(sys.argv[4])
     page.on('pageerror', (e) => console.log('PAGEERR', e.message));
     for (const combo of combinations) {
       await page.setViewport({ width: combo.vp[0], height: combo.vp[1], deviceScaleFactor: 1 });
+      // 复核9 V1：钳制开关已删除，对照组改用「把瞬时线起点抬进顶栏文字块」。
       if (PHASE === 'before') {
-        await page.evaluateOnNewDocument(() => { window.__AIM_NO_TOPBAR_CLAMP = true; window.__AIM_TRANSIENT_MS = 6000; });
+        await page.evaluateOnNewDocument(() => { window.__AIM_TRANSIENT_RAISE_TOPBAR = true; window.__AIM_TRANSIENT_MS = 6000; });
       } else {
-        await page.evaluateOnNewDocument(() => { window.__AIM_NO_TOPBAR_CLAMP = false; window.__AIM_TRANSIENT_MS = 6000; });
+        await page.evaluateOnNewDocument(() => { window.__AIM_TRANSIENT_RAISE_TOPBAR = false; window.__AIM_TRANSIENT_MS = 6000; });
       }
       let rec = null, fallbackRec = null;
       for (const seed of SEEDS) {
@@ -169,11 +179,11 @@ crop.resize((crop.width * f, crop.height * f), Image.LANCZOS).save(sys.argv[4])
             const hitRows = st.rows.filter((r) => r.hit);
             let clampProbe = null;
             if (PHASE === 'after') {
-              // 同一帧撤掉钳制重画：若旧几何会压字，说明这一帧正是修复要覆盖的画面。
-              await page.evaluate(() => { window.__AIM_NO_TOPBAR_CLAMP = true; SGS_UI._redrawAim(); });
+              // 同一帧打开对照组（起点抬进顶栏）重画：若会压字，说明这一帧正是要覆盖的画面。
+              await page.evaluate(() => { window.__AIM_TRANSIENT_RAISE_TOPBAR = true; SGS_UI._redrawAim(); });
               const st2 = await page.evaluate(probeState);
               const hit2 = st2.rows.filter((r) => r.hit);
-              await page.evaluate(() => { window.__AIM_NO_TOPBAR_CLAMP = false; SGS_UI._redrawAim(); });
+              await page.evaluate(() => { window.__AIM_TRANSIENT_RAISE_TOPBAR = false; SGS_UI._redrawAim(); });
               if (hit2.length) clampProbe = { text: hit2[0].hit, at: hit2[0].hitAt, minY: hit2[0].minY };
             }
             const insideRows = st.rows.filter((r) => r.hitInside);
@@ -247,7 +257,7 @@ crop.resize((crop.width * f, crop.height * f), Image.LANCZOS).save(sys.argv[4])
         console.log('X1_SHOT', PHASE, combo.tag, 'seed=' + rec.seed, 'lines=' + row.lines, 'minY=' + row.minY, 'hits=' + row.topbarHits, 'orange=' + row.pixelOrange, row.file, row.zoom);
       }
       records.push(row);
-      console.log('X1_MEASURE', PHASE, combo.tag, 'seed=' + rec.seed, 'lines=' + row.lines, 'minY=' + row.minY, 'hits=' + row.topbarHits, 'ends=' + JSON.stringify((st.stats && st.stats.ends) || {}), 'fallback=' + (st.stats && st.stats.fallback));
+      console.log('X1_MEASURE', PHASE, combo.tag, 'seed=' + rec.seed, 'lines=' + row.lines, 'minY=' + row.minY, 'hits=' + row.topbarHits, 'skippedNear=' + (st.stats && st.stats.skippedNear));
     }
   } finally {
     await browser.close();
@@ -259,9 +269,10 @@ crop.resize((crop.width * f, crop.height * f), Image.LANCZOS).save(sys.argv[4])
   fs.writeFileSync(idx, JSON.stringify({
     task: '复核8 X1 AI 瞬时指示线上弧 vs 顶栏文字', phase: PHASE, base: BASE,
     generated: new Date().toISOString(),
+    superseded: '复核9 V1 起目标线一律直线，顶栏钳制与 __AIM_NO_TOPBAR_CLAMP 已删除；本文件仅保留历史对照口径',
     note: PHASE === 'before'
-      ? 'window.__AIM_NO_TOPBAR_CLAMP=true，等价复核7 HEAD（无顶栏钳制）；线膨胀 = 线宽/2 + 发光 + 2px'
-      : '顶栏钳制生效；同一口径断言线不得与顶栏文字矩形相交',
+      ? '对照组：window.__AIM_TRANSIENT_RAISE_TOPBAR=true（起点抬进顶栏文字块），必须报压字；线膨胀 = 线宽/2 + 发光 + 2px'
+      : '直线几何（开关 false）；同一口径断言线不得与顶栏文字矩形相交',
     records: records,
   }, null, 1));
   console.log('X1_DONE', PHASE, records.filter((r) => r.captured).length + '/' + records.length, rel(idx));

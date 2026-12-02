@@ -1,6 +1,15 @@
 #!/usr/bin/env node
 /* 复核5 X1/X6 瞄准线取证：箭头形状、层级、起点终点、避让；前后同 seed 同状态对比。
  *
+ * 【复核9 V1 起部分 superseded】2026-12-02 用户决定「目标线一律直线」：
+ *   - 弧线 / 终点多候选 / 绕行(bend=999) / 硬软避让 / 顶栏钳制全部删除，
+ *     window.__AIM_NO_NEW_AVOID 与 __AIM_NO_TOPBAR_CLAMP 已不存在；
+ *   - 本文件的「bend」（二次贝塞尔控制点偏移）对新几何恒为 null，
+ *     8p 段原来要求「必须有 bent 的线」改为新口径：必须有线，且每条线都是单段直线；
+ *   - --control 开关随之作废（打印 superseded 提示，不再改 window 变量）；
+ *     新的对照组是 window.__AIM_FORCE_CURVE（见 tools/finish_review9_v1.js）。
+ *   本文件保留 as 历史取证脚本（截图与像素留档），断言已改到新口径。
+ *
  * 用法：
  *   node tools/finish_review5_aim.js --phase=after
  *   node tools/finish_review5_aim.js --phase=before --base=http://127.0.0.1:8897/ --commit=1c176b6
@@ -196,8 +205,9 @@ function captureState() {
       const mx = (+nums[0] + +nums[4]) / 2, my = (+nums[1] + +nums[5]) / 2;
       bend = +Math.hypot(+nums[2] - mx, +nums[3] - my).toFixed(1);
     }
+    const straight = /^M\s+-?[\d.]+\s+-?[\d.]+\s+L\s+-?[\d.]+\s+-?[\d.]+$/.test(d.trim());
     outPaths.push({
-      cls: cls, len: +total.toFixed(1), d: d, bend: bend,
+      cls: cls, len: +total.toFixed(1), d: d, bend: bend, straight: straight,
       start: [+(L.left + s0.x).toFixed(1), +(L.top + s0.y).toFixed(1)],
       end: [+(L.left + e0.x).toFixed(1), +(L.top + e0.y).toFixed(1)],
       tip: [+(L.left + e0.x + Math.cos(ang) * mw).toFixed(1), +(L.top + e0.y + Math.sin(ang) * mw).toFixed(1)],
@@ -527,7 +537,8 @@ print(json.dumps(out, ensure_ascii=False))
       for (let attempt = 0; attempt < 4 && !ok; attempt++) {
         try {
           const seed = await startGame(page, '5p');
-          if (argv.control) await page.evaluate(() => { window.__AIM_NO_NEW_AVOID = true; });
+          // 复核9 V1：__AIM_NO_NEW_AVOID 已随避让逻辑删除，--control 不再生效（对照组改用 __AIM_FORCE_CURVE）。
+          if (argv.control) console.log('R5_CONTROL_SUPERSEDED 复核9 V1 起无避让开关；对照组请用 finish_review9_v1.js --control=curve');
           const sha = await ensureSha(page, false);
           if (sha.error) throw new Error(sha.error);
           if (!sha.targetable) throw new Error('选目标态未建立 targetable=0');
@@ -553,7 +564,7 @@ print(json.dumps(out, ensure_ascii=False))
             }
             if (PHASE.indexOf('after') === 0 && which === 'close') pixelEntries.push({ id: vp.join('x') + '-close-panel', fullPng: path.join(ROOT, info.checkPng), samples: info.state.panelSamples });
             rows.push(Object.assign({ phase: PHASE, base: BASE, codeCommit: COMMIT, viewport: vp.join('x'), case: which, seed: seed, injected: sha.injected, ranked: sel.ranked, file: info.file, checkPng: info.checkPng, zoom: clip ? rel(clip.zoomPng) : null, state: info.state }));
-            console.log('SHOT', PHASE, vp.join('x'), which, 'target=' + info.state.target + '/' + (info.state.targetGeneral || ''), 'paths=' + info.state.paths.length, 'bend=' + info.state.paths.filter((p) => p.bend > 1).length, 'fallback=' + (info.state.stats && info.state.stats.fallback), info.file);
+            console.log('SHOT', PHASE, vp.join('x'), which, 'target=' + info.state.target + '/' + (info.state.targetGeneral || ''), 'paths=' + info.state.paths.length, 'straight=' + info.state.paths.filter((p) => p.straight).length + '/' + info.state.paths.length, 'skippedNear=' + (info.state.stats && info.state.stats.skippedNear), info.file);
           }
           ok = true;
         } catch (e) { lastErr = e; console.log('RETRY', vp.join('x'), (e.message || '').slice(0, 200)); await sleep(300); }
@@ -589,7 +600,7 @@ print(json.dumps(out, ensure_ascii=False))
       console.log('R5_OK', PHASE, label, dualRows.length, 'commit=' + COMMIT, rel(idx));
       return;
     }
-    // 8p：有途中座位需要绕开的局面（after 才拍；before 无此要求）
+    // 8p：多目标局面（复核9 V1 起只断言「有线且全部单段直线」，不再要求绕行）
     if (PHASE.indexOf('after') === 0) {
       for (const vp of [[792, 323], [1280, 800]].filter((v) => !argv.vp || argv.vp === v.join('x'))) {
         await page.setViewport({ width: vp[0], height: vp[1], deviceScaleFactor: 1 });
@@ -600,16 +611,18 @@ print(json.dumps(out, ensure_ascii=False))
             const sha = await ensureSha(page, true);
             if (sha.error) throw new Error(sha.error);
             const state0 = await page.evaluate(captureState);
-            const bent = state0.paths.filter((p) => p.bend > 1).length;
-            const drawn = state0.paths.filter((p) => /(^|\s)(is-candidate|is-picked)(\s|$)/.test(p.cls)).length;
+            const drawnPaths = state0.paths.filter((p) => /(^|\s)(is-candidate|is-picked)(\s|$)/.test(p.cls));
+            const drawn = drawnPaths.length;
+            // 复核9 V1 新口径：不再要求「有绕行的线」，改为要求「有线且全部单段直线」。
+            const notStraight = drawnPaths.filter((p) => !p.straight).length;
             if (!drawn) throw new Error('8p 候选线未画出');
-            if (!bent) { lastErr = new Error('8p 局面没有需要绕行的线'); await sleep(200); continue; }
+            if (notStraight) { lastErr = new Error('8p 检出非直线 path：' + notStraight); await sleep(200); continue; }
             const base = 'r5_aim_after_' + vp.join('x');
             const f = path.join(OUT, base + '_avoid8p.jpg');
             const info = await shotIndexed(page, f, 'X6 8p 绕行 ' + vp.join('x'), path.join(TMP, base + '_avoid8p.check.png'));
             rows.push(Object.assign({ phase: PHASE, base: BASE, codeCommit: COMMIT, viewport: vp.join('x'), case: 'avoid8p', seed: seed, injected: sha.injected, expanded: sha.expanded, file: info.file, checkPng: info.checkPng, state: info.state }));
             pixelEntries.push({ id: vp.join('x') + '-avoid8p', fullPng: path.join(ROOT, info.checkPng), samples: info.state.panelSamples });
-            console.log('SHOT', PHASE, vp.join('x'), 'avoid8p', 'bent=' + bent, 'drawn=' + drawn, 'targets=' + sha.targetable, info.file);
+            console.log('SHOT', PHASE, vp.join('x'), 'avoid8p', 'straight=' + (drawn - notStraight) + '/' + drawn, 'drawn=' + drawn, 'targets=' + sha.targetable, info.file);
             ok = true;
           } catch (e) { lastErr = e; console.log('RETRY8P', vp.join('x'), (e.message || '').slice(0, 200)); await sleep(300); }
         }

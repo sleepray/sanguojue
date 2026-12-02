@@ -1,11 +1,23 @@
 #!/usr/bin/env node
 /* 复核8 X2：强制「换另一侧 / 上沿」分支的瞄准线夹具。
  *
+ * 【复核9 V1 起 superseded】2026-12-02 用户决定「目标线一律直线」：终点候选
+ *   （ray/left/right/top/bottom）、bend=999 绕行、aimEndCandidates 全部删除，
+ *   picked 线对同一目标只有唯一解（目标矩形外沿外 6px）。本文件保留四标签夹具
+ *   （5p seat3 挂 青釭剑/仁王盾/赤兔/的卢）与 3 视口截图，但断言改成新口径：
+ *   picked 线必须是单段直线（d 只能是 M…L…）、箭头尖离目标座位 DOM 矩形 6px；
+ *   旧的「必须走到另一侧/上沿」断言已标注 superseded，不再判失败。
+ *   同一批 superseded 的还有：hardFail（线与座位脸/名字条/装备标签相交计数）与
+ *   pixel.pass（装备标签矩形内橙色像素 ==0）—— 直线允许直接压过这些元素，
+ *   这两项只作为历史记录保留，不再作为通过条件。
+ *
  * 夹具：5p 身份局，人类选【杀】后候选扩到全部存活；目标座位（默认 seat 3）挂满
  *   青釭剑（武器）、仁王盾（防具）、赤兔（-1 马）、的卢（+1 马）四个外挂标签，
  *   目标左侧外挂栏正好挡住原射线落点。UI 端在标准弧度都穿脸时会再走一条
  *   「绕到座位外侧、从下方进入」的控制点路线；检测端读取 SGS_UI._aimStats().lastEnds
  *   记录每个终点候选（ray / left / right / top / bottom）与实际退回金圈次数。
+ *   （以上为复核8 历史行为；复核9 V1 起终点候选/绕行已删除，lastEnds 不再存在，
+ *     检测端改读 picked path 自身几何。）
  *
  * 用法：
  *   node tools/finish_review8_x2.js                    # 792/915/997 三视口截图 + 断言 + 索引
@@ -245,8 +257,13 @@ function captureState() {
     edge = Object.keys(raw).sort((a, b) => raw[a] - raw[b])[0];
   }
   const stats = (typeof SGS_UI._aimStats === 'function') ? SGS_UI._aimStats() : null;
-  const lastEnds = (stats && stats.lastEnds) || [];
-  const pickedEnd = lastEnds.filter((x) => x.tag === 'picked:' + targetSeat).slice(-1)[0] || null;
+  // 复核9 V1：lastEnds / ends / fallback / softMiss 已随终点候选与避让逻辑删除；
+  // 这里改成从 picked path 本身读几何（单段直线 + tip 距离），口径与新断言一致。
+  const pickedEnd = pickedPath ? {
+    edge: 'ray', bend: 0,
+    straight: /^M\s+-?[\d.]+\s+-?[\d.]+\s+L\s+-?[\d.]+\s+-?[\d.]+$/.test(pickedPath.d.trim()),
+    tip: pickedPath.tip, len: pickedPath.len, d: pickedPath.d,
+  } : null;
   return {
     gameSeed: SGS_UI._state().game.seed,
     target: targetSeat,
@@ -255,7 +272,7 @@ function captureState() {
     paths: paths, pickedTip: pickedPath ? pickedPath.tip : null, targetEdge: edge, tipDist: tipDist,
     equipLabels: equipLabels, allEquipCount: allEquipLabels.length,
     arrowLabelHit: arrowLabelHit, hardFail: hardFail, hardHits: hardHits,
-    stats: stats ? { drawn: stats.drawn, fallback: stats.fallback, fallbackKinds: stats.fallbackKinds, ends: stats.ends, lastEnds: lastEnds } : null,
+    stats: stats ? { drawn: stats.drawn, skippedNear: stats.skippedNear } : null,
     pickedEnd: pickedEnd,
   };
 }
@@ -317,7 +334,7 @@ print(json.dumps(out, ensure_ascii=False))
           const st = await page.evaluate(captureState);
           if (!st.picked || !st.pickedTip) throw new Error('目标态/瞄准线未建立');
           const id = vp.join('x');
-          if (DUMP) { console.log('R8_X2_DUMP', id, JSON.stringify({ seed: seed, fixture: fx, target: st.target, seatinfo: st.seatinfo, pickedTip: st.pickedTip, tipDist: st.tipDist, targetEdge: st.targetEdge, pickedEnd: st.pickedEnd, ends: st.stats && st.stats.ends, fallback: st.stats && st.stats.fallback, equipLabels: st.equipLabels, paths: st.paths })); ok = true; continue; }
+          if (DUMP) { console.log('R8_X2_DUMP', id, JSON.stringify({ seed: seed, fixture: fx, target: st.target, seatinfo: st.seatinfo, pickedTip: st.pickedTip, tipDist: st.tipDist, targetEdge: st.targetEdge, pickedEnd: st.pickedEnd, skippedNear: st.stats && st.stats.skippedNear, equipLabels: st.equipLabels, paths: st.paths })); ok = true; continue; }
           await page.mouse.move(2, 2);
           const wait = await idle.waitForIdle(page, 8000, { allowAim: true });
           if (!wait.idle) throw new Error('截图前未空闲：' + wait.residue.join(','));
@@ -343,8 +360,8 @@ im = Image.open(sys.argv[1]).convert('RGB')
 im.resize((im.width*4, im.height*4), Image.LANCZOS).save(sys.argv[2])
 `, clipPng, zoomed], { encoding: 'utf8' });
           pixelEntries.push({ vp: id, png: png, labels: st.equipLabels });
-          rows.push({ viewport: id, seed: seed, fixture: fx, target: st.target, seatinfo: st.seatinfo, pickedTip: st.pickedTip, tipDist: st.tipDist, targetEdge: st.targetEdge, pickedEnd: st.pickedEnd, ends: st.stats && st.stats.ends, fallback: st.stats && st.stats.fallback, fallbackKinds: st.stats && st.stats.fallbackKinds, hardFail: st.hardFail, hardHits: st.hardHits, arrowLabelHit: st.arrowLabelHit, equipLabels: st.equipLabels.map((l) => ({ text: l.text, kind: l.kind, r: l.r })), file: rel(jpg), zoom: rel(zoomed), clip: clip, paths: st.paths.map((p) => ({ cls: p.cls, len: p.len, tip: p.tip, d: p.d })) });
-          console.log('R8_X2_SHOT', id, 'target=' + st.target, 'edge=' + st.targetEdge, 'pick=' + (st.pickedEnd && st.pickedEnd.edge), 'bend=' + (st.pickedEnd && st.pickedEnd.bend), 'tip=' + st.pickedTip.join(','), 'tipDist=' + st.tipDist, 'fallback=' + (st.stats && st.stats.fallback), 'hard=' + st.hardFail, rel(jpg), rel(zoomed));
+          rows.push({ viewport: id, seed: seed, fixture: fx, target: st.target, seatinfo: st.seatinfo, pickedTip: st.pickedTip, tipDist: st.tipDist, targetEdge: st.targetEdge, pickedEnd: st.pickedEnd, skippedNear: st.stats && st.stats.skippedNear, hardFail: st.hardFail, hardHits: st.hardHits, arrowLabelHit: st.arrowLabelHit, equipLabels: st.equipLabels.map((l) => ({ text: l.text, kind: l.kind, r: l.r })), file: rel(jpg), zoom: rel(zoomed), clip: clip, paths: st.paths.map((p) => ({ cls: p.cls, len: p.len, tip: p.tip, d: p.d, straight: /^M\s+-?[\d.]+\s+-?[\d.]+\s+L\s+-?[\d.]+\s+-?[\d.]+$/.test(String(p.d || '').trim()) })) });
+          console.log('R8_X2_SHOT', id, 'target=' + st.target, 'edge=' + st.targetEdge, 'straight=' + (st.pickedEnd && st.pickedEnd.straight), 'tip=' + st.pickedTip.join(','), 'tipDist=' + st.tipDist, 'skippedNear=' + (st.stats && st.stats.skippedNear), rel(jpg), rel(zoomed));
           ok = true;
         } catch (e) { lastErr = e; console.log('RETRY', vp.join('x'), (e.message || '').slice(0, 260)); await sleep(400); }
       }
@@ -354,17 +371,23 @@ im.resize((im.width*4, im.height*4), Image.LANCZOS).save(sys.argv[2])
   if (DUMP) { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) { /* ignore */ } return; }
   const px = pixelChecks(pixelEntries);
   px.forEach((c) => { const row = rows.find((r) => r.viewport === c.vp); if (row) row.pixel = c; });
-  const farOrTop = rows.filter((r) => r.pickedEnd && (r.pickedEnd.edge === 'left' || r.pickedEnd.edge === 'right' || r.pickedEnd.edge === 'top'));
+  // 复核9 V1 新口径：终点只有唯一解（目标外沿外 6px），旧「必须走到另一侧/上沿」断言 superseded。
+  const badStraight = rows.filter((r) => !(r.pickedEnd && r.pickedEnd.straight));
+  const badTip = rows.filter((r) => !(r.tipDist != null && r.tipDist >= 5.4 && r.tipDist <= 6.6));
   const idx = path.join(OUT, 'r8_x2_index.json');
   fs.writeFileSync(idx, JSON.stringify({
-    task: '复核8 X2 换边/上沿夹具：目标挂满 4 件外挂装备，记录终点候选与退回金圈次数',
+    task: '复核8 X2 换边/上沿夹具（复核9 V1 起为直线口径：四标签 + 单段直线 + tip 6px）',
     generated: new Date().toISOString(), base: BASE, seed: SEED, targetSeat: TARGET_SEAT,
-    note: 'pickedEnd.edge 来自 SGS_UI._aimStats().lastEnds[tag=picked:<seat>]；bend=999 表示走复核8 新增的侧沿绕行控制点',
-    farOrTopViewports: farOrTop.map((r) => r.viewport),
+    superseded: '复核9 V1 删除终点候选（ray/left/right/top/bottom）、bend=999 绕行与 lastEnds；pickedEnd.edge 恒为 ray、bend 恒为 0',
+    note: 'pickedEnd.straight 断言 d 只能是 M…L…；tipDist = 箭头尖到目标座位 DOM 矩形的最短距离，应为 6px',
+    pixelNote: 'hardFail 与 pixel.pass（装备标签内橙色像素==0）是复核5～8 的避让口径，复核9 V1 起 superseded：直线允许压过装备标签，仅留档',
+    badStraightViewports: badStraight.map((r) => r.viewport),
+    badTipViewports: badTip.map((r) => r.viewport),
     records: rows,
   }, null, 1));
   try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   console.log('R8_X2_PIXEL', JSON.stringify(rows.map((r) => ({ vp: r.viewport, orange: r.pixel && r.pixel.labelOrange, core: r.pixel && r.pixel.labelCore }))));
-  console.log('R8_X2_OK', rows.length, 'farOrTop=' + (farOrTop.map((r) => r.viewport).join(',') || 'none'), rel(idx));
-  if (!farOrTop.length) { console.log('R8_X2_FAIL 没有视口走「另一侧/上沿」'); process.exit(1); }
+  console.log('R8_X2_OK', rows.length, 'straight=' + (badStraight.length === 0) + ' tip6px=' + (badTip.length === 0), rel(idx));
+  if (badStraight.length) { console.log('R8_X2_FAIL picked 线不是单段直线：' + badStraight.map((r) => r.viewport).join(',')); process.exit(1); }
+  if (badTip.length) { console.log('R8_X2_FAIL 箭头尖离目标外沿不是 6px：' + badTip.map((r) => r.viewport + '=' + r.tipDist).join(',')); process.exit(1); }
 })().catch((e) => { console.error('FAILED', e.stack || e); process.exit(1); });
