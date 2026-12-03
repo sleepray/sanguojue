@@ -2839,7 +2839,12 @@ async function runScene(page, vp, mode, scene, whitelist) {
       // 阵亡揭示：A1 需要检查阵亡座位的身份珠不被父级 filter 灰化。
       if (scene === 'dead') {
         const victim = g.players.find(q => q && q.seat !== 0 && q.role !== 'lord') || g.players[1];
-        if (victim) { victim.alive = false; victim.revealed = true; if (victim.hp > 0) victim.hp = 1; }
+        if (victim) {
+          victim.alive = false; victim.revealed = true; if (victim.hp > 0) victim.hp = 1;
+          // 真实对局阵亡会弃置装备/判定牌；夹具保留装备会造出「阵亡座位外挂栏压动作条」的假 P1。
+          victim.equips = { weapon: null, armor: null, offhorse: null, defhorse: null };
+          victim.judges = [];
+        }
         // A2：另找一个存活、未公开的座位加「忠」标记，覆盖标记珠透明度断言
         const marked = g.players.find(q => q && q !== victim && q.seat !== 0 && q.role !== 'lord' && q.alive);
         if (marked && !g.teamMode && !g.ddzMode) {
