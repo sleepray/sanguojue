@@ -324,6 +324,8 @@ async function probeBack(page) {
 /* ---------------- 2. 暂停倒计时冻结 ---------------- */
 async function probePause(page) {
   await open(page, '?mode=8p&screen=select&seed=7');
+  // 复核10 U1：身份局主公先选，非主公人类会先看到「等待主公选将」；等候选卡出现再点。
+  await waitFor(page, () => page.evaluate(() => document.querySelectorAll('#general-row .general-card').length > 0), 15000, 150);
   await page.evaluate(() => {
     const c = document.querySelector('.general-card');
     if (c) c.click();
@@ -551,6 +553,8 @@ async function probeRealTarget(page) {
 async function probePickPause(page) {
   // 用真实开局（非 demo freeze），避免 demo 的 freeze('play') 在注入后清掉 tablePick
   await open(page, '?mode=8p&screen=select&seed=7');
+  // 复核10 U1：先等「等待主公选将」结束、候选卡出现。
+  await waitFor(page, () => page.evaluate(() => document.querySelectorAll('#general-row .general-card').length > 0), 15000, 150);
   await page.evaluate(() => {
     const c = document.querySelector('.general-card');
     if (c) c.click();
@@ -719,7 +723,7 @@ async function probeHandLift(page) {
         const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
         const cards = Array.prototype.slice.call(document.querySelectorAll('#hand .hand-card'));
         return !!(st && st.screen === 'game' && cards.length && cards[0].getBoundingClientRect().width > 10);
-      }), 12000);
+      }), 25000);
       if (!ready) { skip(tag, '手牌未渲染'); continue; }
       const injected = await page.evaluate(() => {
         const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
@@ -834,7 +838,7 @@ async function probeTipAndCountdown(page) {
       const ready = await waitFor(page, () => page.evaluate(() => {
         const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
         return !!(st && st.screen === 'game' && st.game && st.game.players && st.game.players.length === 8);
-      }), 12000);
+      }), 25000);
       if (!ready) { fail(tag, '冻结 8p 未就绪'); continue; }
       const setup = await page.evaluate(() => {
         const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
@@ -986,7 +990,7 @@ async function probeFireReveal(page) {
     const ready = await waitFor(page, () => page.evaluate(() => {
       const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
       return !!(st && st.game && st.game.started && st.game.players && st.game.players[st.game.humanSeat]);
-    }), 12000);
+    }), 25000);
     if (!ready) { fail(tag, '8p 演示对局未就绪'); return; }
     const setup = await page.evaluate(() => {
       const st = SGS_UI._state(), g = st.game, me = g.players[g.humanSeat];
@@ -1043,7 +1047,7 @@ async function probeSkillVoice(page) {
     const ready = await waitFor(page, () => page.evaluate(() => {
       const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
       return !!(st && st.game && st.game.started && st.game.players && st.game.players[st.game.humanSeat]);
-    }), 12000);
+    }), 25000);
     if (!ready) { fail(tag, '8p 演示对局未就绪'); return; }
     await page.evaluate(() => {
       // 演示局仍在后台推进，其他 AI 的技能语音会混进调用记录；统一清空并暂停节奏。
@@ -1193,7 +1197,7 @@ async function probeResponseVoice(page) {
     const ready = await waitFor(page, () => page.evaluate(() => {
       const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
       return !!(st && st.game && st.game.started && st.game.players && st.game.players[st.game.humanSeat]);
-    }), 12000);
+    }), 25000);
     if (!ready) { fail(tag, '8p 演示对局未就绪'); return; }
     await page.evaluate(() => {
       // 隔离背景 AI：清空其他玩家技能/手牌并暂停节奏，避免它们的技能语音混入本组断言。
@@ -1430,7 +1434,7 @@ async function probeInternalText(page) {
   await waitFor(page, () => page.evaluate(() => {
     const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
     return !!(st && st.pending && st.pending.req && st.pending.req.type === 'chooseGeneral');
-  }), 12000);
+  }), 25000);
   await sleep(400);
   await scanInternalText(page, '选将卡');
   // 长按第 1 张，扫详情浮层
@@ -1486,7 +1490,7 @@ async function probeButtonsAndPick(page) {
       const ready = await waitFor(page, () => page.evaluate(() => {
         const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
         return !!(st && st.screen === 'game' && st.game && st.game.players && st.game.players.length === 8);
-      }), 12000);
+      }), 25000);
       if (!ready) { fail(tag, '冻结 8p 未就绪'); continue; }
 
       // --- 7.8 手牌 3 张，选中一张，量按钮可见高/热区高与被遮挡情况

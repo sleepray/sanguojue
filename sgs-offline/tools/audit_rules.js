@@ -4468,19 +4468,24 @@ function lastRescueSave(g) {
   const idsOf = (arr) => (arr || []).map((g) => g.id);
 
   // T273 换一批：数量不变、与其他候选/上一批无交集、20 连换、旧批回池、同 seed 可复现
+  // 复核10 U1：身份局 setup 不再给其他人发候选，夹具改为取主公，并只对「固定主公技段之后的随机陪选」
+  // 断言换批（固定段按规则保留，不属于被换掉的那一批）。
   {
     const g = draftGame({ mode: '8p', seed: 20261119 });
-    const p = g.players[0];
+    const p = g.players.find((x) => x.role === 'lord');
+    p.isHuman = true; // 换批只对人类开放；本夹具用主公当作人类玩家
+    const fixed = p.lordCandidatesFixed || 0;
     const oldIds = idsOf(p.candidates);
     const otherIds = new Set();
-    for (const q of g.players.slice(1)) for (const x of (q.candidates || [])) otherIds.add(x.id);
+    for (const q of g.players) if (q !== p) for (const x of (q.candidates || [])) otherIds.add(x.id);
     const can1 = g.canSwapCandidates(p);
     const r1 = g.swapCandidates(p);
     const newIds = idsOf(r1.candidates);
-    const noOther = newIds.every((id) => !otherIds.has(id));
-    const noOld = newIds.every((id) => oldIds.indexOf(id) < 0);
+    const newEx = newIds.slice(fixed);
+    const noOther = newEx.every((id) => !otherIds.has(id));
+    const noOld = newEx.every((id) => oldIds.indexOf(id) < 0);
     const unique = new Set(newIds).size === newIds.length;
-    const poolHasOld = oldIds.some((id) => g.candidatePool().some((x) => x.id === id));
+    const poolHasOld = newEx.every((id) => g.candidatePool().some((x) => x.id === id));
     // pending chooseGeneral 同步
     const fakeReq = { type: 'chooseGeneral', player: p, candidates: p.candidates.slice() };
     g.pendingRequest = fakeReq;
@@ -4494,18 +4499,20 @@ function lastRescueSave(g) {
       const r = g.swapCandidates(p);
       if (!r.ok) { bad = '第' + (i + 1) + '次失败:' + r.reason; break; }
       const cur = idsOf(r.candidates);
+      const curEx = cur.slice(fixed), prevEx = prev.slice(fixed);
       if (cur.length !== prev.length) { bad = '数量变化'; break; }
-      if (cur.some((id) => prev.indexOf(id) >= 0)) { bad = '与上一批重叠'; break; }
-      if (cur.some((id) => otherIds.has(id))) { bad = '与其他候选重叠'; break; }
+      if (curEx.some((id) => prevEx.indexOf(id) >= 0)) { bad = '与上一批重叠'; break; }
+      if (curEx.some((id) => otherIds.has(id))) { bad = '与其他候选重叠'; break; }
       swaps++;
       prev = cur;
     }
     // 同 seed 两个新局、各 5 次换批，逐次一致
     const ga = draftGame({ mode: '8p', seed: 778899 });
     const gb = draftGame({ mode: '8p', seed: 778899 });
+    const lordOf = (gg) => gg.players.find((x) => x.role === 'lord');
     const seq = (gg) => {
       const out = [];
-      for (let i = 0; i < 5; i++) out.push(idsOf(gg.swapCandidates(gg.players[0]).candidates).join(','));
+      for (let i = 0; i < 5; i++) out.push(idsOf(gg.swapCandidates(lordOf(gg)).candidates).join(','));
       return out;
     };
     const sa = seq(ga), sb = seq(gb);
@@ -4520,11 +4527,13 @@ function lastRescueSave(g) {
   // 这里让其他玩家把剩余池全部占住（测试夹具），构造真正的「没有更多」分支。
   {
     const g = draftGame({ mode: '8p', seed: 20261119, packs: ['标准'] });
-    const p = g.players[0], before = idsOf(p.candidates);
+    // 复核10 U1：取主公（其他人此时没有候选），再把剩余池全塞给其他玩家制造「没有更多」。
+    const p = g.players.find((x) => x.role === 'lord'), before = idsOf(p.candidates);
+    p.isHuman = true;
     {
       const mine = new Set(p.candidates.map((x) => x.id));
       const rest = g.candidatePool().filter((x) => !mine.has(x.id));
-      for (const q of g.players.slice(1)) q.candidates = rest.slice();
+      for (const q of g.players) if (q !== p) q.candidates = rest.slice();
     }
     const can = g.canSwapCandidates(p);
     const r = g.swapCandidates(p);
@@ -4542,13 +4551,17 @@ function lastRescueSave(g) {
   // T275 主公 / 1v1 将池
   {
     const g = draftGame({ mode: '8p', seed: 20261119 });
-    const lord = g.players[0];
-    lord.role = 'lord';
+    // 复核10 U1：取真正的主公；固定主公技段按规则保留，只断言随机陪选被换掉。
+    const lord = g.players.find((x) => x.role === 'lord');
+    lord.isHuman = true; // 换批只对人类开放；本夹具用主公当作人类玩家
+    const fixed = lord.lordCandidatesFixed || 0;
     const old = idsOf(lord.candidates);
     const other = new Set();
-    for (const q of g.players.slice(1)) for (const x of (q.candidates || [])) other.add(x.id);
+    for (const q of g.players) if (q !== lord) for (const x of (q.candidates || [])) other.add(x.id);
     const r = g.swapCandidates(lord);
-    const okLord = r.ok && r.candidates.length === old.length && r.candidates.every((x) => old.indexOf(x.id) < 0 && !other.has(x.id));
+    const okLord = r.ok && r.candidates.length === old.length &&
+      r.candidates.slice(fixed).every((x) => old.indexOf(x.id) < 0 && !other.has(x.id)) &&
+      r.candidates.slice(0, fixed).every((x) => old.indexOf(x.id) >= 0);
     const g1 = draftGame({ mode: '1v1', seed: 20261119, duelPool: 'classic' });
     const p1 = g1.players[0];
     const old1 = idsOf(p1.candidates);

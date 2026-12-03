@@ -859,7 +859,13 @@
       const head = independentPool
         ? ('独立将池（不受武将包影响）')
         : ('已选 ' + menu.packs.length + ' 个武将包 · ' + total + ' 名武将');
-      note.textContent = head + ' · ' + modeText + per + ' 张候选 · 牌堆 ' + deckText + ' · 节奏 ' +
+      // 身份局（复核10 U1）：per 是「主公选完后其他角色」的张数；双将另有主公第二步候选数。
+      const identityDraft = menu.mode === '5p' || menu.mode === '8p';
+      const subPer = previewGame.previewLordSubPer();
+      const perText = per + ' 张候选' + (identityDraft
+        ? (dualOn ? '（其他角色；主公第二步 ' + subPer + ' 张）' : '（其他角色）')
+        : '');
+      note.textContent = head + ' · ' + modeText + perText + ' · 牌堆 ' + deckText + ' · 节奏 ' +
         ({ slow: '慢', normal: '标准', fast: '快' }[menu.pace] || '标准') + ' · AI ' +
         ({ easy: '简单', normal: '普通', hard: '困难' }[menu.aiLevel] || '普通') + poolText + (extrasOn ? ' · 扩展已开启' : '') + (dualOn && menu.mode !== 'ddz' ? ' · 双将' + (dualIdentity && menu.dualGod ? '（神将副将）' : '') : '');
     }

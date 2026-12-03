@@ -1355,7 +1355,37 @@
     game = g;
     if (fatalError) { renderFatal(); return; }
     if (g.over) { showResult(g); return; }
-    if (screen === 'select') { renderSelect(g); return; }
+    // 复核10 U1：身份局选将期间（主公先选）人类没有请求时显示等待态。
+    const waitingLord = typeof g.draftWaiting === 'function' && g.draftWaiting();
+    const humanAskInFlight = !!(g.pendingRequest && g.pendingRequest.type === 'chooseGeneral' &&
+      g.pendingRequest.player && g.pendingRequest.player.isHuman);
+    const pendingSelect = !!(pending && pending.req && pending.req.type === 'chooseGeneral');
+    if (waitingLord) {
+      if (screen !== 'select') showScreen('select');
+      renderSelectWaiting(g, 'lord');
+      return;
+    }
+    const meNow = g.players ? g.players[g.humanSeat] : null;
+    const humanIsLord = !!(meNow && meNow.role === 'lord');
+    // 当前该选将的座位不是人类时才显示「等待轮到你选将」；人类刚点确定、引擎还没应用答案的
+    // 那一帧属于人类自己的回合，不能再把刚切到 game 的 screen 切回 select（复核10 U1）。
+    const draftTurnSeat = (g._draftOrder || [])[g._draftIndex];
+    if (g._draftActive && !humanIsLord && meNow && !meNow.general &&
+        draftTurnSeat !== g.humanSeat && !humanAskInFlight && !pendingSelect) {
+      if (screen !== 'select') showScreen('select');
+      renderSelectWaiting(g, 'turn');
+      return;
+    }
+    if (screen === 'select') {
+      // 选将已结束（例如 demo/自动推进走完，没有 chooseGeneral 请求）时不能停在选将页，
+      // 否则对局渲染/特效/语音整条链路都不会执行（复核10 U1 回归）。
+      if (g.started && !pendingSelect && !g._draftActive) {
+        showScreen('game');
+      } else {
+        renderSelect(g);
+        return;
+      }
+    }
     if (screen !== 'game') return;
 
     renderTop(g);
@@ -1731,6 +1761,50 @@
     if (!revealShowing) showNextReveal();
   }
 
+  /* 复核10 U3：五谷托盘可见时的 reveal 位置（唯一算位置的地方）。
+     上界 = 与 reveal 横向相交的座位内容（座位 + 名字条 + 手牌数 + 体力 + 判定块 + 外挂装备栏）下沿；
+     下界 = 托盘下沿之下的座位内容上沿（放托盘下方时用）。空间够就贴边放，不够整体缩放（--reveal-scale），
+     再不够优先选空间大的一侧并保留最小 .4 倍。结果只写两个 CSS 变量，CSS 不按视口写 top。 */
+  function placeRevealForWugu() {
+    const box = els.revealBox, tray = els.wuguTray;
+    if (!box) return;
+    box.style.removeProperty('--reveal-top');
+    box.style.removeProperty('--reveal-scale');
+    if (!tray || !tray.classList.contains('is-on')) return;
+    const tr = tray.getBoundingClientRect();
+    const br = box.getBoundingClientRect();
+    if (!(br.width > 1 && br.height > 1) || !(tr.height > 1)) return;
+    const cur = parseFloat(getComputedStyle(box).getPropertyValue('--reveal-scale')) || 1;
+    const h = br.height / cur, w = br.width / cur;
+    const host = box.offsetParent || document.getElementById('screen-game');
+    const hr = host ? host.getBoundingClientRect() : { top: 0, left: 0, width: innerWidth, height: innerHeight };
+    const GAP = 6;
+    const left = hr.left + (hr.width - w) / 2;
+    let topBound = hr.top, bottomBound = hr.top + hr.height;
+    document.querySelectorAll('#seats .seat').forEach(function (root) {
+      const list = [root].concat(Array.prototype.slice.call(root.querySelectorAll('.seat-name,.seat-hand,.seat-hp,.seat-judges,.seat-equip-list')));
+      list.forEach(function (el) {
+        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+        if (!(r.width > 0 && r.height > 0) || c.display === 'none' || c.visibility === 'hidden' || Number(c.opacity) <= 0.01) return;
+        if (r.right <= left || r.left >= left + w) return; // 横向不相交的座位压不到 reveal
+        if (r.bottom <= tr.top) { if (r.bottom > topBound) topBound = r.bottom; }
+        else if (r.top >= tr.bottom) { if (r.top < bottomBound) bottomBound = r.top; }
+        else if (r.bottom > topBound) topBound = r.bottom;
+      });
+    });
+    const above = tr.top - GAP - (topBound + GAP);
+    const below = bottomBound - GAP - (tr.bottom + GAP);
+    const minS = 0.55;
+    let top, s;
+    if (above >= h) { s = 1; top = topBound + GAP; }
+    else if (above >= h * minS) { s = +(above / h).toFixed(3); top = topBound + GAP; }
+    else if (below >= h * minS) { s = +Math.min(1, below / h).toFixed(3); top = tr.bottom + GAP; }
+    else if (above >= below) { s = +Math.max(0.4, above / h).toFixed(3); top = topBound + GAP; }
+    else { s = +Math.max(0.4, below / h).toFixed(3); top = tr.bottom + GAP; }
+    box.style.setProperty('--reveal-scale', String(s));
+    box.style.setProperty('--reveal-top', (top + (h * s) / 2 - hr.top).toFixed(1) + 'px');
+  }
+
   function showNextReveal() {
     if (!els.revealBox) return;
     if (!revealQueue.length) {
@@ -1768,6 +1842,7 @@
     els.revealBox.classList.remove('is-on');
     void els.revealBox.offsetWidth;
     els.revealBox.classList.add('is-on');
+    placeRevealForWugu();
     if (revealTimer) clearTimeout(revealTimer);
     revealTimer = setTimeout(function () {
       revealTimer = 0;
@@ -4624,6 +4699,39 @@
     if (meta.locked) tags.push({ cls: 'is-locked', text: '锁定技' });
     if (!tags.length) tags.push({ cls: '', text: '一般技' });
     return tags;
+  }
+
+  // 复核10 U1：身份局官方顺序选将期间，人类还没收到 chooseGeneral 请求时停留在选将页。
+  // 沿用现有选将页组件（标题/提示/身份/底栏），不新建组件。
+  // kind='lord'：主公还在选将；kind='turn'：主公已选完，等待轮到本人选择。
+  function renderSelectWaiting(g, kind) {
+    const me = g && g.players ? g.players[humanSeat] : null;
+    selectIdx = -1;
+    dualSel = [];
+    selectSig = '';
+    closeSelectDetail();
+    if (els.selectTitle) els.selectTitle.textContent = kind === 'lord' ? '等待主公选将' : '等待轮到你选将';
+    if (els.selectHint) {
+      els.selectHint.textContent = kind === 'lord'
+        ? '主公正在选将，请稍候…'
+        : '主公已选完，即将轮到你选择，请稍候…';
+    }
+    if (els.selectRole) {
+      const roleText = selectRoleText(g, me);
+      els.selectRole.textContent = roleText;
+      els.selectRole.dataset.role = selectRoleClass(g, me);
+      els.selectRole.hidden = !roleText;
+    }
+    if (els.selectGoal) { els.selectGoal.textContent = ''; els.selectGoal.hidden = true; }
+    if (els.selectLord) { els.selectLord.textContent = ''; els.selectLord.hidden = true; }
+    if (els.selectReason) { els.selectReason.textContent = ''; els.selectReason.hidden = true; }
+    if (els.generalRow && els.generalRow.children.length) els.generalRow.innerHTML = '';
+    if (els.selectMore) els.selectMore.hidden = true;
+    if (els.selectPicked) els.selectPicked.textContent = '已选：—';
+    if (els.selectDualHp) els.selectDualHp.hidden = true;
+    if (els.btnGeneralConfirm) { els.btnGeneralConfirm.disabled = true; els.btnGeneralConfirm.textContent = '等待主公'; }
+    if (els.btnSwapCandidates) { els.btnSwapCandidates.disabled = true; els.btnSwapCandidates.hidden = true; }
+    if (els.btnSwapDual) els.btnSwapDual.hidden = true;
   }
 
   function renderSelect(g) {
