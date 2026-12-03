@@ -20,10 +20,12 @@
      - 同一用例产出多张图时，每张都必须有自己的 [SHOT_EXPECT]，否则报错退出（不再整段复用用例 actual）；
      - 只有「一个用例一张图」的旧用例才回落到该用例 PASS 行的 actual。
   2. 结尾不能有空值：expect 为空、只剩「提示=」「：」「；」这类空片段、或日志里解析不到该用例的 PASS 行，
-     都算失败（退出码 4），不会静默生成空 expect。
-  3. 截图名 → 用例的映射来自 tools/qa_e2e.js 的 shot() 调用（本文件 SCREENSHOTS 表）；
+     都算失败（退出码 4），不会静默生成空 expect。纯占位符（空串/仅空白/仅「?」/「？」/「?：」）
+     同样失败（退出码 4）；正常问句（含实质文字，如「是否发动？请选择」）不拦。
+  3. 同一句 expect 不能分配给 ≥2 张不同截图：每张图只描述它自己那一刻的画面，违反退出码 4。
+  4. 截图名 → 用例的映射来自 tools/qa_e2e.js 的 shot() 调用（本文件 SCREENSHOTS 表）；
      未登记的新截图会进入 unknown_screenshots 并以退出码 5 失败（要求 unknown_screenshots=0）。
-  4. APK 等外部取证工具用 `--extra-log` 合并：这些截图必须自己带 [SHOT_EXPECT]（武将名从 DOM 读），
+  5. APK 等外部取证工具用 `--extra-log` 合并：这些截图必须自己带 [SHOT_EXPECT]（武将名从 DOM 读），
      不手写、不从 qa_e2e 的用例 actual 推断。
 
 只读日志与 review.json；除 --apply 写 review.json、--out 写生成 JSON 外不修改任何文件。
@@ -150,6 +152,9 @@ TAIL_SHOT_RE = re.compile(r'[；;]\s*截图[^；]*$')
 TAIL_SHOT_GENERATED_RE = re.compile(r'[；;]\s*截图已生成\s*$')
 # 「提示=」「文案：」这类空片段（结尾冒号/等号后没有内容）
 EMPTY_TAIL_RE = re.compile(r'[=＝:：]\s*$|[（(]\s*[)）]\s*$')
+# 「?：」「？：」「?」这类纯占位：去掉标点/空白后不剩任何实质文字。
+# 正常问句（如「是否发动？请选择」）含实质文字，不受影响。
+PLACEHOLDER_ONLY_RE = re.compile(r'^[\s?？:：;；=＝()（）\[\]【】,，、。.\-—_/\\|]+$')
 
 
 def clean_actual(text):
@@ -255,6 +260,8 @@ def build_entries(cases, produced, shot_expects, known_names, external=False):
         if source != 'MISSING':
             if not expect:
                 errors.append({'path': 'out/' + name, 'case': cid, 'why': 'expect 为空'})
+            elif PLACEHOLDER_ONLY_RE.match(expect):
+                errors.append({'path': 'out/' + name, 'case': cid, 'why': 'expect 只有占位符（?/？/标点），需要写实际画面内容：' + expect[:40]})
             elif is_empty_tail(expect):
                 errors.append({'path': 'out/' + name, 'case': cid, 'why': 'expect 结尾是空值：' + expect[-40:]})
 
@@ -270,6 +277,24 @@ def build_entries(cases, produced, shot_expects, known_names, external=False):
         if external:
             entry['source'] = 'external'
         entries.append(entry)
+
+    # 同一句 expect 不能分给 ≥2 张不同截图：每张图只描述它自己那一刻的画面。
+    by_expect = {}
+    for e in entries:
+        key = ' '.join((e['expect'] or '').split())
+        if not key:
+            continue
+        by_expect.setdefault(key, []).append(e)
+    for key, group in by_expect.items():
+        if len(group) < 2:
+            continue
+        names = [os.path.basename(e['path']) for e in group]
+        for e in group:
+            others = ', '.join(n for n in names if n != os.path.basename(e['path']))
+            errors.append({
+                'path': e['path'], 'case': e['case'],
+                'why': '同一 expect 分配给 %d 张截图（另见 %s），每张图必须各写各的' % (len(group), others),
+            })
     return entries, missing, errors
 
 
@@ -319,6 +344,11 @@ def cmd_review(args):
         print('  [未匹配]（非 qa_e2e / 未登记的外部图，不写 expect）：')
         for u in unmatched:
             print('    ' + u)
+    if errors:
+        print('生成失败 %d 条（review 模式不写这些截图，也不写回 review.json）：' % len(errors), file=sys.stderr)
+        for e in errors[:20]:
+            print('  ' + e['path'] + ' → ' + e['why'], file=sys.stderr)
+        return 4
     if args.apply:
         with open(args.review, 'w', encoding='utf-8') as f:
             json.dump(review, f, ensure_ascii=False, indent=2)
@@ -326,10 +356,6 @@ def cmd_review(args):
         print('已写回 ' + args.review)
     else:
         print('（未写文件；加 --apply 才会写回 review.json）')
-    if errors:
-        print('生成失败 %d 条（review 模式不写这些截图）：' % len(errors), file=sys.stderr)
-        for e in errors[:20]:
-            print('  ' + e['path'] + ' → ' + e['why'], file=sys.stderr)
     return 0
 
 

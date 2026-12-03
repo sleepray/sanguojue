@@ -152,6 +152,27 @@ function fileInfo(rel) {
     const ctlP1 = p1Lines(ctl.out);
     const ctlShots = lines(ctl.out, 'FLIP_SHOT');
     result.control = { code: ctl.code, ms: ctl.ms, contrast: ctlRows, p1: ctlP1, shots: ctlShots, summary: summaryOf(ctl.out) };
+    // 复核11 Q4：4 张 4 倍放大图各自的 expect（单将/双将、改前/改后分开写，数字用本次实测 p10）。
+    // 注意：--skip-nine 时没有正常组实测，写「未测得」，重拍请跑全量。
+    const pickP10 = (rows, state, role) => {
+      const r = (rows || []).find((x) => x.viewport === '792x323' && x.state === state && x.role === role);
+      return r && typeof r.p10 === 'number' ? r.p10 : null;
+    };
+    const p10txt = (v) => (v == null ? '未测得' : v.toFixed(3));
+    const nineRows = (result.normalNine && result.normalNine.contrast) || [];
+    const afterSeat = pickP10(nineRows, 'seat', 'main');
+    const afterDualMain = pickP10(nineRows, 'dual', 'main');
+    const afterDualSub = pickP10(nineRows, 'dual', 'sub');
+    const beforeSeat = pickP10(ctlRows, 'seat', 'main');
+    const beforeDualMain = pickP10(ctlRows, 'dual', 'main');
+    const beforeDualSub = pickP10(ctlRows, 'dual', 'sub');
+    result.expects = {
+      'r10_u2_after_seat_792x323_4x.png': '792 单将翻面名字条 4 倍放大（裁切 200×104）：深色底上亮字「曹仁」清晰可读，实测对比度 ' + p10txt(afterSeat) + ':1（只写单将）',
+      'r10_u2_after_dual_792x323_4x.png': '792 双将翻面名字条 4 倍放大（裁切 272×104）：深色底上「曹仁 / 马超」，主将白字、副将蓝字，实测 ' + p10txt(afterDualMain) + ' / ' + p10txt(afterDualSub) + ':1（只写双将两组）',
+      'r10_u2_before_seat_792x323_4x.png': '对照组 792 单将翻面名字条 4 倍放大：撤掉深色底后浅字压浅底，「曹仁」可读性差，实测 ' + p10txt(beforeSeat) + ':1（只写单将）',
+      'r10_u2_before_dual_792x323_4x.png': '对照组 792 双将翻面名字条 4 倍放大：浅字压浅底，「曹仁 / 马超」可读性差，实测 ' + p10txt(beforeDualMain) + ' / ' + p10txt(beforeDualSub) + ':1（只写双将）',
+    };
+
     const contrastP1 = ctlP1.filter((l) => l.indexOf('翻面名字对比度不足') >= 0);
     console.log('      对照组 exit=' + ctl.code + ' 对比度 P1=' + contrastP1.length + ' 截图=' + ctlShots.length);
     if (ctl.code !== 1) result.problems.push('对照组应报错 exit=1，实际 ' + ctl.code);

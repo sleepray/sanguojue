@@ -1803,7 +1803,8 @@ async function runWuguRevealScene(page, vp, opts) {
     const g = SGS_UI._state().game;
     g.discardPile.push({ id: 99001, name: 'wuxie', suit: 'spade', rank: 7 });
     g.logs = [];
-    g.logs.push({ type: 'wuxie', text: '测试 使用【无懈可击】抵消了 【五谷丰登】' });
+    const who = (g.players[g.humanSeat] && g.players[g.humanSeat].general) ? g.players[g.humanSeat].general.name : '孙权';
+    g.logs.push({ type: 'wuxie', text: who + ' 使用【无懈可击】抵消了 【五谷丰登】' });
     SGS_UI.render(g);
   });
   await sleep(300);

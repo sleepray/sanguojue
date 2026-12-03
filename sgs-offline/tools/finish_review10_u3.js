@@ -35,7 +35,7 @@ const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Conte
 const BASE = String(process.env.QA_BASE || 'http://127.0.0.1:8899/');
 const argv = Object.fromEntries(process.argv.slice(2).map((a) => { const m = /^--([^=]+)(?:=(.*))?$/.exec(a); return m ? [m[1], m[2] == null ? true : m[2]] : [a, true]; }));
 const STAGE = String(argv.stage || 'after');
-if (STAGE !== 'before' && STAGE !== 'after' && STAGE !== 'control') throw new Error('--stage 只能是 before / after / control');
+if (['before', 'after', 'control', 'revealoff'].indexOf(STAGE) < 0) throw new Error('--stage 只能是 before / after / control / revealoff');
 const VPS = [[1600, 900], [1280, 800], [997, 448], [792, 323]];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
@@ -107,7 +107,8 @@ async function injectWuxieReveal(page) {
     const g = SGS_UI._state().game;
     if (!g.discardPile.some((c) => c && c.id === 99001)) g.discardPile.push({ id: 99001, name: 'wuxie', suit: 'spade', rank: 7 });
     g.logs = [];
-    g.logs.push({ type: 'wuxie', text: '测试 使用【无懈可击】抵消了 【五谷丰登】' });
+    const who = (g.players[g.humanSeat] && g.players[g.humanSeat].general) ? g.players[g.humanSeat].general.name : '孙权';
+    g.logs.push({ type: 'wuxie', text: who + ' 使用【无懈可击】抵消了 【五谷丰登】' });
     SGS_UI.render(g);
   });
   await sleep(110);
@@ -118,10 +119,12 @@ async function injectWuxieReveal(page) {
     return el.classList.contains('is-on') && Number(c.opacity) > 0.01 && c.visibility !== 'hidden';
   });
 }
-function meanDiff(a, b, box) {
-  // 用 PIL 比对 reveal 区域（box 为 CSS 像素，截图 deviceScaleFactor=1）的逐像素平均差
+function pixelDiff(a, b, box) {
+  // 用 PIL 比对 reveal 牌面区域（box 为 CSS 像素，截图 deviceScaleFactor=1）：
+  // mean=逐像素三通道平均差；changed=有明显变化（任一通道差>24）的像素占比。
+  // 空场绿底 vs 牌面立绘差异极大，若截图没抢到 reveal 两帧会几乎相同，这两个指标都会掉到阈值以下。
   const out = require('child_process').execFileSync('python3', ['-c', String.raw`
-import sys
+import sys, json
 from PIL import Image, ImageChops
 a = Image.open(sys.argv[1]).convert('RGB')
 b = Image.open(sys.argv[2]).convert('RGB')
@@ -130,10 +133,12 @@ x = max(0, x); y = max(0, y); w = max(1, w); h = max(1, h)
 ca = a.crop((x, y, x + w, y + h)); cb = b.crop((x, y, x + w, y + h))
 d = ImageChops.difference(ca, cb)
 px = list(d.getdata())
-vals = [v for p in px for v in p]
-print(round(sum(vals) / max(1, len(vals)), 3))
+n = max(1, len(px))
+mean = sum(v for p in px for v in p) / (3.0 * n)
+changed = sum(1 for p in px if max(p) > 24) / float(n)
+print(json.dumps({"mean": round(mean, 3), "changed": round(changed, 4), "px": len(px)}))
 `, a, b, String(box.x), String(box.y), String(box.w), String(box.h)], { encoding: 'utf8' });
-  return Number(String(out).trim());
+  return JSON.parse(String(out).trim());
 }
 async function injectWuguWuxieOld(page) {
   await page.evaluate(() => {
@@ -147,7 +152,8 @@ async function injectWuguWuxieOld(page) {
     const g = SGS_UI._state().game;
     g.discardPile.push({ id: 99001, name: 'wuxie', suit: 'spade', rank: 7 });
     g.logs = [];
-    g.logs.push({ type: 'wuxie', text: '测试 使用【无懈可击】抵消了 【五谷丰登】' });
+    const who = (g.players[g.humanSeat] && g.players[g.humanSeat].general) ? g.players[g.humanSeat].general.name : '孙权';
+    g.logs.push({ type: 'wuxie', text: who + ' 使用【无懈可击】抵消了 【五谷丰登】' });
     SGS_UI.render(g);
   });
   await sleep(260);
@@ -197,6 +203,10 @@ function measureWuguReveal() {
   };
   const tray = document.getElementById('wugu-tray');
   const rev = document.getElementById('reveal-box');
+  // Q3：无懈牌面（#reveal-img）的实测矩形/加载状态，截图后按这个矩形做像素断言
+  const cardImg = document.getElementById('reveal-img');
+  const cardRect = R(cardImg);
+  const cardInfo = cardImg ? { src: cardImg.getAttribute('src') || '', nw: cardImg.naturalWidth || 0, nh: cardImg.naturalHeight || 0, complete: !!cardImg.complete } : null;
   const trayOn = !!(tray && tray.classList.contains('is-on'));
   const revealOn = !!(rev && rev.classList.contains('is-on'));
   if (!trayOn || !revealOn) return { trayOn: trayOn, revealOn: revealOn, ok: false, why: 'tray/reveal 未同时可见' };
@@ -224,6 +234,7 @@ function measureWuguReveal() {
   return {
     trayOn: trayOn, revealOn: revealOn,
     reveal: rr, tray: trayRect, headText: headText, cardNames: cardNames,
+    card: cardRect, cardImg: cardInfo,
     seats: seats, topSeats: topSeats.map((s) => ({ seat: s.id, union: s.union, gap: +(rr.t - s.union.b).toFixed(2), collides: !!(s.union.r > rr.l && s.union.l < rr.r) })),
     gaps: gaps,
     hitSeats: hitSeats,
@@ -238,6 +249,9 @@ function measureWuguReveal() {
 function judge(m, vp) {
   const issues = [];
   if (!m || !m.reveal) return { issues: ['reveal 未显示'], pass: false };
+  // Q3：牌面必须真实可见——图表矩形与 naturalWidth 都要有效，否则截图里只有空框
+  if (!m.card || m.card.w < 20 || m.card.h < 20) issues.push('reveal 牌面 #reveal-img 不可见 rect=' + JSON.stringify(m.card));
+  if (!m.cardImg || !m.cardImg.nw) issues.push('reveal 牌面图未加载：' + JSON.stringify(m.cardImg));
   if (m.hitSeats.length) m.hitSeats.forEach((h) => issues.push('reveal 压住座位 ' + h.seat + ' 交叠 ' + h.area + 'px² union=[' + h.union.l + ',' + h.union.t + ',' + h.union.r + ',' + h.union.b + ']'));
   if (m.hitTray) issues.push('reveal 压住五谷托盘矩形');
   if (m.hitTitle) issues.push('reveal 压住托盘标题「五谷丰登」文字');
@@ -245,6 +259,84 @@ function judge(m, vp) {
   if (!m.withinViewport) issues.push('reveal 超出视口 [' + m.reveal.l + ',' + m.reveal.t + ',' + m.reveal.r + ',' + m.reveal.b + '] vp=' + vp[0] + 'x' + vp[1]);
   if (!m.topSeats.length) issues.push('没有找到顶排座位（无法证明避开顶排）');
   return { issues: issues, pass: issues.length === 0 };
+}
+
+/* Q2：证据图也要干净——截图前扫描可见文本，出现「测试 / QA / 占位」直接失败。 */
+async function findPlaceholderText(page) {
+  return page.evaluate(() => {
+    const RE = /测试|QA|占位/;
+    const out = [];
+    const sel = (el) => {
+      let s = el.tagName.toLowerCase();
+      if (el.id) s += '#' + el.id;
+      if (el.className && typeof el.className === 'string') {
+        const cls = el.className.trim().split(/\s+/).filter(Boolean);
+        if (cls.length) s += '.' + cls.join('.');
+      }
+      return s;
+    };
+    const vis = (el) => {
+      if (!el || !el.isConnected) return false;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName)) return false;
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.01) return false;
+      }
+      return true;
+    };
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+    let node;
+    while ((node = walker.nextNode())) {
+      const text = String(node.nodeValue || '').replace(/\s+/g, ' ').trim();
+      if (!text || !RE.test(text)) continue;
+      const p = node.parentElement;
+      if (!p || !vis(p)) continue;
+      const rg = document.createRange();
+      rg.selectNodeContents(node);
+      const r = rg.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight)) continue;
+      out.push({ text: text.slice(0, 100), sel: sel(p) });
+      if (out.length >= 8) break;
+    }
+    return out;
+  });
+}
+
+/* Q3：浮字窗口检查。冻结对局后飞牌队列仍按 280ms/条 继续播放「+N 牌」浮字（寿命 1250ms），
+ * 主图必须同时满足「无 +N 浮字」和「reveal 仍亮着」：先等队列排空，再注入 reveal 立刻首拍。 */
+async function checkFlowFloats(page) {
+  return page.evaluate(() => {
+    const vis = (el) => {
+      if (!el || !el.isConnected) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.01) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+    };
+    const all = Array.from(document.querySelectorAll('.flow-float')).filter(vis).map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim());
+    return {
+      floats: all,
+      plus: all.filter((t) => /^[+\-＋－]\d+\s*牌/.test(t)),
+      flowCards: document.querySelectorAll('#flow-layer .flow-card').length,
+    };
+  });
+}
+async function waitNoPlusFloats(page, timeout, stableMs) {
+  const need = stableMs || 600;
+  const t0 = Date.now();
+  let cleanSince = 0;
+  let last = null;
+  while (Date.now() - t0 < timeout) {
+    last = await checkFlowFloats(page);
+    if (!last.plus.length && !last.flowCards) {
+      if (!cleanSince) cleanSince = Date.now();
+      if (Date.now() - cleanSince >= need) return { ok: true, waitedMs: Date.now() - t0, state: last };
+    } else {
+      cleanSince = 0;
+    }
+    await sleep(150);
+  }
+  return { ok: false, waitedMs: Date.now() - t0, state: last };
 }
 
 (async () => {
@@ -273,43 +365,91 @@ function judge(m, vp) {
       });
       await sleep(260);
       if (STAGE === 'control' || STAGE === 'before') await injectReview9Position(page);
+      // Q3：先等冻结前积压的飞牌队列排空（280ms/条 + 浮字寿命 1250ms），主图才不会带「+N 牌」浮字
+      const drain = await waitNoPlusFloats(page, 30000, 600);
+      console.log('R10_U3_DRAIN ' + id + ' ok=' + drain.ok + ' waited=' + drain.waitedMs + 'ms plus=' + JSON.stringify(drain.state && drain.state.plus));
       let on = false;
       for (let attempt = 0; attempt < 4 && !on; attempt++) on = await injectWuxieReveal(page);
       const m = await page.evaluate(measureWuguReveal);
       const v = judge(m, vp);
-      const row = { vp: id, reveal: m.reveal, tray: m.tray, topSeats: m.topSeats, hitSeats: m.hitSeats, hitTitle: m.hitTitle, hitCards: m.hitCards, hitTray: m.hitTray, css: m.css, issues: v.issues, pass: v.pass };
-      index.rows.push(row);
+      const row = { vp: id, reveal: m.reveal, tray: m.tray, card: m.card, cardImg: m.cardImg, topSeats: m.topSeats, hitSeats: m.hitSeats, hitTitle: m.hitTitle, hitCards: m.hitCards, hitTray: m.hitTray, css: m.css, issues: v.issues, pass: false, mainState: null };
       console.log('R10_U3 ' + id + ' reveal=' + (m.reveal && [m.reveal.l, m.reveal.t, m.reveal.r, m.reveal.b].join(',')) +
+        ' card=' + (m.card && [m.card.l, m.card.t, m.card.w, m.card.h].join(',')) +
         ' trayTop=' + (m.tray && m.tray.t) + ' topSeats=' + JSON.stringify(m.topSeats.map((s) => ({ seat: s.seat, bottom: s.union.b, gap: s.gap }))) +
         ' hitSeats=' + m.hitSeats.length + ' hitTitle=' + m.hitTitle + ' hitCards=' + JSON.stringify(m.hitCards));
       if (!on) v.issues.push('reveal 在截图前没有保持 is-on（950ms 窗口内没抢到帧）');
-      if (!v.pass) v.issues.forEach((x) => console.log('  P1 ' + id + ' ' + x));
+
+      let revealPix = null;
       if (STAGE !== 'control') {
         const prefix = STAGE === 'before' ? 'r10_u3_before_wugu_wuxie_' : 'r10_u3_after_wugu_wuxie_';
-        const jpg = path.join(OUT, prefix + id + '.jpg');
-        // 先拍 PNG 供像素比对，再拍 JPEG 证据图（都在 reveal 亮着的窗口内）
-        const pngOn = path.join(TMP, 'r10_u3_' + STAGE + '_' + id + '_on.png');
-        await page.screenshot({ path: pngOn, type: 'png' });
-        await page.screenshot({ path: jpg, type: 'jpeg', quality: 70 });
-        row.shot = rel(jpg);
-        console.log('R10_U3_SHOT ' + rel(jpg));
-        // 证据图必须真的拍到 reveal：等它退场后再拍一帧，与「亮着」那帧在 reveal 区域做像素差
-        let changed = null;
-        if (m.reveal) {
-          await sleep(1100);
-          const pngOff = path.join(TMP, 'r10_u3_' + STAGE + '_' + id + '_off.png');
-          await page.screenshot({ path: pngOff, type: 'png' });
-          try { changed = meanDiff(pngOn, pngOff, { x: m.reveal.l, y: m.reveal.t, w: m.reveal.w, h: m.reveal.h }); }
-          catch (e) { changed = null; v.issues.push('reveal 区域像素比对失败：' + e.message); }
-          row.revealPixelDiff = changed;
-          console.log('R10_U3_PIXDIFF ' + id + ' mean=' + changed + '（阈值 >4：证明截图里真的有 reveal）');
-          if (!(changed > 4)) v.issues.push('证据图 reveal 区域像素差 ' + changed + ' 太小，截图里没有 reveal');
+        const jpg = STAGE === 'revealoff'
+          ? path.join(TMP, 'r10_u3_revealoff_' + id + '.jpg')
+          : path.join(OUT, prefix + id + '.jpg');
+        const badText = await findPlaceholderText(page);
+        if (badText.length) v.issues.push('画面出现测试/QA/占位文案：' + JSON.stringify(badText));
+        // Q3：主图必须同时满足「无 +N 浮字」+「reveal 亮着」。证据图作为“第一张”截图，
+        // 截图前后各查一次浮字把窗口夹住；拍完等 reveal 退场再拍空帧，按 #reveal-img 矩形做像素断言。
+        const cardBox = (m.card && m.card.w > 10 && m.card.h > 10) ? m.card : m.reveal;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (attempt > 0) {
+            const d2 = await waitNoPlusFloats(page, 30000, 700);
+            console.log('R10_U3_REDRAIN ' + id + ' ok=' + d2.ok + ' waited=' + d2.waitedMs + 'ms');
+          }
+          let onNow = false;
+          for (let i = 0; i < 4 && !onNow; i++) onNow = await injectWuxieReveal(page);
+          if (!onNow) continue;
+          const preShot = await checkFlowFloats(page);
+          if (preShot.plus.length) { console.log('R10_U3_MAIN_RETRY ' + id + ' 注入时仍有浮字 plus=' + JSON.stringify(preShot.plus)); continue; }
+          if (STAGE === 'revealoff') {
+            // 对照组：模拟 reveal 已经消失，此时截图不应再拍到牌面；等淡出过渡结束再拍
+            await page.evaluate(() => { const el = document.getElementById('reveal-box'); if (el) el.classList.remove('is-on'); });
+            await sleep(420);
+          }
+          const tShot = Date.now();
+          await page.screenshot({ path: jpg, type: 'jpeg', quality: 70 });
+          const shotMs = Date.now() - tShot;
+          const postShot = await checkFlowFloats(page);
+          const revealOnAfter = await page.evaluate(() => document.getElementById('reveal-box').classList.contains('is-on'));
+          row.mainState = { plusBefore: preShot.plus, plusAfter: postShot.plus, revealOnBefore: true, revealOnAfter: revealOnAfter, shotMs: shotMs };
+          if (postShot.plus.length) { console.log('R10_U3_MAIN_RETRY ' + id + ' 截图后出现浮字 plus=' + JSON.stringify(postShot.plus)); continue; }
+          await sleep(1150);
+          const jpgOff = path.join(TMP, 'r10_u3_' + STAGE + '_' + id + '_off.jpg');
+          await page.screenshot({ path: jpgOff, type: 'jpeg', quality: 70 });
+          try {
+            revealPix = pixelDiff(jpg, jpgOff, { x: cardBox.l, y: cardBox.t, w: cardBox.w, h: cardBox.h });
+          } catch (e) {
+            revealPix = null;
+            v.issues.push('reveal 牌面区域像素比对失败：' + e.message);
+          }
+          console.log('R10_U3_PIX ' + id + ' shotMs=' + shotMs + ' mean=' + (revealPix && revealPix.mean) + ' changed=' + (revealPix && revealPix.changed) +
+            '（阈值 mean>6 且 changed>0.25：证明交付的主图里有无懈牌面）');
+          if (revealPix && revealPix.mean > 6 && revealPix.changed > 0.25) break;
+        }
+        row.revealPixelDiff = revealPix;
+        if (STAGE !== 'revealoff') {
+          row.shot = rel(jpg);
+          console.log('R10_U3_SHOT ' + rel(jpg));
+        }
+        const ms = row.mainState || {};
+        console.log('R10_U3_MAIN ' + id + ' plusBefore=' + JSON.stringify(ms.plusBefore || []) + ' plusAfter=' + JSON.stringify(ms.plusAfter || []) +
+          ' revealOnBefore=' + !!ms.revealOnBefore + ' revealOnAfter=' + !!ms.revealOnAfter);
+        if (!(revealPix && revealPix.mean > 6 && revealPix.changed > 0.25)) {
+          v.issues.push('证据图 reveal 牌面像素变化不足（mean=' + (revealPix && revealPix.mean) + ' changed=' + (revealPix && revealPix.changed) + '，阈值 mean>6 / changed>0.25）：截图里没有无懈牌面');
+        }
+        if (STAGE === 'after' && row.mainState && (row.mainState.plusBefore.length || row.mainState.plusAfter.length)) {
+          v.issues.push('主图带「+N 牌」浮字：before=' + JSON.stringify(row.mainState.plusBefore) + ' after=' + JSON.stringify(row.mainState.plusAfter));
         }
       }
+      v.pass = v.issues.length === 0;
+      row.pass = v.pass;
+      index.rows.push(row);
+      if (!v.pass) v.issues.forEach((x) => console.log('  P1 ' + id + ' ' + x));
     }
     const bad = index.rows.filter((r) => !r.pass);
     // 对照组索引单独命名：避免 control 跑覆盖正常证据索引（U2 的同名覆盖教训）
-    const indexFile = (STAGE === 'control' || STAGE === 'before') ? 'r10_u3_control_index.json' : 'r10_u3_index.json';
+    const indexFile = STAGE === 'control' || STAGE === 'before'
+      ? 'r10_u3_control_index.json'
+      : (STAGE === 'revealoff' ? 'r10_u3_revealoff_index.json' : 'r10_u3_index.json');
     fs.writeFileSync(path.join(OUT, indexFile), JSON.stringify(index, null, 2));
     console.log('R10_U3_SUMMARY ' + JSON.stringify({ stage: STAGE, rows: index.rows.length, pass: index.rows.length - bad.length, fail: bad.length }));
     if (STAGE === 'control' || STAGE === 'before') {
@@ -317,6 +457,14 @@ function judge(m, vp) {
       const c = index.rows.find((r) => r.vp === '1600x900');
       if (!c || c.pass) { console.log('P1 对照组 1600x900 没有报错（检测无效）'); process.exitCode = 1; }
       else console.log('CONTROL_AS_EXPECTED 1600x900 ' + c.issues.join(' | '));
+    } else if (STAGE === 'revealoff') {
+      // Q3 对照组：reveal 消失后截图，牌面像素断言必须拦下
+      const c = index.rows.find((r) => r.vp === '1600x900');
+      const hit = c && c.issues.find((x) => x.indexOf('牌面像素变化不足') >= 0);
+      if (!c || c.pass || !hit) {
+        console.log('P1 对照组（reveal 消失后截图）没有报错（检测无效）：' + JSON.stringify(c && c.issues));
+        process.exitCode = 1;
+      } else console.log('REVEAL_OFF_AS_EXPECTED 1600x900 ' + c.issues.join(' | '));
     } else if (bad.length) {
       process.exitCode = 1;
     } else {
