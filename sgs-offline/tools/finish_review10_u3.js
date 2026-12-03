@@ -1,0 +1,331 @@
+#!/usr/bin/env node
+/* 复核10 U3：无懈 reveal 与五谷托盘 / 顶排座位共存时的实测定位 + 断言 + 截图。
+ *
+ * 场景（真实 UI 路径，不直接改 DOM）：8p 冻结演示 ?nofx=1&demo=1&freeze=play&mode=8p&seed=2026
+ *   1) g.logs 推【五谷丰登】→ .wugu-tray.is-on
+ *   2) 再推【无懈可击】→ .reveal-box.is-on（真实共存：js/cards.js resolveWugu() 先亮出、再逐目标 isNullified()）
+ *
+ * 断言（4 视口：1600×900 / 1280×800 / 997×448 / 792×323）：
+ *   - reveal 矩形与**每个**座位的内容并集（座位 + 名字条 + 手牌数 + 体力 + 判定块 + 外挂装备栏）不相交；
+ *     其中「顶排座位」= 座位下沿在托盘上沿以上的那些座位，逐个断言并给出间距；
+ *   - reveal 矩形与托盘本身、托盘标题文字（.wugu-head b）、每张牌名文字（.wc-name）都不相交；
+ *   - reveal 完整落在视口内。
+ *   对照组（--stage=control）：注入复核9 V4 的原位置（桌面 bottom:calc(36%+100px)、手机 top:calc(100%-177px) /
+ *   calc(46%+83px)，scale .85），1600×900 必须报 P1（压顶排座位）。
+ *
+ * 产物：out/ui/latest/r10_u3_after_wugu_wuxie_<vp>.jpg（4 张，--stage=before 时前缀 r10_u3_before_）
+ *       out/ui/latest/r10_u3_index.json
+ *
+ * 用法：
+ *   node tools/finish_review10_u3.js                     # 修复后 4 视口实测 + 截图
+ *   node tools/finish_review10_u3.js --stage=before      # 改前/对照组（注入复核9 位置），必须 P1
+ *   node tools/finish_review10_u3.js --vp=1600x900       # 单视口
+ * 浏览器锁：脚本自己 mkdir out/.browser.lock（最多等 30 分钟），结束 rmdir。
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const puppeteer = require(path.join(__dirname, '..', 'node_modules', 'puppeteer-core'));
+
+const ROOT = path.resolve(__dirname, '..');
+const OUT = path.join(ROOT, 'out', 'ui', 'latest');
+const TMP = path.join(ROOT, 'out', 'tmp');
+const LOCK = path.join(ROOT, 'out', '.browser.lock');
+const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const BASE = String(process.env.QA_BASE || 'http://127.0.0.1:8899/');
+const argv = Object.fromEntries(process.argv.slice(2).map((a) => { const m = /^--([^=]+)(?:=(.*))?$/.exec(a); return m ? [m[1], m[2] == null ? true : m[2]] : [a, true]; }));
+const STAGE = String(argv.stage || 'after');
+if (STAGE !== 'before' && STAGE !== 'after' && STAGE !== 'control') throw new Error('--stage 只能是 before / after / control');
+const VPS = [[1600, 900], [1280, 800], [997, 448], [792, 323]];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
+fs.mkdirSync(OUT, { recursive: true });
+fs.mkdirSync(TMP, { recursive: true });
+
+async function acquireLock() {
+  const end = Date.now() + 30 * 60 * 1000;
+  let waited = 0;
+  while (Date.now() < end) {
+    try { fs.mkdirSync(LOCK); return { waitedMs: waited }; } catch (e) { /* 被占用 */ }
+    waited += 5000;
+    if (waited % 60000 === 0) console.log('[LOCK] 等待 out/.browser.lock …', waited / 1000, 's');
+    await sleep(5000);
+  }
+  throw new Error('抢锁超时（30 分钟）');
+}
+function releaseLock() { try { fs.rmdirSync(LOCK); } catch (e) { /* ignore */ } }
+
+/* 选将页兜底：demo 自动选将可能停在 screen-select（U1 选将流程改动后 #seats 为空），
+   按真实 UI 点卡 + 确定，直到进入牌桌。 */
+async function finishDraftIfNeeded(page, maxSteps) {
+  const steps = maxSteps || 16;
+  for (let i = 0; i < steps; i++) {
+    const st = await page.evaluate(() => {
+      const act = (id) => { const el = document.getElementById(id); return !!(el && el.classList.contains('is-active')); };
+      return { game: act('screen-game'), select: act('screen-select'), seats: document.querySelectorAll('#seats .seat').length, cards: document.querySelectorAll('#general-row .gcard').length };
+    });
+    if (st.game && st.seats > 0) return true;
+    if (!st.select || !st.cards) { await sleep(500); continue; }
+    const picked = await page.evaluate(() => {
+      const usable = Array.from(document.querySelectorAll('#general-row .gcard')).filter((c) =>
+        !c.disabled && !c.classList.contains('is-disabled') && !c.classList.contains('is-taken') &&
+        !c.classList.contains('is-banned') && !c.classList.contains('is-same-person') && !c.classList.contains('is-locked'));
+      if (!usable.length) return 0;
+      usable[0].click();
+      const btn = document.getElementById('btn-general-confirm');
+      if (btn && btn.disabled && usable[1]) usable[1].click();
+      return usable.length;
+    });
+    await sleep(250);
+    if (!picked) { await sleep(400); continue; }
+    await page.evaluate(() => { const b = document.getElementById('btn-general-confirm'); if (b && !b.disabled) b.click(); });
+    await sleep(450);
+  }
+  return false;
+}
+
+async function openFrozenDemo(page) {
+  await page.goto(BASE + '?nofx=1&demo=1&freeze=play&mode=8p&seed=2026&t=' + Date.now(), { waitUntil: 'domcontentloaded', timeout: 40000 });
+  await page.waitForFunction(() => {
+    if (typeof SGS_UI === 'undefined' || !SGS_UI._state) return false;
+    const s = SGS_UI._state();
+    return !!(s.game && s.game.started);
+  }, { timeout: 40000, polling: 150 });
+  await finishDraftIfNeeded(page);
+  await page.waitForFunction(() => {
+    const s = SGS_UI._state();
+    return !!(s.pending && s.pending.req && s.pending.req.type === 'play' && document.querySelectorAll('#seats .seat').length >= 4);
+  }, { timeout: 40000, polling: 150 });
+  await page.evaluate(() => (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()));
+  await sleep(250);
+}
+
+/* 无懈 reveal 只亮 950ms（js/ui.js showNextReveal 的 revealTimer），且截图本身要抢帧；
+   所以每次截图前重新注入一次 wuxie 日志，并在 ~120ms 内确认 #reveal-box.is-on 再拍。 */
+async function injectWuxieReveal(page) {
+  await page.evaluate(() => {
+    const g = SGS_UI._state().game;
+    if (!g.discardPile.some((c) => c && c.id === 99001)) g.discardPile.push({ id: 99001, name: 'wuxie', suit: 'spade', rank: 7 });
+    g.logs = [];
+    g.logs.push({ type: 'wuxie', text: '测试 使用【无懈可击】抵消了 【五谷丰登】' });
+    SGS_UI.render(g);
+  });
+  await sleep(110);
+  return page.evaluate(() => {
+    const el = document.getElementById('reveal-box');
+    if (!el) return false;
+    const c = getComputedStyle(el);
+    return el.classList.contains('is-on') && Number(c.opacity) > 0.01 && c.visibility !== 'hidden';
+  });
+}
+function meanDiff(a, b, box) {
+  // 用 PIL 比对 reveal 区域（box 为 CSS 像素，截图 deviceScaleFactor=1）的逐像素平均差
+  const out = require('child_process').execFileSync('python3', ['-c', String.raw`
+import sys
+from PIL import Image, ImageChops
+a = Image.open(sys.argv[1]).convert('RGB')
+b = Image.open(sys.argv[2]).convert('RGB')
+x, y, w, h = [int(float(v)) for v in sys.argv[3:7]]
+x = max(0, x); y = max(0, y); w = max(1, w); h = max(1, h)
+ca = a.crop((x, y, x + w, y + h)); cb = b.crop((x, y, x + w, y + h))
+d = ImageChops.difference(ca, cb)
+px = list(d.getdata())
+vals = [v for p in px for v in p]
+print(round(sum(vals) / max(1, len(vals)), 3))
+`, a, b, String(box.x), String(box.y), String(box.w), String(box.h)], { encoding: 'utf8' });
+  return Number(String(out).trim());
+}
+async function injectWuguWuxieOld(page) {
+  await page.evaluate(() => {
+    const g = SGS_UI._state().game;
+    g.logs = [];
+    g.logs.push({ type: 'info', text: '【五谷丰登】亮出：【杀】♠7、【闪】♥2、【桃】♦3' });
+    SGS_UI.render(g);
+  });
+  await sleep(420);
+  await page.evaluate(() => {
+    const g = SGS_UI._state().game;
+    g.discardPile.push({ id: 99001, name: 'wuxie', suit: 'spade', rank: 7 });
+    g.logs = [];
+    g.logs.push({ type: 'wuxie', text: '测试 使用【无懈可击】抵消了 【五谷丰登】' });
+    SGS_UI.render(g);
+  });
+  await sleep(260);
+}
+
+/* 对照组：复核9 V4 的原位置（--v5-control 无关，这里按 review9 报告 5.2 的 4 条规则注入）。 */
+async function injectReview9Position(page) {
+  await page.evaluate(() => {
+    if (document.getElementById('__u3_control__')) return;
+    const st = document.createElement('style');
+    st.id = '__u3_control__';
+    st.textContent = [
+      '@media (min-width:1101px){#screen-game:has(.wugu-tray.is-on) .reveal-box.is-on{top:auto!important;bottom:calc(36% + 100px)!important;transform:translate(-50%,0)!important}}',
+      '@media (min-width:1101px) and (max-height:820px){#screen-game:has(.wugu-tray.is-on) .reveal-box.is-on{transform:translate(-50%,0) scale(.85)!important}}',
+      '@media (max-width:1100px) and (orientation:landscape) and (max-height:520px){#screen-game:has(.wugu-tray.is-on) .reveal-box.is-on{top:calc(100% - 177px)!important;bottom:auto!important;transform:translate(-50%,0) scale(.85)!important}}',
+      '@media (max-width:1100px) and (orientation:landscape) and (min-height:521px) and (max-height:640px){#screen-game:has(.wugu-tray.is-on) .reveal-box.is-on{top:calc(46% + 83px)!important;bottom:auto!important;transform:translate(-50%,0) scale(.85)!important}}',
+    ].join('\n');
+    document.head.appendChild(st);
+  });
+  await sleep(120);
+}
+
+/* 测量：reveal / 托盘 / 托盘标题+牌名文字 / 每个座位（含名字条、手牌数、体力、判定、外挂装备栏）。 */
+function measureWuguReveal() {
+  const R = (el) => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+    if (c.display === 'none' || c.visibility === 'hidden' || Number(c.opacity) <= 0.01 || r.width <= 0 || r.height <= 0) return null;
+    return { l: +r.left.toFixed(2), t: +r.top.toFixed(2), r: +r.right.toFixed(2), b: +r.bottom.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2) };
+  };
+  const textR = (el) => {
+    if (!el) return null;
+    const rg = document.createRange();
+    rg.selectNodeContents(el);
+    const r = rg.getBoundingClientRect();
+    if (!(r.width > 0.5 && r.height > 0.5)) return R(el);
+    return { l: +r.left.toFixed(2), t: +r.top.toFixed(2), r: +r.right.toFixed(2), b: +r.bottom.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2) };
+  };
+  const hit = (a, b) => !!(a && b && a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5);
+  const union = (list) => {
+    const arr = list.filter(Boolean);
+    if (!arr.length) return null;
+    return {
+      l: Math.min.apply(null, arr.map((x) => x.l)), t: Math.min.apply(null, arr.map((x) => x.t)),
+      r: Math.max.apply(null, arr.map((x) => x.r)), b: Math.max.apply(null, arr.map((x) => x.b)),
+    };
+  };
+  const tray = document.getElementById('wugu-tray');
+  const rev = document.getElementById('reveal-box');
+  const trayOn = !!(tray && tray.classList.contains('is-on'));
+  const revealOn = !!(rev && rev.classList.contains('is-on'));
+  if (!trayOn || !revealOn) return { trayOn: trayOn, revealOn: revealOn, ok: false, why: 'tray/reveal 未同时可见' };
+  const rr = R(rev);
+  const trayRect = R(tray);
+  const headText = textR(tray.querySelector('.wugu-head b'));
+  const cardNames = Array.prototype.map.call(tray.querySelectorAll('.wugu-card .wc-name'), (el) => textR(el));
+  const seats = Array.prototype.map.call(document.querySelectorAll('#seats .seat'), (root) => {
+    const seat = R(root);
+    const name = textR(root.querySelector('.seat-name')) || R(root.querySelector('.seat-name'));
+    const hand = R(root.querySelector('.seat-hand'));
+    const hp = R(root.querySelector('.seat-hp'));
+    const judges = R(root.querySelector('.seat-judges'));
+    const equip = R(root.querySelector('.seat-equip-list'));
+    return {
+      seat: seat, name: name, hand: hand, hp: hp, judges: judges, equip: equip,
+      union: union([seat, name, hand, hp, judges, equip]),
+      id: root.dataset.seat,
+    };
+  });
+  // 顶排 = 上沿在托盘下沿以上；collides 标出横向与 reveal 列相交、真正可能被压到的座位
+  const topSeats = seats.filter((s) => s.union && s.union.t <= trayRect.b + 0.5);
+  const hitSeats = seats.filter((s) => hit(rr, s.union)).map((s) => ({ seat: s.id, union: s.union, area: +((Math.min(rr.r, s.union.r) - Math.max(rr.l, s.union.l)) * (Math.min(rr.b, s.union.b) - Math.max(rr.t, s.union.t))).toFixed(1) }));
+  const gaps = topSeats.map((s) => ({ seat: s.id, gap: +(rr.t - s.union.b).toFixed(2) }));
+  return {
+    trayOn: trayOn, revealOn: revealOn,
+    reveal: rr, tray: trayRect, headText: headText, cardNames: cardNames,
+    seats: seats, topSeats: topSeats.map((s) => ({ seat: s.id, union: s.union, gap: +(rr.t - s.union.b).toFixed(2), collides: !!(s.union.r > rr.l && s.union.l < rr.r) })),
+    gaps: gaps,
+    hitSeats: hitSeats,
+    hitTray: hit(rr, trayRect),
+    hitTitle: hit(rr, headText),
+    hitCards: cardNames.map((c) => hit(rr, c)),
+    withinViewport: !!(rr && rr.l >= -0.5 && rr.t >= -0.5 && rr.r <= innerWidth + 0.5 && rr.b <= innerHeight + 0.5),
+    css: { top: getComputedStyle(rev).top, bottom: getComputedStyle(rev).bottom, transform: getComputedStyle(rev).transform, scaleVar: getComputedStyle(rev).getPropertyValue('--reveal-scale').trim(), topVar: getComputedStyle(rev).getPropertyValue('--reveal-top').trim() },
+  };
+}
+
+function judge(m, vp) {
+  const issues = [];
+  if (!m || !m.reveal) return { issues: ['reveal 未显示'], pass: false };
+  if (m.hitSeats.length) m.hitSeats.forEach((h) => issues.push('reveal 压住座位 ' + h.seat + ' 交叠 ' + h.area + 'px² union=[' + h.union.l + ',' + h.union.t + ',' + h.union.r + ',' + h.union.b + ']'));
+  if (m.hitTray) issues.push('reveal 压住五谷托盘矩形');
+  if (m.hitTitle) issues.push('reveal 压住托盘标题「五谷丰登」文字');
+  m.hitCards.forEach((h, i) => { if (h) issues.push('reveal 压住托盘第 ' + (i + 1) + ' 张牌名文字'); });
+  if (!m.withinViewport) issues.push('reveal 超出视口 [' + m.reveal.l + ',' + m.reveal.t + ',' + m.reveal.r + ',' + m.reveal.b + '] vp=' + vp[0] + 'x' + vp[1]);
+  if (!m.topSeats.length) issues.push('没有找到顶排座位（无法证明避开顶排）');
+  return { issues: issues, pass: issues.length === 0 };
+}
+
+(async () => {
+  const lock = await acquireLock();
+  console.log('[LOCK] 已获得 out/.browser.lock（等待 ' + lock.waitedMs / 1000 + 's）');
+  const index = { stage: STAGE, generatedAt: new Date().toISOString(), rows: [], problems: [] };
+  let browser = null;
+  try {
+    browser = await puppeteer.launch({
+      executablePath: CHROME, headless: 'new',
+      args: ['--no-sandbox', '--hide-scrollbars', '--disable-background-timer-throttling', '--mute-audio'],
+    });
+    const page = await browser.newPage();
+    page.on('pageerror', (e) => console.log('PAGEERR', e.message));
+    for (const vp of VPS) {
+      if (argv.vp && argv.vp !== vp.join('x')) continue;
+      const id = vp.join('x');
+      await page.setViewport({ width: vp[0], height: vp[1], deviceScaleFactor: 1 });
+      await openFrozenDemo(page);
+      // 托盘：五谷亮出（托盘只要在 is-on 状态，reveal 的定位规则才会生效）
+      await page.evaluate(() => {
+        const g = SGS_UI._state().game;
+        g.logs = [];
+        g.logs.push({ type: 'info', text: '【五谷丰登】亮出：【杀】♠7、【闪】♥2、【桃】♦3' });
+        SGS_UI.render(g);
+      });
+      await sleep(260);
+      if (STAGE === 'control' || STAGE === 'before') await injectReview9Position(page);
+      let on = false;
+      for (let attempt = 0; attempt < 4 && !on; attempt++) on = await injectWuxieReveal(page);
+      const m = await page.evaluate(measureWuguReveal);
+      const v = judge(m, vp);
+      const row = { vp: id, reveal: m.reveal, tray: m.tray, topSeats: m.topSeats, hitSeats: m.hitSeats, hitTitle: m.hitTitle, hitCards: m.hitCards, hitTray: m.hitTray, css: m.css, issues: v.issues, pass: v.pass };
+      index.rows.push(row);
+      console.log('R10_U3 ' + id + ' reveal=' + (m.reveal && [m.reveal.l, m.reveal.t, m.reveal.r, m.reveal.b].join(',')) +
+        ' trayTop=' + (m.tray && m.tray.t) + ' topSeats=' + JSON.stringify(m.topSeats.map((s) => ({ seat: s.seat, bottom: s.union.b, gap: s.gap }))) +
+        ' hitSeats=' + m.hitSeats.length + ' hitTitle=' + m.hitTitle + ' hitCards=' + JSON.stringify(m.hitCards));
+      if (!on) v.issues.push('reveal 在截图前没有保持 is-on（950ms 窗口内没抢到帧）');
+      if (!v.pass) v.issues.forEach((x) => console.log('  P1 ' + id + ' ' + x));
+      if (STAGE !== 'control') {
+        const prefix = STAGE === 'before' ? 'r10_u3_before_wugu_wuxie_' : 'r10_u3_after_wugu_wuxie_';
+        const jpg = path.join(OUT, prefix + id + '.jpg');
+        // 先拍 PNG 供像素比对，再拍 JPEG 证据图（都在 reveal 亮着的窗口内）
+        const pngOn = path.join(TMP, 'r10_u3_' + STAGE + '_' + id + '_on.png');
+        await page.screenshot({ path: pngOn, type: 'png' });
+        await page.screenshot({ path: jpg, type: 'jpeg', quality: 70 });
+        row.shot = rel(jpg);
+        console.log('R10_U3_SHOT ' + rel(jpg));
+        // 证据图必须真的拍到 reveal：等它退场后再拍一帧，与「亮着」那帧在 reveal 区域做像素差
+        let changed = null;
+        if (m.reveal) {
+          await sleep(1100);
+          const pngOff = path.join(TMP, 'r10_u3_' + STAGE + '_' + id + '_off.png');
+          await page.screenshot({ path: pngOff, type: 'png' });
+          try { changed = meanDiff(pngOn, pngOff, { x: m.reveal.l, y: m.reveal.t, w: m.reveal.w, h: m.reveal.h }); }
+          catch (e) { changed = null; v.issues.push('reveal 区域像素比对失败：' + e.message); }
+          row.revealPixelDiff = changed;
+          console.log('R10_U3_PIXDIFF ' + id + ' mean=' + changed + '（阈值 >4：证明截图里真的有 reveal）');
+          if (!(changed > 4)) v.issues.push('证据图 reveal 区域像素差 ' + changed + ' 太小，截图里没有 reveal');
+        }
+      }
+    }
+    const bad = index.rows.filter((r) => !r.pass);
+    // 对照组索引单独命名：避免 control 跑覆盖正常证据索引（U2 的同名覆盖教训）
+    const indexFile = (STAGE === 'control' || STAGE === 'before') ? 'r10_u3_control_index.json' : 'r10_u3_index.json';
+    fs.writeFileSync(path.join(OUT, indexFile), JSON.stringify(index, null, 2));
+    console.log('R10_U3_SUMMARY ' + JSON.stringify({ stage: STAGE, rows: index.rows.length, pass: index.rows.length - bad.length, fail: bad.length }));
+    if (STAGE === 'control' || STAGE === 'before') {
+      // 对照组必须失败：1600×900 报 P1（压顶排座位）
+      const c = index.rows.find((r) => r.vp === '1600x900');
+      if (!c || c.pass) { console.log('P1 对照组 1600x900 没有报错（检测无效）'); process.exitCode = 1; }
+      else console.log('CONTROL_AS_EXPECTED 1600x900 ' + c.issues.join(' | '));
+    } else if (bad.length) {
+      process.exitCode = 1;
+    } else {
+      console.log('U3_ALL_PASS');
+    }
+    console.log('REPORT out/ui/latest/' + indexFile);
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+    releaseLock();
+    console.log('[LOCK] 已释放 out/.browser.lock');
+  }
+})().catch((e) => { console.error('U3 失败：', e && e.stack || e); releaseLock(); process.exit(1); });

@@ -140,10 +140,64 @@ async function installControls(page) {
   }, css);
 }
 
+/* ---------- 复核10 U2：翻面证据图命名 + 防覆盖校验 ----------
+ * 复核9 根因：controlCss() 在 --v5-control 时注入对照样式（见本文件 controlCss），
+ * 而翻面截图统一写 r6_flip_<state>_<vp>.jpg（不留 mode 区分），最后一次对照组把 12 张
+ * 正常证据图整体覆盖成「浅字压浅底」。修复：
+ *   - 正常 run 永远写 r6_flip_*，对照组永远写 r10_u2_control_*（互不覆盖）；
+ *   - 写前查清单记录的模式不一致就拒绝写并报 P1；
+ *   - 写后把 sha256 钉进 r6_flip_shots.json，复核哈希不一致即判定证据图被覆盖。
+ */
+const FLIP_SHOT_MANIFEST = path.join(LATEST, 'r6_flip_shots.json');
+function sha256Of(buf) { return crypto.createHash('sha256').update(buf).digest('hex'); }
+function loadShotManifest() { try { return JSON.parse(fs.readFileSync(FLIP_SHOT_MANIFEST, 'utf8')); } catch (e) { return { shots: {} }; } }
+function saveShotManifest(m) { fs.mkdirSync(LATEST, { recursive: true }); fs.writeFileSync(FLIP_SHOT_MANIFEST, JSON.stringify(m, null, 2)); }
+function flipShotName(state, vpId, control) {
+  return (control ? 'r10_u2_control_' : 'r6_flip_') + state + '_' + vpId + '.jpg';
+}
+function recordFlipShot(file, buf, meta) {
+  const name = path.basename(file);
+  const mode = meta.mode;
+  const expectPrefix = mode === 'control' ? 'r10_u2_control_' : 'r6_flip_';
+  if (name.indexOf(expectPrefix) !== 0) throw new Error('防覆盖校验失败：' + mode + ' 模式不得写 ' + name);
+  const m = loadShotManifest();
+  const prev = m.shots[name];
+  if (prev && prev.mode && prev.mode !== mode) throw new Error('防覆盖校验失败：' + name + ' 清单记录 mode=' + prev.mode + '，本次 mode=' + mode);
+  if (mode === 'normal') {
+    // 同名文件存在但不在清单里：旧轮次遗留（可能被对照组污染），本次正常帧写入即为纠正，记 legacy 标记
+    if (fs.existsSync(file) && !prev) console.log('[WARN] 覆盖无清单同名证据图', name, '（旧轮次遗留，本次写入正常帧）');
+  }
+  m.shots[name] = {
+    file: path.relative(ROOT, file), mode: mode, viewport: meta.viewport, state: meta.state,
+    ts: new Date().toISOString(), bytes: buf.length, sha256: sha256Of(buf),
+    glyphPixels: meta.glyphPixels, minP10: meta.minP10, contrast: meta.contrast,
+  };
+  saveShotManifest(m);
+  return { prev: prev || null };
+}
+function verifyFlipShots() {
+  const m = loadShotManifest();
+  const bad = [], rows = [];
+  Object.keys(m.shots).sort().forEach((name) => {
+    if (name.indexOf('r6_flip_') !== 0) return; // 只校验正常证据图；对照组图另名
+    const e = m.shots[name];
+    const f = path.join(ROOT, e.file || path.join('out', 'ui', 'latest', name));
+    const row = { name: name, mode: e.mode, viewport: e.viewport, state: e.state, minP10: e.minP10, corePixels: e.glyphPixels };
+    if (e.mode !== 'normal') { bad.push(name + ' 由 ' + e.mode + ' 模式写入'); rows.push(Object.assign(row, { status: 'CONTROL' })); return; }
+    if (!fs.existsSync(f)) { bad.push(name + ' 缺失'); rows.push(Object.assign(row, { status: 'MISSING' })); return; }
+    const h = sha256Of(fs.readFileSync(f));
+    const ok = h === e.sha256;
+    rows.push(Object.assign(row, { status: ok ? 'OK' : 'CHANGED', sha256: h.slice(0, 12), pinned: String(e.sha256).slice(0, 12) }));
+    if (!ok) bad.push(name + ' 哈希与写入时不一致（已被覆盖） ' + h.slice(0, 12) + ' != ' + String(e.sha256).slice(0, 12));
+  });
+  return { rows: rows, bad: bad };
+}
+
 /* ---------- 复核9 V5：PNG 像素解码 + WCAG 2.x 相对亮度 / 对比度 ----------
  * 只用 Node 自带 zlib，不引入第三方图像库；Chrome 截图是 8bit 非隔行 RGB/RGBA。
  */
 const zlib = require('zlib');
+const crypto = require('crypto');
 function decodePng(buf) {
   if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not png');
   let pos = 8; let width = 0, height = 0, bitDepth = 0, colorType = 0; const idat = [];
@@ -214,41 +268,133 @@ function medianOf(vals) {
   const n = a.length;
   return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
 }
-/* 截图裁出名字条矩形（此时文字已隐藏 = 纯背景帧），返回背景中位色 + 每种文字色的
-   WCAG 对比度（中位色口径）与逐像素 p10。 */
-async function measureNameContrast(page, nameRect, colors) {
-  const pad = 0;
-  const clip = {
-    x: Math.max(0, Math.floor(nameRect.x - pad)),
-    y: Math.max(0, Math.floor(nameRect.y - pad)),
-  };
+/* ---------- 复核10 U2：字形 mask 上的像素级 WCAG 对比度 ----------
+ * 取样方法（不再用「整条矩形平均色 + 声明文字色」的口径）：
+ *   1) 「开」帧：文字可见时把名字条矩形裁成 PNG；
+ *   2) 「关」帧：注入 color:transparent + text-shadow:none（不改布局、不改背景）后再裁同一矩形；
+ *   3) 两帧逐像素差（RGB 最大通道差 > GLYPH_DIFF_MIN）得到字形 mask，mask 像素数 = 字形像素数；
+ *   4) 每个字形像素的「局部背景」= 关帧中以它为中心的 5×5 窗口内非 mask 像素的中位色
+ *      （窗口内背景不足 3 像素时扩到 7×7 → 9×9），算的是该字实际压着的底色；
+ *   5) 对比度 = WCAG 文字像素（开帧实际颜色；取核心字形像素 diff ≥ 60% 峰值，避开抗锯齿边缘）
+ *      vs 局部背景；另给「声明文字色 vs 局部背景」口径（intended）交叉校验；
+ *   6) 断言逐像素 p10 ≥ 4.5:1，并断言字形像素数/占比 > 阈值，防止空白或被整块盖住也算通过。
+ * 角色分配：主将/副将按 DOM 里副将名字的 x 起点切分（没有副将时全部算主将）。
+ */
+const GLYPH_DIFF_MIN = 10;      // 开/关帧 RGB 最大通道差阈值
+const GLYPH_MIN_PIXELS = 40;    // 字形像素数下限（名字条 2 个汉字 9px 约 100+）
+const GLYPH_MIN_RATIO = 0.03;   // 字形像素 / 裁剪像素占比下限
+function cropRect(nameRect, pad) {
+  const clip = { x: Math.max(0, Math.floor(nameRect.x - pad)), y: Math.max(0, Math.floor(nameRect.y - pad)) };
   clip.width = Math.max(1, Math.min(PageViewportWidth() - clip.x, Math.ceil(nameRect.w + pad * 2)));
   clip.height = Math.max(1, Math.min((PAGE_VIEWPORT.height || 4000) - clip.y, Math.ceil(nameRect.h + pad * 2)));
+  return clip;
+}
+async function cropPng(page, nameRect, pad) {
+  const clip = cropRect(nameRect, pad);
   const b64 = await page.screenshot({ encoding: 'base64', type: 'png', clip: clip });
-  const img = decodePng(Buffer.from(b64, 'base64'));
-  const px = [];
-  for (let y = 0; y < img.height; y++) {
-    for (let x = 0; x < img.width; x++) {
-      const i = (y * img.width + x) * img.channels;
-      if (img.channels >= 3) px.push([img.data[i], img.data[i + 1], img.data[i + 2]]);
-      else px.push([img.data[i], img.data[i], img.data[i]]);
+  return { clip: clip, img: decodePng(Buffer.from(b64, 'base64')) };
+}
+function pxAt(img, x, y) {
+  const i = (y * img.width + x) * img.channels;
+  return img.channels >= 3 ? [img.data[i], img.data[i + 1], img.data[i + 2]] : [img.data[i], img.data[i], img.data[i]];
+}
+function pct(sorted, q) {
+  if (!sorted.length) return 0;
+  const i = q <= 0 ? 0 : Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * q) - 1));
+  return sorted[i];
+}
+function glyphContrast(onImg, offImg, roles) {
+  if (onImg.width !== offImg.width || onImg.height !== offImg.height) throw new Error('开/关帧尺寸不一致 ' + onImg.width + 'x' + onImg.height + ' vs ' + offImg.width + 'x' + offImg.height);
+  const W = onImg.width, H = onImg.height;
+  const mask = new Uint8Array(W * H);
+  const diff = new Float32Array(W * H);
+  let maxDiff = 0, glyphPixels = 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const a = pxAt(onImg, x, y), b = pxAt(offImg, x, y);
+      const d = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
+      const i = y * W + x;
+      diff[i] = d;
+      if (d > maxDiff) maxDiff = d;
+      if (d > GLYPH_DIFF_MIN) { mask[i] = 1; glyphPixels += 1; }
     }
   }
-  if (!px.length) return { error: 'empty crop', clip: clip };
-  const bg = [0, 1, 2].map((k) => Math.round(medianOf(px.map((p) => p[k]))));
-  const out = { clip: clip, pixels: px.length, bgMedian: bg, colors: [] };
-  (colors || []).forEach((c) => {
-    const tc = parseRgb(c.color);
-    if (!tc) return;
-    const ratios = px.map((p) => contrastRatio(tc, p)).sort((a, b) => a - b);
-    const n = ratios.length;
+  const out = { clip: null, size: [W, H], pixels: W * H, glyphPixels: glyphPixels, glyphRatio: +(glyphPixels / Math.max(1, W * H)).toFixed(4), maxDiff: maxDiff, colors: [] };
+  if (!glyphPixels) return out;
+  // 每个字形像素：局部背景 + 覆盖率 α（渲染色在「局部背景 → 文字本色」连线上的投影比例）。
+  // α 就是该像素被文字覆盖的比例；抗锯齿边缘 α 低，核心字形像素 α≥CORE_ALPHA。
+  const buckets = roles.map(() => ({ samples: [] }));
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (!mask[i]) continue;
+      // 局部背景：关帧里以该字形像素为中心的非 mask 像素中位色（3→5→7→9 邻域）
+      let bg = null;
+      for (let win = 2; win <= 4 && !bg; win++) {
+        const ch = [[], [], []];
+        for (let yy = Math.max(0, y - win); yy <= Math.min(H - 1, y + win); yy++) {
+          for (let xx = Math.max(0, x - win); xx <= Math.min(W - 1, x + win); xx++) {
+            if (mask[yy * W + xx]) continue;
+            const p = pxAt(offImg, xx, yy);
+            ch[0].push(p[0]); ch[1].push(p[1]); ch[2].push(p[2]);
+          }
+        }
+        if (ch[0].length >= 3) bg = ch.map((v) => Math.round(medianOf(v)));
+      }
+      if (!bg) bg = [0, 0, 0];
+      // 角色：按副将名字 x 起点切分，切不到时按 x 最近的角色
+      let k = roles.findIndex((r) => x >= r.from && x < r.to);
+      if (k < 0) {
+        let best = Infinity;
+        roles.forEach((r, idx) => { const d = x < r.from ? r.from - x : x - r.to + 1; if (d < best) { best = d; k = idx; } });
+      }
+      if (k < 0) k = 0;
+      const r = roles[k];
+      const on = pxAt(onImg, x, y);
+      const d0 = [on[0] - bg[0], on[1] - bg[1], on[2] - bg[2]];
+      const dt = [r.rgb[0] - bg[0], r.rgb[1] - bg[1], r.rgb[2] - bg[2]];
+      const dd = dt[0] * dt[0] + dt[1] * dt[1] + dt[2] * dt[2];
+      const alpha = dd > 0 ? Math.max(0, Math.min(1, (d0[0] * dt[0] + d0[1] * dt[1] + d0[2] * dt[2]) / dd)) : 0;
+      buckets[k].samples.push({ bg: bg, alpha: alpha, rendered: on, diff: diff[i] });
+    }
+  }
+  // 核心字形像素：mask 内覆盖率 α 最高的 30%（至少 8 个）。
+  // 不按 α≥0.8 硬筛：14px 楷体笔画只有 1px 宽，实测字形中心覆盖率也只有 0.55～0.72，
+  // 硬筛会得到 0 个核心像素；按 α 排序取顶部则稳定覆盖到真正的字形主体，抗锯齿边缘自然被排除。
+  const CORE_FRACTION = 0.3;
+  const CORE_MIN = 8;
+  const CORE_ALPHA_MIN = 0.25;
+  roles.forEach((r, k) => {
+    const b = buckets[k];
+    if (!b || !b.samples.length) return;
+    const byAlpha = b.samples.slice().sort((a, z) => z.alpha - a.alpha);
+    const nCore = Math.max(CORE_MIN, Math.ceil(byAlpha.length * CORE_FRACTION));
+    const core = byAlpha.slice(0, Math.min(byAlpha.length, nCore));
+    const use = core;
+    const coreCoverage = core.map((s) => s.alpha).sort((a, z) => a - z);
+    const bgMed = [0, 1, 2].map((c) => Math.round(medianOf(use.map((s) => s.bg[c]))));
+    // WCAG 口径：文字本色（computed color）vs 该字形像素的局部背景
+    const ratios = use.map((s) => contrastRatio(r.rgb, s.bg)).sort((a, z) => a - z);
+    // 诊断口径：截图里的实际渲染像素（含抗锯齿）vs 局部背景
+    const rendered = use.map((s) => contrastRatio(s.rendered, s.bg)).sort((a, z) => a - z);
+    const alphas = use.map((s) => s.alpha).sort((a, z) => a - z);
     out.colors.push({
-      role: c.role,
-      textColor: c.color,
-      bgMedianContrast: +contrastRatio(tc, bg).toFixed(3),
-      p10: +ratios[Math.max(0, Math.floor(n * 0.1) - 1)].toFixed(3),
-      median: +ratios[Math.floor(n / 2)].toFixed(3),
-      max: +ratios[n - 1].toFixed(3),
+      role: r.role,
+      textColor: r.textColor,
+      glyphPixels: b.samples.length,
+      corePixels: core.length,
+      coreUsedAll: b.samples.length < CORE_MIN,
+      alphaMin: +coreCoverage[0].toFixed(3),
+      alphaMedian: +pct(coreCoverage, 0.5).toFixed(3),
+      coverageMin: +alphas[0].toFixed(3),
+      from: r.from,
+      to: r.to,
+      bgLocal: bgMed,
+      p10: +pct(ratios, 0.1).toFixed(3),
+      median: +pct(ratios, 0.5).toFixed(3),
+      max: +ratios[ratios.length - 1].toFixed(3),
+      p10Rendered: +pct(rendered, 0.1).toFixed(3),
+      medianRendered: +pct(rendered, 0.5).toFixed(3),
     });
   });
   return out;
@@ -597,8 +743,20 @@ async function main() {
     try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch (e) { /* ignore */ }
     return;
   }
-  /* 复核6 Y1：翻面 9 视口 × {单将座位、双将座位、自己}；珠子命中 + 单处「翻面」+ 对照组。 */
+  /* 复核6 Y1：翻面 9 视口 × {单将座位、双将座位、自己}；珠子命中 + 单处「翻面」+ 对照组。
+     复核10 U2：对比度改为字形 mask 像素口径；正常图 r6_flip_*、对照图 r10_u2_control_* 分开命名，
+     清单钉哈希；--verify-flip-shots 复核证据图未被覆盖。 */
   if (A.scene === 'flip') {
+    if (A['verify-flip-shots']) {
+      const v = verifyFlipShots();
+      v.rows.forEach((r) => console.log('FLIP_SHOT_VERIFY', JSON.stringify(r)));
+      console.log('FLIP_SHOT_VERIFY_SUMMARY', JSON.stringify({ rows: v.rows.length, ok: v.rows.filter((r) => r.status === 'OK').length, bad: v.bad.length }));
+      if (v.bad.length) { v.bad.forEach((b) => console.log('P1 翻面证据图校验失败', b)); process.exitCode = 1; }
+      else console.log('FLIP_SHOTS_INTACT');
+      await browser.close();
+      try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch (e) { /* ignore */ }
+      return;
+    }
     const states = [
       { state: 'seat', label: '单将座位翻面' },
       { state: 'dual', label: '双将座位翻面' },
@@ -615,18 +773,66 @@ async function main() {
         const wantShot = shotVps.indexOf(vp.id) >= 0 && (st.state === 'seat' || st.state === 'self' || st.state === 'dual');
         const one = await runFlipScene(page, vp, st.state, { shot: wantShot, control: i === 0 });
         one.issues.forEach(([label, msg]) => issues.push({ level: 'P1', type: msg, selector: label, viewport: vp.id, state: st.state, scene: 'flip', measure: '' }));
-        const row = { viewport: vp.id, state: st.state, count: one.count, idle: one.idle, shot: one.shotPath, setup: one.setup, states: one.states.map(s => ({ label: s.label, dual: s.dual, name: s.name, issues: s.issues, pseudo: s.pseudo })), control: one.control };
+        const row = {
+          viewport: vp.id, state: st.state, mode: A['v5-control'] ? 'control' : 'normal',
+          count: one.count, idle: one.idle, shot: one.shotPath, setup: one.setup,
+          states: one.states.map(s => ({ label: s.label, dual: s.dual, name: s.name, issues: s.issues, pseudo: s.pseudo, nameStacks: s.nameStacks, nameCovered: s.nameCovered, contrast: s.contrast && { glyphPixels: s.contrast.glyphPixels, glyphRatio: s.contrast.glyphRatio, colors: (s.contrast.colors || []).map(c => ({ role: c.role, textColor: c.textColor, glyphPixels: c.glyphPixels, corePixels: c.corePixels, alphaMin: c.alphaMin, alphaMedian: c.alphaMedian, coverageMin: c.coverageMin, p10: c.p10, median: c.median, p10Rendered: c.p10Rendered, bgLocal: c.bgLocal })) } })),
+          control: one.control,
+        };
         rows.push(row);
         if (one.shotPath) shots.push(one.shotPath);
-        console.log('FLIP_STATE', JSON.stringify({ vp: vp.id, state: st.state, count: one.count, idle: one.idle, shot: one.shotPath, issues: one.issues.length }));
+        console.log('FLIP_STATE', JSON.stringify({ vp: vp.id, state: st.state, mode: row.mode, count: one.count, idle: one.idle, shot: one.shotPath, issues: one.issues.length }));
       }
     }
-    const outFile = path.join(LATEST, 'r6_flip_matrix.json');
-    fs.writeFileSync(outFile, JSON.stringify({ generated: new Date().toISOString(), viewports: vps.map(v => v.id), states, rows, issues, shots }, null, 2));
+    const outFile = path.join(LATEST, A['v5-control'] ? 'r10_u2_control_matrix.json' : 'r6_flip_matrix.json');
+    fs.writeFileSync(outFile, JSON.stringify({ generated: new Date().toISOString(), mode: A['v5-control'] ? 'control' : 'normal', viewports: vps.map(v => v.id), states, rows, issues, shots }, null, 2));
     const bad = issues.filter(x => x.level === 'P0' || x.level === 'P1');
     console.log('FLIP_SUMMARY', JSON.stringify({ rows: rows.length, shots: shots.length, P0: bad.filter(x => x.level === 'P0').length, P1: bad.filter(x => x.level === 'P1').length }));
     if (bad.length) { bad.slice(0, 120).forEach(i => console.log(i.level, i.type, i.viewport, i.state, i.selector, i.measure)); process.exitCode = 1; }
     else console.log('FLIP_NO_P0_P1', 'rows=' + rows.length);
+    console.log('REPORT', path.relative(ROOT, outFile));
+    await browser.close();
+    try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch (e) { /* ignore */ }
+    return;
+  }
+  /* 复核10 U3：无懈 reveal 与五谷托盘 / 顶排座位共存 —— 4 视口断言 + 对照组。 */
+  if (A.scene === 'wugu_reveal') {
+    const control = !!A['u3-control'];
+    const rows = [], issues = [], shots = [];
+    for (const vp of U3_VPS) {
+      const one = await runWuguRevealScene(page, vp, { control: control, shot: !control && vp.shot });
+      one.issues.forEach((msg) => issues.push({ level: 'P1', type: msg, selector: 'reveal', viewport: vp.id, scene: 'wugu_reveal', measure: '' }));
+      const m = one.measure || {};
+      rows.push({
+        viewport: vp.id, control: control, reveal: m.reveal, tray: m.tray, headText: m.headText,
+        topSeats: m.topSeats, hitSeats: m.hitSeats, hitTitle: m.hitTitle, hitCards: m.hitCards,
+        withinViewport: m.withinViewport, css: m.css, issues: one.issues, shot: one.shotPath,
+      });
+      if (one.shotPath) shots.push(one.shotPath);
+      console.log('U3_STATE', JSON.stringify({
+        vp: vp.id, control: control,
+        gaps: (m.topSeats || []).map((x) => ({ seat: x.seat, gap: x.gap })),
+        reveal: m.reveal, hitSeats: (m.hitSeats || []).length, hitTitle: m.hitTitle,
+        hitCards: m.hitCards, issues: one.issues.length, css: m.css && { topVar: m.css.topVar, scaleVar: m.css.scaleVar },
+      }));
+    }
+    const outFile = path.join(LATEST, control ? 'r10_u3_control_matrix.json' : 'r10_u3_matrix.json');
+    fs.writeFileSync(outFile, JSON.stringify({ generated: new Date().toISOString(), control: control, rows: rows, issues: issues, shots: shots }, null, 2));
+    // 避让断言必须至少有一个「横向与 reveal 列相交的顶排座位」样本，否则等于空断言
+    const colliding = rows.reduce((n, r) => n + ((r.topSeats || []).filter((x) => x.collides).length), 0);
+    if (!control && !colliding) issues.push({ level: 'P1', type: '所有视口都没有与 reveal 列横向相交的顶排座位，避让断言无效', selector: 'reveal', viewport: '-', scene: 'wugu_reveal', measure: '' });
+    const bad = issues.filter((x) => x.level === 'P0' || x.level === 'P1');
+    console.log('U3_SUMMARY', JSON.stringify({ rows: rows.length, shots: shots.length, control: control, collidingSeatSamples: colliding, P0: bad.filter((x) => x.level === 'P0').length, P1: bad.filter((x) => x.level === 'P1').length }));
+    if (control) {
+      const c = rows.find((r) => r.viewport === '1600x900');
+      if (!c || !c.issues.length) { console.log('P1 对照组 1600x900 没有报错（检测无效）'); process.exitCode = 1; }
+      else console.log('U3_CONTROL_AS_EXPECTED', '1600x900', c.issues.join(' | '));
+    } else if (bad.length) {
+      bad.slice(0, 40).forEach((i) => console.log(i.level, i.type, i.viewport, i.selector, i.measure));
+      process.exitCode = 1;
+    } else {
+      console.log('U3_NO_P0_P1', 'rows=' + rows.length);
+    }
     console.log('REPORT', path.relative(ROOT, outFile));
     await browser.close();
     try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch (e) { /* ignore */ }
@@ -1140,6 +1346,46 @@ async function runSelectScene(page, vp, animOff, opts) {
   return { issues, idle, shotPath, banReasons: r.banReasons || [], select: { cards: r.cards, role: String(r.role || '').trim(), more: r.more, cardsNotIn: r.cardsNotIn, tabletVertical: r.tabletVertical, v4Tags: [v4a.tags, v4b.tags, v4c.tags] } };
 }
 
+/* 复核10 U2：翻面场景必须能自己跑到牌桌。历史实现依赖 ?demo=1&freeze=play 由 demoAgent 替人类
+ * 自动选将；选将流程改动后 demo 可能停在 screen-select（#seats 为空 → audit.count=0，被误报成
+ * 「截图条件不满足」）。这里把选将按真实 UI 点完（点一张可用卡 → 确定；双将/两步按需要再点一张），
+ * 直到 #screen-game.is-active 且 #seats 有座位。只点界面上真实存在的卡片，不注入/伪造选将结果。 */
+async function finishDraftIfNeeded(page, maxSteps) {
+  const steps = maxSteps || 16;
+  for (let i = 0; i < steps; i++) {
+    const st = await page.evaluate(() => {
+      const act = (id) => { const el = document.getElementById(id); return !!(el && el.classList.contains('is-active')); };
+      return {
+        game: act('screen-game'), select: act('screen-select'),
+        seats: document.querySelectorAll('#seats .seat').length,
+        cards: document.querySelectorAll('#general-row .gcard').length,
+      };
+    });
+    if (st.game && st.seats > 0) return { ok: true, steps: i, seats: st.seats };
+    if (!st.select) { await sleep(500); continue; }
+    if (!st.cards) { await sleep(500); continue; } // 等待「等待主公选将」等态自己过去
+    const picked = await page.evaluate(() => {
+      const usable = Array.from(document.querySelectorAll('#general-row .gcard')).filter((c) =>
+        !c.disabled && !c.classList.contains('is-disabled') && !c.classList.contains('is-taken') &&
+        !c.classList.contains('is-banned') && !c.classList.contains('is-same-person') && !c.classList.contains('is-locked'));
+      if (!usable.length) return 0;
+      usable[0].click();
+      const btn = document.getElementById('btn-general-confirm');
+      if (btn && btn.disabled && usable[1]) { usable[1].click(); } // 双将 5 选 2：再点一张才允许确定
+      return usable.length;
+    });
+    await sleep(250);
+    if (!picked) { await sleep(400); continue; }
+    await page.evaluate(() => { const b = document.getElementById('btn-general-confirm'); if (b && !b.disabled) b.click(); });
+    await sleep(450);
+  }
+  const st = await page.evaluate(() => {
+    const el = document.getElementById('screen-game');
+    return { game: !!(el && el.classList.contains('is-active')), seats: document.querySelectorAll('#seats .seat').length };
+  });
+  return { ok: !!(st.game && st.seats > 0), steps: steps, seats: st.seats };
+}
+
 /* 复核6 Y1：翻面场景。用曹仁【据守】真实触发 p.flipped（不直接改 p.flipped），
  * 再断言牌背只盖立绘、珠子/名字条在牌背之上、DOM 里没有第二处「翻面」文字。
  * 对照组：把牌背 z-index 临时提到 12，珠子命中检测必须报错。 */
@@ -1156,6 +1402,13 @@ async function runFlipScene(page, vp, state, opts) {
     return !!(s && s.game && s.game.players && s.game.players.length);
   }, { timeout: 25000 });
   await sleep(700);
+  // 复核10 U2：demo 可能停在选将页，先按真实 UI 把选将点完，否则 #seats 为空 → count=0 假失败。
+  const draft = await finishDraftIfNeeded(page);
+  if (!draft.ok) {
+    const why = '选将未完成：#seats=' + draft.seats + '，翻面场景无法进入牌桌';
+    return { issues: [['draft', why]], setup: { ok: false, why: why }, idle: false, count: 0, states: [], control: null, shotPath: '' };
+  }
+  await sleep(300);
   const setup = await page.evaluate(async (state) => {
     const s = SGS_UI._state(), g = s.game;
     const caoren = Object.keys(SGS_DATA.GENERALS).map((k) => SGS_DATA.GENERALS[k]).find((x) => x && x.name === '曹仁');
@@ -1181,7 +1434,10 @@ async function runFlipScene(page, vp, state, opts) {
   }, state);
   // 等阶段大字退场；翻面状态本身保持。
   await sleep(2600);
-  const idle = await waitForIdle(page, 6000);
+  // 翻面由真实【据守】触发，技能横幅/阶段大字退场时间有抖动：等不到空闲就再等一轮，
+  // 仍不空闲才判失败（并把残留选择器写进证据，避免「刚好差 100ms」被记成截图失败）。
+  let idle = await waitForIdle(page, 6000);
+  if (!idle.idle) { await sleep(1200); idle = await waitForIdle(page, 8000); }
   const audit = await page.evaluate(() => {
     const issues = [];
     const live = (el) => {
@@ -1212,6 +1468,8 @@ async function runFlipScene(page, vp, state, opts) {
       const label = it.kind + ':' + (it.root.dataset.seat != null ? 'seat' + it.root.dataset.seat : 'me');
       const st = { label, kind: it.kind, dual: it.root.classList.contains('seat-dual') || it.root.classList.contains('is-dual-human'), name: it.name ? it.name.textContent.trim() : '', issues: [] };
       st.nameRect = it.name ? (function () { const r = it.name.getBoundingClientRect(); return { x: +r.left.toFixed(2), y: +r.top.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2) }; })() : null;
+      const subEl = it.name ? it.name.querySelector('.seat-sub-name,.pf-sub-name') : null;
+      st.subRect = subEl ? (function () { const r = subEl.getBoundingClientRect(); return { x: +r.left.toFixed(2), y: +r.top.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2) }; })() : null;
       st.nameColors = (function () {
         if (!it.name) return [];
         const arr = [{ role: 'main', color: getComputedStyle(it.name).color }];
@@ -1233,6 +1491,49 @@ async function runFlipScene(page, vp, state, opts) {
       });
       if (!live(it.name)) st.issues.push('名字条不可见');
       else if (!String(it.name.textContent || '').trim()) st.issues.push('名字条为空');
+      // 名字条必须真的在最上层：3 个采样点用 elementsFromPoint 取命中栈，名字条要在栈里，
+      // 且栈中位于它上方的不透明/渐变遮挡层数量为 0（透明描边层 .seat-veil/.seat-frame 不算）。
+      if (live(it.name) && String(it.name.textContent || '').trim()) {
+        // 采样点取「文字紧框」（Range）而不是整条矩形：手牌数角标本来就叠在名字条右端（座位内信息层），
+        // 采条边会误报；文字紧框内的点被盖住才是真的遮字。
+        const range = document.createRange();
+        range.selectNodeContents(it.name);
+        let nr = range.getBoundingClientRect();
+        if (!(nr.width > 1 && nr.height > 1)) nr = it.name.getBoundingClientRect();
+        const pts = [
+          [nr.left + Math.min(6, nr.width * 0.25), nr.top + nr.height / 2],
+          [nr.left + nr.width / 2, nr.top + nr.height / 2],
+          [nr.right - Math.min(6, nr.width * 0.25), nr.top + nr.height / 2],
+        ];
+        const cls = (e) => String((e && e.className) || (e && e.tagName) || '');
+        // 名字条自身是 pointer-events:none（css/style.css:2051，意图是不抢座位点击），
+        // elementFromPoint 会整体忽略它；测量时临时开成 auto，测完同一帧内还原，不改布局与绘制。
+        const restorePe = getComputedStyle(it.name).pointerEvents === 'none';
+        if (restorePe) it.name.style.setProperty('pointer-events', 'auto');
+        const stacks = pts.map(([x, y]) => (document.elementsFromPoint(x, y) || []).slice(0, 6).map((e) => ({ c: cls(e), z: getComputedStyle(e).zIndex })));
+        st.nameStacks = stacks;
+        const missing = [], blocked = [];
+        pts.forEach(([x, y], idx) => {
+          const stack = document.elementsFromPoint(x, y) || [];
+          const at = stack.findIndex((e) => e === it.name || it.name.contains(e));
+          if (at < 0) { missing.push(idx); return; }
+          const above = stack.slice(0, at).filter((e) => {
+            if (e === it.name || it.name.contains(e) || e.contains(it.name)) return false;
+            const c = getComputedStyle(e);
+            if (Number(c.opacity) < 0.05) return false;
+            const m = /rgba?\(([^)]+)\)/.exec(c.backgroundColor || '');
+            const parts = m ? m[1].split(',').map((v) => parseFloat(v)) : [];
+            const alpha = parts.length >= 4 ? parts[3] : 1;
+            if (c.backgroundImage && c.backgroundImage !== 'none') return true;
+            return m && alpha >= 0.5;
+          });
+          if (above.length) blocked.push(idx + ':' + above.map(cls).join('+'));
+        });
+        if (restorePe) it.name.style.removeProperty('pointer-events');
+        st.nameCovered = missing.length + blocked.length;
+        if (missing.length) st.issues.push('名字条不在命中栈（被完全挡住/不可点） ' + missing.length + '/3 点 stack=' + JSON.stringify(stacks));
+        if (blocked.length) st.issues.push('名字条被上层遮挡 ' + blocked.join(' | '));
+      }
       // 牌背只盖立绘：珠子/名字条/体力/手牌数/距离/判定/装备都必须可见
       const info = it.root.querySelectorAll('.seat-hp,.seat-hand,.seat-distance,.seat-judges,.seat-equip-list,.seat-name');
       st.infoVisible = Array.from(info).filter(live).length;
@@ -1256,12 +1557,21 @@ async function runFlipScene(page, vp, state, opts) {
     return { count: items.length, states, issues };
   });
 
-  /* 复核9 V5：翻面名字条「文字 / 背景」像素对比度（WCAG 2.x），9 视口都断言。
-     背景帧 = 注入 color:transparent 去掉文字与文字阴影（不改布局）后截图；文字色取 computed color。
-     断言口径：背景中位色对比度与逐像素 p10 都必须 ≥4.5:1。对照组 --v5-control 去掉深色底，
+  /* 复核10 U2：翻面名字条字形像素对比度（WCAG 2.x），9 视口都断言。
+     取样 = 开帧（文字可见）/ 关帧（color:transparent + text-shadow:none，不改布局）两张截图
+     逐像素差得到字形 mask，逐字形像素取 5×5 局部背景算对比度；断言 p10 ≥4.5:1、
+     字形像素数/占比 > 阈值（空白或被整块盖住直接报 P1）。对照组 --v5-control 去掉深色底，
      792 双将名条必须报 P1。 */
   const nameContrast = [];
   if (audit.states.length) {
+    // 1) 「开」帧：文字可见
+    const onFrames = [];
+    for (const st of audit.states) {
+      if (!st.nameRect || !(st.nameRect.w > 1) || !(st.nameRect.h > 1)) { onFrames.push(null); continue; }
+      try { onFrames.push(await cropPng(page, st.nameRect, 2)); }
+      catch (e) { onFrames.push({ error: e.message }); }
+    }
+    // 2) 「关」帧：隐藏文字与文字阴影（布局、背景不变）
     await page.evaluate(() => {
       if (document.getElementById('__v5_hide_name__')) return;
       const el = document.createElement('style');
@@ -1269,28 +1579,59 @@ async function runFlipScene(page, vp, state, opts) {
       el.textContent = '#screen-game .seat.is-flipped .seat-name,#screen-game .seat.is-flipped .seat-name *,#screen-game #me-portrait.is-flipped .pf-name,#screen-game #me-portrait.is-flipped .pf-name *{color:transparent !important;text-shadow:none !important}';
       document.head.appendChild(el);
     });
-    for (const st of audit.states) {
-      if (!st.nameRect || !(st.nameRect.w > 1) || !(st.nameRect.h > 1)) continue;
+    const offFrames = [];
+    for (let i = 0; i < audit.states.length; i++) {
+      const st = audit.states[i];
+      if (!onFrames[i] || onFrames[i].error) { offFrames.push(null); continue; }
+      try { offFrames.push(await cropPng(page, st.nameRect, 2)); }
+      catch (e) { offFrames.push({ error: e.message }); }
+    }
+    await page.evaluate(() => { const el = document.getElementById('__v5_hide_name__'); if (el) el.remove(); });
+    // 3) 字形 mask 上的逐像素对比度 + 断言
+    for (let i = 0; i < audit.states.length; i++) {
+      const st = audit.states[i];
+      if (!onFrames[i] || onFrames[i].error || !offFrames[i] || offFrames[i].error) continue;
+      const clip = onFrames[i].clip;
+      const roles = (st.nameColors || []).map((c) => {
+        let from = 0, to = clip.width;
+        if (st.subRect) {
+          if (c.role === 'main') to = Math.max(0, Math.min(clip.width, Math.round(st.subRect.x - clip.x)));
+          if (c.role === 'sub') from = Math.max(0, Math.min(clip.width, Math.round(st.subRect.x - clip.x)));
+        }
+        return { role: c.role, textColor: c.color, rgb: parseRgb(c.color), from: from, to: to };
+      }).filter((r) => r.rgb);
       let res = null;
-      try { res = await measureNameContrast(page, st.nameRect, st.nameColors); }
+      try { res = glyphContrast(onFrames[i].img, offFrames[i].img, roles); }
       catch (e) { res = { error: e.message }; }
       st.contrast = res;
-      nameContrast.push({ label: st.label, text: st.name, rect: st.nameRect, bgMedian: res && res.bgMedian, colors: (res && res.colors) || [] });
+      nameContrast.push({ label: st.label, text: st.name, rect: st.nameRect, glyphPixels: res && res.glyphPixels, glyphRatio: res && res.glyphRatio, colors: (res && res.colors) || [] });
       if (!res || res.error) { audit.issues.push([st.label, '翻面名字对比度测量失败：' + (res && res.error)]); continue; }
+      if (res.glyphPixels < GLYPH_MIN_PIXELS || res.glyphRatio < GLYPH_MIN_RATIO) {
+        audit.issues.push([st.label, '翻面字形像素不足 glyphPixels=' + res.glyphPixels + ' ratio=' + res.glyphRatio + ' <阈值 ' + GLYPH_MIN_PIXELS + '/' + GLYPH_MIN_RATIO + '（名字条可能空白或被盖住）']);
+      }
       (res.colors || []).forEach((c) => {
-        if (c.bgMedianContrast < 4.5 || c.p10 < 4.5) {
-          audit.issues.push([st.label, '翻面名字对比度不足 ' + c.role + ' bgMedian=' + c.bgMedianContrast + ':1 p10=' + c.p10 + ':1 <4.5:1 bg=' + JSON.stringify(res.bgMedian) + ' textColor=' + c.textColor]);
+        if (c.glyphPixels < 8) { audit.issues.push([st.label, '翻面名字 ' + c.role + ' 字形像素过少 glyphPixels=' + c.glyphPixels]); return; }
+        if (c.corePixels < 8 || c.coreUsedAll) {
+          audit.issues.push([st.label, '翻面名字 ' + c.role + ' 核心字形像素不足 corePixels=' + c.corePixels + '（mask 内覆盖率最高的 30%），字形可能被裁掉/被盖住 glyphPixels=' + c.glyphPixels]);
+          if (c.coreUsedAll) return;
+        }
+        // 覆盖率下限：核心像素至少要真的有 25% 被文字覆盖，否则是「几乎没画出来」而不是对比度问题
+        if (c.alphaMin < 0.25) {
+          audit.issues.push([st.label, '翻面名字 ' + c.role + ' 核心字形覆盖率过低 alphaMin=' + c.alphaMin + '（字形未真正画出/被遮挡）']);
+        }
+        // WCAG 口径 = 文字本色（computed color）vs 核心字形像素的局部背景；渲染像素（含抗锯齿）只作诊断。
+        if (c.p10 < 4.5) {
+          audit.issues.push([st.label, '翻面名字对比度不足 ' + c.role + ' 核心p10=' + c.p10 + ':1 核心median=' + c.median + ':1 <4.5:1 corePixels=' + c.corePixels + ' alphaMin=' + c.alphaMin + ' p10Rendered=' + c.p10Rendered + ':1 localBg=' + JSON.stringify(c.bgLocal) + ' textColor=' + c.textColor]);
         }
       });
     }
-    await page.evaluate(() => { const el = document.getElementById('__v5_hide_name__'); if (el) el.remove(); });
-    // 792×323 双将翻面名字条 3 倍放大：--v5-control 那次是 before，正常跑是 after。
-    if (vp.id === '792x323' && state === 'dual') {
+    // 792×323 双将/单将名字条 4 倍放大：对照组那次是 before，正常跑是 after（文件分开命名）。
+    if (opts.shot && vp.id === '792x323' && (state === 'dual' || state === 'seat')) {
       const st = audit.states[0];
       if (st && st.nameRect && st.nameRect.w > 1) {
-        const outName = A['v5-control'] ? 'r9_v5_flip_name_before_3x.png' : 'r9_v5_flip_name_after_3x.png';
+        const outName = (A['v5-control'] ? 'r10_u2_before_' : 'r10_u2_after_') + state + '_792x323_4x.png';
         try {
-          const z = await saveZoom(page, st.nameRect, path.join(LATEST, outName), 3);
+          const z = await saveZoom(page, st.nameRect, path.join(LATEST, outName), 4);
           console.log('V5_ZOOM', outName, JSON.stringify(z), 'label=' + st.label);
         } catch (e) { audit.issues.push([st.label, '翻面名字条放大图失败：' + e.message]); }
       }
@@ -1331,15 +1672,161 @@ async function runFlipScene(page, vp, state, opts) {
   let shotPath = '';
   if (opts.shot) {
     const okShot = idle.idle && audit.count > 0;
-    if (!okShot) audit.issues.push(['shot', '翻面截图条件不满足 idle=' + idle.idle + ' count=' + audit.count]);
+    if (!okShot) audit.issues.push(['shot', '翻面截图条件不满足 idle=' + idle.idle + ' count=' + audit.count + ' residue=' + JSON.stringify(idle.residue || [])]);
     else {
-      const f = path.join(LATEST, 'r6_flip_' + state + '_' + vp.id + '.jpg');
-      await page.screenshot({ path: f, type: 'jpeg', quality: 70, fullPage: false });
-      shotPath = path.relative(ROOT, f);
-      console.log('FLIP_SHOT', shotPath);
+      const control = !!A['v5-control'];
+      const mode = control ? 'control' : 'normal';
+      const f = path.join(LATEST, flipShotName(state, vp.id, control));
+      const name = path.basename(f);
+      const prev = loadShotManifest().shots[name];
+      if (prev && prev.mode && prev.mode !== mode) {
+        // 复核10 U2 防覆盖：同名文件被另一种模式占用，拒绝写入（正常证据图不得被对照组覆盖）
+        audit.issues.push(['shot', '防覆盖校验失败：' + name + ' 清单记录 mode=' + prev.mode + '，本次 mode=' + mode + '，已拒绝写入']);
+      } else {
+        const buf = await page.screenshot({ type: 'jpeg', quality: 70, fullPage: false });
+        fs.writeFileSync(f, buf);
+        shotPath = path.relative(ROOT, f);
+        const plats = nameContrast.reduce((acc, c) => acc.concat((c.colors || []).map((x) => x.p10)), []);
+        recordFlipShot(f, buf, {
+          mode: mode, viewport: vp.id, state: state,
+          glyphPixels: nameContrast.reduce((n, c) => n + (c.glyphPixels || 0), 0),
+          minP10: plats.length ? +Math.min.apply(null, plats).toFixed(3) : null,
+          contrast: nameContrast.map((c) => ({ label: c.label, text: c.text, glyphPixels: c.glyphPixels, colors: (c.colors || []).map((x) => ({ role: x.role, p10: x.p10, median: x.median, p10Rendered: x.p10Rendered, corePixels: x.corePixels, glyphPixels: x.glyphPixels })) })),
+        });
+        console.log('FLIP_SHOT', shotPath, 'mode=' + mode);
+      }
     }
   }
   return { issues: audit.issues, setup, idle: idle.idle, count: audit.count, states: audit.states, control: controlCaught, shotPath };
+}
+
+/* ---------- 复核10 U3：无懈 reveal 与五谷托盘 / 顶排座位共存 ----------
+ * 真实路径：8p 冻结演示 → g.logs 推【五谷丰登】→ .wugu-tray.is-on → 再推【无懈可击】→ .reveal-box.is-on
+ * （js/cards.js resolveWugu() 先亮出、再逐目标 isNullified()，这是真实对局可共存场景）。
+ * 断言：reveal 与「每个座位的内容并集」（座位 + 名字条 + 手牌数 + 体力 + 判定块 + 外挂装备栏）不相交；
+ *       与托盘标题文字（.wugu-head b）和每张牌名文字（.wc-name）不相交；完整落在视口内。
+ * 对照组 --u3-control：注入复核9 V4 的原位置（top:63%/34%、桌面 bottom:calc(36%+100px)），
+ *       1600×900 必须报 P1（压顶排座位），否则检测无效。 */
+const U3_VPS = [
+  { id: '1600x900', width: 1600, height: 900, shot: true },
+  { id: '1280x800', width: 1280, height: 800, shot: true },
+  { id: '997x448', width: 997, height: 448, shot: true },
+  { id: '792x323', width: 792, height: 323, shot: true },
+];
+function measureWuguRevealInPage() {
+  const R = (el) => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+    if (c.display === 'none' || c.visibility === 'hidden' || Number(c.opacity) <= 0.01 || r.width <= 0 || r.height <= 0) return null;
+    return { l: +r.left.toFixed(2), t: +r.top.toFixed(2), r: +r.right.toFixed(2), b: +r.bottom.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2) };
+  };
+  const textR = (el) => {
+    if (!el) return null;
+    const rg = document.createRange();
+    rg.selectNodeContents(el);
+    const r = rg.getBoundingClientRect();
+    if (!(r.width > 0.5 && r.height > 0.5)) return R(el);
+    return { l: +r.left.toFixed(2), t: +r.top.toFixed(2), r: +r.right.toFixed(2), b: +r.bottom.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2) };
+  };
+  const hit = (a, b) => !!(a && b && a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5);
+  const union = (list) => {
+    const arr = list.filter(Boolean);
+    if (!arr.length) return null;
+    return { l: Math.min.apply(null, arr.map((x) => x.l)), t: Math.min.apply(null, arr.map((x) => x.t)), r: Math.max.apply(null, arr.map((x) => x.r)), b: Math.max.apply(null, arr.map((x) => x.b)) };
+  };
+  const tray = document.getElementById('wugu-tray');
+  const rev = document.getElementById('reveal-box');
+  const trayOn = !!(tray && tray.classList.contains('is-on'));
+  const revealOn = !!(rev && rev.classList.contains('is-on'));
+  if (!trayOn || !revealOn) return { trayOn: trayOn, revealOn: revealOn, ok: false };
+  const rr = R(rev);
+  const trayRect = R(tray);
+  const headText = textR(tray.querySelector('.wugu-head b'));
+  const cardNames = Array.prototype.map.call(tray.querySelectorAll('.wugu-card .wc-name'), (el) => textR(el));
+  const seats = Array.prototype.map.call(document.querySelectorAll('#seats .seat'), (root) => {
+    const parts = { seat: R(root), name: textR(root.querySelector('.seat-name')), hand: R(root.querySelector('.seat-hand')), hp: R(root.querySelector('.seat-hp')), judges: R(root.querySelector('.seat-judges')), equip: R(root.querySelector('.seat-equip-list')) };
+    return { id: root.dataset.seat, parts: parts, union: union([parts.seat, parts.name, parts.hand, parts.hp, parts.judges, parts.equip]) };
+  });
+  // 顶排 = 上沿在「托盘下沿」以上（手机档托盘偏高时座位会横跨托盘上沿，用上沿判据才能覆盖到）
+  const topSeats = seats.filter((x) => x.union && trayRect && x.union.t <= trayRect.b + 0.5);
+  const hitSeats = seats.filter((x) => hit(rr, x.union)).map((x) => ({ seat: x.id, union: x.union, area: +((Math.min(rr.r, x.union.r) - Math.max(rr.l, x.union.l)) * (Math.min(rr.b, x.union.b) - Math.max(rr.t, x.union.t))).toFixed(1) }));
+  return {
+    trayOn: trayOn, revealOn: revealOn, reveal: rr, tray: trayRect, headText: headText, cardNames: cardNames,
+    topSeats: topSeats.map((x) => ({
+      seat: x.id, union: x.union, gap: +(rr.t - x.union.b).toFixed(2),
+      // 横向是否与 reveal 的列相交：只有相交的座位才真的可能被压到，间距数字只对它们有意义
+      collides: !!(x.union.r > rr.l && x.union.l < rr.r),
+    })),
+    hitSeats: hitSeats, hitTitle: hit(rr, headText), hitCards: cardNames.map((c) => hit(rr, c)),
+    withinViewport: !!(rr && rr.l >= -0.5 && rr.t >= -0.5 && rr.r <= innerWidth + 0.5 && rr.b <= innerHeight + 0.5),
+    css: { top: getComputedStyle(rev).top, topVar: getComputedStyle(rev).getPropertyValue('--reveal-top').trim(), scaleVar: getComputedStyle(rev).getPropertyValue('--reveal-scale').trim(), transform: getComputedStyle(rev).transform },
+  };
+}
+function judgeWuguReveal(m, vpId) {
+  const issues = [];
+  if (!m || !m.reveal) return ['reveal 未与托盘同时显示（无法断言共存）'];
+  m.hitSeats.forEach((h) => issues.push('reveal 压住座位 ' + h.seat + ' 交叠 ' + h.area + 'px² union=[' + h.union.l + ',' + h.union.t + ',' + h.union.r + ',' + h.union.b + ']'));
+  if (m.hitTitle) issues.push('reveal 压住托盘标题「五谷丰登」文字');
+  m.hitCards.forEach((h, i) => { if (h) issues.push('reveal 压住托盘第 ' + (i + 1) + ' 张牌名文字'); });
+  if (!m.withinViewport) issues.push('reveal 超出视口 [' + [m.reveal.l, m.reveal.t, m.reveal.r, m.reveal.b].join(',') + '] vp=' + vpId);
+  if (!m.topSeats.length) issues.push('未找到顶排座位，无法证明避开顶排');
+  return issues;
+}
+async function runWuguRevealScene(page, vp, opts) {
+  opts = opts || {};
+  await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.width < 800, hasTouch: vp.width < 800 });
+  await page.goto(BASE + '?nofx=1&demo=1&freeze=play&mode=8p&seed=2026&t=' + Date.now(), { waitUntil: 'domcontentloaded', timeout: 40000 });
+  // U1 选将改动后 demo 进牌桌可能到 ~11s，这里给足 45s，并自己把选将点完。
+  await page.waitForFunction(() => {
+    if (typeof SGS_UI === 'undefined' || !SGS_UI._state) return false;
+    const s = SGS_UI._state();
+    return !!(s.game && s.game.started);
+  }, { timeout: 45000, polling: 150 });
+  await finishDraftIfNeeded(page);
+  await page.waitForFunction(() => {
+    const s = SGS_UI._state();
+    return !!(s.pending && s.pending.req && s.pending.req.type === 'play' && document.querySelectorAll('#seats .seat').length >= 4);
+  }, { timeout: 45000, polling: 150 });
+  const draft = await page.evaluate(() => ({ seats: document.querySelectorAll('#seats .seat').length }));
+  await page.evaluate(() => (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()));
+  await sleep(300);
+  // 托盘：五谷亮出
+  await page.evaluate(() => {
+    const g = SGS_UI._state().game;
+    g.logs = [];
+    g.logs.push({ type: 'info', text: '【五谷丰登】亮出：【杀】♠7、【闪】♥2、【桃】♦3' });
+    SGS_UI.render(g);
+  });
+  await sleep(450);
+  // 无懈 reveal：与托盘真实共存
+  await page.evaluate(() => {
+    const g = SGS_UI._state().game;
+    g.discardPile.push({ id: 99001, name: 'wuxie', suit: 'spade', rank: 7 });
+    g.logs = [];
+    g.logs.push({ type: 'wuxie', text: '测试 使用【无懈可击】抵消了 【五谷丰登】' });
+    SGS_UI.render(g);
+  });
+  await sleep(300);
+  if (opts.control) {
+    await page.evaluate(() => {
+      if (document.getElementById('__u3_control__')) return;
+      const st = document.createElement('style');
+      st.id = '__u3_control__';
+      st.textContent = [
+        '@media (min-width:1101px){#screen-game:has(.wugu-tray.is-on) .reveal-box.is-on{top:auto!important;bottom:calc(36% + 100px)!important;transform:translate(-50%,0)!important}}',
+        '@media (min-width:1101px) and (max-height:820px){#screen-game:has(.wugu-tray.is-on) .reveal-box.is-on{transform:translate(-50%,0) scale(.85)!important}}',
+        '@media (max-width:1100px) and (orientation:landscape) and (max-height:520px){#screen-game:has(.wugu-tray.is-on) .reveal-box.is-on{top:calc(100% - 177px)!important;bottom:auto!important;transform:translate(-50%,0) scale(.85)!important}}',
+        '@media (max-width:1100px) and (orientation:landscape) and (min-height:521px) and (max-height:640px){#screen-game:has(.wugu-tray.is-on) .reveal-box.is-on{top:calc(46% + 83px)!important;bottom:auto!important;transform:translate(-50%,0) scale(.85)!important}}',
+      ].join('\n');
+      document.head.appendChild(st);
+    });
+    await sleep(150);
+  }
+  const m = await page.evaluate(measureWuguRevealInPage);
+  const issues = judgeWuguReveal(m, vp.id);
+  // 证据图统一由 tools/finish_review10_u3.js 产出（它负责抢 reveal 的 950ms 亮牌窗口 + 像素校验），
+  // layout_check 只负责断言，避免两个入口写同名 r10_u3_* 图互相覆盖（U2 的教训）。
+  return { issues: issues, measure: m, draft: draft, shotPath: '' };
 }
 
 // E1/E8/E9：新增场景需要真实对局（等引擎把人类出牌请求送上来），不再用 demo/freeze 伪造。

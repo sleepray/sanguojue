@@ -1773,39 +1773,16 @@ body.reduce-motion .fx-ring { animation: none !important; opacity: .5; }
   to { transform: translateY(0) scale(1) rotateY(0); opacity: 1; }
 }
 
-/* V4（复核9）：五谷托盘亮出期间打出【无懈可击】是真实对局（js/cards.js resolveWugu()
-   先亮出、再逐目标 isNullified()），reveal-box 与托盘会同时可见。原布局两者都锚在
-   桌面中央，reveal 会盖住托盘标题「五谷丰登」和牌名。这里只在托盘可见时把 reveal
-   移到托盘外：桌面档放托盘上方，手机档放托盘下方，实测间隙 ≥5px。
-   只在 :has(.wugu-tray.is-on) 时生效，普通响应亮牌位置不变。 */
-@media (min-width: 1101px) {
-  #screen-game:has(.wugu-tray.is-on) .reveal-box.is-on {
-    top: auto !important;
-    bottom: calc(36% + 100px) !important; /* 托盘中心 64%，其半高 ≤93.5：bottom 越大越靠上 */
-    transform: translate(-50%, 0) !important;
-  }
-}
-@media (min-width: 1101px) and (max-height: 820px) {
-  #screen-game:has(.wugu-tray.is-on) .reveal-box.is-on {
-    transform: translate(-50%, 0) scale(.85) !important;
-  }
-}
-/* 手机横屏：托盘在 max-height:520 档是 bottom:168px 锚定，reveal 放其下方；
-   521～640 档托盘 top:46%，reveal 用 46%+83px 贴到托盘下沿。 */
-@media (max-width: 1100px) and (orientation: landscape) and (max-height: 520px) {
-  #screen-game:has(.wugu-tray.is-on) .reveal-box.is-on {
-    /* scale(.85) 以中心缩放会把视觉顶边再推低 ~14px，177 = 162 + 14 + 1px 余量 */
-    top: calc(100% - 177px) !important;
-    bottom: auto !important;
-    transform: translate(-50%, 0) scale(.85) !important;
-  }
-}
-@media (max-width: 1100px) and (orientation: landscape) and (min-height: 521px) and (max-height: 640px) {
-  #screen-game:has(.wugu-tray.is-on) .reveal-box.is-on {
-    top: calc(46% + 83px) !important;
-    bottom: auto !important;
-    transform: translate(-50%, 0) scale(.85) !important;
-  }
+/* 复核10 U3（取代复核9 V4 的 4 条按视口写 top 的规则）：五谷托盘亮出期间打出【无懈可击】是
+   真实对局（js/cards.js resolveWugu() 先亮出、再逐目标 isNullified()），reveal-box 与托盘会同时可见。
+   位置不再由 CSS 按视口猜：js/ui.js 的 placeRevealForWugu() 实测「与 reveal 横向相交的座位内容
+   （座位 + 名字条 + 手牌数 + 体力 + 判定块 + 外挂装备栏）下沿」与「托盘上沿/下沿」，统一算一个
+   居中的 top（--reveal-top），放不下时整体缩放（--reveal-scale）。CSS 只消费这两个变量。
+   --reveal-top 是「中心 y」：transform 里 translate(-50%,-50%) 把盒子以该点为中心放置。 */
+#screen-game:has(.wugu-tray.is-on) .reveal-box.is-on {
+  top: var(--reveal-top, 39%) !important;
+  bottom: auto !important;
+  transform: translate(-50%, -50%) scale(var(--reveal-scale, 1)) !important;
 }
 
 /* 中央出牌/展示牌的角标：花色 + 点数 */
