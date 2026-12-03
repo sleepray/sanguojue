@@ -2,8 +2,8 @@
  "round": "复核9",
  "branch": "fix/1.1.0-finish1",
  "base": "1d1179a",
- "head": "8e6eeda",
- "head_note": "head 是报告 commit 的父提交（最后代码 commit，含 APK v25 版本号与取证工具）；报告 commit 自身哈希无法写入自身，最终远端 HEAD 由 Claude 自查。",
+ "head": "ba6a32d",
+ "head_note": "复核10 更正：报告 commit 为 ba6a32d；8e6eeda 是 versionCode/APK 提交。",
  "pushed": {
   "remote_head": null,
   "ahead_after_push": 0,
@@ -201,7 +201,7 @@
   },
   {
    "name": "qa_e2e_run1",
-   "cmd": "node tools/qa_e2e.js (tee out/qa_e2e_run1.log)",
+   "cmd": "node tools/qa_e2e.js 2>&1 | tee out/qa_e2e_run1.log",
    "pass": 73,
    "fail": 0,
    "control_group": null,
@@ -209,15 +209,31 @@
   },
   {
    "name": "qa_e2e_run2",
-   "cmd": "caffeinate -dimsu node tools/qa_e2e.js (tee out/qa_e2e_run2.log)",
+   "cmd": "caffeinate -dimsu node tools/qa_e2e.js 2>&1 | tee out/qa_e2e_run2.log",
    "pass": 73,
    "fail": 0,
    "control_group": null,
-   "note": "START 2026-12-02T22:40:59+08:00 / END 23:06:14；[ARCHIVE] 旧失败截图 12 张 -> out/qa_fail_archive/20261202-144059；睡眠抖动失败尝试日志 out/qa_e2e_run2_flake.log / flake2 / flake3；RESULT PASS"
+   "note": "START 2026-12-02T22:40:59+08:00 / END 23:06:14；caffeinate 下 73/73 PASS。失败尝试只有 2 次独立日志：flake.log（19:15:37–19:34:05，T34 竞态）与 flake2.log（19:34:47 起，12 个睡眠超时；在 T48f 处中断）；flake3.log 与 flake2.log 逐字节相同（15064 B，MD5 52d98716…），不是第三次运行。"
+  },
+  {
+   "name": "qa_e2e_attempt1",
+   "cmd": "node tools/qa_e2e.js 2>&1 | tee out/qa_e2e_run2_flake.log",
+   "pass": 144,
+   "fail": 1,
+   "control_group": null,
+   "note": "19:15:37–19:34:05；唯一 FAIL=T34（日志第 85 行，11.5s，pending=chooseCards，测试竞态，非睡眠）；RESULT FAIL"
+  },
+  {
+   "name": "qa_e2e_attempt2",
+   "cmd": "node tools/qa_e2e.js 2>&1 | tee out/qa_e2e_run2_flake2.log",
+   "pass": 45,
+   "fail": 12,
+   "control_group": null,
+   "note": "19:34:47 起，在 T48f 处中断；12 个 FAIL 为 T20/T21/T25/T26/T35/T36/T39/T48a/T48b/T48d/T48e/T53，T36 1352.2s、T35 631.4s、T53 543.2s 为墙钟超长证据；无 RESULT"
   },
   {
    "name": "layout_check_9vp",
-   "cmd": "for vp in 9 视口: node tools/layout_check.js --viewport=$vp --no-shot",
+   "cmd": "for vp in 792x323 915x412 997x448 1067x480 1280x576 1600x720 720x619 1280x800 1376x1032; do node tools/layout_check.js --viewport=$vp --no-shot; done",
    "pass": 9,
    "fail": 0,
    "control_group": null,
@@ -225,7 +241,7 @@
   },
   {
    "name": "aim_5p_9vp",
-   "cmd": "node tools/layout_check.js --scene=realtarget --mode=5p --viewport=$vp --no-shot ×9",
+   "cmd": "for vp in 792x323 915x412 997x448 1067x480 1280x576 1600x720 720x619 1280x800 1376x1032; do node tools/layout_check.js --scene=realtarget --mode=5p --viewport=$vp --no-shot; done",
    "pass": 9,
    "fail": 0,
    "control_group": null,
@@ -233,7 +249,7 @@
   },
   {
    "name": "aim_8p_9vp",
-   "cmd": "node tools/layout_check.js --scene=realtarget --mode=8p --aim8p --viewport=$vp --no-shot ×9",
+   "cmd": "for vp in 792x323 915x412 997x448 1067x480 1280x576 1600x720 720x619 1280x800 1376x1032; do node tools/layout_check.js --scene=realtarget --mode=8p --aim8p --viewport=$vp --no-shot; done",
    "pass": 9,
    "fail": 0,
    "control_group": null,
@@ -241,7 +257,7 @@
   },
   {
    "name": "select_9vp",
-   "cmd": "node tools/layout_check.js --scene=select --viewport=$vp --no-shot ×9",
+   "cmd": "for vp in 792x323 915x412 997x448 1067x480 1280x576 1600x720 720x619 1280x800 1376x1032; do node tools/layout_check.js --scene=select --viewport=$vp --no-shot; done",
    "pass": 9,
    "fail": 0,
    "control_group": null,
@@ -249,7 +265,7 @@
   },
   {
    "name": "flip_9vp",
-   "cmd": "node tools/layout_check.js --scene=flip --viewport=$vp ×9",
+   "cmd": "for vp in 792x323 915x412 997x448 1067x480 1280x576 1600x720 720x619 1280x800 1376x1032; do node tools/layout_check.js --scene=flip --viewport=$vp; done",
    "pass": 9,
    "fail": 0,
    "control_group": null,
@@ -257,7 +273,7 @@
   },
   {
    "name": "transient_3modes",
-   "cmd": "node tools/layout_check.js --scene=transient --mode=3v3/5p/8p --viewport=792x323 --no-shot",
+   "cmd": "for m in 3v3 5p 8p; do node tools/layout_check.js --scene=transient --mode=$m --viewport=792x323 --no-shot; done",
    "pass": 3,
    "fail": 0,
    "control_group": null,
@@ -345,7 +361,7 @@
   },
   {
    "name": "apk_v25_assets",
-   "cmd": "unzip -p APK assets/<f> | md5 vs HEAD（index.html + js 12 + css 6）",
+   "cmd": "for f in index.html js/*.js css/*.css; do printf \"%s \" \"$f\"; unzip -p ../sgs-offline-apk/artifacts/sgs-offline-1.1.0-v25.apk \"assets/$f\" | md5 -q; md5 -q \"$f\"; done",
    "pass": 19,
    "fail": 0,
    "control_group": null,
@@ -353,7 +369,7 @@
   },
   {
    "name": "apk_v25_aim_straight",
-   "cmd": "ADB=... node tools/finish_review9_apk.js",
+   "cmd": "ADB=/Users/chenlei/Library/Android/sdk/platform-tools/adb node tools/finish_review9_apk.js",
    "pass": 1,
    "fail": 0,
    "control_group": null,
@@ -361,7 +377,7 @@
   },
   {
    "name": "apk_v25_equip_strip",
-   "cmd": "同上",
+   "cmd": "ADB=/Users/chenlei/Library/Android/sdk/platform-tools/adb node tools/finish_review9_apk.js",
    "pass": 1,
    "fail": 0,
    "control_group": null,
@@ -1142,21 +1158,21 @@
   {
    "path": "out/qa_fail_archive/20261202-110024/qa_fail_t24b.png",
    "item": "V3",
-   "expect": "V1 直线对照组：T24b 强制曲线后 FAIL",
+   "expect": "画面是正常单段直线，看不出对照组失败；不作为「对照组 FAIL」视觉证据（复核10 更正）。",
    "viewport": "1600×900",
    "source": "web"
   },
   {
    "path": "out/qa_fail_archive/20261202-110024/qa_fail_t28.png",
    "item": "V3",
-   "expect": "阶段横幅可见性对照组 FAIL",
+   "expect": "画面是正常阶段横幅，看不出对照组失败；不作为「对照组 FAIL」视觉证据（复核10 更正）。",
    "viewport": "1600×900",
    "source": "web"
   },
   {
    "path": "out/qa_fail_archive/20261202-110024/qa_fail_t39.png",
    "item": "V3",
-   "expect": "V2 装备栏对照组：撤销修复后越界 FAIL",
+   "expect": "1600×900 外挂栏未越界，看不出对照组失败；不作为「对照组 FAIL」视觉证据（复核10 更正）。",
    "viewport": "1600×900",
    "source": "web"
   },
@@ -1303,5 +1319,16 @@
   "7000～7007 晋势力武将没有语音：补素材或维持现状",
   "玩家区左上角圆势力珠位置是否调整",
   "主公第二步选将页是否新增「换一批」（沿用现有设计）"
+ ],
+ "review10_corrections": [
+  "T34 是测试竞态（flake.log:85，11.5s，pending=chooseCards），不是睡眠；睡眠证据在 flake2。",
+  "flake3.log 与 flake2.log 逐字节相同（15064 B，MD5 52d98716add647b095bb875e507235c8），不是第三次运行；t48d 属于 flake2，archive 目录名是 UTC。",
+  "layout_check 9 视口不是 0 P1：新增 0，既有 P1=47（792=12、915=10、997=10、1067=5、720=10）。",
+  "V1 短线门槛统一为「直线长度 < 箭头长度 + 8px」。",
+  "15 条与 64 条口径统一：9 视口 realtarget 累计 64 条；5p 单帧 15 条为其中一帧。",
+  "pgrep -c 在 macOS 是用法错误，改用 pgrep -fl qemu-system。",
+  "实际独立日志为 run1/flake1/flake2/run2 四份；flake3 是副本。",
+  "t24b/t28/t39 三张对照组图画面看不出失败，已改为不作为视觉证据。",
+  "head 由 8e6eeda 更正为 ba6a32d。"
  ]
 }
