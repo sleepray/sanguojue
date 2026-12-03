@@ -1,0 +1,1091 @@
+{
+ "round": "复核11",
+ "branch": "fix/1.1.0-finish1",
+ "base": "655a2b7",
+ "head": "467b969",
+ "head_note": "head 写报告 commit 的父提交（COMMIT2 test(rules)）；报告 commit 自身哈希无法写入自身，最终远端 HEAD 由 Claude 用 git rev-parse --short origin/fix/1.1.0-finish1 查。",
+ "pushed": {
+  "remote_head": null,
+  "ahead_after_push": 0,
+  "force": false
+ },
+ "items": [
+  {
+   "id": "Q1",
+   "title": "重拍 APK 真实翻面证据并补断言",
+   "status": "done",
+   "commits": [
+    "fda3428"
+   ],
+   "files": [
+    "tools/finish_review10_apk.js",
+    "out/ui/b10b/"
+   ],
+   "deviations": [
+    "实测 CSS 宽 997.3（2992/3），报告口径写 998×448；对比度 17.137/11.258，不是复核10 的 18.694/12.28",
+    "两个对照组 unflipped/nocontrast 均 exit 1；未重打 APK"
+   ],
+   "md_section": "三、Q1 APK 真实翻面证据"
+  },
+  {
+   "id": "Q2",
+   "title": "去掉画面测试/QA 占位并加全局断言",
+   "status": "done",
+   "commits": [
+    "fda3428"
+   ],
+   "files": [
+    "tools/qa_e2e.js",
+    "tools/finish_review10_u3.js",
+    "tools/layout_check.js"
+   ],
+   "deviations": [
+    "无懈/判定/流离用运行时真实武将名（本局貂蝉/大乔），不写死孙权",
+    "Q_TEXT 对照组会额外生成一张 qa_fail_t48a.png；已归档/删除，不计入本轮新图"
+   ],
+   "md_section": "四、Q2 画面「测试 / QA」占位"
+  },
+  {
+   "id": "Q3",
+   "title": "U3 reveal 证据重拍 + 像素断言 + 空闲帧",
+   "status": "done",
+   "commits": [
+    "fda3428"
+   ],
+   "files": [
+    "tools/finish_review10_u3.js"
+   ],
+   "deviations": [
+    "997/792 reveal 仍压手牌区，按任务书保持现状；4 张旧 _idle_* 已删除，主图同一帧满足 reveal+无 +N",
+    "对照组用 --stage=revealoff，检测失效时退出 1"
+   ],
+   "md_section": "五、Q3 U3 无懈 reveal 证据"
+  },
+  {
+   "id": "Q4",
+   "title": "expect 逐图修正 + 失败帧 + tmp 探测图",
+   "status": "done",
+   "commits": [
+    "fda3428"
+   ],
+   "files": [
+    "tools/gen_expect.py",
+    "tools/qa_e2e.js",
+    "tools/finish_review10_u2.js"
+   ],
+   "deviations": [
+    "19 张 out/tmp 历史探测图 mtime 全部早于开工，保留原图但不列入复核11 新图清单；13 张复核10 失败帧同样不列入，逐张修正见 out/tmp/q4/fail_expects.json 与报告",
+    "qa_equip_tooltip 在 Q2 加等待后稳定可见，旧「不可见」expect 作废"
+   ],
+   "md_section": "六、Q4 expect 与失败帧"
+  },
+  {
+   "id": "Q5",
+   "title": "U2 对照组「自己」失败构造或像素说明",
+   "status": "done",
+   "commits": [
+    "fda3428"
+   ],
+   "files": [
+    "tools/finish_review10_u2.js",
+    "out/ui/latest/r6_flip_*"
+   ],
+   "deviations": [
+    "self 处不构造失败对照：背景本身是牌背深底，7.322:1 通过正确；对照组有效性由 seat/dual 2.869/2.266/2.089 证明"
+   ],
+   "md_section": "七、Q5 U2 对照组「自己」"
+  },
+  {
+   "id": "R1",
+   "title": "兜底结算静态+动态清点与对照组",
+   "status": "done",
+   "commits": [
+    "467b969"
+   ],
+   "files": [
+    "tools/audit_fallback.js"
+   ],
+   "deviations": [
+    "实际跑 8 模式 × 1000 = 8000 局（任务要求每模式 ≥300）；回归脚本用 300 局",
+    "对照组因 SKILLS 是闭包变量，改为注入无 case 同名别名，等价改走 default"
+   ],
+   "md_section": "八、R1 兜底结算"
+  },
+  {
+   "id": "R2a",
+   "title": "已知简化 10 条 + 新1V1 将池逐条实测",
+   "status": "done",
+   "commits": [
+    "467b969"
+   ],
+   "files": [
+    "tools/audit_legacy_a.js"
+   ],
+   "deviations": [
+    "24 例而非 11 例（巧变拆 7 个阶段用例、新1V1 逐将）；20 已对齐/4 仍简化/0 bug"
+   ],
+   "md_section": "九、R2a 已知简化逐条实测"
+  },
+  {
+   "id": "R2b",
+   "title": "规则全量复核文档遗留逐条复测",
+   "status": "done",
+   "commits": [
+    "467b969"
+   ],
+   "files": [
+    "tools/audit_legacy_b.js"
+   ],
+   "deviations": [
+    "46 例、2 条 blocked（坐骑逐字原文/朱雀羽扇 BWIKI 页损坏）；26 已对齐/20 仍简化/0 bug"
+   ],
+   "md_section": "十、R2b 文档遗留逐条复测"
+  },
+  {
+   "id": "R3",
+   "title": "代码线索 / 跳过用例 / 模式现状 / UI 清单",
+   "status": "done",
+   "commits": [],
+   "files": [
+    "out/tmp/r11/clues.json",
+    "out/tmp/r11/clues.md"
+   ],
+   "deviations": [
+    "只写线索，不改 js/docs；6 条 layout P1 合并为 UI-03/04/05 三行写进清单"
+   ],
+   "md_section": "十一、R3 代码与测试线索"
+  },
+  {
+   "id": "R4",
+   "title": "规则遗留清单 + 过期文档 + 报告/review/推送",
+   "status": "done",
+   "commits": [],
+   "files": [
+    "docs/1.1.0-规则遗留清单.md",
+    "docs/项目现状.md",
+    "docs/规则进展.md",
+    "docs/模式差距与路线.md",
+    "CLAUDE.md",
+    "docs/1.1.0-设计决策记录.md"
+   ],
+   "deviations": [
+    "清单 83 项：46 已对齐/32 仍简化/5 有 bug/7 高影响；旧内容保留并标「已过时（复核11 核对）」"
+   ],
+   "md_section": "十二、R4 规则遗留清单与过期文档"
+  }
+ ],
+ "tests": [
+  {
+   "name": "git_diff_js_css_index",
+   "cmd": "git diff 655a2b7 -- sgs-offline/js sgs-offline/css sgs-offline/index.html",
+   "pass": 1,
+   "fail": 0,
+   "control_group": null,
+   "note": "输出为空（exit 0），本轮未改规则/样式/入口"
+  },
+  {
+   "name": "audit_rules",
+   "cmd": "node tools/audit_rules.js",
+   "pass": 363,
+   "fail": 0,
+   "control_group": null,
+   "note": "skip=0；T215 实跑（8899 200 + Chrome）"
+  },
+  {
+   "name": "audit_dual",
+   "cmd": "node tools/audit_dual.js",
+   "pass": 83,
+   "fail": 0,
+   "control_group": "D5e 旧「不混回」per=2 对照组按预期报错",
+   "note": "含 U1 官方顺序 24 组合 + D12"
+  },
+  {
+   "name": "audit_timing",
+   "cmd": "node tools/audit_timing.js",
+   "pass": 40,
+   "fail": 0,
+   "control_group": null,
+   "note": "SUMMARY pass=40 fail=0 total=40"
+  },
+  {
+   "name": "verify_data",
+   "cmd": "node tools/verify_data.js",
+   "pass": 20,
+   "fail": 0,
+   "control_group": null,
+   "note": "ALL PASS"
+  },
+  {
+   "name": "audit_fallback",
+   "cmd": "node tools/audit_fallback.js --games=300",
+   "pass": 2400,
+   "fail": 0,
+   "control_group": "苦肉/制衡注入无 case 别名后均被报出（2/2 PASS）",
+   "note": "8 模式 × 300 局；自然兜底 0、静态缺失 0；R1 另跑 8×1000=8000 局同为 0"
+  },
+  {
+   "name": "audit_legacy_a",
+   "cmd": "node tools/audit_legacy_a.js",
+   "pass": 24,
+   "fail": 0,
+   "control_group": null,
+   "note": "42/42 断言；20 已对齐/4 仍简化/0 bug"
+  },
+  {
+   "name": "audit_legacy_b",
+   "cmd": "node tools/audit_legacy_b.js",
+   "pass": 46,
+   "fail": 0,
+   "control_group": null,
+   "note": "114/114 断言；2 blocked；26 已对齐/20 仍简化/0 bug"
+  },
+  {
+   "name": "qa_e2e_run1",
+   "cmd": "caffeinate -dimsu node tools/qa_e2e.js",
+   "pass": 74,
+   "fail": 0,
+   "control_group": null,
+   "note": "out/qa_e2e_20261203T182047.log；18:20:47–18:36:21；74/74 PASS"
+  },
+  {
+   "name": "qa_e2e_run2",
+   "cmd": "caffeinate -dimsu node tools/qa_e2e.js",
+   "pass": 74,
+   "fail": 0,
+   "control_group": null,
+   "note": "out/qa_e2e_20261203T183623.log；18:36:23–18:52:39；74/74 PASS（连续第 2 次）"
+  },
+  {
+   "name": "layout_wugu_reveal_4vp",
+   "cmd": "for vp in 1600x900 1280x800 997x448 792x323; do node tools/layout_check.js --scene=wugu_reveal --viewport=$vp --no-shot; done",
+   "pass": 4,
+   "fail": 0,
+   "control_group": "--u3-control 1600x900：P1=2，压座位 4 交叠 3441.6px²",
+   "note": "4 视口均 U3_NO_P0_P1 rows=4"
+  },
+  {
+   "name": "u2_flip_9vp",
+   "cmd": "node tools/finish_review10_u2.js",
+   "pass": 9,
+   "fail": 0,
+   "control_group": "--v5-control 792：seat 2.869、dual 2.266/2.089，3 条 P1（exit 1）",
+   "note": "U2_ALL_PASS；36 行最低 10.784:1；12/12 哈希 OK；self 7.322 通过且不需要失败对照"
+  },
+  {
+   "name": "q1_apk_flip",
+   "cmd": "ADB=$HOME/Library/Android/sdk/platform-tools/adb node tools/finish_review10_apk.js --scene=flip",
+   "pass": 1,
+   "fail": 0,
+   "control_group": "--control=unflipped → APK_FAIL 座位未翻面 EXIT=1；--control=nocontrast → APK_FAIL 对比度为空 EXIT=1",
+   "note": "座位 3 孙权/曹仁真实据守；main 17.137:1 / sub 11.258:1"
+  },
+  {
+   "name": "q1_apk_select",
+   "cmd": "ADB=$HOME/Library/Android/sdk/platform-tools/adb node tools/finish_review10_apk.js --scene=select",
+   "pass": 1,
+   "fail": 0,
+   "control_group": null,
+   "note": "标准包+8p+双将，非主公 3 张候选；2992×1344"
+  },
+  {
+   "name": "q2_placeholder",
+   "cmd": "QA_ONLY=T40,T42,T48a,T48c,T58,T60,T61,T62 node tools/qa_e2e.js",
+   "pass": 8,
+   "fail": 0,
+   "control_group": "QA_TEXT_CONTROL=1 QA_ONLY=T48a → [SHOT_TEXT] FAIL \"测试\" @ div#__qa_text_control__，EXIT=1",
+   "note": "8/8 PASS；画面无测试/QA"
+  },
+  {
+   "name": "q3_u3_reveal",
+   "cmd": "node tools/finish_review10_u3.js",
+   "pass": 4,
+   "fail": 0,
+   "control_group": "--stage=revealoff --vp=1600x900 → mean=0 changed=0，REVEAL_OFF_AS_EXPECTED；检测失效才 exit 1",
+   "note": "4 视口 revealOnAfter=true、plusBefore/After=[]"
+  },
+  {
+   "name": "q4_gen_expect",
+   "cmd": "python3 tools/gen_expect.py out/qa_e2e_20261203T183623.log --out out/qa_e2e_expect_r11.json",
+   "pass": 71,
+   "fail": 0,
+   "control_group": "空值 / ?：/ 两张图同一句 → EXIT=4；正常问句 → EXIT=0",
+   "note": "unknown=0 errors=0，71 图"
+  },
+  {
+   "name": "q5_u2_self",
+   "cmd": "node tools/finish_review10_u2.js --verify-flip-shots",
+   "pass": 1,
+   "fail": 0,
+   "control_group": "self 处不需要失败对照：7.322:1 通过正确（背景本身深）；seat/dual 3 条 P1 证明对照组有效",
+   "note": "12/12 哈希 OK"
+  }
+ ],
+ "screenshots": [
+  {
+   "path": "out/qa_1v1_result.png",
+   "item": "Q2/Q4",
+   "expect": "标题=胜利，你=存活，对手=阵亡，引擎存活=[0]",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_3v3_result.png",
+   "item": "Q2/Q4",
+   "expect": "6 人结算，标题=失败，文案=红队获胜！ · 共 36 回合 · MVP：贾诩（7 点伤害）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_ai_arrow.png",
+   "item": "Q2/Q4",
+   "expect": "AI 出牌方向箭头：1 条 is-transient 单段直线，stroke=rgb(228, 120, 22)、marker=—；历史审计原版为蓝色虚线 #80CEFF（docs/原版箭头样式审计.md 19/221/236/273 行），本轮颜色/箭头不改",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_audio_probe.png",
+   "item": "Q2/Q4",
+   "expect": "8p 牌桌（你的回合），底部玩家区有手牌；画面没有音频播放记录或技能 owner 浮层，音频断言无法从画面体现",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_audio_wuxie.png",
+   "item": "Q2/Q4",
+   "expect": "同页 4 次顺序：male→wuxie_male_2.mp3；female→wuxie_female_1.mp3；male→wuxie_male_1.mp3；female→wuxie_female_1.mp3",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_center_card.png",
+   "item": "Q2/Q4",
+   "expect": "中央牌 ♥10【杀】角标齐全、图片 90×126 与手牌同比例（0.714）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_choosecards_equip.png",
+   "item": "Q2/Q4",
+   "expect": "chooseCards「选择牌」弹窗：【离间】弃置一张牌（手牌或装备区），已选 1/1（装备牌），底部「确认」可点；画面只有离间一类，流离/悲歌不在本帧",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_continue.png",
+   "item": "Q2/Q4",
+   "expect": "刷新后主菜单：「继续游戏」可见，元信息「2v2 · 第 1 回合 · 12-03 18:39」，读取存档按钮可见",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_normal.png",
+   "item": "Q2/Q4",
+   "expect": "90s → 87s（-3s），未告警",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_ring.png",
+   "item": "Q2/Q4",
+   "expect": "出牌读秒帧：可见读秒只有 1 处，位于主操作按钮内「结束出牌 90s」，90s 未告警",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_1280x800_pick.png",
+   "item": "Q2/Q4",
+   "expect": "1280x800 选牌读秒：可见读秒仅 1 处，位置 hand「⏱ 剩余 60s」",
+   "viewport": "1280×800",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_1280x800_play.png",
+   "item": "Q2/Q4",
+   "expect": "1280x800 出牌读秒：可见读秒仅 1 处，位置 bar0「结束出牌 90s」",
+   "viewport": "1280×800",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_1280x800_response.png",
+   "item": "Q2/Q4",
+   "expect": "1280x800 响应读秒：可见读秒仅 1 处，位置 bar0「不响应 45s」",
+   "viewport": "1280×800",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_792x323_modal.png",
+   "item": "Q2/Q4",
+   "expect": "792x323 弹窗读秒：可见读秒仅 1 处，位置 pick-cancel「取消 60s」",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_792x323_pick.png",
+   "item": "Q2/Q4",
+   "expect": "792x323 选牌读秒：可见读秒仅 1 处，位置 hand「⏱ 剩余 60s」",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_792x323_play.png",
+   "item": "Q2/Q4",
+   "expect": "792x323 出牌读秒：可见读秒仅 1 处，位置 bar0「结束出牌 90s」",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_792x323_response.png",
+   "item": "Q2/Q4",
+   "expect": "792x323 响应读秒：可见读秒仅 1 处，位置 bar0「不响应 45s」",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_warn.png",
+   "item": "Q2/Q4",
+   "expect": "4s 时 is-warn=true，color=rgb(255, 122, 98)",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_ddz_farmer_win.png",
+   "item": "Q2/Q4",
+   "expect": "倍率 ×2；农民胜结算 3 人，标题 胜利，文案“农民获胜！ · 倍率 ×2 · 共 0 回合”",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_ddz_landlord_win.png",
+   "item": "Q2/Q4",
+   "expect": "地主胜结算：3 人，标题 失败，文案「地主获胜！ · 倍率 ×1 · 共 1 回合」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_ddz_table.png",
+   "item": "Q2/Q4",
+   "expect": "斗地主牌桌：3 人、公开 1 地主+2 农民、地主 6 手牌 / 体力 10 / 地契 / 第二武将、顶栏倍率 ×1",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_demo_1v1.png",
+   "item": "Q2/Q4",
+   "expect": "自动演示 1v1：不经过选将直接进入对局，对手座位 1 个、手牌 4 张，顶栏提示「等待开始…」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_discard.png",
+   "item": "Q2/Q4",
+   "expect": "弃牌阶段提示「弃牌阶段：请弃置 3 张手牌」，手牌 6 张，底部弃牌按钮带倒计时；画面不显示弃牌后的手牌数/弃牌堆数字",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_dual_detail.png",
+   "item": "Q2/Q4",
+   "expect": "双将详情弹窗（seat1 太史慈/孙策）：主副将技能合并 4 条、不分组；体力上限 5，势力 吴",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_equip_qixi_play.png",
+   "item": "Q2/Q4",
+   "expect": "8p 牌桌：【奇袭】【过河拆桥】已选，底部玩家甘宁、装备区青龙偃月刀，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_equip_strip.png",
+   "item": "Q2/Q4",
+   "expect": "1600×900 牌桌：座位 1 右侧外挂装备栏显示 4 件装备（分 4 行），栏完整落在牌桌内，不越出手牌区、不与中央牌/按钮重叠",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_equip_strip_792.png",
+   "item": "Q2/Q4",
+   "expect": "792×323 牌桌：座位 1 右侧外挂装备栏显示 4 件装备（分 4 行）；牌桌上各外挂栏均完整落在牌桌内、不与玩家区相交",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_equip_tooltip.png",
+   "item": "Q2/Q4",
+   "expect": "8p 牌桌（你的出牌阶段），手牌 4 张、装备区可见；座位旁显示装备 tooltip「诸葛连弩（武器）：锁定技，你使用【杀】无次数限制」，tooltip 与手牌不相交",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_equip_wusheng_play.png",
+   "item": "Q2/Q4",
+   "expect": "8p 牌桌：【武圣】【杀】已选，底部玩家关羽、装备区麒麟弓，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_equip_wusheng_resp.png",
+   "item": "Q2/Q4",
+   "expect": "8p 牌桌响应【杀】：顶部「响应【杀】」提示条，按钮「不响应」「打出」，底部玩家关羽、装备区麒麟弓；画面不显示 cardId/as/skill 等答案字段",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_hand_fan.png",
+   "item": "Q2/Q4",
+   "expect": "5 张手牌 103px×143px，居中扇形（rot=-4.2/-2.1/0/2.1/4.2，y=4.8/2.4/0/2.4/4.8），左右均未越界；铺满率=0.543",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_identity_colors.png",
+   "item": "Q2/Q4",
+   "expect": "自己主公珠 #b8342a（全场唯一主公）；座位 1 忠 #c07a12、2 反 #1f8f33、3 内 #2b5fb3；4 号位标记忠（虚线圈）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_identity_mark.png",
+   "item": "Q2/Q4",
+   "expect": "座位 1 标记循环 忠→反→内→?，未触发选座",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_judge_card.png",
+   "item": "Q2/Q4",
+   "expect": "判定 ♥K，红色 · 判定成功，视为使用【闪】，牌名=八卦阵（独立帧，无五谷/无懈叠层）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_liuli_table_pick.png",
+   "item": "Q2/Q4",
+   "expect": "无全屏弹窗；#pick-bar 0/1→1/1，座位高亮/序号 1，确认回调 [1]；取消回调 null",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_menu.png",
+   "item": "Q2/Q4",
+   "expect": "模式=6（含 ddz 额外模式，5 个必需模式齐全）/包5(全选)/牌堆2/节奏3/继续隐藏，提示：已选 5 个武将包 · 57 名武将 · 5 人局每人 5 张候选（其他角色） · 牌堆 标准 108 张 · 节奏 标准 · AI 普通",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_menu_1v1.png",
+   "item": "Q2/Q4",
+   "expect": "主菜单 1v1 选中态：牌堆行置灰且按钮禁用，提示「独立将池（不受武将包影响） · 单挑 · 每人 4 张候选 · 牌堆 军争剪裁 108 张（固定） · 节奏 标准 · AI 普通 · 1v1 将池：经典」（单挑、4 张候选）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_menu_team_modes.png",
+   "item": "Q2/Q4",
+   "expect": "主菜单团队模式：3v3 单一选中态，提示「独立将池（不受武将包影响） · 6 人 3v3每人 3 张候选 · 牌堆 标准 108 张 · 节奏 标准 · AI 普通 · 3v3 将池：欢乐33」（6 人 3v3、每人 3 张候选），牌堆可用",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_modal_refresh.png",
+   "item": "Q2/Q4",
+   "expect": "初始 fadeIn；点击后 is-refresh + animation-name=none，未重播全屏淡入",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_mulligan_hand.png",
+   "item": "Q2/Q4",
+   "expect": "说明=“是否使用手气卡？弃置全部手牌并重摸 4 张（剩余 3 次）”；预览 4 张（青龙偃月刀、杀、闪、闪电）=当前手牌 4 张",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_mulligan_keep.png",
+   "item": "Q2/Q4",
+   "expect": "使用后手牌=4 且 id 全换（弃牌堆 0→4，剩余 2 次）；保留后手牌 id 不变，进入对局（座位 7）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_phase_banner.png",
+   "item": "Q2/Q4",
+   "expect": "捕获阶段横幅：“准备阶段”",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_quit_confirm.png",
+   "item": "Q2/Q4",
+   "expect": "确认框文案正确；取消保持对局；确认后回主菜单",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_rende_flow.png",
+   "item": "Q2/Q4",
+   "expect": "刘备（仁德，座位 1）→典韦（座位 6）飞牌 2 张可见（opacity=0.95，命中 5/5，桌面中央 (470,403)，不压座位/顶栏/按钮）；横幅「刘备 发动【仁德】」；开关 __QA_FLOW_SLOW_MS=2600ms",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_response_shan.png",
+   "item": "Q2/Q4",
+   "expect": "响应条“请使用一张【闪】”；点选【闪】后“打出”可点，回答 cardId=23 as=shan，手牌 6→5",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_result_2v2.png",
+   "item": "Q2/Q4",
+   "expect": "玩家=4，标题=失败，红队获胜！ · 共 21 回合 · MVP：黄盖（6 点伤害）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_result_3v3.png",
+   "item": "Q2/Q4",
+   "expect": "3v3 结算：6 人，标题 胜利，文案「蓝队获胜！ · 共 32 回合 · MVP：小乔（6 点伤害）」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_result_8p.png",
+   "item": "Q2/Q4",
+   "expect": "标题=失败，玩家=8，你=存活，你（貂蝉） 投降 · 共 1 回合",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_role_death_reveal.png",
+   "item": "Q2/Q4",
+   "expect": "标记态=忠/seat-role is-role-loyalist is-marked mark-loyalist；死亡后=反/seat-role is-role-rebel is-dead（无 filter，opacity=1.00，座位主副角标=0）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_role_marks.png",
+   "item": "Q2/Q4",
+   "expect": "8p 牌桌，座位 1/2 的身份珠显示用户标记「忠」「反」；画面看不到身份标记的存档细节（槽位、读档恢复、新局清空）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_save_loaded.png",
+   "item": "Q2/Q4",
+   "expect": "读自动档后的 2v2 对局：4 人 / 3 个对手座位、角色顺序与自动档一致、手牌含当前自动档手牌、回合 0",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_select_1v1.png",
+   "item": "Q2/Q4",
+   "expect": "1v1 选将页：4 张候选卡，标题「选择武将」，底部「已选：—」与「换一批」「确定出战」；1v1 无身份标记，画面不显示身份值",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_select_8p.png",
+   "item": "Q2/Q4",
+   "expect": "8p 选将页：候选 5 张（非主公），身份=反贼，确定出战 disabled，提示「点击卡片选择 · 长按查看完整描述」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_select_wait.png",
+   "item": "Q2/Q4",
+   "expect": "非主公等待主公选将：标题「等待主公选将」、提示「主公正在选将，请稍候…」、候选 0 张、确定按钮「等待主公」禁用（钩子暂停于 draft lord 阶段）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_settings.png",
+   "item": "Q2/Q4",
+   "expect": "设置抽屉：背景音乐 35%、音效 70%、动画效果开，节奏与 AI 速度显示「标准/快」档位；画面只显示百分比与档位，不显示毫秒数或停顿系数",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_skill_banner.png",
+   "item": "Q2/Q4",
+   "expect": "捕获技能横幅：“祝融 发动【巨象】”；发动者=祝融（真实武将，拥有【巨象】）；战报发动者=祝融（技能日志 1 条）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_skill_lines.png",
+   "item": "Q2/Q4",
+   "expect": "5 条真实武将技能日志仅保留 3 行（夏侯渊 发动【神速】 / 吕布 发动【无双】 / 董卓 发动【酒池】）；无底板/边框/副标题；1.2s 仍在，2.35s 全部消失",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_surrender_confirm.png",
+   "item": "Q2/Q4",
+   "expect": "对局内「提示」确认框：正文「确定投降？本局判负。」，按钮「取消」「投降」，背景对局变暗",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_surrender_vanished.png",
+   "item": "Q2/Q4",
+   "expect": "对局内「提示」确认框仍存活：正文「确定投降？本局判负。」，按钮「取消」「投降」；画面只证明确认框存在，不显示三次计时毫秒数",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_table_1v1.png",
+   "item": "Q2/Q4",
+   "expect": "手气卡已临时关闭（mulliganPhase return）；座位=1（50%,25%）；mode-1v1；牌堆=98",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_table_2v2.png",
+   "item": "Q2/Q4",
+   "expect": "候选=3；座位=3；座位标签=红/蓝/红；自己=蓝",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_table_3v3.png",
+   "item": "Q2/Q4",
+   "expect": "3v3 牌桌：候选 3、对手座位 5、队伍标签 红/蓝/红/蓝/红、自己队伍珠 蓝",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_table_5p.png",
+   "item": "Q2/Q4",
+   "expect": "候选=5，座位=4，手牌=4",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_table_8p.png",
+   "item": "Q2/Q4",
+   "expect": "座位=7（坐标唯一），手牌=4，牌堆=70，回合=1",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_target_arrow.png",
+   "item": "Q2/Q4",
+   "expect": "8p 牌桌选目标：【杀】已选，1 条橙色单段直线从底部玩家指向目标座位，tip 停在座位外沿；按钮区「取消」「确认」，画面只有 1 条线",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_target_arrow_t24b.png",
+   "item": "Q2/Q4",
+   "expect": "8p 牌桌补测：【兵粮寸断】已选，1 条橙色单段直线指向目标座位，按钮区「取消」「确认」；画面只有 1 条线，且不压顶栏",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_tiesuo_chain.png",
+   "item": "Q2/Q4",
+   "expect": "双目标 2 弧+1 线、无新增方向箭头，1.0s 仍在、2s 清空；单目标 1 弧无线",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_tip_zhiheng.png",
+   "item": "Q2/Q4",
+   "expect": "启动技能/点装备无浮层且装备格可点；ⓘ 显示；pointerdown 先关闭；长按仍显示",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_wugu_tray.png",
+   "item": "Q2/Q4",
+   "expect": "五谷选牌前：托盘标题「五谷丰登」、亮出 3 张、计数「3 张待选」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_wugu_tray_after.png",
+   "item": "Q2/Q4",
+   "expect": "五谷获得后：托盘剩 2 张，获得提示「夏侯渊 获得 【杀】♠7」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_wuxie_center.png",
+   "item": "Q2/Q4",
+   "expect": "无懈『♠7』抵消五谷（1600×900）：reveal 与五谷托盘同帧共存，托盘标题「五谷丰登」、3 张牌；reveal 与托盘标题交叠 0、与牌名交叠 0",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/q1/r10_apk_flip_control_nocontrast.png",
+   "item": "Q1",
+   "expect": "Q1 对照组 nocontrast：注入空文字色，截图里名字条仍在，但对比度数组为空，脚本必须报「对比度为空/None」并 exit 1",
+   "viewport": "997.3×448 / 2992×1344",
+   "source": "apk"
+  },
+  {
+   "path": "out/tmp/q1/r10_apk_flip_control_nocontrast_rects.png",
+   "item": "Q1",
+   "expect": "nocontrast 对照同帧叠框：矩形落在座位 3 名字条",
+   "viewport": "997.3×448 / 2992×1344",
+   "source": "apk"
+  },
+  {
+   "path": "out/tmp/q1/r10_apk_flip_control_unflipped.png",
+   "item": "Q1",
+   "expect": "Q1 对照组 unflipped：座位 3 已真实翻面，但取证目标换成未翻面的座位 1（孟获/马超），脚本必须报「座位未翻面」并 exit 1",
+   "viewport": "997.3×448 / 2992×1344",
+   "source": "apk"
+  },
+  {
+   "path": "out/tmp/q1/r10_apk_flip_control_unflipped_rects.png",
+   "item": "Q1",
+   "expect": "unflipped 对照同帧叠框：矩形落在未翻面的座位 1",
+   "viewport": "997.3×448 / 2992×1344",
+   "source": "apk"
+  },
+  {
+   "path": "out/tmp/r10_u3_revealoff_1600x900.jpg",
+   "item": "Q3",
+   "expect": "U3 对照组 revealoff：等 reveal 亮起后摘掉 is-on 再截图，主图区域两帧相同（mean=0/changed=0），像素断言必须报「没有无懈牌面」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/b10b/r10_apk_flip_name_792.png",
+   "item": "Q1",
+   "expect": "APK v26 998×448（2992×1344/DPR3）：座位 3「孙权/曹仁」曹仁【据守】真实翻面，牌背覆盖立绘，名字条 WCAG main 17.137:1 / sub 11.258:1",
+   "viewport": "997.3×448 / 2992×1344",
+   "source": "apk"
+  },
+  {
+   "path": "out/ui/b10b/r10_apk_flip_name_792_rects.png",
+   "item": "Q1",
+   "expect": "同帧叠框：flip-art（牌背区）、flip-name（名字条）矩形",
+   "viewport": "997.3×448 / 2992×1344",
+   "source": "apk"
+  },
+  {
+   "path": "out/ui/b10b/r10_apk_select_standard_8p_dual.png",
+   "item": "Q1",
+   "expect": "APK v26 只开标准包+8p+双将：非主公（内奸）拿到 3 张候选（张辽/孙尚香/许褚），标题「选择武将」；3 张卡矩形内图像方差 >10",
+   "viewport": "997.3×448 / 2992×1344",
+   "source": "apk"
+  },
+  {
+   "path": "out/ui/b10b/r10_apk_select_standard_8p_dual_rects.png",
+   "item": "Q1",
+   "expect": "同帧叠框：3 张候选卡、标题、确定按钮矩形",
+   "viewport": "997.3×448 / 2992×1344",
+   "source": "apk"
+  },
+  {
+   "path": "out/ui/latest/r10_u2_after_dual_792x323_4x.png",
+   "item": "Q5",
+   "expect": "792 双将翻面名字条 4 倍放大（裁切 272×104）：深色底上「曹仁 / 马超」，主将白字、副将蓝字，实测 16.542 / 11.269:1（只写双将两组）",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r10_u2_after_seat_792x323_4x.png",
+   "item": "Q5",
+   "expect": "792 单将翻面名字条 4 倍放大（裁切 200×104）：深色底上亮字「曹仁」清晰可读，实测对比度 16.794:1（只写单将）",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r10_u2_before_dual_792x323_4x.png",
+   "item": "Q5",
+   "expect": "对照组 792 双将翻面名字条 4 倍放大：浅字压浅底，「曹仁 / 马超」可读性差，实测 2.266 / 2.089:1（只写双将）",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r10_u2_before_seat_792x323_4x.png",
+   "item": "Q5",
+   "expect": "对照组 792 单将翻面名字条 4 倍放大：撤掉深色底后浅字压浅底，「曹仁」可读性差，实测 2.869:1（只写单将）",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r10_u2_control_dual_792x323.jpg",
+   "item": "Q5",
+   "expect": "U2 对照组 `--v5-control` 792×323 双将名字条：撤掉深色底后浅字压浅底，核心 p10 2.266 / 2.089:1；self 处背景本身是牌背深底，7.322 通过是正确的，不算对照组失败",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r10_u2_control_seat_792x323.jpg",
+   "item": "Q5",
+   "expect": "U2 对照组 `--v5-control` 792×323 单将名字条：撤掉深色底后浅字压浅底，核心 p10 2.869:1；self 处背景本身是牌背深底，7.322 通过是正确的，不算对照组失败",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r10_u2_control_self_792x323.jpg",
+   "item": "Q5",
+   "expect": "U2 对照组 `--v5-control` 792×323 自己名字条：撤掉深色底后浅字压浅底，核心 p10 7.322（通过，非失败）:1；self 处背景本身是牌背深底，7.322 通过是正确的，不算对照组失败",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r10_u3_after_wugu_wuxie_1280x800.jpg",
+   "item": "Q3",
+   "expect": "1280×800 五谷+无懈：reveal 牌面「无懈可击」与说明条「抵消【五谷丰登】」可见，且无 +N 浮字；reveal 与托盘标题/牌名 0 相交，压座位 ['4']",
+   "viewport": "1280×800",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r10_u3_after_wugu_wuxie_1600x900.jpg",
+   "item": "Q3",
+   "expect": "1600×900 五谷+无懈：reveal 牌面「无懈可击」与说明条「抵消【五谷丰登】」可见，且无 +N 浮字；reveal 与托盘标题/牌名 0 相交，压座位 ['4']",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r10_u3_after_wugu_wuxie_792x323.jpg",
+   "item": "Q3",
+   "expect": "792×323 五谷+无懈：reveal 牌面「无懈可击」与说明条「抵消【五谷丰登】」可见，且无 +N 浮字；reveal 与托盘标题/牌名 0 相交，压座位 ['4']",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r10_u3_after_wugu_wuxie_997x448.jpg",
+   "item": "Q3",
+   "expect": "997×448 五谷+无懈：reveal 牌面「无懈可击」与说明条「抵消【五谷丰登】」可见，且无 +N 浮字；reveal 与托盘标题/牌名 0 相交，压座位 ['4']",
+   "viewport": "997×448",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r6_flip_dual_1280x800.jpg",
+   "item": "Q5",
+   "expect": "1280x800 双将翻面名字条：深色底「曹仁/马超」，主将 16.902:1、副将 曹仁/马超 10.992:1（≥4.5:1）",
+   "viewport": "1280×800",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r6_flip_dual_1376x1032.jpg",
+   "item": "Q5",
+   "expect": "1376x1032 双将翻面名字条：深色底「曹仁/马超」，主将 16.704:1、副将 曹仁/马超 10.784:1（≥4.5:1）",
+   "viewport": "1376×1032",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r6_flip_dual_792x323.jpg",
+   "item": "Q5",
+   "expect": "792x323 双将翻面名字条：深色底「曹仁/马超」，主将 16.542:1、副将 曹仁/马超 11.269:1（≥4.5:1）",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r6_flip_dual_997x448.jpg",
+   "item": "Q5",
+   "expect": "997x448 双将翻面名字条：深色底「曹仁/马超」，主将 16.757:1、副将 曹仁/马超 11.156:1（≥4.5:1）",
+   "viewport": "997×448",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r6_flip_seat_1280x800.jpg",
+   "item": "Q5",
+   "expect": "1280x800 单将翻面名字条：深色底亮字「曹仁」，核心字形 p10 17.211:1（≥4.5:1）",
+   "viewport": "1280×800",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r6_flip_seat_1376x1032.jpg",
+   "item": "Q5",
+   "expect": "1376x1032 单将翻面名字条：深色底亮字「曹仁」，核心字形 p10 16.542:1（≥4.5:1）",
+   "viewport": "1376×1032",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r6_flip_seat_792x323.jpg",
+   "item": "Q5",
+   "expect": "792x323 单将翻面名字条：深色底亮字「曹仁」，核心字形 p10 16.794:1（≥4.5:1）",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r6_flip_seat_997x448.jpg",
+   "item": "Q5",
+   "expect": "997x448 单将翻面名字条：深色底亮字「曹仁」，核心字形 p10 16.897:1（≥4.5:1）",
+   "viewport": "997×448",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r6_flip_self_1280x800.jpg",
+   "item": "Q5",
+   "expect": "1280x800 自己区翻面名字条：牌背深色底亮字「曹仁」，核心字形 p10 18.04:1（≥4.5:1）",
+   "viewport": "1280×800",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r6_flip_self_1376x1032.jpg",
+   "item": "Q5",
+   "expect": "1376x1032 自己区翻面名字条：牌背深色底亮字「曹仁」，核心字形 p10 18.257:1（≥4.5:1）",
+   "viewport": "1376×1032",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r6_flip_self_792x323.jpg",
+   "item": "Q5",
+   "expect": "792x323 自己区翻面名字条：牌背深色底亮字「曹仁」，核心字形 p10 18.293:1（≥4.5:1）",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/latest/r6_flip_self_997x448.jpg",
+   "item": "Q5",
+   "expect": "997x448 自己区翻面名字条：牌背深色底亮字「曹仁」，核心字形 p10 18.293:1（≥4.5:1）",
+   "viewport": "997×448",
+   "source": "web"
+  }
+ ],
+ "artifacts": [
+  {
+   "path": "sgs-offline-apk/artifacts/sgs-offline-1.1.0-v26.apk",
+   "bytes": 144030241,
+   "md5": "2ecc940d97b0ac20f8f2ad625ebb3780",
+   "sha256": "b6606d7b220185bd98ae3d51f7db5303843c6204c71f784a617c1c4e2ef3d2c9"
+  },
+  {
+   "path": "sgs-offline/docs/1.1.0-规则遗留清单.md",
+   "bytes": 66577,
+   "md5": "8633feb88cac2ef0e2ec0052ad7b9126",
+   "sha256": "fcf9b608f0d09b46d325c4b86741cc3764c2811cdf6ca0ddfacbccb0dfa3e81c"
+  }
+ ],
+ "apk": {
+  "version_code": 26,
+  "bytes": 144030241,
+  "md5": "2ecc940d97b0ac20f8f2ad625ebb3780",
+  "sha256": "b6606d7b220185bd98ae3d51f7db5303843c6204c71f784a617c1c4e2ef3d2c9",
+  "path": "sgs-offline-apk/artifacts/sgs-offline-1.1.0-v26.apk"
+ },
+ "emulator_closed": true,
+ "legacy_summary": {
+  "total": 83,
+  "aligned": 46,
+  "simplified": 32,
+  "bug": 5,
+  "high_impact": 7
+ },
+ "fallback_skills": [],
+ "unfinished": [
+  "Q4 的 19 张历史 out/tmp 探测图与 13 张复核10 qa_fail_* 失败帧 mtime 早于本轮开工，未列入复核11 新图 screenshots；已逐张清点/修正 expect，原图保留。",
+  "规则清单 32 项仍简化、5 项有 bug 本轮全部不修；高影响 7 项与全部 bug 见 docs/1.1.0-规则遗留清单.md。",
+  "997×448 / 792×323 无懈 reveal 仍压手牌区，保持现状待用户决定。",
+  "4v4、国战、PvE 活动场、战绩、回放只写现状未实现；3v3 无禁将/主将前锋位。",
+  "T215 仍依赖 Chrome+8899（无则 SKIP）；audit_dual D5e「混回再发放」单局弱断言仍在。",
+  "本轮不跑平衡 1000 局、ai_vision_check、9 视口全场景 layout_check；不重打 APK。"
+ ],
+ "need_user_decision": [
+  "高影响 7 项优先修哪些：BUG-01 界刘备 j_jijiang、UI-01 选将计数、UI-04 792 第4技能按钮、L11 新1V1 近似、MODE-01 3v3 禁将、MODE-02 4v4、MODE-03 国战。",
+  "5 个 bug 是否下一轮全修：BUG-01、UI-01、UI-03、UI-04、UI-05。",
+  "997/792 无懈 reveal 压手牌区是否要求同时避开。",
+  "3v3 先补禁将/主将前锋，还是先做 4v4/国战/战绩回放，需要排优先级。",
+  "新1V1 是逐将补齐专属技能，还是明确接受「46/50 + 基础技能近似」口径。"
+ ]
+}
