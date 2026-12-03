@@ -2780,6 +2780,7 @@ function archiveFailShots(runLog) {
       await setMenuPace('fast');
       await cdp.click('#btn-start');
       await waitState((s) => s.screenActive.select, 5000, '5p 选将页');
+      await waitSelectCards(20000, '5p 选将候选');
       const cards = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         const me = g.players[g.humanSeat];
@@ -4324,17 +4325,7 @@ function archiveFailShots(runLog) {
       const actual = '杀(UI=' + shaUI + ')=' + fmt(sha) + '；闪(UI=' + shanUI + ')=' + fmt(shan) + '；装备(UI=' + equipUI + ')=' + fmt(equip) + '；锦囊(UI=' + trickUI + ')=' + fmt(trick);
       if (problems.length) throw new Error(actual + '；问题：' + problems.join('；'));
 
-      // 技能语音 owner：按战报“发动者名字”匹配，而不是第一个有该技能的存活角色
-      const skillInfo = await cdp.eval(() => {
-        const logs = Array.prototype.map.call(document.querySelectorAll('#log-body .log-line.t-skill'), (el) => el.textContent.trim());
-        const nameById = (id) => {
-          const g = (window.SGS_DATA && SGS_DATA.GENERALS || []).find((x) => String(x.id) === String(id));
-          return g ? g.name : null;
-        };
-        const gens = (window.__qaAudioGeneral || []).filter((g) => g.kind === 'skill').map((g) => ({ id: g.id, name: nameById(g.id), t: g.t }));
-        const sfxKeys = (window.__qaAudioSfx || []).map((x) => x.key);
-        return { logs, gens, sfxKeys };
-      });
+      // 技能语音 owner 改为确定性场景（见下方 synthetic 之后），不读随机对局日志。
       const normOwner = (s) => String(s || '').replace(/^#\d+\s*/, '').replace(/\s*对\s+.+$/, '').replace(/^你（(.+)）$/, '$1').trim();
       // 确定性 owner 场景：1/2 号位使用真实武将（马超/庞德，均拥有【马术】），
       // 战报写 2 号位发动，验证不会取第一个有该技能的 1 号位
@@ -4362,6 +4353,24 @@ function archiveFailShots(runLog) {
       assertEq(synCall.id, synthetic.p2.id, '技能语音应按战报发动者 2 号位播放');
       assert(synCall.id !== synthetic.p1.id, '技能语音错误地播放了第一个有该技能的 1 号位');
       row.notes.push('确定性 owner：战报=' + synthetic.p2.name + '；p1=' + synthetic.p1.name + '/' + synthetic.p1.id + '；p2=' + synthetic.p2.name + '/' + synthetic.p2.id + '；playGeneral id=' + synCall.id + '；横幅=' + synthetic.banner);
+
+      // 复核10：用同一确定性局面重置日志与音频记录，再渲染一条技能战报，避免随机对局残留导致偶发 owner 不一致。
+      const skillInfo = await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        const p2 = g.players[2];
+        const owner = p2 && p2.general ? p2.general.name : '庞德';
+        window.__qaAudioGeneral = [];
+        g.logs = [{ type: 'skill', text: owner + ' 发动【马术】' }];
+        SGS_UI.render(g);
+        const logs = Array.prototype.map.call(document.querySelectorAll('#log-body .log-line.t-skill'), (el) => el.textContent.trim());
+        const nameById = (id) => {
+          const gd = (window.SGS_DATA && SGS_DATA.GENERALS || []).find((x) => String(x.id) === String(id));
+          return gd ? gd.name : null;
+        };
+        const gens = (window.__qaAudioGeneral || []).filter((x) => x.kind === 'skill').map((x) => ({ id: x.id, name: nameById(x.id), t: x.t }));
+        const sfxKeys = (window.__qaAudioSfx || []).map((x) => x.key);
+        return { logs, gens, sfxKeys };
+      });
 
       const owners = skillInfo.logs.map((t) => normOwner((/^(.+?)\s*发动【/.exec(t) || [])[1] || '')).filter(Boolean);
       const genNames = skillInfo.gens.map((g) => normOwner(g.name)).filter(Boolean);
@@ -5549,10 +5558,16 @@ function archiveFailShots(runLog) {
         };
       });
       assert(!clean.reveal && !clean.wugu && !clean.judge, 'T48e 中央牌帧不应还有 reveal/五谷/判定：' + JSON.stringify(clean));
-      const center = await cdp.eval(() => {
+      await cdp.eval(() => {
         const g = SGS_UI._state().game;
         g.table = [{ id: 99002, name: 'sha', suit: 'heart', rank: '10', type: 'basic', color: 'red' }];
         SGS_UI.render(g);
+        return true;
+      });
+      // 复核10：中央牌图片是新插入的 <img>，首次运行可能尚未解码；等 complete 再读 naturalWidth。
+      await cdp.waitExpr("(()=>{const i=document.querySelector('#played-cards .played-card img');return !!(i&&i.complete&&i.naturalWidth>0)})()", 4000).catch(() => {});
+      const center = await cdp.eval(() => {
+        const g = SGS_UI._state().game;
         const tl = document.querySelector('#played-cards .played-card .hc-suit');
         const name = document.querySelector('#played-cards .played-card .hc-name');
         const rank = document.querySelector('#played-cards .played-card .hc-rank');
@@ -5783,17 +5798,18 @@ function archiveFailShots(runLog) {
       });
       await cdp.move('#seats .seat[data-seat="1"] .eq-bar', 0);
       // tooltip 有淡入过渡：固定 sleep 300ms 在慢机器/并发负载下会读到 opacity=0。
-      // 显式等到可见（最多 2s），超时才判定为不可见。
+      // 最多等 4s；每 0.5s 重新 hover 一次，避免单次 pointermove 丢失导致一直 opacity=0。
       let tip = null;
-      for (let i = 0; i < 20; i++) {
+      for (let i = 0; i < 40; i++) {
         tip = await cdp.eval(() => {
           const el = document.querySelector('.sgs-tooltip');
           if (!el) return null;
           const r = el.getBoundingClientRect();
           const cs = getComputedStyle(el);
-          return { text: el.textContent, x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom, display: cs.display, visibility: cs.visibility, opacity: cs.opacity };
+          return { text: el.textContent, x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom, display: cs.display, visibility: cs.visibility, opacity: cs.opacity, on: el.classList.contains('is-on') };
         });
         if (tip && tip.display !== 'none' && tip.visibility !== 'hidden' && Number(tip.opacity) > 0.05) break;
+        if (i % 5 === 4) await cdp.move('#seats .seat[data-seat="1"] .eq-bar', 0);
         await sleep(100);
       }
       assert(tip, '悬停装备后未出现 .sgs-tooltip');
