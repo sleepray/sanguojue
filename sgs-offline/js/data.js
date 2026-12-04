@@ -17,7 +17,7 @@
   // ---------------- 牌名定义 ----------------
   const CARDS = {
     // 基本牌
-    sha: { name: '杀', pinyin: 'sha', type: 'basic', desc: '选择一名攻击范围内的其他角色，对其造成1点伤害' },
+    sha: { name: '杀', pinyin: 'sha', type: 'basic', desc: '出牌阶段限一次，你可以选择一名攻击范围内的其他角色，对其造成1点伤害。' },
     huosha: { name: '火杀', pinyin: 'huosha', type: 'basic', nature: 'fire', desc: '选择一名攻击范围内的其他角色，对其造成1点火焰伤害' },
     leisha: { name: '雷杀', pinyin: 'leisha', type: 'basic', nature: 'thunder', desc: '选择攻击范围内一名其他角色，对其造成1点雷电伤害。' },
     shan: { name: '闪', pinyin: 'shan', type: 'basic', desc: '以你为目标的【杀】生效前，可以使用抵消之' },
@@ -32,22 +32,22 @@
     jiedao: { name: '借刀杀人', pinyin: 'jiedao', type: 'trick', desc: '出牌阶段，对一名装备区里有武器牌的其他角色使用，令其对你指定的其攻击范围内的另一名角色使用【杀】。若其未使用【杀】，你获得其装备区里的武器牌。' },
     nanman: { name: '南蛮入侵', pinyin: 'nanman', type: 'trick', desc: '对所有其他角色使用，令其打出一张杀，否则你对其造成1点伤害' },
     wanjian: { name: '万箭齐发', pinyin: 'wanjian', type: 'trick', desc: '出牌阶段，对所有其他角色使用。每名目标角色需打出一张【闪】，否则受到你对其造成的一点伤害。' },
-    taoyuan: { name: '桃园结义', pinyin: 'taoyuan', type: 'trick', desc: '出牌阶段，对所有角色使用。每名目标角色回复1点体力。' },
-    wugu: { name: '五谷丰登', pinyin: 'wugu', type: 'trick', desc: '出牌阶段，对所有角色使用。你从牌堆亮出等同于现存角色数量的牌，每名目标角色选择并获得其中的一张。' },
+    taoyuan: { name: '桃园结义', pinyin: 'taoyuan', type: 'trick', desc: '出牌阶段，对所有角色使用。每名目标角色回复1点体力。◆对未受伤的角色无效。' },
+    wugu: { name: '五谷丰登', pinyin: 'wugu', type: 'trick', desc: '出牌阶段，对所有角色使用。你从牌堆顶亮出等同于现存角色数量的牌，每名目标角色依次选择并获得其中一张，结算结束后剩余牌置入弃牌堆。' },
     wuxie: { name: '无懈可击', pinyin: 'wuxie', type: 'trick', desc: '一张锦囊牌对一个目标生效前,可以使用抵消此锦囊牌' },
     huogong: { name: '火攻', pinyin: 'huogong', type: 'trick', desc: '对一名有手牌的角色使用，令其展示1张手牌；你可弃置1张同花色的手牌，对其造成1点火焰伤害.' },
     tiesuo: { name: '铁索连环', pinyin: 'tiesuo', type: 'trick', recast: true, desc: '①使用此牌，选择1至2名角色，横置其武将牌，已横置的武将牌会被重置。②将此牌置入弃牌堆，然后摸一张牌。' },
 
     // 延时锦囊
     lebu: { name: '乐不思蜀', pinyin: 'lebu', type: 'delayed', desc: '出牌阶段，对一名其他角色使用。将【乐不思蜀】放置于该角色的判定区里，若判定结果不为红桃，则跳过其下一个出牌阶段。' },
-    shandian: { name: '闪电', pinyin: 'shandian', type: 'delayed', desc: '对自己使用此牌，将此牌放置于判定区。①若判定结果为♠2~9，则当前回合角色受到3点雷电伤害并弃置此牌；②移动至下一位角色的判定区内。' },
+    shandian: { name: '闪电', pinyin: 'shandian', type: 'delayed', desc: '对自己使用此牌，将此牌放置于判定区。①若判定结果为♠2~9，则当前回合角色受到3点无来源的雷电伤害并弃置此牌；②移动至下一位角色的判定区内。' },
     bingliang: { name: '兵粮寸断', pinyin: 'bingliang', type: 'delayed', desc: '出牌阶段，对你距离1以内的一名其他角色使用，将此牌放置于该角色的判定区里。若判定结果不为梅花，则跳过该角色的摸牌阶段。' },
 
     // 装备
     zhugeliannu: { name: '诸葛连弩', pinyin: 'zhugeliannu', type: 'equip', subtype: 'weapon', range: 1, desc: '锁定技，你使用【杀】无次数限制。' },
     qinggang: { name: '青釭剑', pinyin: 'qinggang', type: 'equip', subtype: 'weapon', range: 2, desc: '锁定技，当你使用【杀】指定一名角色为目标后，令其防具的效果无效直到此【杀】结算结束。' },
     cixiong: { name: '雌雄双股剑', pinyin: 'cixiong', type: 'equip', subtype: 'weapon', range: 2, desc: '当你使用【杀】指定与你性别不同的一名角色为目标后，你可以令其选择一项：1.弃置一张手牌；2.令你摸一张牌。' },
-    qinglong: { name: '青龙偃月刀', pinyin: 'qinglong', type: 'equip', subtype: 'weapon', range: 3, desc: '当你使用的【杀】被目标角色使用的【闪】抵消时，你可以再对其使用一张【杀】。' },
+    qinglong: { name: '青龙偃月刀', pinyin: 'qinglong', type: 'equip', subtype: 'weapon', range: 3, desc: '当你使用的【杀】被目标角色使用的【闪】抵消时，你可以对其再使用一张【杀】（无距离限制）。' },
     zhangba: { name: '丈八蛇矛', pinyin: 'zhangba', type: 'equip', subtype: 'weapon', range: 3, desc: '当你需要使用或打出一张【杀】时，你可以将两张手牌当【杀】使用或打出。' },
     guanshi: { name: '贯石斧', pinyin: 'guanshi', type: 'equip', subtype: 'weapon', range: 3, desc: '当你使用的【杀】被【闪】抵消时，你可以弃置两张牌，令此【杀】依然造成伤害。' },
     fangtian: { name: '方天画戟', pinyin: 'fangtian', type: 'equip', subtype: 'weapon', range: 4, desc: '当你使用【杀】时，若你使用的【杀】是你最后的手牌，此【杀】额定目标数上限+2。' },
@@ -229,7 +229,7 @@
     G(40, '颜良文丑', '群', 4, 'male', '火', ['shuangxiong'], '双雄'),
     G(41, '袁绍', '群', 4, 'male', '火', ['luanji', 'xueyi'], '四世三公', true),
     // 林
-    G(42, '徐晃', '魏', 4, 'male', '林', ['duanliang'], '周亚夫之风'),
+    G(42, '徐晃', '魏', 4, 'male', '林', ['duanliang', 'jiezi'], '周亚夫之风'),
     G(43, '曹丕', '魏', 3, 'male', '林', ['xingshang', 'fangzhu', 'songwei'], '霸业的继承者', true),
     G(44, '孙坚', '吴', 4, 'male', '林', ['yinghun'], '江东猛虎'),
     G(45, '董卓', '群', 8, 'male', '林', ['jiuchi', 'rourin', 'bengqiang', 'baonue'], '乱世魔王', true),
@@ -406,7 +406,7 @@
     bazhen: S('八阵', { locked: true }), huoji: S('火计'), kanpo: S('看破'), tianyi: S('天义'), mengjin: S('猛进'),
     shuangxiong: S('双雄'), luanji: S('乱击'), xueyi: S('血裔', { lord: true, locked: true }),
     // 林
-    duanliang: S('断粮'), xingshang: S('行殇'), fangzhu: S('放逐'), songwei: S('颂威', { lord: true }),
+    duanliang: S('断粮'), jiezi: S('截辎', { locked: true }), xingshang: S('行殇'), fangzhu: S('放逐'), songwei: S('颂威', { lord: true }),
     yinghun: S('英魂'), jiuchi: S('酒池'), rourin: S('肉林', { locked: true }), bengqiang: S('崩坏', { locked: true }),
     baonue: S('暴虐', { lord: true }), juxiang: S('巨象', { locked: true }), lieren: S('烈刃'), huoshou: S('祸首', { locked: true }),
     zaiqi: S('再起'), wansha: S('完杀', { locked: true }), luanwu: S('乱武', { limited: true }), weimu: S('帷幕', { locked: true }),

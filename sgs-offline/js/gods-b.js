@@ -375,7 +375,7 @@
     q.marks.kuangfeng = 1;
     q.marks.kuangfengFromSeat = p.seat;
       q.marks.kuangfengFromTurn = this.turnCount;
-    this.announceSkill(p, '狂风', `：将一张「星」置入弃牌堆，令 ${this.nameOf(q)} 获得「狂风」标记（受到火焰伤害 +1，直到其下回合结束）`);
+    this.announceSkill(p, '狂风', `：将一张「星」置入弃牌堆，令 ${this.nameOf(q)} 获得「狂风」标记（受到火焰伤害 +1，直到你的下个回合开始）`);
     this.emit();
   };
 
