@@ -4682,3 +4682,75 @@ body.no-anim #screen-game #me-portrait.is-flipped #me-art::before { animation: n
   color: #fff7e6;
   text-shadow: 0 1px 2px #000, 0 0 3px rgba(0, 0, 0, .85);
 }
+
+/* ============================================================
+   复核12 F3/F4/F6（2026-12-04，css-owner2）
+   只改本文件；后加载的 css/b4-hud.css 用 !important 定死了手机技能行高度，
+   这里用更高优先级覆盖，不修改 b4-hud.css。
+   ============================================================ */
+
+/* F3 UI-04：792×323 5p 双将 4 技能。
+   技能块只有 106px 高，b4-hud 的手机档技能行是 30px/行（4 行 126px 放不下，
+   展开后第 4 行伸出玩家区、中心被 #human-panel 盖住）。改为 2 列网格：
+   4 技能 2 行（62px）、5~6 技能 3 行（94px），全部落在技能块内，无需滚动；
+   文字 11px、ⓘ 缩到 14px 仍保留（点 ⓘ 或长按技能行都能出说明）。
+   只作用于 792 档双将，平板/大屏与单将保持原布局。 */
+@media (orientation: landscape) and (max-height: 360px) and (max-width: 880px) {
+  #screen-game #human-panel.is-dual-human #me-skills.skill-list {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 2px 4px !important;
+    align-content: start !important;
+  }
+  #screen-game #human-panel.is-dual-human #me-skills.skill-list > .skill-row.skill-btn {
+    width: auto !important; min-width: 0 !important;
+    padding: 0 2px !important; font-size: 11px !important;
+    gap: 0 !important;
+  }
+  #screen-game #human-panel.is-dual-human #me-skills.skill-list > .skill-row .sk-name {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #screen-game #human-panel.is-dual-human #me-skills.skill-list > .skill-row .sk-info {
+    display: block !important; flex: 0 0 14px !important; width: 14px !important; min-width: 0 !important;
+    height: 26px !important; font-size: 11px !important;
+  }
+  #screen-game #human-panel.is-dual-human #me-skills.skill-list > .skill-more { grid-column: 1 / -1; }
+}
+
+/* F4 UI-03：1280×576 5p 双将 eq-left 座位的势力珠压外挂装备栏。
+   eq-left 的双将势力珠中心检查本就豁免（skipCenter），这里只把该视口/该座位
+   的珠子再向外上移 6px，让珠底离开装备栏上沿；其他视口与其他座位不动。 */
+@media (min-width: 1101px) and (max-width: 1400px) and (max-height: 640px) {
+  #screen-game .seat.eq-left.seat-dual .seat-kingdom {
+    left: calc(0px - var(--kd-d) / 2 - 6px) !important;
+    top: calc(0px - var(--kd-d) / 2 - 6px) !important;
+  }
+}
+
+/* F6-a：翻面座位/自己体力文字压在米色古纸牌背上（#ffd9a2 浅橙），对比度不足。
+   只在翻面状态给现有体力块加深色底（不新增元素、不加内边距，不改变布局），
+   文字改暖白；正常立绘上的体力保持原样。 */
+#screen-game .seat.is-flipped .seat-hp,
+#screen-game #me-portrait.is-flipped .me-hp {
+  background: rgba(10, 7, 4, .92);
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px rgba(10, 7, 4, .92), 0 2px 6px rgba(0, 0, 0, .5);
+}
+#screen-game .seat.is-flipped .seat-hp .hp-num,
+#screen-game #me-portrait.is-flipped .me-hp .hp-num { color: #fff3dc; }
+
+/* F6-b：792×323 选牌态没有主操作按钮，读秒退到手牌区角标（top:2/right:64），
+   会压住手牌顶部的大字牌名。只在该档把角标移到手牌区下沿的面板空白带
+   （fixed 定位绕开 .hand-wrap 的 overflow 裁切），手牌/牌名区域完全让开。 */
+@media (orientation: landscape) and (max-height: 360px) and (max-width: 880px) {
+  #screen-game .hand-timer {
+    position: fixed !important;
+    top: auto !important;
+    bottom: 2px !important;
+    right: 110px !important;
+    left: auto !important;
+    padding: 1px 7px;
+    font-size: 11px;
+    line-height: 14px;
+  }
+}
