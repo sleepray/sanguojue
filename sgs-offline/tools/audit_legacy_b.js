@@ -106,6 +106,7 @@ const M1_SD = {
   直谏: '出牌阶段，你可以将一张装备牌置入一名其他角色的装备区（不可替换原装备），然后摸一张牌。',
   狂风: '结束阶段，你可以移去一张「星」并选择一名角色，然后直到你的下个回合开始，当该角色受到火焰伤害时，此伤害+1。',
   大雾: '结束阶段，你可以移去任意张「星」并选择等量的角色，然后直到你的下个回合开始，当这些角色受到非雷电伤害时，防止此伤害。',
+  天香: '当你受到伤害时，你可以弃置一张红桃手牌，防止此伤害并选择一名其他角色，你选择令其：1.受到伤害来源的1点伤害并摸X张牌（X为其已损失体力值且至多为5）；2.失去1点体力并获得你弃置的牌。',
   截辎: '锁定技，当一名其他角色跳过摸牌阶段后，你摸一张牌。',
 };
 const M1_CARD = {
@@ -123,26 +124,30 @@ const m1Skill = (nm) => SD[nm] || '';
   // B 组：武将/技能
   // ============================================================
 
-  // B01 断粮（主文档偏差 / 武将B §4）
+  // B01 断粮（主文档偏差 / 武将B §4；复核13 K1 按 3.7.4 官方版修距离口径）
   {
     startCase({
-      id: 'B01', item: '徐晃·断粮', case: '断粮：转化范围与距离口径',
-      setup: 'seed=42；6 人局（模拟 8p 座次距离）：徐晃(duanliang) 座0，乙座1 距离1、丙座3 距离3（无坐骑）；手牌[黑色基本牌]',
-      assert: 'legalTargetsFor("bingliang") 含距离2以内的乙、不含距离3的丙；转化 test 允许黑色基本/装备牌',
-      official: '①出牌阶段，你可以将一张黑色非锦囊牌当【兵粮寸断】使用；②你对手牌数不小于你的角色使用【兵粮寸断】无距离限制。',
-      officialSrc: '3.7.4 解包 assets/AppCfgData/list6.sgs → /cha_spell/GameSpells/spell[] c=断粮 o 字段；武将B §4 引 BWIKI 徐晃页（抓取 2026-11-23）',
+      id: 'B01', item: '徐晃·断粮', case: '断粮：转化范围与距离口径（复核13 K1 修后）',
+      setup: 'seed=42；6 人座次：徐晃(duanliang) 座0 手牌2；乙座1 距离1 手牌0；丙座3 距离3 手牌3；丁座4 距离2 手牌1',
+      assert: '距离1可选（乙，手牌少）；q.hand >= p.hand 的远处角色无距离限制可选（丙，距离3）；距离>1 且 q.hand < p.hand 不可选（丁，距离2，验证已删除 maxDist=2 放宽）；转化 test 允许黑色基本/装备牌',
+      official: '你可以将一张黑色基本牌或黑色装备牌当【兵粮寸断】使用。你对手牌数不小于你的角色使用【兵粮寸断】无距离限制。',
+      officialSrc: '3.7.4 解包 assets/AppCfgData/list6.sgs → /cha_spell/GameSpells/spell[] a=380 c=断粮 o 字段（d=DuanLiang1）',
       method: 'runtime',
-      conclusion: '仍简化', impact: '中',
-      impactReason: '距离固定放宽到 2，官方是「对手牌数不小于你的角色无距离限制」；超出 2 距离的手牌多角色仍不可用，比官方窄',
-      officialMatch: '不一致（距离规则与官方不同；转化范围「黑色非锦囊」= 基本+装备，等价）',
-      fixFile: 'js/cards.js:200（maxDist 分支）', fixType: '需定口径',
+      conclusion: '已对齐', commit: 'review13 K1', impact: '低',
+      impactReason: '复核13 K1 起按 3.7.4 官方版：距离1照常，对手牌数不小于你的角色无距离限制；删除移动版距离2放宽',
+      officialMatch: '一致',
+      fixFile: 'js/cards.js legalTargetsFor bingliang 分支', fixType: '机械实现',
     });
     const g = game([{ name: '徐晃', skills: ['duanliang'] }, { name: '乙' }, { name: '丙' }, { name: '丁' }, { name: '戊' }, { name: '己' }]);
-    const p = g.players[0], q = g.players[1], r = g.players[3];
-    q.hand = [C('shan', 'heart', 2)];
+    const p = g.players[0], b = g.players[1], c = g.players[3], d = g.players[4];
+    p.hand = [C('sha', 'spade', 7), C('shan', 'club', 8)];
+    b.hand = [];
+    c.hand = [C('shan', 'heart', 2), C('sha', 'club', 9), C('shan', 'diamond', 4)];
+    d.hand = [C('shan', 'heart', 5)];
     const seats = g.legalTargetsFor(p, 'bingliang', 'duanliang', [C('sha', 'spade', 7)]);
-    t('距离2以内可选', seats.includes(q.seat), `seats=${seats}`);
-    t('距离3不可选', !seats.includes(r.seat), `distance(p,丙)=${g.distance(p, r)}`);
+    t('距离1可选（乙手牌少）', seats.includes(b.seat), `seats=${seats}`);
+    t('远处手牌多可选（丙距离3，hand3>=2）', seats.includes(c.seat), `distance(p,丙)=${g.distance(p, c)} hand=${c.hand.length}/${p.hand.length}`);
+    t('远处手牌少不可选（丁距离2，hand1<2）', !seats.includes(d.seat), `distance(p,丁)=${g.distance(p, d)} hand=${d.hand.length}/${p.hand.length}`);
     const conv = src('js/cards.js').match(/skill: 'duanliang'.*test: \(c\) => ([^\n]+)/);
     t('转化范围为黑色非锦囊(基本/装备)', !!conv && /basic/.test(conv[1]) && /equip/.test(conv[1]) && /black/.test(conv[1]), conv ? conv[1] : '未匹配');
     endCase();
@@ -661,37 +666,57 @@ const m1Skill = (nm) => SD[nm] || '';
     endCase();
   }
 
-  // B20 天香（武将A 注1）
+  // B20 天香（武将A 注1；复核13 K2 按 3.7.4 标准小乔绑定版本 a=382 改为新版）
   {
     startCase({
-      id: 'B20', item: '小乔·天香', case: '天香：项目仍为旧版「转移伤害+摸已损体力」',
-      setup: 'seed=42；小乔(tianxiang) 座0 hp3 手牌[红桃闪]，乙座1；对小乔造成1点伤害，选发动转移给乙',
-      assert: '小乔弃红桃手牌，伤害整体转移给乙（乙 -1），乙摸 maxHp-hp 张；小乔 hp 不变',
-      official: '（OL 现行重做版）当你受到伤害时，你可以弃置一张红桃手牌，防止此伤害并选择一名其他角色，你选择令其：1.受到伤害来源的1点伤害并摸X张牌；2.失去1点体力并获得你弃置的牌。',
-      officialSrc: '三国杀 OL 官网小乔页 https://www.sanguosha.com/hero/30（武将A 注1 引，抓取 2026-11-23）',
+      id: 'B20', item: '小乔·天香', case: '天香：3.7.4 新版「防止伤害+二选一」（复核13 K2）',
+      setup: 'seed=42；小乔(tianxiang) 座0 hp3 手牌[红桃闪]，乙座1 maxHp4 hp4，伤害来源座2；对小乔造成 2 点伤害。选项1：确认发动→弃红桃→选乙→小乔选 1；选项2：同前，小乔选 2',
+      assert: '小乔伤害被完全防止（amount=2 下 hp 不变，旧版会整次转移）；选项1：乙只受来源 1 点伤害并摸其已损体力 1 张（至多5）；选项2：乙失去 1 点体力并获得小乔弃置的红桃牌；每次发动一条公告',
+      official: M1_SD.天香,
+      officialSrc: '3.7.4 解包 assets/AppCfgData/list6.sgs → /cha_spell/GameSpells/spell[] a=382 c=天香 o 字段（d=TianXiang1）；将表 list1.sgs 标准小乔 a=30 j=382',
       method: 'runtime',
-      conclusion: '仍简化', impact: '中',
-      impactReason: '实现是移动版/旧版「转移整次伤害并摸X」，缺 OL 现行版的二选一（1点伤害并摸X / 失去1点体力并获得弃牌）',
-      officialMatch: '不一致（采用旧版口径，需项目定版）',
-      fixFile: 'js/game.js:2080-2105', fixType: '需定口径',
+      conclusion: '已对齐', commit: 'review13 K2', impact: '低',
+      impactReason: '复核13 K2 起按 3.7.4 标准小乔绑定的新版实现：防止伤害后二选一（1点伤害+摸X / 失去1点体力+获得弃牌），替换旧版整次转移',
+      officialMatch: '一致',
+      fixFile: 'js/game.js damage() 天香块；js/skilldesc.js（天香）', fixType: '机械实现',
     });
-    const g = game([{ name: '小乔', skills: ['tianxiang'], hp: 3 }, { name: '乙' }, { name: '伤害来源' }], {
-      handler: (pl, req) => {
-        if (req.type === 'chooseOption') return 'yes';
-        if (req.type === 'chooseCards') return req.cards.length ? [req.cards[0].id] : null;
-        if (req.type === 'chooseTargets') return [1];
-        return null;
-      },
-    });
-    const p = g.players[0], q = g.players[1], s = g.players[2];
-    const heart = C('shan', 'heart', 5);
-    p.hand = [heart];
-    const pBefore = p.hp, qBefore = q.hp;
-    await g.damage({ source: s, target: p, amount: 1, nature: 'normal', reason: '测试伤害' });
-    t('小乔未掉血', p.hp === pBefore, `hp ${pBefore}→${p.hp}`);
-    t('伤害转移给乙', q.hp === qBefore - 1, `qHp ${qBefore}→${q.hp}`);
-    t('乙摸已损体力张数', q.hand.length === Math.max(0, q.maxHp - q.hp), `hand=${q.hand.length} maxHp=${q.maxHp} hp=${q.hp}`);
-    t('红桃手牌已弃', !p.hand.some((c) => c.id === heart.id), `hand=${p.hand.length}`);
+    const mkHandler = (pick) => (pl, req) => {
+      if (req.type === 'chooseOption') {
+        const ids = (req.options || []).map((o) => String(o.id));
+        if (ids.indexOf('1') >= 0 || ids.indexOf('2') >= 0) return pick;
+        return 'yes';
+      }
+      if (req.type === 'chooseCards') return req.cards.length ? [req.cards[0].id] : null;
+      if (req.type === 'chooseTargets') return [1];
+      return null;
+    };
+    // 选项1：受到伤害来源的1点伤害并摸X张牌
+    {
+      const g = game([{ name: '小乔', skills: ['tianxiang'], hp: 3, maxHp: 3 }, { name: '乙' }, { name: '伤害来源' }], { handler: mkHandler('1') });
+      const p = g.players[0], q = g.players[1], s = g.players[2];
+      const heart = C('shan', 'heart', 5);
+      p.hand = [heart];
+      const pHp = p.hp, qHp = q.hp;
+      await g.damage({ source: s, target: p, amount: 2, nature: 'normal', reason: '测试伤害' });
+      t('选项1：小乔伤害被防止（hp 不变）', p.hp === pHp, `hp ${pHp}→${p.hp}`);
+      t('选项1：目标只受来源1点伤害（amount=2 未整次转移）', q.hp === qHp - 1, `qHp ${qHp}→${q.hp}`);
+      t('选项1：目标摸其已损体力张数（1）', q.hand.length === 1, `hand=${q.hand.length} 乙 maxHp=${q.maxHp} hp=${q.hp}`);
+      t('选项1：小乔红桃手牌已弃', !p.hand.some((c) => c.id === heart.id), `hand=${p.hand.length}`);
+      t('选项1：公告含防止伤害/1点伤害', logHas(g, /天香[\s\S]*防止伤害/), (g.logs || []).map((l) => l.text).join(' / '));
+    }
+    // 选项2：失去1点体力并获得你弃置的牌
+    {
+      const g = game([{ name: '小乔', skills: ['tianxiang'], hp: 3, maxHp: 3 }, { name: '乙' }, { name: '伤害来源' }], { handler: mkHandler('2') });
+      const p = g.players[0], q = g.players[1], s = g.players[2];
+      const heart = C('shan', 'heart', 6);
+      p.hand = [heart];
+      const pHp = p.hp, qHp = q.hp;
+      await g.damage({ source: s, target: p, amount: 2, nature: 'normal', reason: '测试伤害' });
+      t('选项2：小乔伤害被防止（hp 不变）', p.hp === pHp, `hp ${pHp}→${p.hp}`);
+      t('选项2：目标失去1点体力', q.hp === qHp - 1, `qHp ${qHp}→${q.hp}`);
+      t('选项2：目标获得小乔弃置的红桃牌', q.hand.some((c) => c.id === heart.id), `qHand=${q.hand.map((c) => c.name).join(',')}`);
+      t('选项2：公告含失去1点体力', logHas(g, /天香[\s\S]*失去 ?1 ?点体力/), (g.logs || []).map((l) => l.text).join(' / '));
+    }
     endCase();
   }
 
@@ -929,20 +954,20 @@ const m1Skill = (nm) => SD[nm] || '';
     endCase();
   }
 
-  // C10 无懈可击（D11）
+  // C10 无懈可击（D11；复核13 K4 按 OL 原文改文案，行为不变）
   {
     startCase({
-      id: 'C10', item: '无懈可击（D11）', case: '「抵消此锦囊牌」vs 逐目标抵消',
-      setup: 'static：cards.js isNullified 按目标结算（multiTarget 名单内逐个目标询问）',
-      assert: 'desc 写「抵消此锦囊牌」；实现按目标逐个 isNullified，可只让一个目标无效',
-      official: '一张锦囊牌对一个目标生效前，你可以使用【无懈可击】抵消此锦囊牌。',
-      officialSrc: 'BWIKI 无懈可击页 / 规则集 3.0 锦囊牌（抓取 2026-11-23，卡牌.md §9 D11）',
-      method: 'static', conclusion: '仍简化', impact: '中',
-      impactReason: '实体牌面是「抵消此锦囊牌」，项目按目标逐个抵消（国战用法Ⅱ口径）；多目标锦囊的结算结果不同，需定口径',
-      officialMatch: '不一致（按目标抵消 vs 整张牌）',
-      fixFile: 'js/cards.js:508-560', fixType: '需定口径',
+      id: 'C10', item: '无懈可击（D11）', case: '无懈可击：文案按 OL 原文，逐目标抵消（复核13 K4）',
+      setup: 'static：data.js desc + cards.js isNullified 按目标结算（multiTarget 名单内逐个目标询问）',
+      assert: 'desc 逐字为 OL 原文「抵消目标锦囊牌对一名角色产生的效果，或抵消另一张【无懈可击】的效果」；实现按目标逐个 isNullified，可只让一个目标无效',
+      official: '抵消目标锦囊牌对一名角色产生的效果，或抵消另一张【无懈可击】的效果。',
+      officialSrc: 'OL 现行原文（复核13 K4 指定；项目内无独立 OL 记录）；3.7.4 list6.sgs a=13 为「抵消此牌对该角色的效果」另一版，不采用',
+      method: 'static', conclusion: '已对齐', commit: 'review13 K4', impact: '低',
+      impactReason: '复核13 K4 按 OL 原文改卡牌说明；实现本就按目标逐个 isNullified，与 OL「对一名角色」口径一致，行为未改',
+      officialMatch: '一致（文案与实现均为逐目标口径）',
+      fixFile: 'js/data.js:37', fixType: '机械实现',
     });
-    t('文案为抵消此锦囊牌', /抵消此锦囊牌/.test(descOf('wuxie')), descOf('wuxie'));
+    t('文案为 OL 原文逐字', descOf('wuxie') === '抵消目标锦囊牌对一名角色产生的效果，或抵消另一张【无懈可击】的效果。', descOf('wuxie'));
     t('实现按目标结算', /multiTarget = \['nanman', 'wanjian', 'taoyuan', 'wugu', 'tiesuo'\]/.test(src('js/cards.js')), 'cards.js:516');
     endCase();
   }

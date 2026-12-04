@@ -34,7 +34,7 @@
     wanjian: { name: '万箭齐发', pinyin: 'wanjian', type: 'trick', desc: '出牌阶段，对所有其他角色使用。每名目标角色需打出一张【闪】，否则受到你对其造成的一点伤害。' },
     taoyuan: { name: '桃园结义', pinyin: 'taoyuan', type: 'trick', desc: '出牌阶段，对所有角色使用。每名目标角色回复1点体力。◆对未受伤的角色无效。' },
     wugu: { name: '五谷丰登', pinyin: 'wugu', type: 'trick', desc: '出牌阶段，对所有角色使用。你从牌堆顶亮出等同于现存角色数量的牌，每名目标角色依次选择并获得其中一张，结算结束后剩余牌置入弃牌堆。' },
-    wuxie: { name: '无懈可击', pinyin: 'wuxie', type: 'trick', desc: '一张锦囊牌对一个目标生效前,可以使用抵消此锦囊牌' },
+    wuxie: { name: '无懈可击', pinyin: 'wuxie', type: 'trick', desc: '抵消目标锦囊牌对一名角色产生的效果，或抵消另一张【无懈可击】的效果。' },
     huogong: { name: '火攻', pinyin: 'huogong', type: 'trick', desc: '对一名有手牌的角色使用，令其展示1张手牌；你可弃置1张同花色的手牌，对其造成1点火焰伤害.' },
     tiesuo: { name: '铁索连环', pinyin: 'tiesuo', type: 'trick', recast: true, desc: '①使用此牌，选择1至2名角色，横置其武将牌，已横置的武将牌会被重置。②将此牌置入弃牌堆，然后摸一张牌。' },
 
@@ -59,13 +59,13 @@
     renwang: { name: '仁王盾', pinyin: 'renwang', type: 'equip', subtype: 'armor', desc: '锁定技，黑色【杀】对你无效。' },
     tengjia: { name: '藤甲', pinyin: 'tengjia', type: 'equip', subtype: 'armor', desc: '锁定技，【南蛮入侵】、【万箭齐发】和普通【杀】对你无效；当你受到火焰伤害时，此伤害+1。' },
     baiyinshizi: { name: '白银狮子', pinyin: 'baiyinshizi', type: 'equip', subtype: 'armor', desc: '锁定技，当你受到大于1点的伤害时，你将伤害值改为1点；当你失去装备区里的【白银狮子】后，你回复1点体力。' },
-    chitu: { name: '赤兔', pinyin: 'chitu', type: 'equip', subtype: 'offhorse', desc: '你与其他角色的距离-1。」（规则集【-1坐骑】技能）' },
-    dawan: { name: '大宛', pinyin: 'dawan', type: 'equip', subtype: 'offhorse', desc: '-1 坐骑。你计算与其他角色的距离 -1。' },
-    zixing: { name: '紫骍', pinyin: 'zixing', type: 'equip', subtype: 'offhorse', desc: '-1 坐骑。你计算与其他角色的距离 -1。' },
-    dilu: { name: '的卢', pinyin: 'dilu', type: 'equip', subtype: 'defhorse', desc: '其他角色与你的距离+1。」（规则集【+1坐骑】技能）' },
+    chitu: { name: '赤兔', pinyin: 'chitu', type: 'equip', subtype: 'offhorse', desc: '锁定技，你计算与其他角色的距离-1。' },
+    dawan: { name: '大宛', pinyin: 'dawan', type: 'equip', subtype: 'offhorse', desc: '锁定技，你计算与其他角色的距离-1。' },
+    zixing: { name: '紫骍', pinyin: 'zixing', type: 'equip', subtype: 'offhorse', desc: '锁定技，你计算与其他角色的距离-1。' },
+    dilu: { name: '的卢', pinyin: 'dilu', type: 'equip', subtype: 'defhorse', desc: '锁定技，其他角色计算与你的距离+1。' },
     jueying: { name: '绝影', pinyin: 'jueying', type: 'equip', subtype: 'defhorse', desc: '其他角色计算与你的距离时，始终+1。' },
-    zhuahuang: { name: '爪黄飞电', pinyin: 'zhuahuang', type: 'equip', subtype: 'defhorse', desc: '其他角色与你的距离+1。」（规则集【+1坐骑】技能）' },
-    hualiu: { name: '骅骝', pinyin: 'hualiu', type: 'equip', subtype: 'defhorse', desc: '+1 坐骑。其他角色计算与你的距离 +1。' },
+    zhuahuang: { name: '爪黄飞电', pinyin: 'zhuahuang', type: 'equip', subtype: 'defhorse', desc: '锁定技，其他角色计算与你的距离+1。' },
+    hualiu: { name: '骅骝', pinyin: 'hualiu', type: 'equip', subtype: 'defhorse', desc: '锁定技，其他角色计算与你的距离+1。' },
   };
 
   // ---------------- 牌堆 ----------------

@@ -103,6 +103,40 @@ for (const [name, keys] of Object.entries(godText)) {
 }
 ok(godBad.length === 0, '神将说明与现行口径一致' + (godBad.length ? '：' + godBad.join('、') : ''));
 
+// 复核13 K1：断粮说明必须是 3.7.4 官方版（无距离限制口径），不得残留移动版「距离为2」
+const duanliangTxt = SD['断粮'] || '';
+const duanliangKeys = ['黑色基本牌或黑色装备牌', '你对手牌数不小于你的角色使用【兵粮寸断】无距离限制'];
+const duanliangMiss = duanliangKeys.filter((k) => duanliangTxt.indexOf(k) < 0);
+ok(duanliangMiss.length === 0 && duanliangTxt.indexOf('距离为2') < 0,
+  '断粮说明为 3.7.4 官方版关键句' + (duanliangMiss.length ? '：缺 ' + duanliangMiss.join('、') : '（无残留移动版距离2）'));
+
+// 复核13 K2：天香按 3.7.4 标准小乔绑定版本（list1.sgs a=30 j=382 → list6.sgs a=382）新版文案
+const tianxiangTxt = SD['天香'] || '';
+const tianxiangKeys = ['防止此伤害', '受到伤害来源的1点伤害并摸X张牌', '失去1点体力并获得你弃置的牌', '至多为5'];
+const tianxiangMiss = tianxiangKeys.filter((k) => tianxiangTxt.indexOf(k) < 0);
+ok(tianxiangMiss.length === 0 && tianxiangTxt.indexOf('转移') < 0,
+  '天香说明为 3.7.4 新版关键句（a=382，二选一）' + (tianxiangMiss.length ? '：缺 ' + tianxiangMiss.join('、') : '（无旧版「转移」措辞）'));
+
+// 复核13 K4：无懈可击按 OL 原文（行为不变）；3.7.4 客户端 spells 文本为另一版，不采用
+const wuxieTxt = (D.CARDS.wuxie && D.CARDS.wuxie.desc) || '';
+const wuxieKeys = ['抵消目标锦囊牌对一名角色产生的效果', '抵消另一张【无懈可击】的效果'];
+const wuxieMiss = wuxieKeys.filter((k) => wuxieTxt.indexOf(k) < 0);
+ok(wuxieMiss.length === 0, '无懈可击说明为 OL 原文关键句' + (wuxieMiss.length ? '：缺 ' + wuxieMiss.join('、') : ''));
+
+// 复核13 K7：6 条坐骑说明逐字取 3.7.4 list6.sgs spell[] o 字段
+const mountOfficial = [
+  ['chitu', '赤兔', '锁定技，你计算与其他角色的距离-1。'],
+  ['dawan', '大宛', '锁定技，你计算与其他角色的距离-1。'],
+  ['zixing', '紫骍', '锁定技，你计算与其他角色的距离-1。'],
+  ['dilu', '的卢', '锁定技，其他角色计算与你的距离+1。'],
+  ['zhuahuang', '爪黄飞电', '锁定技，其他角色计算与你的距离+1。'],
+  ['hualiu', '骅骝', '锁定技，其他角色计算与你的距离+1。'],
+];
+for (const [key, nm, txt] of mountOfficial) {
+  const got = (D.CARDS[key] && D.CARDS[key].desc) || '';
+  ok(got === txt, `坐骑【${nm}】说明为 3.7.4 原文` + (got === txt ? '' : '（实际：' + got + '）'));
+}
+
 const audioIdx = JSON.parse(fs.readFileSync(path.join(base, 'assets', 'audio_index.json'), 'utf8'));
 ok(audioIdx && Object.keys(audioIdx.generals || {}).length >= 50, `武将语音 ${Object.keys(audioIdx.generals || {}).length}/57`);
 // 音频文件与索引一致：索引引用的文件必须存在；目录里新增的、索引未引用的文件必须报错。

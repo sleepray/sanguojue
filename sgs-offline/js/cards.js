@@ -194,13 +194,19 @@
           res.push(q.seat);
         }
       } else if (asName === 'bingliang') {
-        // 奇才：无距离限制；断粮：官方移动版「你可以对距离为2的角色使用【兵粮寸断】」
-        // → 基准距离 1 + 断粮放宽到 2，而不是无限距离
+        // 3.7.4 官方版（list6.sgs → cha_spell/GameSpells/spell[] a=380 c=断粮 o）：
+        // 「你对手牌数不小于你的角色使用【兵粮寸断】无距离限制」。
+        // 基准距离 1；只有装备断粮且目标手牌数不小于你时才无视距离（奇才仍对锦囊无距离限制）。
+        // 复核13 K1 删除旧移动版「可对距离为2的角色使用」放宽。
         const noDist = p.skills.includes('qicai') || p.skills.includes('j_qicai');
-        const maxDist = noDist ? Infinity : (p.skills.includes('duanliang') ? 2 : 1);
+        const duanliang = p.skills.includes('duanliang');
         for (const q of others) {
           if (q.judges.some((c) => c.name === 'bingliang')) continue;
-          if (this.distance(p, q) > maxDist) continue;
+          if (!noDist) {
+            const dist = this.distance(p, q);
+            const unlimited = duanliang && q.hand.length >= p.hand.length;
+            if (dist > 1 && !unlimited) continue;
+          }
           res.push(q.seat);
         }
       } else if (asName === 'huogong') {
