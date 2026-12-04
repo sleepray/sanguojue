@@ -116,7 +116,8 @@
       if (r !== 'yes') return;
       p.once.qinxue = true;
       p.skills = p.skills.filter((s) => s !== 'j_qinxue');
-      p.maxHp = Math.max(1, p.maxHp - 1);
+      await this.loseMaxHp(p, 1, '勤学');
+      if (!p.alive) return;
       const ch = await this.askOption(p, '【勤学】：回复 1 点体力，或摸两张牌？', ['heal', 'draw'], ['回复 1 点体力', '摸两张牌']);
       if (ch === 'heal') await this.recover(p, 1, p, '勤学');
       else this.drawCards(p, 2, '勤学');
@@ -1355,9 +1356,18 @@
           }
         }
       }
-      if (has(p, 'zaoxian') && !p.once.zaoxian && (p.marks.tian || 0) >= 3) { p.once.zaoxian = true; p.maxHp -= 1; p.skills.push('jixi'); this.announceSkill(p, '凿险', '（觉醒），获得【急袭】'); this.emit(); }
+      if (has(p, 'zaoxian') && !p.once.zaoxian && (p.marks.tian || 0) >= 3) {
+        p.once.zaoxian = true;
+        await this.loseMaxHp(p, 1, '凿险');
+        if (!p.alive) { this.emit(); return; }
+        p.skills.push('jixi');
+        this.announceSkill(p, '凿险', '（觉醒），获得【急袭】');
+        this.emit();
+      }
       if (has(p, 'zhiji') && !p.once.zhiji && p.hand.length === 0) {
-        p.once.zhiji = true; p.maxHp -= 1;
+        p.once.zhiji = true;
+        await this.loseMaxHp(p, 1, '志继');
+        if (!p.alive) { this.emit(); return; }
         const ch = await this.askOption(p, '【志继】：回复 1 点体力，或摸两张牌？', ['heal', 'draw'], ['回复 1 点体力', '摸两张牌']);
         if (ch === 'heal') await this.recover(p, 1, p, '志继'); else this.drawCards(p, 2, '志继');
         p.skills.push('guanxing');
@@ -1367,7 +1377,14 @@
         const minHp = Math.min(...this.alivePlayers.map((q) => q.hp));
         if (p.hp === minHp) { p.once.ruoyu = true; p.maxHp += 1; await this.recover(p, 1, p, '若愚'); if (!p.skills.includes('jijiang')) p.skills.push('jijiang'); this.announceSkill(p, '若愚', '（觉醒），获得【激将】'); this.emit(); }
       }
-      if (has(p, 'hunzi') && !p.once.hunzi && p.hp === 1) { p.once.hunzi = true; p.maxHp -= 1; p.skills.push('yingzi', 'yinghun'); this.announceSkill(p, '魂姿', '（觉醒），获得【英姿】和【英魂】'); this.emit(); }
+      if (has(p, 'hunzi') && !p.once.hunzi && p.hp === 1) {
+        p.once.hunzi = true;
+        await this.loseMaxHp(p, 1, '魂姿');
+        if (!p.alive) { this.emit(); return; }
+        p.skills.push('yingzi', 'yinghun');
+        this.announceSkill(p, '魂姿', '（觉醒），获得【英姿】和【英魂】');
+        this.emit();
+      }
       // 观星（诸葛亮 Po）：准备阶段观看 5 张（存活<4 时 3 张），可全部置底后在结束阶段再发动
       if (has(p, 'j_guanxing')) await this.skillGuanxingJ(p);
       // 替身（张飞 Po，限定技）：回复所有体力并摸等量牌
@@ -1505,8 +1522,11 @@
         if (p.hp > minHp) {
           const r = await this.askOption(p, '【崩坏】：是否减少 1 点体力上限？', ['yes', 'no'], ['减体力上限', '失去体力']);
           // 官方为随机选择；此处默认减体力上限
-          if (r === 'yes') { p.maxHp = Math.max(1, p.maxHp - 1); this.announceSkill(p, '崩坏', `，体力上限 -1`); }
-          else await this.loseHp(p, 1, '崩坏');
+          if (r === 'yes') {
+            await this.loseMaxHp(p, 1, '崩坏');
+            if (!p.alive) { this.emit(); return; }
+            this.announceSkill(p, '崩坏', `，体力上限 -1`);
+          } else await this.loseHp(p, 1, '崩坏');
         }
       }
       if (has(p, 'jushou') && !p.flags.jushou) {
@@ -1519,7 +1539,10 @@
         }
       }
       // 勤学（吕蒙 Po，觉醒技）：结束阶段手牌数比体力值多 2 或更多
-      if (has(p, 'j_qinxue') && !p.once.j_qinxue && p.hand.length >= p.hp + 2) await this.awakenQinxue(p);
+      if (has(p, 'j_qinxue') && !p.once.j_qinxue && p.hand.length >= p.hp + 2) {
+        await this.awakenQinxue(p);
+        if (!p.alive) return; // 体力上限减到 0 阵亡后，本阶段后续钩子不再执行
+      }
       // 观星（诸葛亮 Po）：若准备阶段全部置于牌堆底，结束阶段可再次发动（本回合仅一次）
       if (has(p, 'j_guanxing') && p.flags && p.flags.guanxingAllBottom && !p.flags.guanxingEndUsed) {
         const r = await this.askOption(p, '【观星】：准备阶段已将牌全部置于牌堆底，是否再次发动？', ['yes', 'no'], ['发动', '不发动']);
@@ -1577,12 +1600,12 @@
       }
       // 新生（左慈）：官方「当你受到 1 点伤害后，你可以随机获得一张新的『化身』牌」
       // → 每 1 点伤害各触发一次，且可以不发动（BWIKI 左慈·经典版本）。
+      // 官方未设化身牌数量上限（旧实现截断在 4 张），只有化身池已空时才停止。
       if (has(p, 'xinsheng') && p.marks.huashen) {
         const h = p.marks.huashen;
         const points = Math.max(1, Number(amount) || 1);
         for (let i = 0; i < points; i++) {
           if (!p.alive) break;
-          if (h.options.length >= 4) break;
           const r = await this.askOption(p, '【新生】：是否随机获得一张新的「化身」牌？', ['yes', 'no'], ['发动', '放弃']);
           if (r !== 'yes') break;
           const used = new Set(h.options.map((o) => o.general.id));

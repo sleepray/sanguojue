@@ -2045,10 +2045,32 @@
       return real;
     }
 
+    // 体力上限减少统一入口（复核13 G1）
+    // 官方规则：减体力上限后体力值不能超过新的上限；体力上限减到 0 的角色立即死亡（不是濒死求桃）。
+    // 旧写法 `p.maxHp = Math.max(1, p.maxHp - 1)` 既不会把 hp 压到新上限，也永远减不到 0，故统一走这里。
+    // source 可为造成变化的角色或技能名，仅用于死亡归因。
+    async loseMaxHp(p, n, source = null) {
+      if (!p || !p.alive) return 0;
+      const dec = Math.max(0, Number(n) || 0);
+      if (!dec) return 0;
+      const before = p.maxHp;
+      p.maxHp = Math.max(0, p.maxHp - dec);
+      if (p.hp > p.maxHp) p.hp = p.maxHp;
+      this.emit();
+      if (p.maxHp <= 0) {
+        p.hp = 0;
+        this.emit();
+        const killer = source && typeof source === 'object' && source !== p && source.seat != null ? source : null;
+        await this.kill(p, killer);
+      }
+      return before - p.maxHp;
+    }
+
     async loseHp(p, amount, reason = '') {
       if (!p.alive) return;
       p.hp -= amount;
       this.log(`${this.nameOf(p)} 失去 ${amount} 点体力${reason ? '（' + reason + '）' : ''}`, 'damage');
+
       // 诈降（黄盖 Po，锁定技）：失去 1 点体力后摸三张牌；出牌阶段额外获得本回合杀强化
       if (p.alive && p.skills.includes('j_zhaxiang') && amount > 0) {
         this.drawCards(p, 3, '诈降');
@@ -2091,29 +2113,49 @@
           }
         }
       }
-      // 天香：受到伤害时转移
+      // 天香（3.7.4 list6.sgs spell[a=382] 新版）：受到伤害时，可弃置一张红桃手牌，
+      // 防止此伤害并选择一名其他角色，由小乔选择令其：
+      // 1.受到伤害来源的 1 点伤害并摸 X 张牌（X=其已损失体力值，至多 5）；
+      // 2.失去 1 点体力并获得小乔弃置的牌。
       if (!target.flags.noSkills && target.skills.includes('tianxiang') && !opts.noTianxiang && target.hand.some((c) => this.suitOf(target, c) === 'heart')) {
         const cands = this.alivePlayers.filter((q) => q.seat !== target.seat);
         if (cands.length) {
           const r = await this.ask(target, {
             type: 'chooseOption', player: target,
-            reason: '是否发动【天香】弃一张红桃手牌，将此伤害转移给一名其他角色？',
+            reason: '是否发动【天香】弃一张红桃手牌，防止此伤害并选择一名其他角色？',
             options: [{ id: 'yes', label: '发动天香' }, { id: 'no', label: '承受伤害' }],
           });
           if (r === 'yes') {
             const hearts = target.hand.filter((c) => this.suitOf(target, c) === 'heart');
             const sel = await this.ask(target, { type: 'chooseCards', player: target, reason: '天香：弃置一张红桃手牌', cards: hearts, min: 1, max: 1 });
-            if (sel && sel.length) {
-              const c = target.hand.find((x) => x.id === sel[0].id);
+            const c = sel && sel.length ? target.hand.find((x) => x.id === sel[0].id) : null;
+            if (c) {
               target.hand = target.hand.filter((x) => x !== c);
               this.toDiscard([c]);
-              this.afterLoseCards(target, [c], true);
-              const ts = await this.ask(target, { type: 'chooseTargets', player: target, reason: '天香：选择伤害转移目标', candidates: cands.map((q) => q.seat), min: 1, max: 1 });
+              await this.afterLoseCards(target, [c], true);
+              const ts = await this.ask(target, { type: 'chooseTargets', player: target, reason: '天香：选择一名其他角色', candidates: cands.map((q) => q.seat), min: 1, max: 1 });
               const to = ts && this.players[ts[0]];
               if (to) {
-                this.announceSkill(target, '天香', `将伤害转移给 ${this.nameOf(to)}`);
-                await this.damage({ source, target: to, amount, nature, card, noTianxiang: true });
-                this.drawCards(to, Math.max(0, to.maxHp - to.hp), '天香');
+                const mode = await this.ask(target, {
+                  type: 'chooseOption', player: target,
+                  reason: `【天香】：选择令 ${this.nameOf(to)} 执行的效果`,
+                  options: [
+                    { id: '1', label: '受到伤害来源的1点伤害并摸X张牌' },
+                    { id: '2', label: '失去1点体力并获得你弃置的牌' },
+                  ],
+                });
+                this.announceSkill(target, '天香', mode === '2'
+                  ? `防止伤害，令 ${this.nameOf(to)} 失去 1 点体力并获得弃置的 ${this.cardText(c)}`
+                  : `防止伤害，令 ${this.nameOf(to)} 受到伤害来源的 1 点伤害并摸X张牌`);
+                if (mode === '2') {
+                  await this.loseHp(to, 1, '天香');
+                  if (to.alive) this.gainSpecific(to, c, true);
+                } else {
+                  await this.damage({ source, target: to, amount: 1, reason: '天香' });
+                  const lost = Math.max(0, Math.min(5, to.maxHp - to.hp));
+                  if (to.alive && lost > 0) this.drawCards(to, lost, '天香');
+                }
+                this.emit();
                 return 0;
               }
             }
@@ -2347,10 +2389,11 @@
           source.once.qianxin = true;
           source.skills = source.skills.filter((s) => s !== 'qianxin');
           if (!source.skills.includes('jianyan')) source.skills.push('jianyan');
-          source.maxHp = Math.max(1, source.maxHp - 1);
-          if (source.hp > source.maxHp) source.hp = source.maxHp;
-          this.announceSkill(source, '潜心', `觉醒，体力上限 -1，获得【荐言】`);
-          this.emit();
+          await this.loseMaxHp(source, 1, '潜心');
+          if (source.alive) {
+            this.announceSkill(source, '潜心', `觉醒，体力上限 -1，获得【荐言】`);
+            this.emit();
+          }
         }
       }
       // 悲歌：任意角色受到【杀】伤害后，蔡文姬可发动

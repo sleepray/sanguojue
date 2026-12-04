@@ -301,11 +301,22 @@ function lastRescueSave(g) {
     await g.damage({ source: g.players[1], target: g.players[2], amount: 1 });
     t('T12', '暴虐判定花色', g.players[0].hp === 3, '官方：判定为黑桃才回复。梅花判定后实际hp=' + g.players[0].hp + '（应3）');
   }
-  // T13 断粮距离2
+  // T13 断粮距离（3.7.4 官方版，复核13 K1；旧「距离2放宽」已删除）：
+  // 距离 1 照常；对手牌数不小于徐晃手牌数的角色无距离限制；距离>1 且目标手牌更少时不可选。
   {
-    const g = game([{ name: '徐晃', skills: ['duanliang'] }, { name: '甲' }, { name: '乙' }, { name: '丙' }, { name: '丁' }]);
-    const tg = g.legalTargetsFor(g.players[0], 'bingliang', null, null);
-    t('T13', '断粮距离2', tg.indexOf(2) >= 0 || tg.indexOf(3) >= 0, '官方：可对距离2角色用兵粮。实际可选=' + JSON.stringify(tg));
+    const g = game([{ name: '徐晃', skills: ['duanliang'] }, { name: '乙' }, { name: '丙' }, { name: '丁' }, { name: '戊' }, { name: '己' }]);
+    const p = g.players[0], b = g.players[1], c = g.players[3], d = g.players[4];
+    p.hand = [C('sha', 'spade', 7), C('shan', 'club', 8)];
+    b.hand = [];
+    c.hand = [C('shan', 'heart', 2), C('sha', 'club', 9), C('shan', 'diamond', 4)];
+    d.hand = [C('shan', 'heart', 5)];
+    const tg = g.legalTargetsFor(p, 'bingliang', 'duanliang', [C('sha', 'spade', 7)]);
+    t('T13', '断粮距离1可选', tg.includes(b.seat),
+      '徐晃手牌=' + p.hand.length + '，乙手牌=' + b.hand.length + '，距离=' + g.distance(p, b) + '，可选=' + JSON.stringify(tg));
+    t('T13b', '断粮远处手牌多可选', tg.includes(c.seat),
+      '丙距离=' + g.distance(p, c) + '，手牌=' + c.hand.length + '>=' + p.hand.length + '，可选=' + JSON.stringify(tg));
+    t('T13c', '断粮远处手牌少不可选', !tg.includes(d.seat),
+      '丁距离=' + g.distance(p, d) + '，手牌=' + d.hand.length + '<' + p.hand.length + '，可选=' + JSON.stringify(tg));
   }
   // T14 奇才兵粮无距离
   {
@@ -549,20 +560,76 @@ function lastRescueSave(g) {
   }
 
   // ================= 第二批：卡牌与高频技能 =================
-  // T36 天香
+  // T36 天香（3.7.4 a=382 新版）：受到伤害时弃一张红桃手牌，防止此伤害并选择一名其他角色，
+  // 由小乔选择令其：1.受到伤害来源的1点伤害并摸X张牌（X=其已损失体力，至多5）；
+  // 2.失去1点体力并获得弃置的牌。旧版「整次转移伤害+摸已损体力」应被这些断言判 FAIL。
   {
-    const g = game([{ name: '小乔', skills: ['tianxiang', 'hongyan'], hp: 3, maxHp: 3 }, { name: '甲', skills: [] }]);
-    const p = g.players[0], q = g.players[1];
-    p.hand = [C('tao', 'heart', 3)];
-    g.deck = [C('sha', 'spade', 7), C('sha', 'club', 8)];
+    const g = game([{ name: '小乔', skills: ['tianxiang', 'hongyan'], hp: 3, maxHp: 3 }, { name: '甲', skills: [] }, { name: '乙', skills: [] }]);
+    const p = g.players[0], q = g.players[1], src = g.players[2];
+    p.hand = [C('tao', 'heart', 3), C('shan', 'diamond', 4)];
+    q.hp = 4; q.maxHp = 5;
+    g.deck = [C('sha', 'spade', 7), C('sha', 'club', 8), C('shan', 'heart', 9), C('shan', 'diamond', 10), C('tao', 'club', 11), C('sha', 'heart', 12)];
+    let effectAskSeat = null;
     g.handler = async (pl, req) => {
-      if (req.type === 'chooseOption' && /天香/.test(req.reason || '')) return 'yes';
+      if (req.type === 'chooseOption' && /天香/.test(req.reason || '')) {
+        if (req.options && req.options.some((o) => String(o.id) === '1')) { effectAskSeat = req.player.seat; return '1'; }
+        return 'yes';
+      }
       if (req.type === 'chooseCards' && /天香/.test(req.reason || '')) return [req.cards[0].id];
       if (req.type === 'chooseTargets' && /天香/.test(req.reason || '')) return [1];
       return null;
     };
-    await g.damage({ source: q, target: p, amount: 1 });
-    t('T36', '天香转移伤害', p.hp === 3 && q.hp === 3 && q.hand.length === 1, '小乔hp=' + p.hp + '(应3)，甲hp=' + q.hp + '(应3)，甲摸牌=' + q.hand.length + '(应1)');
+    await g.damage({ source: src, target: p, amount: 2 });
+    t('T36', '天香新版：防止伤害+选项1（1点伤害并摸X）',
+      p.hp === 3 && p.hand.length === 1 && q.hp === 3 && q.hand.length === 2 && effectAskSeat === 0 && g._damages.length === 2,
+      '小乔hp=' + p.hp + '(应3=伤害被防止)，甲hp=' + q.hp + '(应3：只受来源1点而非原伤害2)，甲摸牌=' + q.hand.length +
+      '(应2=已损体力5-3)，二选一询问给小乔=' + (effectAskSeat === 0) + '，damage次数=' + g._damages.length + '(应2=原伤害+选项1)');
+  }
+  // K2-a 天香选项1：X 为该目标「受到1点伤害后」的已损体力，且至多为 5
+  {
+    const g = game([{ name: '小乔', skills: ['tianxiang', 'hongyan'], hp: 3, maxHp: 3 }, { name: '甲', skills: [] }, { name: '乙', skills: [] }]);
+    const p = g.players[0], q = g.players[1], src = g.players[2];
+    p.hand = [C('tao', 'heart', 3)];
+    q.hp = 2; q.maxHp = 9; // 受1点后已损 8，应封顶 5
+    g.deck = Array.from({ length: 8 }, (_, i) => C('shan', 'heart', i + 2));
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /天香/.test(req.reason || '')) {
+        if (req.options && req.options.some((o) => String(o.id) === '1')) return '1';
+        return 'yes';
+      }
+      if (req.type === 'chooseCards' && /天香/.test(req.reason || '')) return [req.cards[0].id];
+      if (req.type === 'chooseTargets' && /天香/.test(req.reason || '')) return [1];
+      return null;
+    };
+    await g.damage({ source: src, target: p, amount: 1 });
+    t('K2-a', '天香选项1：X=目标已损体力且至多5',
+      p.hp === 3 && q.hp === 1 && q.hand.length === 5,
+      '小乔hp=' + p.hp + '(应3)，甲hp=' + q.hp + '(应1)，甲摸牌=' + q.hand.length + '(应5=9-1后已损8 封顶5)');
+  }
+  // K2-b 天香选项2：目标失去 1 点体力（不是受到伤害）并获得小乔弃置的那张牌
+  {
+    const g = game([{ name: '小乔', skills: ['tianxiang', 'hongyan'], hp: 3, maxHp: 3 }, { name: '甲', skills: [] }, { name: '乙', skills: [] }]);
+    const p = g.players[0], q = g.players[1], src = g.players[2];
+    const heart = C('tao', 'heart', 3);
+    p.hand = [heart];
+    q.hp = 3; q.maxHp = 4;
+    g.deck = [C('sha', 'spade', 7), C('sha', 'club', 8)];
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /天香/.test(req.reason || '')) {
+        if (req.options && req.options.some((o) => String(o.id) === '2')) return '2';
+        return 'yes';
+      }
+      if (req.type === 'chooseCards' && /天香/.test(req.reason || '')) return [req.cards[0].id];
+      if (req.type === 'chooseTargets' && /天香/.test(req.reason || '')) return [1];
+      return null;
+    };
+    await g.damage({ source: src, target: p, amount: 2 });
+    const gained = q.hand.some((c) => c.id === heart.id);
+    t('K2-b', '天香选项2：目标失去1体力并获得弃置的牌',
+      p.hp === 3 && q.hp === 2 && gained && q.hand.length === 1 && !g.discardPile.some((c) => c.id === heart.id) && g._damages.length === 1,
+      '小乔hp=' + p.hp + '(应3=伤害被防止)，甲hp=' + q.hp + '(应2=失去1体力)，甲获得弃置牌=' + gained +
+      '，甲手牌=' + q.hand.map((c) => c.name).join(',') + '，弃牌堆仍有弃牌=' + g.discardPile.some((c) => c.id === heart.id) +
+      '，damage次数=' + g._damages.length + '(应1=只有被防止的原伤害，选项2不是伤害)');
   }
   // T37 方天画戟
   {
@@ -1313,6 +1380,151 @@ function lastRescueSave(g) {
     const act = acts.find((a) => a.skill === 'jixi');
     t('T89', '凿险觉醒授予急袭', gained && p.maxHp === 3 && !!act,
       '获得急袭=' + gained + '，maxHp=' + p.maxHp + '（应3），出牌阶段急袭动作=' + !!act);
+  }
+
+  // ================= 复核13 G1：体力上限减少统一入口 Game.loseMaxHp =================
+  // 修前 Game.prototype.loseMaxHp 不存在：spy 安装失败、calls=0，用例记 FAIL 而不是让脚本崩掉。
+  // 用真实技能入口（skillPhaseStart/skillEndPhase/damage）触发，不直接改 hp/maxHp；只 spy 新入口是否被走到。
+  function spyLoseMaxHp(g) {
+    const proto = SGS.Game.prototype.loseMaxHp;
+    const out = { installed: typeof proto === 'function', calls: [] };
+    if (!out.installed) return out;
+    g.loseMaxHp = async function (p, n, source) {
+      const before = { hp: p.hp, maxHp: p.maxHp };
+      const ret = await proto.call(this, p, n, source);
+      out.calls.push({ seat: p.seat, n, source: typeof source === 'string' ? source : (source && source.name) || null, before, hp: p.hp, maxHp: p.maxHp, alive: p.alive, ret });
+      return ret;
+    };
+    return out;
+  }
+  const g1Detail = (spy, p) => 'loseMaxHp入口=' + spy.installed + '，调用次数=' + spy.calls.length +
+    (spy.calls.length ? '（n=' + spy.calls[0].n + '，source=' + spy.calls[0].source + '，' + spy.calls[0].before.hp + '/' + spy.calls[0].before.maxHp + '→' + spy.calls[0].hp + '/' + spy.calls[0].maxHp + '）' : '') +
+    '，最终 hp/maxHp=' + p.hp + '/' + p.maxHp + '，alive=' + p.alive;
+
+  // G1a 牵心（徐庶，觉醒技）：造成伤害后若已受伤 → 减 1 点体力上限。牵心必须先受伤才能触发，
+  // 故用 3/4 构造：减上限后 3/3（hp=maxHp；修前也是 3/3，靠「走统一入口」断言区分）。
+  {
+    const g = game([{ name: '徐庶', skills: ['qianxin'], hp: 3, maxHp: 4 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    const spy = spyLoseMaxHp(g);
+    g.handler = async (pl, req) => (/潜心/.test(req.reason || '') ? 'yes' : null);
+    await g.damage({ source: p, target: q, amount: 1, card: C('sha', 'spade', 2) });
+    t('G1-qianxin', '牵心减上限后 hp=maxHp（真实伤害入口，走 loseMaxHp）',
+      spy.installed && spy.calls.length === 1 && spy.calls[0].n === 1 && p.maxHp === 3 && p.hp === 3 && p.alive,
+      g1Detail(spy, p) + '（应 3/3、调用 1 次）');
+  }
+
+  // G1b 勤学（界吕蒙，觉醒技）：手牌数≥体力+2 → 减 1 点体力上限。满血 3/3、5 手牌，
+  // 觉醒选「摸两张牌」（不选回复，避免 recover 顺手把 hp 压回上限而掩盖问题）。
+  {
+    const g = game([{ name: '吕蒙', skills: ['keji', 'j_qinxue'], hp: 3, maxHp: 3 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0];
+    p.hand = [C('sha', 'spade', 1), C('shan', 'heart', 2), C('tao', 'heart', 3), C('sha', 'club', 4), C('shan', 'diamond', 5)];
+    const spy = spyLoseMaxHp(g);
+    g.handler = async (pl, req) => {
+      if (req.type !== 'chooseOption') return null;
+      if (/勤学/.test(req.reason || '') && /回复 1 点体力，或摸两张牌/.test(req.reason || '')) return 'draw';
+      if (/勤学/.test(req.reason || '')) return 'yes';
+      return null;
+    };
+    await g.skillPhaseStart(p);
+    t('G1-qinxue', '勤学满血减上限后 hp=maxHp（走 loseMaxHp）',
+      spy.installed && spy.calls.length === 1 && spy.calls[0].n === 1 && p.maxHp === 2 && p.hp === 2 && p.alive && p.skills.includes('gongxin'),
+      g1Detail(spy, p) + '（应 2/2、获得攻心）');
+  }
+
+  // G1c 凿险（邓艾，觉醒技）：4/4 满血、「田」满 3 → 准备阶段觉醒，4/4 应变为 3/3。
+  {
+    const g = game([{ name: '邓艾', skills: ['tuntian', 'zaoxian'], hp: 4, maxHp: 4 }, { name: '甲', hp: 4 }, { name: '乙', hp: 4 }]);
+    const p = g.players[0];
+    p.marks.tian = 3;
+    const spy = spyLoseMaxHp(g);
+    g.handler = async () => null;
+    await g.skillPhaseStart(p);
+    t('G1-zaoxian', '邓艾 4/4 田满 3 凿险觉醒后 3/3',
+      spy.installed && spy.calls.length === 1 && spy.calls[0].n === 1 && p.maxHp === 3 && p.hp === 3 && p.alive && p.skills.includes('jixi'),
+      g1Detail(spy, p) + '（应 4/4→3/3、获得急袭）');
+  }
+
+  // G1d 志继（姜维，觉醒技）：无手牌 → 准备阶段减 1 点体力上限。满血 4/4，选「摸两张牌」。
+  {
+    const g = game([{ name: '姜维', skills: ['tiaoxin', 'zhiji'], hp: 4, maxHp: 4 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0];
+    const spy = spyLoseMaxHp(g);
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /志继/.test(req.reason || '')) return /回复 1 点体力/.test(req.reason || '') ? 'draw' : 'yes';
+      return null;
+    };
+    await g.skillPhaseStart(p);
+    t('G1-zhiji', '志继满血减上限后 hp=maxHp（走 loseMaxHp）',
+      spy.installed && spy.calls.length === 1 && spy.calls[0].n === 1 && p.maxHp === 3 && p.hp === 3 && p.alive && p.skills.includes('guanxing'),
+      g1Detail(spy, p) + '（应 4/4→3/3、获得观星）');
+  }
+
+  // G1e 魂姿（孙策，觉醒技）：体力值为 1 时减 1 点体力上限。构造 1/1「满血」：
+  // 上限减到 0 必须按官方规则死亡——修前 Math.max(1, ...) 会留下 1 点上限且不死。
+  {
+    const g = game([{ name: '孙策', skills: ['hunzi'], hp: 1, maxHp: 1 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0];
+    const spy = spyLoseMaxHp(g);
+    g.handler = async () => null;
+    await g.skillPhaseStart(p);
+    t('G1-hunzi', '魂姿 1/1 减上限到 0 立即死亡（hp=maxHp=0）',
+      spy.installed && spy.calls.length === 1 && spy.calls[0].n === 1 && p.maxHp === 0 && p.hp === 0 && !p.alive,
+      g1Detail(spy, p) + '（应 0/0 且 alive=false）');
+  }
+
+  // G1f 崩坏（董卓，结束阶段）：hp 高于全场最低 → 选择减 1 点体力上限。满血 4/4，
+  // 其他角色 3/3，减上限后应 3/3（修前 maxHp=3 但 hp 仍是 4，hp>maxHp）。
+  {
+    const g = game([{ name: '董卓', skills: ['bengqiang'], hp: 4, maxHp: 4 }, { name: '甲', hp: 3 }, { name: '乙', hp: 3 }]);
+    const p = g.players[0];
+    const spy = spyLoseMaxHp(g);
+    g.handler = async (pl, req) => (req.type === 'chooseOption' && /崩坏/.test(req.reason || '') ? 'yes' : null);
+    await g.skillEndPhase(p);
+    t('G1-bengqiang', '崩坏满血减上限后 hp=maxHp（走 loseMaxHp）',
+      spy.installed && spy.calls.length === 1 && spy.calls[0].n === 1 && p.maxHp === 3 && p.hp === 3 && p.alive,
+      g1Detail(spy, p) + '（应 4/4→3/3）');
+  }
+
+  // G1g 统一入口本身：1/1 减 1 点上限 → 上限 0、hp 0、立即阵亡；不得保留 1 点上限。
+  {
+    const g = game([{ name: '甲', hp: 1, maxHp: 1 }, { name: '乙', hp: 4 }]);
+    const p = g.players[0];
+    let ok = false, detail = 'Game.loseMaxHp 不存在（修前）';
+    if (typeof g.loseMaxHp === 'function') {
+      const ret = await g.loseMaxHp(p, 1, '测试');
+      ok = ret === 1 && p.maxHp === 0 && p.hp === 0 && !p.alive;
+      detail = '返回值=' + ret + '，hp/maxHp=' + p.hp + '/' + p.maxHp + '，alive=' + p.alive + '（应 0/0、false）';
+    }
+    t('G1-zero', 'loseMaxHp 上限减到 0 立即死亡', ok, detail);
+  }
+
+  // ================= 复核13 K9：新生不再限制 4 张化身牌 =================
+  // 左慈初始 2 张化身牌，连续受 6 点伤害（6 次 1 点真实伤害入口），每次逐点询问「新生」，
+  // 修前第 5 次起被 h.options.length >= 4 截断，只到 4 张；修后 2+6=8 张，且仍可逐次放弃。
+  {
+    const g = game([{ name: '左慈', skills: ['huashen', 'xinsheng'], hp: 8, maxHp: 8 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], src = g.players[1];
+    g.initHuashen(p);
+    const init = p.marks.huashen.options.length;
+    let asks = 0, declineMode = false;
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /新生/.test(req.reason || '')) {
+        asks++;
+        return declineMode ? 'no' : 'yes';
+      }
+      return null;
+    };
+    for (let i = 0; i < 6; i++) await g.damage({ source: src, target: p, amount: 1, card: C('sha', 'spade', 3), nature: 'normal' });
+    const after6 = p.marks.huashen.options.length;
+    declineMode = true;
+    await g.damage({ source: src, target: p, amount: 1, card: C('sha', 'spade', 4), nature: 'normal' });
+    const afterDecline = p.marks.huashen.options.length;
+    t('K9-xinsheng', '新生连续受 6 点伤害得 6 张化身牌（去掉 4 张上限，可逐次放弃）',
+      init === 2 && after6 === init + 6 && afterDecline === after6 && asks === 7,
+      '初始=' + init + '，6 点伤害后=' + after6 + '（应 ' + (init + 6) + '），放弃 1 次后=' + afterDecline +
+      '，新生询问次数=' + asks + '（应 7=6 次发动+1 次放弃）');
   }
 
   // T90 斗地主：叫地主后抢地主每次 ×2，地主 +2 体力/起手 6 张
