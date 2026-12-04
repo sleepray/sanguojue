@@ -1,0 +1,1135 @@
+{
+ "round": "复核13",
+ "branch": "fix/1.1.0-finish1",
+ "base": "4aff789",
+ "head": "2665dba",
+ "head_note": "head 写报告 commit 的父提交（2665dba build(apk): package 1.1.0）；报告 commit 自身哈希无法写入自身，最终远端 HEAD 由 git rev-parse --short origin/fix/1.1.0-finish1 查。",
+ "pushed": {
+  "remote_head": null,
+  "ahead_after_push": 0,
+  "force": false
+ },
+ "items": [
+  {
+   "id": "G1",
+   "title": "减体力上限统一入口",
+   "status": "done",
+   "commits": [
+    "4ab50b1"
+   ],
+   "files": [
+    "js/game.js",
+    "js/skills.js",
+    "tools/audit_rules.js"
+   ],
+   "deviations": [
+    "上限减到 0 按官方立即死亡，不再走濒死求桃"
+   ],
+   "md_section": "三、G1 减体力上限统一入口"
+  },
+  {
+   "id": "G2",
+   "title": "792 五谷托盘避开顶排座位",
+   "status": "done",
+   "commits": [
+    "51f005c",
+    "0d4602e"
+   ],
+   "files": [
+    "js/ui.js",
+    "css/style.css",
+    "tools/layout_check.js"
+   ],
+   "deviations": [
+    "720×619 下半场侧座身份珠与托盘左沿仍有 93.8px² 交叠（任务口径只含顶排+玩家区）",
+    "1600×900 无懈 reveal 落在托盘下方并压玩家区，未改 placeRevealForWugu()"
+   ],
+   "md_section": "四、G2 792 五谷托盘避让"
+  },
+  {
+   "id": "G3",
+   "title": "斗地主叫地主动画空闲断言",
+   "status": "done",
+   "commits": [
+    "51f005c",
+    "a4a3c63"
+   ],
+   "files": [
+    "js/ui.js",
+    "tools/qa_e2e.js"
+   ],
+   "deviations": [],
+   "md_section": "五、G3 斗地主叫地主动画空闲断言"
+  },
+  {
+   "id": "K1",
+   "title": "断粮改官方版",
+   "status": "done",
+   "commits": [
+    "f96c29d",
+    "4ab50b1"
+   ],
+   "files": [
+    "js/cards.js",
+    "js/skilldesc.js",
+    "js/data.js",
+    "tools/audit_legacy_b.js",
+    "tools/audit_rules.js"
+   ],
+   "deviations": [
+    "js/ai.js 未改：AI 目标候选走 legalTargetsFor，没有写死距离 2"
+   ],
+   "md_section": "六、K1～K9 规则口径"
+  },
+  {
+   "id": "K2",
+   "title": "天香按 3.7.4 标准小乔新版",
+   "status": "done",
+   "commits": [
+    "4ab50b1",
+    "f96c29d"
+   ],
+   "files": [
+    "js/game.js",
+    "js/skilldesc.js",
+    "tools/audit_rules.js",
+    "tools/audit_legacy_b.js"
+   ],
+   "deviations": [
+    "X 取目标已损体力，代码封顶 5（按 3.7.4 原文）"
+   ],
+   "md_section": "六、K1～K9 规则口径"
+  },
+  {
+   "id": "K3",
+   "title": "铁索维持现状",
+   "status": "done",
+   "commits": [
+    "0d4602e"
+   ],
+   "files": [
+    "docs/1.1.0-规则遗留清单.md"
+   ],
+   "deviations": [
+    "用户已定口径：使用者选目标后自动翻转"
+   ],
+   "md_section": "六、K1～K9 规则口径"
+  },
+  {
+   "id": "K4",
+   "title": "无懈文案改 OL",
+   "status": "done",
+   "commits": [
+    "f96c29d"
+   ],
+   "files": [
+    "js/data.js",
+    "tools/verify_data.js"
+   ],
+   "deviations": [
+    "行为仍按目标抵消，未改结算"
+   ],
+   "md_section": "六、K1～K9 规则口径"
+  },
+  {
+   "id": "K5",
+   "title": "博图不收录",
+   "status": "done",
+   "commits": [
+    "0d4602e"
+   ],
+   "files": [
+    "docs/1.1.0-规则遗留清单.md"
+   ],
+   "deviations": [
+    "用户已定口径"
+   ],
+   "md_section": "六、K1～K9 规则口径"
+  },
+  {
+   "id": "K6",
+   "title": "四个界将不做",
+   "status": "done",
+   "commits": [
+    "0d4602e"
+   ],
+   "files": [
+    "docs/1.1.0-规则遗留清单.md"
+   ],
+   "deviations": [
+    "用户已定口径"
+   ],
+   "md_section": "六、K1～K9 规则口径"
+  },
+  {
+   "id": "K7",
+   "title": "六坐骑取 3.7.4 原文",
+   "status": "done",
+   "commits": [
+    "f96c29d"
+   ],
+   "files": [
+    "js/data.js",
+    "tools/verify_data.js"
+   ],
+   "deviations": [],
+   "md_section": "六、K1～K9 规则口径"
+  },
+  {
+   "id": "K8",
+   "title": "寒冰剑维持项目口径",
+   "status": "done",
+   "commits": [
+    "0d4602e"
+   ],
+   "files": [
+    "docs/1.1.0-规则遗留清单.md"
+   ],
+   "deviations": [
+    "用户已定口径：手牌+装备区，不含判定区"
+   ],
+   "md_section": "六、K1～K9 规则口径"
+  },
+  {
+   "id": "K9",
+   "title": "新生去掉 4 张上限",
+   "status": "done",
+   "commits": [
+    "4ab50b1",
+    "51f005c"
+   ],
+   "files": [
+    "js/skills.js",
+    "js/ui.js",
+    "tools/audit_rules.js"
+   ],
+   "deviations": [],
+   "md_section": "六、K1～K9 规则口径"
+  },
+  {
+   "id": "E5",
+   "title": "截图 expect 返工",
+   "status": "done",
+   "commits": [
+    "a4a3c63"
+   ],
+   "files": [
+    "tools/qa_e2e.js",
+    "tools/gen_expect.py"
+   ],
+   "deviations": [
+    "任务书写点名 13 张，逐条清点为 15 张，已按 15 张生成对照"
+   ],
+   "md_section": "七、E5 截图 expect 返工"
+  },
+  {
+   "id": "P1",
+   "title": "F2 997 N>0 证据",
+   "status": "done",
+   "commits": [
+    "a4a3c63"
+   ],
+   "files": [
+    "out/tmp/r13_e/f2_997_more.png",
+    "out/tmp/r13_e/f2_997_all.png"
+   ],
+   "deviations": [],
+   "md_section": "八、P 补证据"
+  },
+  {
+   "id": "P2",
+   "title": "MODE-05 刷新前后证据",
+   "status": "done",
+   "commits": [
+    "a4a3c63"
+   ],
+   "files": [
+    "out/tmp/r13_e/mode05_before.png",
+    "out/tmp/r13_e/mode05_after.png"
+   ],
+   "deviations": [],
+   "md_section": "八、P 补证据"
+  },
+  {
+   "id": "P3",
+   "title": "F2 偏差写入 review",
+   "status": "done",
+   "commits": [],
+   "files": [
+    "docs/1.1.0-复核13报告.review.json"
+   ],
+   "deviations": [
+    "复核12 APK 截图按默认五包 11 张口径，已写入 deviations"
+   ],
+   "md_section": "八、P 补证据"
+  },
+  {
+   "id": "R1",
+   "title": "versionCode 28/versionName 1.1.0",
+   "status": "done",
+   "commits": [
+    "1e1056b",
+    "2665dba"
+   ],
+   "files": [
+    "sgs-offline-apk/app/build.gradle.kts",
+    "sgs-offline-apk/artifacts/sgs-offline-1.1.0-v28.apk"
+   ],
+   "deviations": [
+    "项目无版本号显示，主菜单截图+ aapt 证明"
+   ],
+   "md_section": "九、R 发版准备"
+  },
+  {
+   "id": "R2",
+   "title": "1.1.0 发版说明",
+   "status": "done",
+   "commits": [],
+   "files": [
+    "docs/1.1.0-发版说明.md"
+   ],
+   "deviations": [
+    "与复核13报告同一 commit"
+   ],
+   "md_section": "九、R 发版准备"
+  },
+  {
+   "id": "R3",
+   "title": "项目现状 1.1.0",
+   "status": "done",
+   "commits": [],
+   "files": [
+    "docs/项目现状.md"
+   ],
+   "deviations": [
+    "与复核13报告同一 commit"
+   ],
+   "md_section": "九、R 发版准备"
+  }
+ ],
+ "tests": [
+  {
+   "name": "audit_rules",
+   "cmd": "node tools/audit_rules.js",
+   "pass": 375,
+   "fail": 0,
+   "control_group": null,
+   "note": "SUMMARY pass=375 fail=0 skip=0 total=375"
+  },
+  {
+   "name": "audit_dual",
+   "cmd": "node tools/audit_dual.js",
+   "pass": 84,
+   "fail": 0,
+   "control_group": "D5e 去混回 24/24 FAIL",
+   "note": "SUMMARY pass=84 fail=0"
+  },
+  {
+   "name": "audit_timing",
+   "cmd": "node tools/audit_timing.js",
+   "pass": 40,
+   "fail": 0,
+   "control_group": null,
+   "note": "SUMMARY pass=40 fail=0"
+  },
+  {
+   "name": "verify_data",
+   "cmd": "node tools/verify_data.js",
+   "pass": 30,
+   "fail": 0,
+   "control_group": null,
+   "note": "ALL PASS（30 条）"
+  },
+  {
+   "name": "audit_legacy_a",
+   "cmd": "node tools/audit_legacy_a.js",
+   "pass": 24,
+   "fail": 0,
+   "control_group": null,
+   "note": "cases=24 pass=24 fail=0 asserts=42"
+  },
+  {
+   "name": "audit_legacy_b",
+   "cmd": "node tools/audit_legacy_b.js",
+   "pass": 46,
+   "fail": 0,
+   "control_group": null,
+   "note": "cases=46 pass=46 blocked=2 asserts=122"
+  },
+  {
+   "name": "audit_fallback",
+   "cmd": "node tools/audit_fallback.js --games=300",
+   "pass": 2400,
+   "fail": 0,
+   "control_group": "苦肉/制衡注入无 case 别名被报出；对照=PASS",
+   "note": "自然兜底=0 动态 id=0 静态缺失=0 fallback_skills=0"
+  },
+  {
+   "name": "qa_e2e_run_152522",
+   "cmd": "caffeinate -i node tools/qa_e2e.js",
+   "pass": 76,
+   "fail": 0,
+   "control_group": null,
+   "note": "out/qa_e2e_20261204T152522.log；76/76"
+  },
+  {
+   "name": "qa_e2e_run_173026",
+   "cmd": "caffeinate -i node tools/qa_e2e.js",
+   "pass": 76,
+   "fail": 0,
+   "control_group": null,
+   "note": "out/qa_e2e_20261204T173026.log；76/76（最终 expect 来源）"
+  },
+  {
+   "name": "layout_9vp",
+   "cmd": "for vp in 792x323 915x412 997x448 1067x480 1280x576 1600x720 720x619 1280x800 1376x1032; do node tools/layout_check.js --viewport=$vp --no-shot; done",
+   "pass": 9,
+   "fail": 0,
+   "control_group": null,
+   "note": "P0=0；P1=37（复核12 基线 37；新增 0/消失 0）"
+  },
+  {
+   "name": "g1_maxhp",
+   "cmd": "node tools/audit_rules.js",
+   "pass": 375,
+   "fail": 0,
+   "control_group": "修前 pass=363 fail=8；FAILED G1-* / K9-xinsheng",
+   "note": "修后 375/0；G1-zaoxian 4/4→3/3"
+  },
+  {
+   "name": "g2_wugu_tray",
+   "cmd": "node tools/layout_check.js --scene=wugu_tray --no-shot（9 视口×3 态）",
+   "pass": 27,
+   "fail": 0,
+   "control_group": "--g2-control 792 报 27 条 P1；--g2-control=top 报 21 条",
+   "note": "27/27 态 P0=0/P1=0；792 scale=0.732"
+  },
+  {
+   "name": "g3_ddz_idle",
+   "cmd": "QA_ONLY=T44 node tools/qa_e2e.js",
+   "pass": 1,
+   "fail": 0,
+   "control_group": "注入 #fx-layer .fx-ring/.fx-float is-ddz-call 后 T44 被拦下",
+   "note": "正常 T44 空闲帧通过；qa_ddz_table 重拍"
+  },
+  {
+   "name": "k1_duanliang",
+   "cmd": "node tools/audit_legacy_b.js",
+   "pass": 46,
+   "fail": 0,
+   "control_group": "修前 45/46（B01 远处两例 FAIL）",
+   "note": "距离1可选/远处手牌多可选/远处手牌少不可选"
+  },
+  {
+   "name": "k2_tianxiang",
+   "cmd": "node tools/audit_rules.js",
+   "pass": 375,
+   "fail": 0,
+   "control_group": "修前 T36/K2-a/K2-b 3 FAIL",
+   "note": "3.7.4 标准小乔 a=382 新版；二选一"
+  },
+  {
+   "name": "e5_expect",
+   "cmd": "python3 tools/gen_expect.py out/qa_e2e_20261204T170651.log --out out/qa_e2e_expect.json",
+   "pass": 71,
+   "fail": 0,
+   "control_group": "QA_E5_LEAK_BG 3 错；QA_E5_LEAK_OVERLAY 2 错；QA_E5_TURN_SHIFT qa FAIL",
+   "note": "71 图/71 sidecar；禁用词 0；unknown=0"
+  },
+  {
+   "name": "p1_f2_997",
+   "cmd": "QA_ONLY=T67 QA_DEEP_COUNTDOWN=0 node tools/qa_e2e.js",
+   "pass": 2,
+   "fail": 0,
+   "control_group": null,
+   "note": "N=2；MD5 b3b6c084…/5411a580… 不同"
+  },
+  {
+   "name": "p2_mode05",
+   "cmd": "QA_ONLY=T68 QA_DEEP_COUNTDOWN=0 node tools/qa_e2e.js",
+   "pass": 2,
+   "fail": 0,
+   "control_group": null,
+   "note": "2v2/标准+风/困难/标准108 刷新前后保持；MD5 2e3264…/b4ed07…"
+  },
+  {
+   "name": "apk_assets",
+   "cmd": "for f in index.html js/*.js css/*.css; do unzip -p .../sgs-offline-1.1.0-v28.apk assets/$f | md5 -q; md5 -q $f; done",
+   "pass": 19,
+   "fail": 0,
+   "control_group": null,
+   "note": "19/19；versionCode 28/versionName 1.1.0"
+  },
+  {
+   "name": "balance_8p_ddz",
+   "cmd": "node tools/simulate.js 8p 1000; node tools/simulate.js ddz 1000",
+   "pass": 2000,
+   "fail": 0,
+   "control_group": null,
+   "note": "8p 350/554/96；ddz 228/772；徐晃 139 局 44/95"
+  }
+ ],
+ "screenshots": [
+  {
+   "path": "out/qa_menu.png",
+   "item": "E5",
+   "expect": "1600×900 主菜单；模式「五人身份局 5 人」；武将包「标准、风、火、林、山」；牌堆「标准 · 108 张」；提示「已选 5 个武将包 · 57 名武将 · 5 人局每人 5 张候选（其他角色） · 牌堆 标准 108 张 · 节奏 …」；开始按钮「五人身份局 · 5 包 · 108 张」；读取存档「暂无存档」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_menu_team_modes.png",
+   "item": "E5",
+   "expect": "1600×900 主菜单团队模式（2v2/3v3）切换态；模式「3v3 6 人」；牌堆「标准 · 108 张」；提示「独立将池（不受武将包影响） · 6 人 3v3每人 3 张候选 · 牌堆 标准 108 张 · 节奏 标准 · AI …」；开始按钮「3v3 · 独立将池 · 108 张」；读取存档「暂无存档」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_menu_1v1.png",
+   "item": "E5",
+   "expect": "1600×900 主菜单 1v1 选中态；模式「单挑 1v1」；牌堆「标准 · 108 张」；提示「独立将池（不受武将包影响） · 单挑 · 每人 4 张候选 · 牌堆 军争剪裁 108 张（固定） · 节奏 标准…」；开始按钮「单挑 · 独立将池 · 108 张」；读取存档「暂无存档」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_select_8p.png",
+   "item": "E5",
+   "expect": "1600×900 8p 选将页；标题「选择武将」；身份「反贼」；提示「点击卡片选择 · 长按查看完整描述」；已选「已选：—」；候选 5 张；确定出战不可点",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_select_wait.png",
+   "item": "E5",
+   "expect": "1600×900 非主公等待主公选将的等待态；标题「等待主公选将」；身份「内奸」；提示「主公正在选将，请稍候…」；已选「已选：—」；候选区为空；确定出战不可点",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_mulligan_hand.png",
+   "item": "E5",
+   "expect": "1600×900 手气卡弹窗 4 张手牌；弹窗「请选择」，说明「是否使用手气卡？弃置全部手牌并重摸 4 张（剩余 3 次）」，正文「无中生有 闪 桃 诸葛连弩 使用 保留手牌」，选择后立即生效",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_mulligan_keep.png",
+   "item": "E5",
+   "expect": "1600×900 手气卡“保留手牌”；顶栏「董卓 的出牌阶段 · 思考中…」；操作条「等待行动」（董卓 正在出牌阶段）；你，手牌 4 张",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_table_8p.png",
+   "item": "E5",
+   "expect": "1600×900 8p 牌桌（7 个对手座位）；顶栏「魏延 的出牌阶段 · 思考中…」；操作条「等待行动」（魏延 正在出牌阶段）；对手座位 7 个",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_settings.png",
+   "item": "E5",
+   "expect": "1600×900 设置抽屉；设置抽屉「设置 / × / 背景音乐 35% / 35% / 音效 70% / 70% / 静音 音乐与音效 / 音乐与音效 / 动画效果 关闭后减少动效 / 关闭后减少动效 / 节奏 AI 行动间隔 / AI 行动间隔」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_identity_mark.png",
+   "item": "E5",
+   "expect": "1600×900 身份标记点击循环；顶栏「魏延 的出牌阶段 · 思考中…」；操作条「等待行动」（魏延 正在出牌阶段）；身份珠：反 ×1、? ×5、主 ×1；你（身份「反」）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_ai_arrow.png",
+   "item": "E5",
+   "expect": "1600×900 AI 出牌方向箭头；顶栏「魏延 的出牌阶段 · 思考中…」；操作条「等待行动」（魏延 正在出牌阶段）；目标指示线 7 条",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_surrender_vanished.png",
+   "item": "E5",
+   "expect": "1600×900 AI 回合中投降确认框存活；弹窗「提示」，说明「确定投降？本局将判负。」，按钮「取消、投降」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_surrender_confirm.png",
+   "item": "E5",
+   "expect": "1600×900 投降确认框；弹窗「提示」，说明「确定投降？本局将判负。」，按钮「取消、投降」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_result_8p.png",
+   "item": "E5",
+   "expect": "1600×900 8 人结算页；标题「失败」；文案「你（貂蝉） 投降 · 共 2 回合」；名单「反贼 貂蝉 存活 · 群 · 3/3 忠臣 夏侯渊 存活 · 魏 · 4/4 反贼 吕布 存活 · 群 · 4/4 主公 董卓 存活 · 群 · 8/9 反贼 孙策 存活 · 吴 · 4/4 内奸 邓艾 存活 · 魏 · 4/4 忠臣 典韦 存活 · 魏 · 4/4 反贼 许褚 存活 · 魏 · 4/4」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_table_5p.png",
+   "item": "E5",
+   "expect": "1600×900 五人身份局牌桌；顶栏「董卓 的出牌阶段 · 思考中…」；操作条「等待行动」（董卓 正在出牌阶段）；对手座位 4 个；身份珠：? ×3、主 ×1；你（身份「反」）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_quit_confirm.png",
+   "item": "E5",
+   "expect": "1600×900 对局内退出确认；弹窗「提示」，说明「退出本局将判负，确定返回主菜单？」，按钮「取消、退出」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_select_1v1.png",
+   "item": "E5",
+   "expect": "1600×900 1v1 选将页；标题「选择武将」；提示「点击卡片选择 · 长按查看完整描述」；已选「已选：—」；候选 4 张；确定出战不可点",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_table_1v1.png",
+   "item": "E5",
+   "expect": "1600×900 1v1 牌桌；顶栏「单挑 · 轮到你出牌」；操作条「出牌阶段 · 轮到你行动」（点击手牌选择使用，或点击右侧技能；也可以直接结束出牌），按钮「结束出牌 90s」；对手座位 1 个",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_normal.png",
+   "item": "E5",
+   "expect": "1600×900 倒计时正常态；顶栏「轮到你出牌」；操作条「出牌阶段 · 轮到你行动」（点击手牌选择使用，或点击右侧技能；也可以直接结束出牌），按钮「结束出牌 85s」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_warn.png",
+   "item": "E5",
+   "expect": "1600×900 倒计时 ≤10s 变红；顶栏「轮到你出牌」；操作条「出牌阶段 · 轮到你行动」（点击手牌选择使用，或点击右侧技能；也可以直接结束出牌），按钮「结束出牌 1s」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_discard.png",
+   "item": "E5",
+   "expect": "1600×900 弃牌阶段；顶栏「弃牌阶段：请弃置 3 张手牌」；操作条「弃牌阶段：请弃置 3 张手牌」（已选 3 / 3 · 再次点击取消），按钮「需选择、弃牌 60s」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_response_shan.png",
+   "item": "E5",
+   "expect": "1600×900 响应【闪】；顶栏「请使用一张【闪】」；操作条「请使用一张【闪】」（已选：闪），按钮「不响应 45s、打出」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_target_arrow.png",
+   "item": "E5",
+   "expect": "1600×900 悬停目标座位时点击前的单段直线箭头；顶栏「已选：【杀】」；操作条「【杀】」（目标 0 / 1–1），按钮「取消 89s、确认」；目标指示线 1 条",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_1v1_result.png",
+   "item": "E5",
+   "expect": "1600×900 1v1 结算页；标题「失败」；文案「吕布获胜！ · 共 6 回合 · MVP：黄盖（3 点伤害）」；名单「1 号位 黄盖 阵亡 · 吴 · 0/4 2 号位 吕布 存活 · 群 · 1/4」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_target_arrow_t24b.png",
+   "item": "E5",
+   "expect": "1600×900 独立冻结对局补测的单段直线箭头；顶栏「已选：【兵粮寸断】」；操作条「【兵粮寸断】」（目标 0 / 1–1），按钮「取消、确认」；目标指示线 1 条",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_demo_1v1.png",
+   "item": "E5",
+   "expect": "1600×900 自动演示 1v1；顶栏「你的回合」；操作条「等待行动」（你 正在出牌阶段）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_phase_banner.png",
+   "item": "E5",
+   "expect": "1600×900 阶段横幅；顶栏「你的回合」；操作条「等待行动」（你 正在出牌阶段）；阶段横幅「出牌阶段」（出牌阶段 你的回合）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_skill_banner.png",
+   "item": "E5",
+   "expect": "1600×900 技能横幅；顶栏「董卓 的出牌阶段 · 思考中…」；操作条「等待行动」（董卓 正在出牌阶段）；技能提示「孟获 发动【祸首】」；阶段横幅「出牌阶段」（出牌阶段 董卓）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_table_2v2.png",
+   "item": "E5",
+   "expect": "1600×900 2v2 牌桌；顶栏「黄盖 的出牌阶段 · 思考中…」；操作条「等待行动」（黄盖 正在出牌阶段）；对手座位 3 个",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_continue.png",
+   "item": "E5",
+   "expect": "1600×900 刷新后“继续”按钮；模式「2v2 4 人」；武将包「标准、风、火、林、山」；牌堆「标准 + 军争 · 160 张」；提示「已选 5 个武将包 · 57 名武将 · 4 人 2v2每人 3 张候选 · 牌堆 标准+军争 160 张 · 节奏 快 · …」；开始按钮「2v2 · 5 包 · 160 张」；继续游戏「2v2 · 第 1 回合 · 12-04 17:32」；读取存档「查看全部槽位」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_save_loaded.png",
+   "item": "E5",
+   "expect": "1600×900 读档后的对局；顶栏「黄盖 的出牌阶段 · 思考中…」；操作条「等待行动」（黄盖 正在出牌阶段）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_role_marks.png",
+   "item": "E5",
+   "expect": "1600×900 身份标记随存档恢复；顶栏「董卓 的出牌阶段 · 思考中…」；操作条「等待行动」（董卓 正在出牌阶段）；身份珠：忠 ×1、反 ×1、? ×4、主 ×1；你（身份「反」）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_result_2v2.png",
+   "item": "E5",
+   "expect": "1600×900 2v2 结算页；标题「胜利」；文案「蓝队获胜！ · 共 29 回合 · MVP：卧龙诸葛亮（9 点伤害）」；名单「蓝队 张昭张纮 存活 · 吴 · 2/3 红队 卧龙诸葛亮 阵亡 · 蜀 · 0/3 蓝队 庞德 阵亡 · 魏 · 0/4 红队 姜维 阵亡 · 蜀 · 0/3」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_table_3v3.png",
+   "item": "E5",
+   "expect": "1600×900 3v3 牌桌；顶栏「袁绍 的出牌阶段 · 思考中…」；操作条「等待行动」（袁绍 正在出牌阶段）；对手座位 5 个",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_result_3v3.png",
+   "item": "E5",
+   "expect": "1600×900 3v3 结算页；标题「失败」；文案「红队获胜！ · 共 85 回合 · MVP：袁绍（9 点伤害）」；名单「蓝队 甘宁 阵亡 · 吴 · 0/4 红队 袁绍 存活 · 群 · 1/4 蓝队 许褚 阵亡 · 魏 · 0/4 红队 貂蝉 阵亡 · 群 · 0/3 蓝队 祝融 阵亡 · 群 · 0/4 红队 曹仁 存活 · 魏 · 4/4」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_audio_probe.png",
+   "item": "E5",
+   "expect": "1600×900 音频播放观测；顶栏「你的回合」；操作条「等待行动」（你 正在出牌阶段）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_skill_lines.png",
+   "item": "E5",
+   "expect": "1600×900 技能提示（最多 3 行、无底板）；顶栏「董卓 的准备阶段 · 思考中…」；操作条「等待行动」（董卓 正在准备阶段）；技能提示「夏侯渊 发动【神速】」；技能提示「吕布 发动【无双】」；技能提示「董卓 发动【酒池】」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_equip_strip.png",
+   "item": "E5",
+   "expect": "1600×900 座位 1 四件装备的外挂栏；顶栏「轮到你出牌」；操作条「出牌阶段 · 轮到你行动」（点击手牌选择使用，或点击右侧技能；也可以直接结束出牌），按钮「结束出牌」；夏侯渊外挂装备「青龙偃…」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_equip_strip_792.png",
+   "item": "E5",
+   "expect": "792×323 座位 1 四件装备的外挂栏；顶栏「轮到你出牌」；操作条按钮「结束出牌」；座位 1外挂装备「青龙偃…」",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_liuli_table_pick.png",
+   "item": "E5",
+   "expect": "1600×900 8p 流离选目标（顶部取消/确认，无全屏弹窗）；操作条「流离：选择转移目标」（请在弹出的面板中完成选择）；选择条「流离：选择转移目标」 1 / 1，按钮「暂停、取消、确认 58s」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_tiesuo_chain.png",
+   "item": "E5",
+   "expect": "1600×900 双目标铁索 2 弧 + 1 连线（截图为弧/连线可见时）；顶栏「董卓 的出牌阶段 · 思考中…」；操作条「等待行动」（董卓 正在出牌阶段）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_modal_refresh.png",
+   "item": "E5",
+   "expect": "1600×900 chooseCards 点击后不重播全屏 fadeIn；弹窗「选择牌」，说明「请选择一张牌」，已选 1 / 1，正文「♦ Q 火攻 ♠ 7 杀」，可选牌 · 需要 1 张，按钮「请选择、确认」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_identity_colors.png",
+   "item": "E5",
+   "expect": "1600×900 身份徽记颜色（唯一主公 + 已翻开/标记身份）；顶栏「孙策 的出牌阶段 · 思考中…」；操作条「等待行动」（孙策 正在出牌阶段）；身份珠：忠 ×2、反 ×1、内 ×1、? ×3；你（身份「主」）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_ddz_table.png",
+   "item": "E5",
+   "expect": "1600×900 斗地主 3 人牌桌（公开身份）；顶栏「曹仁 的出牌阶段 · 思考中… · 倍率 ×2」；操作条「等待行动」（曹仁 正在出牌阶段）；对手座位 2 个；身份珠：地主 ×1、农 ×1；你（身份「农」）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_ddz_landlord_win.png",
+   "item": "E5",
+   "expect": "1600×900 斗地主地主胜结算；标题「失败」；文案「地主获胜！ · 倍率 ×2 · 共 1 回合」；名单「农民 周瑜 阵亡 · 吴 · 3/3 地主 曹仁 存活 · 魏 · 6/6 农民 张辽 阵亡 · 魏 · 4/4」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_ddz_farmer_win.png",
+   "item": "E5",
+   "expect": "1600×900 斗地主农民胜结算；标题「胜利」；文案「农民获胜！ · 倍率 ×2 · 共 0 回合」；名单「农民 黄忠 存活 · 蜀 · 4/4 地主 周泰 阵亡 · 吴 · 6/6 农民 赵云 存活 · 蜀 · 4/4」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_hand_fan.png",
+   "item": "E5",
+   "expect": "1600×900 8p 手牌 5 张居中扇形；顶栏「孙策 的出牌阶段 · 思考中…」；操作条「等待行动」（孙策 正在出牌阶段）；你，手牌 5 张",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_judge_card.png",
+   "item": "E5",
+   "expect": "1600×900 判定牌独立帧（判定标签不压牌名）；顶栏「轮到你出牌」；操作条「出牌阶段 · 轮到你行动」（点击手牌选择使用，或点击右侧技能；也可以直接结束出牌），按钮「结束出牌」；判定浮层「八卦阵」（貂蝉 的判定），牌「♥K八卦阵」，红色 · 判定成功，视为使用【闪】",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_wugu_tray.png",
+   "item": "E5",
+   "expect": "1600×900 五谷托盘独立帧（选牌前，3 张待选）；顶栏「轮到你出牌」；操作条「出牌阶段 · 轮到你行动」（点击手牌选择使用，或点击右侧技能；也可以直接结束出牌），按钮「结束出牌」；五谷托盘标题「五谷丰登 · 亮出」，亮出「杀、闪、桃」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_wugu_tray_after.png",
+   "item": "E5",
+   "expect": "1600×900 五谷托盘独立帧（获得后，剩余张数 + 获得提示）；顶栏「轮到你出牌」；操作条「出牌阶段 · 轮到你行动」（点击手牌选择使用，或点击右侧技能；也可以直接结束出牌），按钮「结束出牌」；五谷托盘标题「五谷丰登 · 亮出」，亮出「闪、桃」，夏侯渊 获得 【杀】♠7",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_wuxie_center.png",
+   "item": "E5",
+   "expect": "1600×900 无懈中央牌与五谷托盘共存帧（reveal 不盖托盘标题/牌名）；顶栏「轮到你出牌」；操作条「出牌阶段 · 轮到你行动」（点击手牌选择使用，或点击右侧技能；也可以直接结束出牌），按钮「结束出牌」；五谷托盘标题「五谷丰登 · 亮出」，亮出「杀、闪、桃」；无懈展示牌面「♠7无懈可击」标题「无懈可击」说明「貂蝉：抵消 【五谷丰登】」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_rende_flow.png",
+   "item": "E5",
+   "expect": "1600×900 仁德飞牌独立帧（刘备至目标，飞牌可见）；顶栏「轮到你出牌」；操作条「出牌阶段 · 轮到你行动」（点击手牌选择使用，或点击右侧技能；也可以直接结束出牌），按钮「结束出牌」；浮字「+2 牌 · 仁德」；飞行中的牌 2 张",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_center_card.png",
+   "item": "E5",
+   "expect": "1600×900 中央牌独立帧（无 reveal/五谷/判定）；顶栏「轮到你出牌」；操作条「出牌阶段 · 轮到你行动」（点击手牌选择使用，或点击右侧技能；也可以直接结束出牌），按钮「结束出牌」；中央出牌区「典韦 ♥ 10」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_ring.png",
+   "item": "E5",
+   "expect": "1600×900 出牌读秒帧（主操作按钮内 90s）；顶栏「轮到你出牌」；操作条「出牌阶段 · 轮到你行动」（点击手牌选择使用，或点击右侧技能；也可以直接结束出牌），按钮「结束出牌 90s」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_audio_wuxie.png",
+   "item": "E5",
+   "expect": "1600×900 无懈可击男女声顺序；顶栏「孙策 的出牌阶段 · 思考中…」；操作条「等待行动」（孙策 正在出牌阶段）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_role_death_reveal.png",
+   "item": "E5",
+   "expect": "1600×900 死亡后揭示真实身份；顶栏「孙策 的出牌阶段 · 思考中…」；操作条「等待行动」（孙策 正在出牌阶段）；身份珠：反 ×1、? ×5、主 ×1；你（身份「反」）",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_equip_tooltip.png",
+   "item": "E5",
+   "expect": "1600×900 装备 tooltip 不压手牌；顶栏「董卓 的准备 · 思考中…」；操作条「等待行动」（董卓 正在准备）；浮层「诸葛连弩（武器）：锁定技，你使用【杀】无次数限制。」；你，手牌 4 张",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_3v3_result.png",
+   "item": "E5",
+   "expect": "1600×900 3v3 AI 对局结算；标题「失败」；文案「红队获胜！ · 共 14 回合 · MVP：贾诩（6 点伤害）」；名单「蓝队 许褚 阵亡 · 魏 · 0/4 红队 徐晃 存活 · 魏 · 3/4 蓝队 曹仁 阵亡 · 魏 · 0/4 红队 贾诩 存活 · 群 · 3/3 蓝队 黄盖 阵亡 · 吴 · 0/4 红队 董卓 存活 · 群 · 2/6」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_equip_wusheng_play.png",
+   "item": "E5",
+   "expect": "1600×900 装备格发起【武圣】【杀】选目标；顶栏「已选：【武圣】【杀】」；操作条「【武圣】【杀】」（目标 0 / 1–1），按钮「取消 90s、确认」；你，装备麒麟弓",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_equip_wusheng_resp.png",
+   "item": "E5",
+   "expect": "1600×900 响应【杀】时从装备格打出【武圣】；顶栏「请打出一张【杀】」；操作条「请打出一张【杀】」（已选：麒麟弓（武圣）），按钮「不响应 45s、打出」；你，装备麒麟弓",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_equip_qixi_play.png",
+   "item": "E5",
+   "expect": "1600×900 甘宁从装备格发起【奇袭】；顶栏「已选：【奇袭】【过河拆桥】」；操作条「【奇袭】【过河拆桥】」（目标 0 / 1–1），按钮「取消 90s、确认」；你，装备青龙偃月刀",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_choosecards_equip.png",
+   "item": "E5",
+   "expect": "1600×900 chooseCards 弹窗打开且装备牌（麒麟弓）选中时；弹窗「选择牌」，说明「【离间】：弃置一张牌（手牌或装备区）」，已选 1 / 1，正文「♥ 5 麒麟弓 ♠ 2 寒冰剑 ♦ 6 闪」，可选牌 · 需要 1 张，按钮「请选择、确认」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_tip_zhiheng.png",
+   "item": "E5",
+   "expect": "1600×900 说明浮层（ⓘ/长按）；顶栏「已选：制衡：弃任意张牌摸等量（限一次）」；操作条「制衡：弃任意张牌摸等量（限一次）」（选牌 1 / 1–99），按钮「取消、确认 89s」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_792x323_play.png",
+   "item": "E5",
+   "expect": "792×323 出牌读秒（主操作按钮）；顶栏「轮到你出牌」；操作条按钮「结束出牌 90s」",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_792x323_response.png",
+   "item": "E5",
+   "expect": "792×323 响应读秒（主操作按钮）；顶栏「请打出一张【杀】」；操作条按钮「不响应 45s、打出」",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_792x323_pick.png",
+   "item": "E5",
+   "expect": "792×323 选牌读秒（手牌区角标）；顶栏「请选择一张牌」；操作条按钮「需选择、确认」；手牌区读秒「⏱ 剩余 60s」；你，手牌 6 张",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_792x323_modal.png",
+   "item": "E5",
+   "expect": "792×323 选目标弹窗读秒（浮条取消按钮）；选择条「请选择目标」 0 / 1，按钮「暂停、取消 60s、确认」",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_1280x800_play.png",
+   "item": "E5",
+   "expect": "1280×800 出牌读秒（主操作按钮）；顶栏「轮到你出牌」；操作条「出牌阶段 · 轮到你行动」（点击手牌选择使用，或点击右侧技能；也可以直接结束出牌），按钮「结束出牌 90s」",
+   "viewport": "1280×800",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_1280x800_response.png",
+   "item": "E5",
+   "expect": "1280×800 响应读秒（主操作按钮）；顶栏「请打出一张【杀】」；操作条「请打出一张【杀】」（没有可用的响应牌），按钮「不响应 45s、打出」",
+   "viewport": "1280×800",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_countdown_single_1280x800_pick.png",
+   "item": "E5",
+   "expect": "1280×800 选牌读秒（手牌区角标）；顶栏「请选择一张牌」；操作条「请选择一张牌」（已选 0 / 1 · 点击下方手牌选择），按钮「需选择、确认」；手牌区读秒「⏱ 剩余 60s」；你，手牌 6 张",
+   "viewport": "1280×800",
+   "source": "web"
+  },
+  {
+   "path": "out/qa_dual_detail.png",
+   "item": "E5",
+   "expect": "1600×900 双将详情弹窗打开时（两将技能合并列表）；弹窗「武将详情」，正文「副将 吕布 群 称号 · 武的化身 · 副将 祝融 势力 群 体力 5 / 5（4+4−3=5） 身份 ？ 判定 无 手牌 4 张 无双 锁定技，你使用的【杀】需两张【闪】才能抵消；与你【决斗】的角色每次需打出两张【杀】。 巨象 锁定技，…」，按钮「关闭」",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/r13_ui/g2_wugu_asking_792x323.jpg",
+   "item": "G2",
+   "expect": "792×323 五谷询问无懈：托盘位于顶排座位与玩家区之间，标题「正在询问无懈可击」，与顶排座位/外挂栏/势力珠/身份珠不相交",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/r13_ui/g2_wugu_asking_997x448.jpg",
+   "item": "G2",
+   "expect": "997×448 五谷询问无懈：托盘位于顶排座位与玩家区之间，与顶排座位/外挂栏/珠子不相交",
+   "viewport": "997×448",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/r13_ui/g2_wugu_asking_1600x900.jpg",
+   "item": "G2",
+   "expect": "1600×900 五谷询问无懈：托盘位于顶排座位与玩家区之间，与顶排座位/外挂栏/珠子不相交",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/r13_ui/g3_ddz_call_792x323.jpg",
+   "item": "G3",
+   "expect": "792×323 斗地主叫地主：画面显示「叫地主」横幅与金色光圈，动画进行中",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/r13_ui/k9_huashen_detail_792x323.jpg",
+   "item": "K9",
+   "expect": "792×323 左慈武将详情：化身 8 张全部可查看，列表可滚动",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/r13_ui/k9_huashen_pick_792x323.jpg",
+   "item": "K9",
+   "expect": "792×323 化身选择弹窗：8 张化身牌全部在弹窗内，两列可点",
+   "viewport": "792×323",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/r13_ui/k9_huashen_detail_1600x900.jpg",
+   "item": "K9",
+   "expect": "1600×900 左慈武将详情：化身 8 张一屏完整显示",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/r13_ui/k9_huashen_pick_1600x900.jpg",
+   "item": "K9",
+   "expect": "1600×900 化身选择弹窗：8 张化身牌全部可见",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/r13_e/f2_997_more.png",
+   "item": "P1",
+   "expect": "997×448 主公第一步 11 张候选，提示「↓ 还有 2 张」，确定出战不可点",
+   "viewport": "997×448",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/r13_e/f2_997_all.png",
+   "item": "P1",
+   "expect": "997×448 主公第一步滚到底：11 张全部可见，提示消失",
+   "viewport": "997×448",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/r13_e/mode05_before.png",
+   "item": "P2",
+   "expect": "1600×900 刷新前：2v2、标准+风、困难、标准108",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/tmp/r13_e/mode05_after.png",
+   "item": "P2",
+   "expect": "1600×900 刷新后：2v2、标准+风、困难、标准108 四项保持",
+   "viewport": "1600×900",
+   "source": "web"
+  },
+  {
+   "path": "out/ui/b10b/r13_apk_k1_duanliang.png",
+   "item": "K1",
+   "expect": "997×448 徐晃出牌阶段使用【兵粮寸断】：远处座位 3 甘宁（距离 3、手牌 3）高亮可选，距离 2 手牌 1 的座位 2 不可选",
+   "viewport": "997×448",
+   "source": "apk"
+  },
+  {
+   "path": "out/ui/b10b/r13_apk_k1_duanliang_rects.png",
+   "item": "K1",
+   "expect": "同 K1 断粮帧的断言叠框图",
+   "viewport": "997×448",
+   "source": "apk"
+  },
+  {
+   "path": "out/ui/b10b/r13_apk_g2_wugu.png",
+   "item": "G2",
+   "expect": "997×448 五谷询问无懈：标题「正在询问无懈可击」，提示「典韦即将选牌，正在询问无懈可击」，托盘与顶排 20 个内容矩形不相交",
+   "viewport": "997×448",
+   "source": "apk"
+  },
+  {
+   "path": "out/ui/b10b/r13_apk_g2_wugu_rects.png",
+   "item": "G2",
+   "expect": "同 G2 五谷帧的断言叠框图",
+   "viewport": "997×448",
+   "source": "apk"
+  },
+  {
+   "path": "out/ui/b10b/r13_apk_version_menu.png",
+   "item": "R1",
+   "expect": "997×448 主菜单：项目无版本号显示，APK 版本由 aapt 证明 versionCode 28 / versionName 1.1.0",
+   "viewport": "997×448",
+   "source": "apk"
+  },
+  {
+   "path": "out/ui/b10b/r13_apk_version_menu_rects.png",
+   "item": "R1",
+   "expect": "同主菜单版本帧的断言叠框图",
+   "viewport": "997×448",
+   "source": "apk"
+  }
+ ],
+ "artifacts": [
+  {
+   "path": "sgs-offline-apk/artifacts/sgs-offline-1.1.0-v28.apk",
+   "bytes": 144040425,
+   "md5": "9f649fc15b90f1fa3b0986382eb6f72f",
+   "sha256": "ba0c53894a31af2dd42fefed0b2147bf9853f56bd2bf261448694ff6f7bcba5d"
+  },
+  {
+   "path": "sgs-offline/docs/1.1.0-规则遗留清单.md",
+   "bytes": 67896,
+   "md5": "0ebdc1a47aefb92b75400736441952a6",
+   "sha256": "2ca90fe7e7085e89e7442ec23dfe4bc25dfdaadab377b35e970e5e1b5ada8f51"
+  }
+ ],
+ "apk": {
+  "version_code": 28,
+  "version_name": "1.1.0",
+  "bytes": 144040425,
+  "md5": "9f649fc15b90f1fa3b0986382eb6f72f",
+  "sha256": "ba0c53894a31af2dd42fefed0b2147bf9853f56bd2bf261448694ff6f7bcba5d",
+  "path": "sgs-offline-apk/artifacts/sgs-offline-1.1.0-v28.apk"
+ },
+ "emulator_closed": true,
+ "legacy_summary": {
+  "total": 84,
+  "aligned": 75,
+  "simplified": 9,
+  "bug": 0,
+  "high_impact": 4
+ },
+ "fallback_skills": [],
+ "unfinished": [
+  "9 项仍简化：L-L11、MODE-01/02/03/04、B-C08、B-B23、B-B24、B-C22；均按用户口径保留或暂缓。",
+  "G2 已知边界：720×619 下半场侧座身份珠与托盘左沿 93.8px² 交叠；1600×900 无懈 reveal 落在托盘下方并压玩家区（未改 placeRevealForWugu）。",
+  "APK 无关于页/版本号显示，版本用 aapt 与安装包 dumpsys 证明；主菜单截图已说明。",
+  "本轮不合并 main、不打 tag、不建 Release。"
+ ],
+ "need_user_decision": []
+}
