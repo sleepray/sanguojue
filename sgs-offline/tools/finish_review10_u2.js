@@ -106,7 +106,7 @@ function fileInfo(rel) {
       console.log('[1/4] 9 视口 × 3 场景正常断言 …');
       const r = runLayout(['--scene=flip', '--no-shot']);
       const rows = collectContrast(r.out);
-      result.normalNine = { code: r.code, ms: r.ms, contrast: rows, summary: summaryOf(r.out), p1: p1Lines(r.out) };
+      result.normalNine = { code: r.code, ms: r.ms, contrast: rows, summary: summaryOf(r.out), p1: p1Lines(r.out), states: lines(r.out, 'FLIP_STATE').map((l) => jsonAfter(l, 'FLIP_STATE')).filter(Boolean) };
       console.log('      9 视口对比度行数=' + rows.length + '  P1=' + result.normalNine.p1.length + '  exit=' + r.code);
       if (r.code !== 0) result.problems.push('9 视口正常断言失败（exit=' + r.code + '）：' + result.normalNine.p1.slice(0, 10).join(' || '));
       const uniq = {};
@@ -116,6 +116,30 @@ function fileInfo(rel) {
       rows.filter((x) => x.p10 < 4.5).forEach((x) => result.problems.push('正常组对比度不足 ' + x.viewport + ' ' + x.state + ' ' + x.role + ' 核心p10=' + x.p10));
       rows.filter((x) => x.corePixels < 8).forEach((x) => result.problems.push('正常组核心字形像素不足 ' + x.viewport + ' ' + x.state + ' ' + x.role + ' corePixels=' + x.corePixels));
     }
+
+    /* 1b) 复核12 E4 对照组：故意把两个座位放成曹仁，flip 重名断言必须报错 */
+    console.log('[1b/4] E4 重名对照组 --e4-control（故意两个曹仁）…');
+    const e4 = runLayout(['--scene=flip', '--viewport=792x323', '--no-shot', '--e4-control']);
+    const e4Dir = path.join(ROOT, 'out', 'tmp', 'r12_e4');
+    fs.mkdirSync(e4Dir, { recursive: true });
+    const e4File = path.join(e4Dir, 'duplicate_control.txt');
+    const e4Lines = e4.out.split(/\r?\n/);
+    const e4Markers = e4Lines.filter((l) => l.indexOf('E4_DUPLICATE_CONTROL') === 0);
+    const e4DupP1 = e4Lines.filter((l) => l.indexOf('P1 ') === 0 && l.indexOf('全场武将名重复') >= 0);
+    const e4Caught = e4Markers.some((l) => l.indexOf('CAUGHT') >= 0) && e4DupP1.length > 0;
+    fs.writeFileSync(e4File, [
+      '# 复核12 E4 对照组：故意放两个曹仁，layout_check flip 重名断言必须报错',
+      '# 命令：node tools/layout_check.js --scene=flip --viewport=792x323 --no-shot --e4-control',
+      '# 时间：' + new Date().toISOString(),
+      '# exit=' + e4.code,
+      '# 结论：' + (e4Caught ? 'CAUGHT（断言生效）' : 'MISSED（断言未生效）'),
+      '',
+      e4.out,
+    ].join('\n'));
+    result.e4 = { code: e4.code, caught: e4Caught, p1: e4DupP1, marker: e4Markers, file: path.relative(ROOT, e4File) };
+    console.log('      E4 对照组 exit=' + e4.code + ' 命中=' + e4Caught + ' 重名P1=' + e4DupP1.length + ' → ' + path.relative(ROOT, e4File));
+    if (!e4Caught) result.problems.push('E4 对照组（故意两个曹仁）没有被重名断言拦下');
+    if (e4.code !== 1) result.problems.push('E4 对照组应 exit=1（重名 P1），实际 ' + e4.code);
 
     /* 2) 4 视口重拍 12 张正常证据图 */
     if (!SKIP_SHOTS) {
@@ -151,7 +175,7 @@ function fileInfo(rel) {
     const ctlRows = collectContrast(ctl.out);
     const ctlP1 = p1Lines(ctl.out);
     const ctlShots = lines(ctl.out, 'FLIP_SHOT');
-    result.control = { code: ctl.code, ms: ctl.ms, contrast: ctlRows, p1: ctlP1, shots: ctlShots, summary: summaryOf(ctl.out) };
+    result.control = { code: ctl.code, ms: ctl.ms, contrast: ctlRows, p1: ctlP1, shots: ctlShots, summary: summaryOf(ctl.out), states: lines(ctl.out, 'FLIP_STATE').map((l) => jsonAfter(l, 'FLIP_STATE')).filter(Boolean) };
     // 复核11 Q4：4 张 4 倍放大图各自的 expect（单将/双将、改前/改后分开写，数字用本次实测 p10）。
     // 注意：--skip-nine 时没有正常组实测，写「未测得」，重拍请跑全量。
     const pickP10 = (rows, state, role) => {
@@ -166,11 +190,25 @@ function fileInfo(rel) {
     const beforeSeat = pickP10(ctlRows, 'seat', 'main');
     const beforeDualMain = pickP10(ctlRows, 'dual', 'main');
     const beforeDualSub = pickP10(ctlRows, 'dual', 'sub');
+    // 复核12 E4：双将夹具改成固定曹仁/马超（全场不重名），expect 用实测到的武将名，不写死。
+    const setupOf = (states, vp, state) => {
+      const row = (states || []).find((x) => x && x.vp === vp && x.state === state);
+      return (row && row.setup) || null;
+    };
+    const dualSetup = setupOf(result.normalNine && result.normalNine.states, '792x323', 'dual') || setupOf(result.control && result.control.states, '792x323', 'dual') || {};
+    const dualMain = dualSetup.general || '曹仁';
+    const dualSub = dualSetup.second || '马超';
+    const dualLabel = dualMain + ' / ' + dualSub;
+    result.fixture = { dualMain: dualMain, dualSub: dualSub, table: dualSetup.table || [] };
     result.expects = {
-      'r10_u2_after_seat_792x323_4x.png': '792 单将翻面名字条 4 倍放大（裁切 200×104）：深色底上亮字「曹仁」清晰可读，实测对比度 ' + p10txt(afterSeat) + ':1（只写单将）',
-      'r10_u2_after_dual_792x323_4x.png': '792 双将翻面名字条 4 倍放大（裁切 272×104）：深色底上「曹仁 / 马超」，主将白字、副将蓝字，实测 ' + p10txt(afterDualMain) + ' / ' + p10txt(afterDualSub) + ':1（只写双将两组）',
-      'r10_u2_before_seat_792x323_4x.png': '对照组 792 单将翻面名字条 4 倍放大：撤掉深色底后浅字压浅底，「曹仁」可读性差，实测 ' + p10txt(beforeSeat) + ':1（只写单将）',
-      'r10_u2_before_dual_792x323_4x.png': '对照组 792 双将翻面名字条 4 倍放大：浅字压浅底，「曹仁 / 马超」可读性差，实测 ' + p10txt(beforeDualMain) + ' / ' + p10txt(beforeDualSub) + ':1（只写双将）',
+      'r10_u2_after_seat_792x323_4x.png': '792 单将翻面名字条 4 倍放大（裁切 200×104）：深色底上亮字「' + ((setupOf(result.normalNine && result.normalNine.states, '792x323', 'seat') || {}).general || '曹仁') + '」清晰可读，实测对比度 ' + p10txt(afterSeat) + ':1（只写单将）',
+      'r10_u2_after_dual_792x323_4x.png': '792 双将翻面名字条 4 倍放大（裁切 272×104）：深色底上「' + dualLabel + '」，主将白字、副将蓝字，实测 ' + p10txt(afterDualMain) + ' / ' + p10txt(afterDualSub) + ':1（只写双将两组）',
+      'r10_u2_before_seat_792x323_4x.png': '对照组 792 单将翻面名字条 4 倍放大：撤掉深色底后浅字压浅底，「' + ((setupOf(result.control && result.control.states, '792x323', 'seat') || {}).general || '曹仁') + '」可读性差，实测 ' + p10txt(beforeSeat) + ':1（只写单将）',
+      'r10_u2_before_dual_792x323_4x.png': '对照组 792 双将翻面名字条 4 倍放大：浅字压浅底，「' + dualLabel + '」可读性差，实测 ' + p10txt(beforeDualMain) + ' / ' + p10txt(beforeDualSub) + ':1（只写双将）',
+      // 复核12 E2：三张 --v5-control 的对照组帧按各自画面写；self 处牌背本身是深色底，不夹带「浅字压浅底」。
+      'r10_u2_control_seat_792x323.jpg': 'U2 对照组 792×323 单将翻面名字条：撤掉深色底后浅字压浅底，「' + ((setupOf(result.control && result.control.states, '792x323', 'seat') || {}).general || '曹仁') + '」可读性差',
+      'r10_u2_control_dual_792x323.jpg': 'U2 对照组 792×323 双将翻面名字条：撤掉深色底后浅字压浅底，「' + dualLabel + '」可读性差',
+      'r10_u2_control_self_792x323.jpg': 'U2 对照组 792×323 自己区翻面名字条：牌背本身是深色底，撤掉深色条后名字仍可读',
     };
 
     const contrastP1 = ctlP1.filter((l) => l.indexOf('翻面名字对比度不足') >= 0);
@@ -227,7 +265,9 @@ function fileInfo(rel) {
         console.log('  ' + (f.exists ? 'OK  ' : 'MISS') + ' ' + f.path + (f.exists ? '  ' + f.bytes + 'B' : ''));
       });
     });
-    console.log('\nSUMMARY', JSON.stringify({ problems: result.problems.length, ok: result.problems.length === 0 }));
+    console.log('\nE4 夹具：双将 = ' + dualLabel + '；全场 = ' + (result.fixture.table || []).map((t) => '座位' + (t.seat + 1) + ' ' + t.main + (t.sub ? '/' + t.sub : '') + '（' + t.kingdom + '）').join('、'));
+    console.log('\nEXPECTS ' + JSON.stringify(result.expects, null, 2));
+    console.log('\nSUMMARY', JSON.stringify({ problems: result.problems.length, ok: result.problems.length === 0, e4_control: result.e4 && result.e4.caught }));
     if (result.problems.length) {
       console.log('\n问题：');
       result.problems.forEach((p) => console.log('  - ' + p));

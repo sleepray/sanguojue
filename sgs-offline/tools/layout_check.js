@@ -582,6 +582,22 @@ function auditMenuMatrix(arg) {
   return out;
 }
 
+/* 复核12 F5：场景隔离。部分场景（skills/skill4）通过 startAnyRealGame 点菜单开双将局，
+   js/main.js 会把 dualModes 写进 localStorage 的 sgs.settings.v1；同一浏览器 profile 下
+   下一个场景 boot 时会读回双将态，导致 dead 场景动作条下移/外挂栏左伸而假报 P1。
+   每个场景前快照设置、场景后恢复，保证场景之间互不影响（只动检测进程的存储，不改业务代码）。 */
+async function snapshotSettings(page) {
+  try { return await page.evaluate(() => localStorage.getItem('sgs.settings.v1')); } catch (e) { return null; }
+}
+async function restoreSettings(page, value) {
+  try {
+    await page.evaluate((v) => {
+      if (v == null) localStorage.removeItem('sgs.settings.v1');
+      else localStorage.setItem('sgs.settings.v1', v);
+    }, value == null ? null : value);
+  } catch (e) { /* 页面已关闭时忽略 */ }
+}
+
 async function main() {
   ensureDirs();
   const whitelist = readWhitelist();
@@ -702,7 +718,8 @@ async function main() {
   /* 复核6 Y2：选将页 9 视口 × 7 状态矩阵。
    *   node tools/layout_check.js --scene=select
    * 状态：1v1/3v3/5p/8p 双将 5 张、身份局主公第一步、主公第二步、禁配态。
-   * 每个状态断言卡片完整可点、底栏单行、「还有 N 张」按实际裁切计数，并各拍 1 张图。 */
+   * 每个状态断言卡片完整可点、底栏单行、「还有 N 张」按复核12 F2 口径计数
+   * （只数当前滚动位置完全看不见、且还在下方/右侧未出现的候选；部分露出/已滚过不算），并各拍 1 张图。 */
   if (A.scene === 'select') {
     const animOff = A.anim === 'off' || A['no-anim'];
     const states = [
@@ -757,11 +774,13 @@ async function main() {
       try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch (e) { /* ignore */ }
       return;
     }
-    const states = [
-      { state: 'seat', label: '单将座位翻面' },
-      { state: 'dual', label: '双将座位翻面' },
-      { state: 'self', label: '自己翻面' },
-    ];
+    const states = A['e4-control']
+      ? [{ state: 'dual', label: '双将座位翻面（E4 重名对照）' }]
+      : [
+        { state: 'seat', label: '单将座位翻面' },
+        { state: 'dual', label: '双将座位翻面' },
+        { state: 'self', label: '自己翻面' },
+      ];
     const vps = A.viewport ? VIEWPORTS.filter(v => v.id === A.viewport || String(v.width) === A.viewport) : VIEWPORTS;
     if (!vps.length) { console.error('FLIP: 未知视口', A.viewport); process.exit(2); }
     const issues = [], rows = [], shots = [];
@@ -771,7 +790,7 @@ async function main() {
       for (let i = 0; i < states.length; i++) {
         const st = states[i];
         const wantShot = shotVps.indexOf(vp.id) >= 0 && (st.state === 'seat' || st.state === 'self' || st.state === 'dual');
-        const one = await runFlipScene(page, vp, st.state, { shot: wantShot, control: i === 0 });
+        const one = await runFlipScene(page, vp, st.state, { shot: wantShot, control: i === 0, e4Control: !!A['e4-control'] });
         one.issues.forEach(([label, msg]) => issues.push({ level: 'P1', type: msg, selector: label, viewport: vp.id, state: st.state, scene: 'flip', measure: '' }));
         const row = {
           viewport: vp.id, state: st.state, mode: A['v5-control'] ? 'control' : 'normal',
@@ -781,10 +800,13 @@ async function main() {
         };
         rows.push(row);
         if (one.shotPath) shots.push(one.shotPath);
-        console.log('FLIP_STATE', JSON.stringify({ vp: vp.id, state: st.state, mode: row.mode, count: one.count, idle: one.idle, shot: one.shotPath, issues: one.issues.length }));
+        console.log('FLIP_STATE', JSON.stringify({ vp: vp.id, state: st.state, mode: row.mode, count: one.count, idle: one.idle, shot: one.shotPath, issues: one.issues.length, setup: one.setup }));
       }
     }
-    const outFile = path.join(LATEST, A['v5-control'] ? 'r10_u2_control_matrix.json' : 'r6_flip_matrix.json');
+    const outFile = A['e4-control']
+      ? path.join(ROOT, 'out', 'tmp', 'r12_e4', 'duplicate_matrix.json')
+      : path.join(LATEST, A['v5-control'] ? 'r10_u2_control_matrix.json' : 'r6_flip_matrix.json');
+    fs.mkdirSync(path.dirname(outFile), { recursive: true });
     fs.writeFileSync(outFile, JSON.stringify({ generated: new Date().toISOString(), mode: A['v5-control'] ? 'control' : 'normal', viewports: vps.map(v => v.id), states, rows, issues, shots }, null, 2));
     const bad = issues.filter(x => x.level === 'P0' || x.level === 'P1');
     console.log('FLIP_SUMMARY', JSON.stringify({ rows: rows.length, shots: shots.length, P0: bad.filter(x => x.level === 'P0').length, P1: bad.filter(x => x.level === 'P1').length }));
@@ -944,6 +966,7 @@ async function main() {
       for (const scene of scenes) {
         if (onlyScene && !onlyScene.includes(scene)) continue;
         let one;
+        const settingsSnap = await snapshotSettings(page);
         try {
           one = await runScene(page, vp, mode, scene, whitelist);
         } catch (e) {
@@ -969,6 +992,7 @@ async function main() {
             one = { issues: [{ level: 'P1', type: '场景执行失败', selector: '', measure: e.message, rect: null }] };
           }
         }
+        await restoreSettings(page, settingsSnap);
         if (one.idle && !one.idle.idle) report.notes.push({ viewport: vp.id, mode, scene, note: 'waitForIdle timeout residue=' + one.idle.residue.join(',') });
         vpres.scenes.push({ mode, scene, count: one.issues.length, p0: one.issues.filter(x => x.level === 'P0').length, p1: one.issues.filter(x => x.level === 'P1').length, p2: one.issues.filter(x => x.level === 'P2').length });
         one.issues.forEach(i => { i.viewport = vp.id; i.mode = mode; i.scene = scene; report.issues.push(i); });
@@ -1231,20 +1255,24 @@ async function runSelectScene(page, vp, animOff, opts) {
       const bk = document.getElementById('btn-select-back').getBoundingClientRect();
       if (bk.width < 88 - 0.5) out.issues.push(['P1', '返回按钮宽度<88', '#btn-select-back', Math.round(bk.width) + 'px']);
     }
-    // 5) 「还有 N 张」提示与滚动状态一致；N 必须等于未完整露出的卡数（W4）
+    // 5) 「还有 N 张」提示与滚动状态一致（复核12 F2/UI-01 新口径）：
+    //    N 只数「当前滚动位置下完全看不见、且还在下方/右侧未出现」的候选；
+    //    部分露出不算、已滚到视口上方/左侧的不算；全部可见或滚到底 → 隐藏。
     const more = document.getElementById('select-more');
     if (more) {
-      const clippedCards = cards.filter((c) => {
+      const want = cards.filter((c) => {
         const b = c.getBoundingClientRect();
-        return !(b.width > 1 && b.height > 1 && b.top >= sr.top - 1 && b.bottom <= sr.bottom + 1 && b.left >= sr.left - 1 && b.right <= sr.right + 1);
+        if (!(b.width > 1 && b.height > 1)) return false;
+        return b.top >= sr.bottom - 1 || b.left >= sr.right - 1;
       }).length;
-      out.more = { hidden: more.hidden, text: more.textContent.trim(), clippedCards: clippedCards, canScroll: canScroll };
+      out.more = { hidden: more.hidden, text: more.textContent.trim(), want: want, clippedCards: want, canScroll: canScroll };
       if (!more.hidden && !canScroll) out.issues.push(['P2', '提示还有N张但不可滚', '#select-more', more.textContent.trim()]);
-      if (canScroll && clippedCards > 0 && more.hidden) out.issues.push(['P2', '可滚动但无「还有N张」提示', '#select-more', 'clipped=' + clippedCards + '/' + cards.length]);
+      if (canScroll && want > 0 && more.hidden) out.issues.push(['P2', '可滚动但无「还有N张」提示', '#select-more', 'want=' + want + '/' + cards.length]);
+      if (want === 0 && !more.hidden) out.issues.push(['P2', '全部候选可见但仍显示「还有N张」', '#select-more', more.textContent.trim()]);
       if (!more.hidden) {
         const nEl = document.getElementById('select-more-n');
         const n = nEl ? Number(nEl.textContent) : NaN;
-        if (n !== clippedCards) out.issues.push(['P2', '还有N张计数不符', '#select-more-n', 'shown=' + (nEl ? nEl.textContent : '?') + ' want=' + clippedCards]);
+        if (n !== want) out.issues.push(['P2', '还有N张计数不符', '#select-more-n', 'shown=' + (nEl ? nEl.textContent : '?') + ' want=' + want]);
       }
     }
     out.banReasons = Array.from(document.querySelectorAll('#general-row .gcard .gc-disabled-reason')).filter((e) => {
@@ -1409,20 +1437,42 @@ async function runFlipScene(page, vp, state, opts) {
     return { issues: [['draft', why]], setup: { ok: false, why: why }, idle: false, count: 0, states: [], control: null, shotPath: '' };
   }
   await sleep(300);
-  const setup = await page.evaluate(async (state) => {
+  /* 复核12 E4：全场武将名（含双将副将）不重复，且势力珠与主将势力一致。
+     目标仍用曹仁【据守】真实翻面；主将固定曹仁、双将副将固定马超（群），
+     这样势力珠必须显示主将的「魏」而不是副将的「群」，能真正验证取势口径。
+     其余座位从固定去重池按座位顺序发放，池内不含曹仁/马超，保证任何视口/场景全家不重名。 */
+  const setup = await page.evaluate(async (state, e4Control) => {
     const s = SGS_UI._state(), g = s.game;
-    const caoren = Object.keys(SGS_DATA.GENERALS).map((k) => SGS_DATA.GENERALS[k]).find((x) => x && x.name === '曹仁');
+    const all = Object.keys(SGS_DATA.GENERALS).map((k) => SGS_DATA.GENERALS[k]).filter((x) => x && x.name);
+    const byName = (n) => all.find((x) => x.name === n) || null;
+    const caoren = byName('曹仁');
     const target = state === 'self' ? g.players[g.humanSeat] : g.players.find((x) => !x.isHuman && x.alive);
     if (!target || !caoren) return { ok: false, why: 'no target/caoren' };
-    // 让目标只保留曹仁，避免其他武将的结束阶段技能干扰；翻面仍由【据守】代码设置。
-    const second = target.secondGeneral;
-    g.players.forEach((q) => { if (q !== target) q.skills = []; });
+    const POOL = ['刘备', '关羽', '张飞', '赵云', '诸葛亮', '黄月英', '曹操', '司马懿', '夏侯惇', '张辽', '许褚', '郭嘉', '甄姬', '孙权', '甘宁', '吕蒙', '黄盖', '周瑜', '大乔', '陆逊', '华佗', '吕布', '貂蝉', '袁绍', '华雄', '张角'];
+    const pool = POOL.map(byName).filter(Boolean);
+    if (!pool.length) return { ok: false, why: 'no fixture pool' };
+    let pi = 0;
+    const next = () => pool[(pi++) % pool.length];
+    g.players.forEach((q) => {
+      if (q === target) return;
+      q.general = next();
+      q.secondGeneral = state === 'dual' ? next() : null;
+      q.kingdom = q.general.kingdom;
+      q.skills = [];
+    });
     target.general = caoren;
-    target.secondGeneral = state === 'dual' ? second : null;
+    target.kingdom = caoren.kingdom;
+    target.secondGeneral = state === 'dual' ? byName('马超') : null;
+    if (state === 'dual' && !target.secondGeneral) return { ok: false, why: 'no machao' };
     target.skills = ['jushou'];
     target.flipped = false;
     target.flags = target.flags || {};
     if (state !== 'dual') { target.maxHp = 4; target.hp = 4; }
+    // E4 对照组：故意把另一个座位的主将也改成曹仁，断言必须报「全场武将名重复」。
+    if (e4Control) {
+      const other = g.players.find((x) => x !== target && x.alive && x.general);
+      if (other) { other.general = caoren; other.kingdom = caoren.kingdom; }
+    }
     const origAsk = g.ask, origOpt = g.askOption;
     g.ask = async () => null;
     g.askOption = async (_p, text) => (/据守/.test(String(text || '')) ? 'yes' : null);
@@ -1430,8 +1480,13 @@ async function runFlipScene(page, vp, state, opts) {
     // 冻结后给一个稳定的顶栏提示，避免截图停在 AI「思考中」；翻面结果不因此改变。
     g.phase = 'play'; g.currentSeat = g.humanSeat;
     SGS_UI.render(g);
-    return { ok: true, seat: target.seat, isHuman: !!target.isHuman, flipped: !!target.flipped, dual: !!target.secondGeneral, general: target.general.name, second: target.secondGeneral && target.secondGeneral.name };
-  }, state);
+    return {
+      ok: true, seat: target.seat, isHuman: !!target.isHuman, flipped: !!target.flipped,
+      dual: !!target.secondGeneral, general: target.general.name, second: target.secondGeneral && target.secondGeneral.name,
+      control: !!e4Control,
+      table: g.players.map((q) => ({ seat: q.seat, main: q.general && q.general.name, sub: q.secondGeneral && q.secondGeneral.name, kingdom: q.kingdom, mainKingdom: q.general && q.general.kingdom })),
+    };
+  }, state, !!A['e4-control']);
   // 等阶段大字退场；翻面状态本身保持。
   await sleep(2600);
   // 翻面由真实【据守】触发，技能横幅/阶段大字退场时间有抖动：等不到空闲就再等一轮，
@@ -1554,8 +1609,57 @@ async function runFlipScene(page, vp, state, opts) {
       states.push(st);
       st.issues.forEach((x) => issues.push([label, x]));
     });
-    return { count: items.length, states, issues };
+
+    /* 复核12 E4：全场武将名（含双将副将）不重复。按人物名合并（「神·关羽」=「关羽」），
+       数据层读 p.general / p.secondGeneral，避免名字条缩写（短横屏只取前两字）造成误判。
+       同时断言每个座位/玩家区的势力珠文字 = 主将势力（双将取主将，不取副将）。 */
+    const normPerson = (name) => String(name || '').replace(/^神[·・]/, '').trim();
+    const seen = {};
+    const names = [];
+    const s2 = window.SGS_UI && SGS_UI._state();
+    const g2 = s2 && s2.game;
+    if (g2 && g2.players) {
+      g2.players.forEach((p) => {
+        const who = '座位' + (p.seat + 1) + (p.isHuman ? '（自己）' : '');
+        [['主将', p.general], ['副将', p.secondGeneral]].forEach(([role, gen]) => {
+          if (!gen) return;
+          const k = normPerson(gen.name);
+          if (!k) return;
+          names.push({ seat: p.seat, role: role, name: gen.name, key: k, who: who, kingdom: gen.kingdom });
+          (seen[k] = seen[k] || []).push(who + role + '「' + gen.name + '」');
+        });
+        if (p.general && p.kingdom !== p.general.kingdom) {
+          issues.push(['kingdom:' + who, '势力珠与武将势力不一致：珠子=' + p.kingdom + '，主将=' + p.general.name + '（' + p.general.kingdom + '）']);
+        }
+      });
+      Object.keys(seen).forEach((k) => {
+        if (seen[k].length > 1) issues.push(['table', '全场武将名重复：' + k + ' ×' + seen[k].length + '（' + seen[k].join('、') + '）']);
+      });
+      // 珠子文字必须等于主将势力（座位用 .seat-kingdom，自己区用 .pf-kingdom）
+      g2.players.forEach((p) => {
+        if (!p || !p.general) return;
+        let bead = null;
+        const root = document.querySelector('#seats .seat[data-seat="' + p.seat + '"]');
+        if (root) bead = root.querySelector('.seat-kingdom');
+        if (p.isHuman) {
+          const mp = document.getElementById('me-portrait');
+          const kd = mp && mp.querySelector('.pf-kingdom');
+          if (kd) bead = kd;
+        }
+        if (!bead) return;
+        const txt = String(bead.textContent || '').trim();
+        if (txt !== p.general.kingdom) issues.push(['kingdom:座位' + (p.seat + 1), '势力珠文字「' + txt + '」与主将势力「' + p.general.kingdom + '」不一致']);
+      });
+    }
+    const dupGroups = Object.keys(seen).filter((k) => seen[k].length > 1).map((k) => ({ key: k, at: seen[k] }));
+    return { count: items.length, states, issues, names: names, duplicates: dupGroups };
   });
+  // 复核12 E4 对照组标记：故意两个曹仁时，必须在这里打出 CAUGHT 且随后以 P1 退出。
+  if (opts.e4Control) {
+    const dups = (audit.duplicates || []);
+    if (dups.length) console.log('E4_DUPLICATE_CONTROL CAUGHT', JSON.stringify(dups));
+    else console.log('E4_DUPLICATE_CONTROL MISSED');
+  }
 
   /* 复核10 U2：翻面名字条字形像素对比度（WCAG 2.x），9 视口都断言。
      取样 = 开帧（文字可见）/ 关帧（color:transparent + text-shadow:none，不改布局）两张截图
@@ -1697,7 +1801,7 @@ async function runFlipScene(page, vp, state, opts) {
       }
     }
   }
-  return { issues: audit.issues, setup, idle: idle.idle, count: audit.count, states: audit.states, control: controlCaught, shotPath };
+  return { issues: audit.issues, setup, idle: idle.idle, count: audit.count, states: audit.states, names: audit.names, duplicates: audit.duplicates, control: controlCaught, shotPath };
 }
 
 /* ---------- 复核10 U3：无懈 reveal 与五谷托盘 / 顶排座位共存 ----------

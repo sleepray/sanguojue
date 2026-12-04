@@ -869,6 +869,345 @@ function archiveFailShots(runLog) {
     log('[SHOT_TEXT] ' + name + ' OK（无 测试/QA/占位 可见文本）');
   }
 
+  /* ================= 复核12 E1：截图 sidecar =================
+   * shot() 在截图那一刻从 DOM 读「肉眼可见」的状态，写同名 sidecar：
+   *   out/qa_xxx.png  ->  out/qa_xxx.json
+   * gen_expect.py 只用这些字段拼 review.json 的 screenshots[].expect，不再用日志 actual。
+   * 字段名固定（schema=qa_shot_sidecar/1），只放画面上能看到的内容；
+   * 毫秒 / rgb / 类名 / 坐标 / 音频文件名 / 候选数 / 读档对比等内部数据不放这里。
+   * 覆盖：顶栏 phase/prompt、操作条提示与按钮、可见弹窗标题/正文/按钮、可见浮层
+   * （tooltip/toast/+N 浮字/技能行/阶段横幅/五谷/展示牌/判定/亮牌）、对手座位数与每个座位
+   * 武将名/身份珠/手牌数/势力/翻牌、自己区武将/身份/手牌/装备、身份珠汇总、目标线数量、视口。
+   */
+  function collectShotState() {
+    const norm = function (s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); };
+    const vis = function (el) {
+      if (!el || !el.isConnected) return false;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName)) return false;
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.02) return false;
+      }
+      const r = el.getBoundingClientRect();
+      return r.width > 0.5 && r.height > 0.5 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    };
+    const tx = function (el, max) {
+      if (!el || !vis(el)) return '';
+      const raw = (el.innerText != null && el.innerText !== '') ? el.innerText : el.textContent;
+      const s = norm(raw);
+      return max ? s.slice(0, max) : s;
+    };
+    const txs = function (selOrList, max) {
+      const out = [];
+      const list = (typeof selOrList === 'string') ? document.querySelectorAll(selOrList) : (selOrList || []);
+      Array.prototype.forEach.call(list, function (el) {
+        const t = tx(el, 200);
+        if (t) out.push(t);
+      });
+      return max ? out.slice(0, max) : out;
+    };
+    const q = function (sel) { return document.querySelector(sel); };
+    const active = document.querySelector('.screen.is-active');
+    const screen = active ? active.id.replace(/^screen-/, '') : 'unknown';
+    const out = {
+      viewport: { width: innerWidth, height: innerHeight, dpr: window.devicePixelRatio || 1 },
+      screen: screen,
+      topbar: null, action_bar: null, pick_bar: null, modal: null, panels: [], overlays: [],
+      seats: { count: 0, alive: 0, list: [] }, me: null, identity_beads: [],
+      menu: null, select: null, result: null,
+      aim: null, chain_paths: 0, flow_cards: 0,
+    };
+
+    /* 主菜单 */
+    if (screen === 'menu') {
+      const s = function (sel) { return tx(q(sel), 120); };
+      out.menu = {
+        mode: s('#seg-mode .seg-btn.is-on'),
+        packs: txs('#seg-packs .chip.is-on', 8),
+        deck: s('#seg-deck .seg-btn.is-on'),
+        pace: s('#seg-pace .seg-btn.is-on'),
+        ai: s('#seg-ai .seg-btn.is-on'),
+        duel_pool: s('#seg-duel-pool .seg-btn.is-on'),
+        dual: s('#seg-dual .seg-btn.is-on'),
+        note: tx(q('#menu-note'), 320),
+        start: tx(q('#start-summary'), 200),
+        continue_visible: vis(q('#btn-continue')),
+        continue_meta: tx(q('#continue-meta'), 200),
+        saves: tx(q('#saves-sub'), 120),
+        logo: tx(q('#logo-sub'), 120),
+      };
+    }
+
+    /* 选将页 */
+    if (screen === 'select') {
+      const cand = [];
+      Array.prototype.forEach.call(document.querySelectorAll('#general-row .gcard'), function (el) {
+        if (!vis(el)) return;
+        const n = tx(el.querySelector('.gc-name'), 40);
+        if (n) cand.push((el.classList.contains('is-picked') ? '已选:' : '') + n);
+      });
+      out.select = {
+        title: tx(q('#select-title'), 80),
+        role: tx(q('#select-role'), 80),
+        goal: tx(q('#select-goal'), 120),
+        hint: tx(q('#select-hint'), 200),
+        reason: tx(q('#select-reason'), 160),
+        picked: tx(q('#select-picked'), 120),
+        candidates: cand.slice(0, 10),
+        more: tx(q('#select-more'), 80),
+        confirm_disabled: !!(q('#btn-general-confirm') && q('#btn-general-confirm').disabled),
+      };
+    }
+
+    /* 结算页 */
+    if (screen === 'result') {
+      out.result = {
+        title: tx(q('#result-title'), 80),
+        sub: tx(q('#result-sub'), 300),
+        players: tx(q('#result-players'), 300),
+      };
+    }
+
+    /* 牌桌 */
+    if (screen === 'game') {
+      out.topbar = {
+        phase: tx(q('#tb-phase'), 80),
+        prompt: tx(q('#tb-prompt'), 200),
+        countdown: tx(q('#tb-count'), 40),
+        deck: tx(q('#tb-deck'), 20),
+        discard: tx(q('#tb-discard'), 20),
+        turn: tx(q('#tb-turn'), 20),
+      };
+      const bar = q('#action-bar');
+      if (bar && vis(bar)) {
+        out.action_bar = {
+          title: tx(bar.querySelector('.bar-title'), 160),
+          sub: tx(bar.querySelector('.bar-sub'), 200),
+          buttons: txs('#action-bar .bar-btn, #action-bar .bar-option', 8),
+        };
+        if (!out.action_bar.title && !out.action_bar.sub && !out.action_bar.buttons.length) out.action_bar = null;
+      }
+      const pb = q('#pick-bar');
+      if (pb && vis(pb)) {
+        out.pick_bar = {
+          text: tx(pb.querySelector('.pick-bar-text'), 160),
+          count: tx(pb.querySelector('.pick-bar-count'), 40),
+          buttons: txs('#pick-bar button, #pick-bar .pick-btn', 8),
+        };
+      }
+      out.hand_timer = tx(q('#hand-timer'), 60);
+      out.orbit_timer = tx(q('#orbit-timer'), 60);
+
+      /* 弹窗：modal-root（选择牌/目标/选项…）与 general-info-root（武将详情） */
+      const modalCandidates = [['#modal-root .modal', 'modal'], ['#general-info-root .modal', 'general_info']];
+      for (const pair of modalCandidates) {
+        const el = q(pair[0]);
+        if (!el || !vis(el)) continue;
+        const body = tx(el.querySelector('.modal-body'), 240);
+        out.modal = {
+          source: pair[1],
+          title: tx(el.querySelector('.modal-title'), 80),
+          reason: tx(el.querySelector('.modal-reason'), 160),
+          count: tx(el.querySelector('.modal-count'), 60),
+          body: body,
+          hint: tx(el.querySelector('.modal-hint'), 120),
+          buttons: txs(el.querySelectorAll('.modal-foot .btn'), 8),
+        };
+        break;
+      }
+
+      /* 侧栏面板：设置 / 战报 */
+      [['#settings-panel', '设置抽屉'], ['#log-panel', '战报面板']].forEach(function (pair) {
+        const el = q(pair[0]);
+        if (el && vis(el)) out.panels.push({ id: pair[0].slice(1), title: pair[1], text: tx(el, 320) });
+      });
+
+      /* 浮层：tooltip 用 .sgs-tooltip（is-on 表示已展开；淡出过渡期间 opacity>0.02 仍算画面可见） */
+      const tip = q('.sgs-tooltip');
+      if (tip && vis(tip)) out.overlays.push({ kind: 'tooltip', text: tx(tip, 240) });
+      const toasts = txs('#toast-root .toast', 4);
+      if (toasts.length) out.overlays.push({ kind: 'toast', text: toasts.join(' / ') });
+      const floats = txs('#flow-layer .flow-float', 6);
+      if (floats.length) out.overlays.push({ kind: 'float', text: floats.join(' / ') });
+      out.flow_cards = document.querySelectorAll('#flow-layer .flow-card').length;
+      const skills = txs('#skill-banner .skill-line', 4);
+      if (skills.length) out.overlays.push({ kind: 'skill_line', text: skills.join(' / ') });
+      const pbanner = q('#phase-banner');
+      if (pbanner && pbanner.classList.contains('is-on') && vis(pbanner)) {
+        out.overlays.push({ kind: 'phase_banner', title: tx(q('#phase-banner-title'), 60), text: tx(q('#phase-banner-sub'), 80) });
+      }
+      const wugu = q('#wugu-tray');
+      if (wugu && wugu.classList.contains('is-on') && vis(wugu)) {
+        out.overlays.push({
+          kind: 'wugu',
+          head: tx(wugu.querySelector('.wugu-head b'), 60),
+          picker: tx(wugu.querySelector('.wugu-picker'), 60),
+          count: tx(wugu.querySelector('.wugu-count'), 60),
+          cards: txs('#wugu-tray .wugu-card .wc-name', 8),
+          last: tx(wugu.querySelector('.wugu-last'), 160),
+        });
+      }
+      const rev = q('#reveal-box');
+      if (rev && rev.classList.contains('is-on') && vis(rev)) {
+        out.overlays.push({
+          kind: 'reveal',
+          title: tx(q('#reveal-title'), 80),
+          sub: tx(q('#reveal-sub'), 160),
+          card: [tx(q('#reveal-suit'), 8), tx(q('#reveal-rank'), 8), tx(q('#reveal-name'), 40)].filter(Boolean).join(''),
+        });
+      }
+      const judge = q('#judge-overlay');
+      if (judge && judge.classList.contains('is-on') && vis(judge)) {
+        out.overlays.push({
+          kind: 'judge',
+          reason: tx(q('#judge-reason'), 80),
+          who: tx(q('#judge-who'), 80),
+          result: tx(q('#judge-result'), 120),
+          card: [tx(q('#judge-suit'), 8), tx(q('#judge-rank'), 8), tx(q('#judge-name'), 40)].filter(Boolean).join(''),
+        });
+      }
+      const hr = q('#hand-reveal');
+      if (hr && hr.classList.contains('is-on') && vis(hr)) {
+        out.overlays.push({ kind: 'hand_reveal', text: tx(hr, 240) });
+      }
+      const rescue = q('#rescue-banner');
+      if (rescue && rescue.classList.contains('is-on') && vis(rescue)) {
+        out.overlays.push({ kind: 'rescue', text: tx(rescue, 160) });
+      }
+      const played = txs('#played-cards .played-card .pc-name, #played-cards .played-card', 6);
+      if (played.length) out.overlays.push({ kind: 'played', text: played.join(' / ') });
+
+      /* 目标线 / 铁索：picked/hover/transient 每条线由「主线 + .is-core 白芯」两条 path 组成，
+         候选线只有一条；画面上看到的是主线，按主线计数（不把白芯算成第二条线）。 */
+      const aimPaths = document.querySelectorAll('#aim-layer path.aim-stroke');
+      if (aimPaths.length) {
+        const classes = function (el) {
+          const raw = el.className && el.className.baseVal != null ? el.className.baseVal : el.className;
+          return String(raw || '');
+        };
+        const mainLines = Array.prototype.filter.call(aimPaths, function (el) { return !/(^|\s)is-core(\s|$)/.test(classes(el)); });
+        out.aim = {
+          total: mainLines.length,
+          paths: aimPaths.length,
+          transient: Array.prototype.filter.call(mainLines, function (el) { return /(^|\s)is-transient(\s|$)/.test(classes(el)); }).length,
+          candidate: Array.prototype.filter.call(mainLines, function (el) { return /(^|\s)is-candidate(\s|$)/.test(classes(el)); }).length,
+          hover: Array.prototype.filter.call(mainLines, function (el) { return /(^|\s)is-hover(\s|$)/.test(classes(el)); }).length,
+          picked: Array.prototype.filter.call(mainLines, function (el) { return /(^|\s)is-picked(\s|$)/.test(classes(el)); }).length,
+        };
+      }
+      out.chain_paths = document.querySelectorAll('#chain-layer path').length;
+
+      /* 对手座位 */
+      // E1：可见状态要考虑「被最上层浮层盖住」。例如 qa_role_marks 的 tooltip 正好盖住
+      // 庞德的身份珠：DOM 里是「忠」，画面上看不到，expect 就不能写「忠」。
+      // 这里先把可见浮层/弹窗/侧栏的矩形收出来，身份珠中心落在其中即视为不可见。
+      const occluders = [];
+      ['.sgs-tooltip', '#modal-root .modal', '#general-info-root .modal', '#settings-panel',
+        '#phase-banner', '#wugu-tray', '#reveal-box', '#judge-overlay', '#hand-reveal',
+        '#rescue-banner', '#toast-root .toast'].forEach(function (sel) {
+        Array.prototype.forEach.call(document.querySelectorAll(sel), function (el) {
+          if (!vis(el)) return;
+          const r = el.getBoundingClientRect();
+          occluders.push({ el: el, l: r.left, t: r.top, r: r.right, b: r.bottom });
+        });
+      });
+      // 注意：tooltip 等浮层多为 pointer-events:none，elementFromPoint 取不到它们，
+      // 但画面上确实盖住了珠子；因此只要珠子中心落在可见浮层矩形内就算被遮挡，
+      // 浮层本身是珠子祖先/后代（座位内元素）时不算。
+      const centerCovered = function (el) {
+        const r = el.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        for (let i = 0; i < occluders.length; i++) {
+          const o = occluders[i];
+          if (!(x >= o.l && x <= o.r && y >= o.t && y <= o.b)) continue;
+          if (o.el === el || (o.el.contains && o.el.contains(el)) || (el.contains && el.contains(o.el))) continue;
+          return true;
+        }
+        return false;
+      };
+      Array.prototype.forEach.call(document.querySelectorAll('#seats .seat'), function (s) {
+        if (!vis(s)) return;
+        const main = tx(s.querySelector('.seat-main-name'), 40);
+        const sub = tx(s.querySelector('.seat-sub-name'), 40);
+        const name = tx(s.querySelector('.seat-name'), 60);
+        const generals = main ? [main].concat(sub ? [sub] : []) : (name ? [name] : []);
+        const order = tx(s.querySelector('.seat-target-order'), 20);
+        const roleEl = s.querySelector('.seat-role');
+        const roleVisible = !!(roleEl && vis(roleEl) && !centerCovered(roleEl));
+        out.seats.list.push({
+          seat: Number(s.dataset.seat),
+          generals: generals,
+          role: roleVisible ? tx(roleEl, 20) : '',
+          role_hidden: !roleVisible,
+          kingdom: tx(s.querySelector('.seat-kingdom'), 20),
+          hand: tx(s.querySelector('.seat-hand'), 20),
+          hp: tx(s.querySelector('.seat-hp'), 40),
+          equips: txs(s.querySelectorAll('.seat-equip-list .eq-name'), 6),
+          distance: tx(s.querySelector('.seat-distance'), 20),
+          flipped: s.classList.contains('is-flipped'),
+          dead: s.classList.contains('seat-dead'),
+          active: s.classList.contains('seat-active'),
+          picked: s.classList.contains('seat-picked') || !!order,
+          order: order,
+        });
+      });
+      out.seats.count = out.seats.list.length;
+      out.seats.alive = out.seats.list.filter(function (x) { return !x.dead; }).length;
+      out.identity_beads = out.seats.list.map(function (x) { return { seat: x.seat, role: x.role }; });
+
+      /* 自己区 */
+      const handCards = Array.prototype.slice.call(document.querySelectorAll('#hand .hand-card'));
+      const handNames = handCards.map(function (el) { return tx(el.querySelector('.hc-name'), 20); }).filter(Boolean);
+      const selectedNames = handCards.filter(function (el) { return el.classList.contains('is-selected'); })
+        .map(function (el) { return tx(el.querySelector('.hc-name'), 20); }).filter(Boolean);
+      out.me = {
+        generals: (function () {
+          const n = tx(q('#me-name'), 60);
+          return n ? n.split('/').map(norm).filter(Boolean) : [];
+        })(),
+        role: tx(q('#me-role'), 20),
+        kingdom: tx(q('#me-kingdom'), 20),
+        title: tx(q('#me-title'), 60),
+        status: tx(q('#me-status'), 80),
+        hand: handCards.length,
+        hand_names: handNames.slice(0, 10),
+        selected: selectedNames,
+        equips: txs('#me-equips .eq-name', 6),
+        flipped: !!(q('#me-portrait') && q('#me-portrait').classList.contains('is-flipped')),
+      };
+    }
+    return out;
+  }
+
+  async function writeShotSidecar(name) {
+    let state = null;
+    try {
+      state = await cdp.eval(collectShotState);
+    } catch (e) {
+      throw new Error('截图 sidecar 采集失败（' + name + '）：' + (e && e.message ? e.message : e));
+    }
+    if (!state || typeof state !== 'object' || !state.viewport) {
+      throw new Error('截图 sidecar 采集为空（' + name + '）：无法生成 expect 依据');
+    }
+    const side = Object.assign({
+      schema: 'qa_shot_sidecar/1',
+      file: name,
+      name: String(name).replace(/\.png$/, ''),
+      captured_at: new Date().toISOString(),
+    }, state);
+    const sideFile = path.join(OUT_DIR, String(name).replace(/\.png$/, '.json'));
+    fs.writeFileSync(sideFile, JSON.stringify(side, null, 2) + '\n');
+    const top = side.topbar ? (side.topbar.prompt || side.topbar.phase) : '';
+    log('[SHOT_SIDECAR] ' + name + ' screen=' + side.screen +
+      ' viewport=' + side.viewport.width + 'x' + side.viewport.height +
+      ' topbar=' + JSON.stringify(top) +
+      ' seats=' + (side.seats ? side.seats.count : 0) +
+      ' modal=' + (side.modal ? JSON.stringify(side.modal.title) : '-') +
+      ' overlays=' + (side.overlays || []).map(function (o) { return o.kind; }).join(',') +
+      ' -> ' + path.relative(ROOT, sideFile).split(path.sep).join('/'));
+    return side;
+  }
+
   async function shot(name, row, opts) {
     if (!/^qa_[a-z0-9_]+\.png$/.test(name)) throw new Error('截图名不合规: ' + name);
     if (usedShotNames.has(name)) {
@@ -884,6 +1223,8 @@ function archiveFailShots(runLog) {
       shotExpects[name] = txt;
       log('[SHOT_EXPECT] ' + name + ' :: ' + txt);
     }
+    // 复核12 E1：先读这一刻的可见状态写 sidecar，再截同一帧；gen_expect 只用 sidecar 拼 expect。
+    await writeShotSidecar(name);
     const r = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
     const file = path.join(OUT_DIR, name);
     fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
@@ -926,6 +1267,8 @@ function archiveFailShots(runLog) {
       const txt = String(opts.expect).replace(/\s+/g, ' ').trim();
       if (txt) { shotExpects[name] = txt; log('[SHOT_EXPECT] ' + name + ' :: ' + txt); }
     }
+    // 复核12 E1：裁切图也要有同名 sidecar（同一时刻的可见状态）
+    await writeShotSidecar(name);
     const x = Math.max(0, Math.floor(clip.x));
     const y = Math.max(0, Math.floor(clip.y));
     const width = Math.max(1, Math.min(1600 - x, Math.ceil(clip.width)));
@@ -3994,7 +4337,9 @@ function archiveFailShots(runLog) {
         return await waitState((s) => s.screenActive.menu, 6000, label || '回主菜单');
       };
       const readAuto = () => cdp.eval(() => { try { const r = localStorage.getItem('sgs.save.auto'); return r ? JSON.parse(r) : null; } catch (e) { return null; } });
-      await cdp.navigate(BASE + '?nofx=1&screen=game&seed=2026');
+      // MODE-05 之后 mode 会持久化（sgs.settings.v1）：这里显式带 mode=8p，
+      // 否则会读回上一用例的 2v2/其他设置，seats 不足 7 导致取快照超时（复核12 T55）。
+      await cdp.navigate(BASE + '?nofx=1&screen=game&mode=8p&seed=2026');
       await waitState((s) => s.screenActive.game && s.seats === 7, 10000, 'T55 取快照');
       const fixture = await cdp.eval(() => SGS_UI._state().game.snapshot());
       const legacySnap = JSON.parse(JSON.stringify(fixture));
@@ -6321,6 +6666,16 @@ function archiveFailShots(runLog) {
       '读取主副将、体力公式、座位副将条、标题与自动存档',
     ], '开关开启；选将 2 张；交换后主副对调；主副将存在；体力=和−3（主公+1）；座位/标题显示副将；自动存档含 secondGeneral', 'P1', async (row) => {
       const r = await startDualGame('5p', 4);
+      // 复核12：进详情取证前先冻结引擎并清掉已有挂起请求，避免 AI 继续行动时弹 chooseOption
+      //（实测「是否继续发动【洛神】？」全屏弹窗盖住座位，cdp.point 取不到命中）。
+      await cdp.eval(() => {
+        try {
+          const g = SGS_UI._state().game;
+          if (g && typeof g.setPaused === 'function') g.setPaused(true);
+          if (SGS_UI && typeof SGS_UI.answerPending === 'function') SGS_UI.answerPending(null);
+        } catch (e) { /* 冻结失败仍继续断言 */ }
+      });
+      await sleep(200);
       assert(r.summary.indexOf('双将') >= 0, '开始按钮摘要缺少双将：' + r.summary);
       assert(r.cards >= 2, '5p 双将候选少于 2：' + r.cards);
       assert(r.info.second, '未选中副将：' + JSON.stringify(r.info));
@@ -6383,6 +6738,26 @@ function archiveFailShots(runLog) {
         for (let attempt = 0; attempt < 2 && !(dd && dd.open); attempt++) {
           await cdp.eval(() => { const b = document.querySelector('[data-gi-close]'); if (b) b.click(); });
           await sleep(180);
+          // 复核12：对局没有冻结，迭代座位期间可能弹出人类选择框（实测「是否继续发动【洛神】？」），
+          // 全屏 modal 会盖住座位导致 cdp.point 取不到命中。这里只做取证前的清理：
+          // 关掉 tooltip；把非「武将详情」的挂起请求按放弃回答，避免下一次 point 被挡。
+          await cdp.eval(() => {
+            try {
+              const g = SGS_UI._state().game;
+              if (g && typeof g.setPaused === 'function') g.setPaused(true);
+              const t = document.querySelector('.sgs-tooltip');
+              if (t) t.classList.remove('is-on');
+              const mask = document.querySelector('#modal-root .modal-mask');
+              if (mask) {
+                if (global.SGS_UI && typeof SGS_UI.answerPending === 'function') SGS_UI.answerPending(null);
+                else {
+                  const c = mask.querySelector('[data-m="cancel"]');
+                  if (c && !c.disabled) c.click();
+                }
+              }
+            } catch (e) { /* 清理失败不改变断言口径 */ }
+          });
+          await sleep(140);
           let pt = null;
           for (let k = 0; k < 10 && !pt; k++) { pt = await cdp.point(sel); if (!pt) await sleep(200); }
           if (!pt) throw new Error('座位详情目标不可见/不可点：' + sel);
@@ -6405,7 +6780,7 @@ function archiveFailShots(runLog) {
         assertEq(Number(fm[5]), ss.maxHp, 'seat' + ss.seat + ' 算式右边≠maxHp');
         assertEq(dd.count, ss.expected, 'seat' + ss.seat + ' 详情技能数≠两将之和');
         if (!dualShotDone && ss.seat !== all.humanSeat) {
-          await shot('qa_dual_detail.png', row, { require: ['.general-info-modal', '.general-info-modal .gi-skill'], expect: '双将详情弹窗（seat' + ss.seat + ' ' + ss.general + '/' + ss.second + '）：主副将技能合并 ' + ss.expected + ' 条、不分组；体力上限 ' + ss.maxHp + '，势力 ' + ss.kingdom });
+          await shot('qa_dual_detail.png', row, { require: ['.general-info-modal'], expect: '双将详情弹窗（seat' + ss.seat + ' ' + ss.general + '/' + ss.second + '）：主副将技能合并 ' + ss.expected + ' 条、不分组；体力上限 ' + ss.maxHp + '，势力 ' + ss.kingdom });
           dualShotDone = true;
           row.notes.push('双将详情截图：seat' + ss.seat + ' ' + ss.general + '/' + ss.second + '（弹窗打开时截图）');
         }

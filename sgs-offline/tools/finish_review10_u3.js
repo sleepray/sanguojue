@@ -246,6 +246,30 @@ function measureWuguReveal() {
   };
 }
 
+/* 复核12 E3：U3 四图 expect 只写画面能看到的内容。
+ * 复核11 四张 after 图的 expect 写了「压座位 ['4']」：那个 '4' 是**对照组（复核9 位置）**
+ * measureWuguReveal().hitSeats 的结果，量的是座位外层容器（.seat 整块 + 名字条/手牌数/
+ * 体力/判定/外挂装备栏的并集 union），不是立绘；after 位置 4 个视口 hitSeats 均为空
+ *（out/ui/latest/r10_u3_index.json 可核对），画面上 reveal 与座位立绘之间有空隙。
+ * 因此 after 图 expect 删除「压座位」，对照组 expect 注明压的是座位外层容器。 */
+function buildU3Expect(vp, m, labels, stage) {
+  const cards = (labels.cards || []).length ? '、亮出「' + labels.cards.join('、') + '」' : '';
+  const picker = labels.picker ? '，选牌者「' + labels.picker + '」' : '';
+  const card = labels.card || '无懈可击';
+  const title = labels.title || '';
+  const sub = labels.sub || '';
+  const base = vp + '：五谷托盘标题「' + (labels.head || '五谷丰登') + '」' + cards + picker +
+    '；无懈 reveal 牌面「' + card + '」与说明条「' + title + sub + '」可见，且无 +N 牌浮字' +
+    '；reveal 与托盘标题/牌名不相交';
+  if (stage === 'control' || stage === 'before') {
+    const hit = (m.hitSeats || []).map((s) => s.seat);
+    return base + (hit.length
+      ? '；对照组（复核9 位置）reveal 压住座位 ' + hit.join('/') + ' 的外层容器（.seat 整块 + 名字条/手牌数/体力/判定/外挂装备栏的并集）'
+      : '');
+  }
+  return base;
+}
+
 function judge(m, vp) {
   const issues = [];
   if (!m || !m.reveal) return { issues: ['reveal 未显示'], pass: false };
@@ -371,8 +395,24 @@ async function waitNoPlusFloats(page, timeout, stableMs) {
       let on = false;
       for (let attempt = 0; attempt < 4 && !on; attempt++) on = await injectWuxieReveal(page);
       const m = await page.evaluate(measureWuguReveal);
+      const labels = await page.evaluate(() => {
+        const t = (el) => el ? String(el.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        return {
+          head: t(document.querySelector('#wugu-tray .wugu-head b')),
+          cards: Array.prototype.map.call(document.querySelectorAll('#wugu-tray .wugu-card .wc-name'), (el) => t(el)),
+          picker: t(document.getElementById('wugu-picker')),
+          card: (t(document.getElementById('reveal-suit')) + t(document.getElementById('reveal-rank')) + t(document.getElementById('reveal-name'))) || '无懈可击',
+          title: t(document.getElementById('reveal-title')),
+          sub: t(document.getElementById('reveal-sub')),
+        };
+      });
       const v = judge(m, vp);
-      const row = { vp: id, reveal: m.reveal, tray: m.tray, card: m.card, cardImg: m.cardImg, topSeats: m.topSeats, hitSeats: m.hitSeats, hitTitle: m.hitTitle, hitCards: m.hitCards, hitTray: m.hitTray, css: m.css, issues: v.issues, pass: false, mainState: null };
+      const expectText = buildU3Expect(id, m, labels, STAGE);
+      const row = { vp: id, reveal: m.reveal, tray: m.tray, card: m.card, cardImg: m.cardImg, topSeats: m.topSeats, hitSeats: m.hitSeats, hitTitle: m.hitTitle, hitCards: m.hitCards, hitTray: m.hitTray, css: m.css, issues: v.issues, pass: false, mainState: null, expect: expectText };
+      if (STAGE === 'before' || STAGE === 'after') {
+        const shotFile = (STAGE === 'before' ? 'r10_u3_before_wugu_wuxie_' : 'r10_u3_after_wugu_wuxie_') + id + '.jpg';
+        console.log('[SHOT_EXPECT] ' + shotFile + ' :: ' + expectText);
+      }
       console.log('R10_U3 ' + id + ' reveal=' + (m.reveal && [m.reveal.l, m.reveal.t, m.reveal.r, m.reveal.b].join(',')) +
         ' card=' + (m.card && [m.card.l, m.card.t, m.card.w, m.card.h].join(',')) +
         ' trayTop=' + (m.tray && m.tray.t) + ' topSeats=' + JSON.stringify(m.topSeats.map((s) => ({ seat: s.seat, bottom: s.union.b, gap: s.gap }))) +
