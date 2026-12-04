@@ -2,8 +2,8 @@
  "round": "复核12",
  "branch": "fix/1.1.0-finish1",
  "base": "e77b743",
- "head": "7771888",
- "head_note": "head 写报告 commit 的父提交（7771888 build(apk): bump to v27）；报告 commit 自身哈希无法写入自身，最终远端 HEAD 由 Claude 用 git rev-parse --short origin/fix/1.1.0-finish1 查。",
+ "head": "1e1056b",
+ "head_note": "head 写报告 commit 的父提交（1e1056b build(apk): bump to v28）；报告 commit 自身哈希无法写入自身，最终远端 HEAD 由 Claude 用 git rev-parse --short origin/fix/1.1.0-finish1 查。",
  "pushed": {
   "remote_head": null,
   "ahead_after_push": 0,
@@ -94,14 +94,16 @@
    "title": "翻面体力/60s 角标/装备名",
    "status": "done",
    "commits": [
-    "3a8f467"
+    "3a8f467",
+    "cb77803"
    ],
    "files": [
     "css/style.css",
-    "r12_apk_f6_flip_hp.png"
+    "out/ui/b10b/r12_apk_f6_flip_hp.png"
    ],
    "deviations": [
-    "APK 对比度 15.966:1，web 6.49:1；792 外挂装备名未裁"
+    "APK 对比度 16.163:1（web 6.49:1）；792 外挂装备名未裁",
+    "补丁：翻面牌背补 5px 势力色边，恢复阵营色"
    ],
    "md_section": "五、F3/F4/F6 CSS"
   },
@@ -361,20 +363,20 @@
    "note": "U2_ALL_PASS；10 将不重名"
   },
   {
-   "name": "apk_v27_assets",
-   "cmd": "for f in index.html js/*.js css/*.css; do unzip -p .../sgs-offline-1.1.0-v27.apk assets/$f | md5 -q; md5 -q $f; done",
+   "name": "apk_v28_assets",
+   "cmd": "... v28 ...",
    "pass": 19,
    "fail": 0,
    "control_group": null,
-   "note": "19/19 与 HEAD 一致"
+   "note": "19/19 与 HEAD 一致（v28）"
   },
   {
-   "name": "apk_v27_f1f2f6",
+   "name": "apk_v28_f1f2f6",
    "cmd": "node tools/finish_review12_apk.js",
    "pass": 3,
    "fail": 0,
    "control_group": "F1 未加 UI 别名时点击不进入选择态（实测），修复后 is-ready+点击 action=jijiang",
-   "note": "v27 3 张；F6 APK 15.966:1"
+   "note": "v28 3 张；F6 APK 16.163:1；F1 is-ready+click；翻面势力色边恢复"
   },
   {
    "name": "balance_8p_ddz_1000",
@@ -1124,70 +1126,70 @@
   {
    "path": "out/ui/b10b/r12_apk_f1_jijiang.png",
    "item": "F1",
-   "expect": "APK v27 998×448 CSS/DPR3：人类主公=界刘备（id 299，version 界，skills j_rende/j_jijiang），出牌阶段冻结，buildSkillActions 出现「激将」技能按钮（目标 座位1/座位4，其他蜀势力 座位2关羽）；DOM 技能按钮文字含「激将」、is-ready，真实点击进入选择态（action skill=jijiang）",
+   "expect": "APK v28 998×448 CSS/DPR3：人类主公=界刘备（id 299，version 界，skills j_rende/j_jijiang），出牌阶段冻结，buildSkillActions 出现「激将」技能按钮（目标 座位1/座位4，其他蜀势力 座位2关羽）；DOM 技能按钮文字含「激将」、is-ready，真实点击进入选择态（action skill=jijiang）",
    "viewport": "997.3×448 / 2992×1344",
    "source": "apk"
   },
   {
    "path": "out/ui/b10b/r12_apk_f1_jijiang_rects.png",
    "item": "F1",
-   "expect": "APK v27 998×448 CSS/DPR3：人类主公=界刘备（id 299，version 界，skills j_rende/j_jijiang），出牌阶段冻结，buildSkillActions 出现「激将」技能按钮（目标 座位1/座位4，其他蜀势力 座位2关羽）；DOM 技能按钮文字含「激将」、is-ready，真实点击进入选择态（action skill=jijiang）",
+   "expect": "APK v28 998×448 CSS/DPR3：人类主公=界刘备（id 299，version 界，skills j_rende/j_jijiang），出牌阶段冻结，buildSkillActions 出现「激将」技能按钮（目标 座位1/座位4，其他蜀势力 座位2关羽）；DOM 技能按钮文字含「激将」、is-ready，真实点击进入选择态（action skill=jijiang）",
    "viewport": "997.3×448 / 2992×1344",
    "source": "apk"
   },
   {
    "path": "out/ui/b10b/r12_apk_f2_select_more.png",
    "item": "F2",
-   "expect": "APK v27 998×448 CSS/DPR3：只开标准牌堆 + 8p + 单将，人类主公第一步 11 张候选（曹操/刘备/张角/孙权/袁绍/曹丕/董卓/刘禅/孙策/小乔/周泰），#select-more 可见且文字「↓ 还有 2 张」，与当前滚动位置完全不可见的 2 张一致（另有 3 张被滚动框裁掉一部分，不计入 N）",
+   "expect": "APK v28 998×448 CSS/DPR3：只开标准牌堆 + 8p + 单将，人类主公第一步 11 张候选（曹操/刘备/张角/孙权/袁绍/曹丕/董卓/刘禅/孙策/小乔/周泰），#select-more 可见且文字「↓ 还有 2 张」，与当前滚动位置完全不可见的 2 张一致（另有 3 张被滚动框裁掉一部分，不计入 N）",
    "viewport": "997.3×448 / 2992×1344",
    "source": "apk"
   },
   {
    "path": "out/ui/b10b/r12_apk_f2_select_more_rects.png",
    "item": "F2",
-   "expect": "APK v27 998×448 CSS/DPR3：只开标准牌堆 + 8p + 单将，人类主公第一步 11 张候选（曹操/刘备/张角/孙权/袁绍/曹丕/董卓/刘禅/孙策/小乔/周泰），#select-more 可见且文字「↓ 还有 2 张」，与当前滚动位置完全不可见的 2 张一致（另有 3 张被滚动框裁掉一部分，不计入 N）",
+   "expect": "APK v28 998×448 CSS/DPR3：只开标准牌堆 + 8p + 单将，人类主公第一步 11 张候选（曹操/刘备/张角/孙权/袁绍/曹丕/董卓/刘禅/孙策/小乔/周泰），#select-more 可见且文字「↓ 还有 2 张」，与当前滚动位置完全不可见的 2 张一致（另有 3 张被滚动框裁掉一部分，不计入 N）",
    "viewport": "997.3×448 / 2992×1344",
    "source": "apk"
   },
   {
    "path": "out/ui/b10b/r12_apk_f6_flip_hp.png",
    "item": "F6",
-   "expect": "APK v27 998×448 CSS/DPR3：5p 双将 seed 3 座位 3（孙权 / 曹仁）由真实【据守】翻面，体力块「6/6」，文字色 rgb(255, 243, 220)，截图像素背景中位色 [30,24,21] → WCAG 15.966:1（≥4.5:1）",
+   "expect": "APK v28 998×448 CSS/DPR3：5p 双将 seed 3 座位 3（孙权 / 曹仁）由真实【据守】翻面，体力块「6/6」，文字色 rgb(255, 243, 220)，截图像素背景中位色 [28,23,20] → WCAG 16.163:1（≥4.5:1）",
    "viewport": "997.3×448 / 2992×1344",
    "source": "apk"
   },
   {
    "path": "out/ui/b10b/r12_apk_f6_flip_hp_rects.png",
    "item": "F6",
-   "expect": "APK v27 998×448 CSS/DPR3：5p 双将 seed 3 座位 3（孙权 / 曹仁）由真实【据守】翻面，体力块「6/6」，文字色 rgb(255, 243, 220)，截图像素背景中位色 [30,24,21] → WCAG 15.966:1（≥4.5:1）",
+   "expect": "APK v28 998×448 CSS/DPR3：5p 双将 seed 3 座位 3（孙权 / 曹仁）由真实【据守】翻面，体力块「6/6」，文字色 rgb(255, 243, 220)，截图像素背景中位色 [28,23,20] → WCAG 16.163:1（≥4.5:1）",
    "viewport": "997.3×448 / 2992×1344",
    "source": "apk"
   },
   {
    "path": "out/ui/latest/r10_u2_after_dual_792x323_4x.png",
    "item": "E4",
-   "expect": "792 双将翻面名字条 4 倍放大（裁切 272×104）：深色底上「曹仁 / 马超」，主将白字、副将蓝字，实测 16.542 / 11.269:1（只写双将两组）",
+   "expect": "792 双将翻面名字条 4 倍放大（裁切 272×104）：深色底上「曹仁 / 马超」，主将白字、副将蓝字，实测 17.305 / 11.269:1（只写双将两组）",
    "viewport": "792×323",
    "source": "web"
   },
   {
    "path": "out/ui/latest/r10_u2_after_seat_792x323_4x.png",
    "item": "E4",
-   "expect": "792 单将翻面名字条 4 倍放大（裁切 200×104）：深色底上亮字「曹仁」清晰可读，实测对比度 16.794:1（只写单将）",
+   "expect": "792 单将翻面名字条 4 倍放大（裁切 200×104）：深色底上亮字「曹仁」清晰可读，实测对比度 16.992:1（只写单将）",
    "viewport": "792×323",
    "source": "web"
   },
   {
    "path": "out/ui/latest/r10_u2_before_dual_792x323_4x.png",
    "item": "E4",
-   "expect": "对照组 792 双将翻面名字条 4 倍放大：浅字压浅底，「曹仁 / 马超」可读性差，实测 2.266 / 2.089:1（只写双将）",
+   "expect": "对照组 792 双将翻面名字条 4 倍放大：浅字压浅底，「曹仁 / 马超」可读性差，实测 3.191 / 2.089:1（只写双将）",
    "viewport": "792×323",
    "source": "web"
   },
   {
    "path": "out/ui/latest/r10_u2_before_seat_792x323_4x.png",
    "item": "E4",
-   "expect": "对照组 792 单将翻面名字条 4 倍放大：撤掉深色底后浅字压浅底，「曹仁」可读性差，实测 2.869:1（只写单将）",
+   "expect": "对照组 792 单将翻面名字条 4 倍放大：撤掉深色底后浅字压浅底，「曹仁」可读性差，实测 3.129:1（只写单将）",
    "viewport": "792×323",
    "source": "web"
   },
@@ -1215,7 +1217,7 @@
   {
    "path": "out/ui/latest/r6_flip_dual_1280x800.jpg",
    "item": "E4",
-   "expect": "1280x800 双将翻面名字条：深色底「曹仁/马超」，主将 16.902:1、副将 曹仁/马超 10.992:1（≥4.5:1）",
+   "expect": "1280x800 双将翻面名字条：深色底「曹仁/马超」，主将 17.011:1、副将 曹仁/马超 10.992:1（≥4.5:1）",
    "viewport": "1280×800",
    "source": "web"
   },
@@ -1229,42 +1231,42 @@
   {
    "path": "out/ui/latest/r6_flip_dual_792x323.jpg",
    "item": "E4",
-   "expect": "792x323 双将翻面名字条：深色底「曹仁/马超」，主将 16.542:1、副将 曹仁/马超 11.269:1（≥4.5:1）",
+   "expect": "792x323 双将翻面名字条：深色底「曹仁/马超」，主将 17.305:1、副将 曹仁/马超 11.269:1（≥4.5:1）",
    "viewport": "792×323",
    "source": "web"
   },
   {
    "path": "out/ui/latest/r6_flip_dual_997x448.jpg",
    "item": "E4",
-   "expect": "997x448 双将翻面名字条：深色底「曹仁/马超」，主将 16.757:1、副将 曹仁/马超 11.156:1（≥4.5:1）",
+   "expect": "997x448 双将翻面名字条：深色底「曹仁/马超」，主将 17.324:1、副将 曹仁/马超 11.156:1（≥4.5:1）",
    "viewport": "997×448",
    "source": "web"
   },
   {
    "path": "out/ui/latest/r6_flip_seat_1280x800.jpg",
    "item": "E4",
-   "expect": "1280x800 单将翻面名字条：深色底亮字「曹仁」，核心字形 p10 17.211:1（≥4.5:1）",
+   "expect": "1280x800 单将翻面名字条：深色底亮字「曹仁」，核心字形 p10 17.451:1（≥4.5:1）",
    "viewport": "1280×800",
    "source": "web"
   },
   {
    "path": "out/ui/latest/r6_flip_seat_1376x1032.jpg",
    "item": "E4",
-   "expect": "1376x1032 单将翻面名字条：深色底亮字「曹仁」，核心字形 p10 16.542:1（≥4.5:1）",
+   "expect": "1376x1032 单将翻面名字条：深色底亮字「曹仁」，核心字形 p10 16.655:1（≥4.5:1）",
    "viewport": "1376×1032",
    "source": "web"
   },
   {
    "path": "out/ui/latest/r6_flip_seat_792x323.jpg",
    "item": "E4",
-   "expect": "792x323 单将翻面名字条：深色底亮字「曹仁」，核心字形 p10 16.794:1（≥4.5:1）",
+   "expect": "792x323 单将翻面名字条：深色底亮字「曹仁」，核心字形 p10 16.992:1（≥4.5:1）",
    "viewport": "792×323",
    "source": "web"
   },
   {
    "path": "out/ui/latest/r6_flip_seat_997x448.jpg",
    "item": "E4",
-   "expect": "997x448 单将翻面名字条：深色底亮字「曹仁」，核心字形 p10 16.897:1（≥4.5:1）",
+   "expect": "997x448 单将翻面名字条：深色底亮字「曹仁」，核心字形 p10 17.165:1（≥4.5:1）",
    "viewport": "997×448",
    "source": "web"
   },
@@ -1299,10 +1301,10 @@
  ],
  "artifacts": [
   {
-   "path": "sgs-offline-apk/artifacts/sgs-offline-1.1.0-v27.apk",
-   "bytes": 144133323,
-   "md5": "630a34218b2302ad3564a606865ad68d",
-   "sha256": "4c4bd026c60a4d5b2a0a7681424abc70567174d7734f53819117bc5cfee07fbb"
+   "path": "sgs-offline-apk/artifacts/sgs-offline-1.1.0-v28.apk",
+   "bytes": 144036165,
+   "md5": "3a93c131db2ff9dc44e0cbbcc1be621f",
+   "sha256": "02ea3d3ef713114b5364abc681e59d0d06977c6039949077166781fc6319fa29"
   },
   {
    "path": "sgs-offline/docs/1.1.0-规则遗留清单.md",
@@ -1312,11 +1314,11 @@
   }
  ],
  "apk": {
-  "version_code": 27,
-  "bytes": 144133323,
-  "md5": "630a34218b2302ad3564a606865ad68d",
-  "sha256": "4c4bd026c60a4d5b2a0a7681424abc70567174d7734f53819117bc5cfee07fbb",
-  "path": "sgs-offline-apk/artifacts/sgs-offline-1.1.0-v27.apk"
+  "version_code": 28,
+  "bytes": 144036165,
+  "md5": "3a93c131db2ff9dc44e0cbbcc1be621f",
+  "sha256": "02ea3d3ef713114b5364abc681e59d0d06977c6039949077166781fc6319fa29",
+  "path": "sgs-offline-apk/artifacts/sgs-offline-1.1.0-v28.apk"
  },
  "emulator_closed": true,
  "legacy_summary": {
