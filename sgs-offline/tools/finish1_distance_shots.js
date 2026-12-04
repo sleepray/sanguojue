@@ -117,7 +117,7 @@ async function runOne(browser, vp, before, seed) {
 
 (async () => {
   const mode = (process.argv.find((a) => a.startsWith('--mode=')) || '').split('=')[1] || 'both';
-  const browser = await puppeteer.launch({ executablePath: CHROME, headless: process.env.HEADFUL === '1' ? false : 'new', args: ['--no-sandbox', '--hide-scrollbars', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--window-position=-2000,-2000', '--window-size=900,700', '--disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion'] });
+  const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--hide-scrollbars', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--window-position=-2000,-2000', '--window-size=900,700', '--disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion'] });
   const rows = [];
   try {
     let seedCursor = 0;

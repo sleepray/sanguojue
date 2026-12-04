@@ -2635,6 +2635,7 @@ function archiveFailShots(runLog) {
   }
 
   async function launchChrome() {
+    // 复核13：证据脚本只允许无头；禁止 headful / HEADFUL 开关，避免弹窗干扰用户。
     if (!fs.existsSync(CHROME)) throw new Error('找不到 Chrome: ' + CHROME);
     const port = await freePort();
     profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sgs_qa_e2e_'));

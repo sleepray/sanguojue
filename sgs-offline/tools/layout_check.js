@@ -607,6 +607,7 @@ async function main() {
   const whitelist = readWhitelist();
   const browser = await puppeteer.launch({
     executablePath: CHROME,
+    // 复核13：证据脚本只允许无头。
     headless: true,
     protocolTimeout: 120000,
     userDataDir: PROFILE,
