@@ -30,23 +30,22 @@
   let battleBgmOn = false;
   // 手气卡默认关闭（玩家正常开局不弹）；仅 URL ?mulligan=1 显式开启，供 QA 验证真实流程
   let mulliganOptIn = false;
-  const SETTINGS_KEY = 'sgs.settings.v1';
 
   function q(id) { return document.getElementById(id); }
 
+  // MODE-05：SETTINGS_KEY 与 JSON 读写只在 js/ui.js 实现一次（sgs.settings.v1），
+  // 这里只做转发，保证菜单设置与音量/静音等共用同一份存档。
   function readSettings() {
-    try {
-      const raw = global.localStorage && global.localStorage.getItem(SETTINGS_KEY);
-      return raw ? (JSON.parse(raw) || {}) : {};
-    } catch (e) { return {}; }
+    return (UI && UI.readSettings) ? UI.readSettings() : {};
   }
 
   function writeSettings(patch) {
-    try {
-      const st = readSettings();
-      Object.keys(patch || {}).forEach(function (k) { st[k] = patch[k]; });
-      global.localStorage.setItem(SETTINGS_KEY, JSON.stringify(st));
-    } catch (e) { /* ignore */ }
+    if (UI && UI.writeSettings) UI.writeSettings(patch);
+  }
+
+  // MODE-05：mode / packs / aiLevel / cardPack 四项改动后一起落盘，刷新后保持。
+  function saveMenuSettings() {
+    writeSettings({ mode: menu.mode, packs: menu.packs.slice(), aiLevel: menu.aiLevel, cardPack: menu.cardPack });
   }
 
   // 静音与“后台/手动暂停”分离：静音只关闭音频总开关，不改变暂停态；
@@ -626,6 +625,7 @@
         const btn = e.target.closest('[data-mode]');
         if (!btn) return;
         menu.mode = btn.dataset.mode;
+        saveMenuSettings();
         updateMenuUI();
       });
     }
@@ -634,6 +634,7 @@
         const btn = e.target.closest('[data-deck]');
         if (!btn) return;
         menu.cardPack = btn.dataset.deck;
+        saveMenuSettings();
         updateMenuUI();
       });
     }
@@ -671,6 +672,7 @@
         const btn = e.target.closest('[data-ai]');
         if (!btn) return;
         menu.aiLevel = btn.dataset.ai;
+        saveMenuSettings();
         updateMenuUI();
       });
     }
@@ -699,6 +701,7 @@
           menu.packs.push(pack);
           menu.packs.sort(function (a, b) { return ALL_PACKS.indexOf(a) - ALL_PACKS.indexOf(b); });
         }
+        saveMenuSettings();
         updateMenuUI();
       });
     }
@@ -713,6 +716,7 @@
           menu.packs.splice(at, 1);
         }
         menu.packs.sort(function (a, b) { return ALL_PACKS.indexOf(a) - ALL_PACKS.indexOf(b); });
+        saveMenuSettings();
         updateMenuUI();
       });
     }
@@ -813,9 +817,13 @@
     const rowIndependent = q('row-independent');
     if (rowIndependent) rowIndependent.classList.toggle('is-hidden', !independentPool);
     const independentHint = q('independent-hint');
-    if (independentHint) independentHint.textContent = menu.mode === '1v1'
-      ? '1v1 使用独立将池（经典/新1V1/全武将），不受武将包影响'
-      : '3v3 使用欢乐33 独立将池，不受武将包影响';
+    if (independentHint) {
+      // N（复核12）：新1V1 为近似口径，用户 2026-12-04 决定接受，需在说明行明确告知。
+      independentHint.textContent = menu.mode === '1v1'
+        ? ('1v1 使用独立将池（经典/新1V1/全武将），不受武将包影响' +
+          (menu.duelPool === 'new1v1' ? '。部分武将使用标准版技能，与官方新1V1 版本不完全相同' : ''))
+        : '3v3 使用欢乐33 独立将池，不受武将包影响';
+    }
     // 单挑等模式在小屏上菜单会超出一屏：给出可滚动提示（scrollHeight 在下一帧才稳定）
     if (global.requestAnimationFrame) {
       global.requestAnimationFrame(function () {
@@ -1259,6 +1267,15 @@
     applyMute(!!readSettings().mute, false);
     {
       const st = readSettings();
+      // MODE-05：mode/packs/aiLevel/cardPack 与 dual* 同一个 SETTINGS_KEY；
+      // 旧存档缺字段或值非法时保持默认值，不报错。
+      if (['5p', '8p', '1v1', '2v2', '3v3', 'ddz'].indexOf(st.mode) >= 0) menu.mode = st.mode;
+      if (st.cardPack === 'standard' || st.cardPack === 'full') menu.cardPack = st.cardPack;
+      if (['easy', 'normal', 'hard'].indexOf(st.aiLevel) >= 0) menu.aiLevel = st.aiLevel;
+      if (Array.isArray(st.packs)) {
+        const packs = st.packs.filter(function (p) { return ALL_PACKS.indexOf(p) >= 0; });
+        if (packs.length) menu.packs = packs;
+      }
       if (st.dualModes && typeof st.dualModes === 'object') {
         for (const m of ['5p', '8p', '1v1', '2v2', '3v3']) if (st.dualModes[m] != null) menu.dualModes[m] = !!st.dualModes[m];
       }

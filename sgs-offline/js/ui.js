@@ -124,6 +124,8 @@
   let pickState = null;
   let wuguState = null;
   let wuguTimer = 0;
+  // 五谷托盘标题的原版默认值（index.html 里的静态文案），询问无懈结束后恢复。
+  let wuguDefaultTitle = '';
   let flowQueue = [];
   let flowPumpTimer = 0;
   let revealQueue = [];
@@ -649,6 +651,8 @@
     els.judgeResult = q('judge-result');
     els.flowLayer = q('flow-layer');
     els.wuguTray = q('wugu-tray');
+    els.wuguTitle = els.wuguTray ? els.wuguTray.querySelector('.wugu-head b') : null;
+    if (els.wuguTitle) wuguDefaultTitle = els.wuguTitle.textContent;
     els.wuguCards = q('wugu-cards');
     els.wuguCount = q('wugu-count');
     els.wuguPicker = q('wugu-picker');
@@ -769,11 +773,27 @@
     }
   }
 
-  function loadSettings() {
+  // MODE-05：设置只有一个 key（sgs.settings.v1），读写也只在 ui.js 这一份实现，
+  // main.js 通过 SGS_UI.readSettings / writeSettings 复用，避免两处各写一份 JSON。
+  function readSettings() {
     try {
       const raw = global.localStorage && global.localStorage.getItem(SETTINGS_KEY);
-      if (!raw) return;
-      const st = JSON.parse(raw) || {};
+      const st = raw ? JSON.parse(raw) : null;
+      return st && typeof st === 'object' ? st : {};
+    } catch (e) { return {}; }
+  }
+
+  function writeSettings(patch) {
+    try {
+      const st = readSettings();
+      Object.keys(patch || {}).forEach(function (k) { st[k] = patch[k]; });
+      global.localStorage.setItem(SETTINGS_KEY, JSON.stringify(st));
+    } catch (e) { /* ignore */ }
+  }
+
+  function loadSettings() {
+    try {
+      const st = readSettings();
       const A = audioApi();
       if (A) {
         if (typeof st.bgm === 'number') A.bgmVolume = st.bgm / 100;
@@ -784,14 +804,7 @@
     } catch (e) { /* ignore */ }
   }
 
-  function saveSettings(patch) {
-    try {
-      const raw = global.localStorage && global.localStorage.getItem(SETTINGS_KEY);
-      const st = raw ? (JSON.parse(raw) || {}) : {};
-      Object.keys(patch).forEach(function (k) { st[k] = patch[k]; });
-      global.localStorage.setItem(SETTINGS_KEY, JSON.stringify(st));
-    } catch (e) { /* ignore */ }
-  }
+  function saveSettings(patch) { writeSettings(patch); }
 
   function bindEvents() {
     els.hand.addEventListener('click', onHandClick);
@@ -832,6 +845,8 @@
     els.actionBar.addEventListener('click', onActionBarClick);
     if (els.pickBar) els.pickBar.addEventListener('click', onPickBarClick);
     if (els.logBody) els.logBody.addEventListener('scroll', onLogScroll);
+    // F2/UI-01：滚动候选区时实时更新「↓ 还有 N 张」。
+    if (els.selectScroll) els.selectScroll.addEventListener('scroll', updateSelectMore, { passive: true });
     if (els.logNew) els.logNew.addEventListener('click', function () { els.logBody.scrollTop = els.logBody.scrollHeight; logNewCount = 0; showLogNew(0); });
     els.meSkills.addEventListener('click', onSkillClick);
     els.meSkills.addEventListener('pointerdown', onSkillPressDown);
@@ -1753,6 +1768,8 @@
     if (els.wuguCards) els.wuguCards.innerHTML = '';
     if (els.wuguLast) els.wuguLast.textContent = '';
     if (els.wuguPicker) els.wuguPicker.textContent = '';
+    // 清层时恢复标题，防止询问无懈被中断后标题停在「正在询问无懈可击」。
+    if (els.wuguTitle) els.wuguTitle.textContent = wuguDefaultTitle || '五谷丰登 · 亮出';
   }
 
   function queueReveal(info) {
@@ -1937,16 +1954,53 @@
     clearWugu();
   }
 
+  // UI-02（复核12）：五谷结算逐目标询问无懈。原版 OL 3.7.4 WuGuFengDengWindow 常量：
+  //   WuGu_Select_Card_Title_Wait_WuXie =「正在询问无懈可击」
+  //   WuGu_Select_Card_WuXie1 =「{0}即将选牌，正在询问无懈可击」
+  //   WuGu_Select_Card_WuXie2 =「{0}即将被跳过选牌，正在询问无懈可击」
+  // req.negated=false 表示本张五谷尚未被无懈；true 表示已有一张无懈生效、正在询问反无懈。
+  function wuguWuxieInfo(pr) {
+    if (!pr || pr.type !== 'response' || pr.need !== 'wuxie' || !pr.card) return null;
+    if (pr.card.name !== 'wugu' || pr.targetSeat == null) return null;
+    return { targetSeat: pr.targetSeat, negated: !!pr.negated };
+  }
+
+  function setWuguWuxie(info) {
+    if (els.wuguTitle) {
+      els.wuguTitle.textContent = info ? '正在询问无懈可击' : (wuguDefaultTitle || '五谷丰登 · 亮出');
+    }
+    if (!info) return;
+    const p = game && game.players ? game.players[info.targetSeat] : null;
+    const nm = p ? displayName(p) : '角色';
+    if (els.wuguPicker) {
+      els.wuguPicker.textContent = nm +
+        (info.negated ? '即将被跳过选牌，正在询问无懈可击' : '即将选牌，正在询问无懈可击');
+    }
+  }
+
   function updateWuguPicker(g) {
     if (!els.wuguTray) return;
     const pr = g.pendingRequest;
+    const wuxie = wuguWuxieInfo(pr);
     if (!wuguState) {
       if (pr && pr.type === 'pickFrom' && /五谷/.test(pr.reason || '') && pr.cards && pr.cards.length) {
         showWuguFromCards(pr.cards);
       } else {
-        setWuguPicker(null); if (els.wuguPicker) els.wuguPicker.textContent = ''; return;
+        setWuguPicker(null);
+        if (els.wuguPicker) els.wuguPicker.textContent = '';
+        setWuguWuxie(null);
+        return;
       }
     }
+    if (wuxie) {
+      // 询问无懈期间换标题/提示；暂停 60s 自动清层，避免无懈询问超过 60s 时托盘先消失。
+      if (wuguTimer) { clearTimeout(wuguTimer); wuguTimer = 0; }
+      els.wuguTray.classList.remove('is-picking');
+      setWuguPicker(null);
+      setWuguWuxie(wuxie);
+      return;
+    }
+    setWuguWuxie(null);
     if (pr && pr.type === 'pickFrom' && /五谷/.test(pr.reason || '') && pr.player) {
       if (wuguTimer) { clearTimeout(wuguTimer); wuguTimer = 0; }
       els.wuguTray.classList.add('is-picking');
@@ -3464,7 +3518,7 @@
     const skills = (me.skills || (gen && gen.skills) || []).slice();
     const playTmpl = {};
     if (pending && pending.req && pending.req.type === 'play') {
-      (pending.req.actions || []).forEach(function (a) { if (a.kind === 'skill') playTmpl[a.skill] = a; });
+      (pending.req.actions || []).forEach(function (a) { if (a.kind === 'skill') { playTmpl[a.skill] = a; if (a.skill === 'jijiang') playTmpl.j_jijiang = a; } });
     }
     const skillsBlock = els.meSkills.closest ? els.meSkills.closest('.me-skills-block') : null;
     if (skillsBlock) skillsBlock.classList.toggle('is-dual', !!me.secondGeneral);
@@ -4152,7 +4206,7 @@
     // 长按已经展示说明：抑制随后的单击，避免误发动技能
     if (Date.now() < suppressSkillClickUntil) return;
     const req = pending && pending.req;
-    const t = req && req.type === 'play' ? (req.actions || []).find(function (a) { return a.kind === 'skill' && a.skill === id; }) : null;
+    const t = req && req.type === 'play' ? (req.actions || []).find(function (a) { return a.kind === 'skill' && (a.skill === id || (id === 'j_jijiang' && a.skill === 'jijiang')); }) : null;
     if (!t) { hideTip(); return; }
     hideTip();
     selectPlayAction(t);
@@ -4877,22 +4931,22 @@
     const scroll = els.selectScroll;
     const grid = els.generalRow;
     if (!scroll || !grid || !els.selectMore) return;
-    // W4（复核4）：不按列数估算，直接数「没有完整落在候选区可视框内」的卡。
-    // 平板 6 列 flex 布局下 gridTemplateColumns 为 none，旧 rows*cols 估算会算错 N。
+    // F2/UI-01（复核12）：N 只数「当前滚动位置下完全看不见、还在下方（或右侧）没出现」的候选，
+    // 已经滚过去的卡不算，所以「滚到底」必然 N=0、提示消失；部分露出也不算。
+    // 平板 6 列横向溢出时同样按右侧未出现的卡计数。
     const sr = scroll.getBoundingClientRect();
     const cards = Array.prototype.slice.call(grid.children);
-    let clipped = 0;
+    let invisible = 0;
     cards.forEach(function (card) {
       const r = card.getBoundingClientRect();
-      const fully = r.width > 1 && r.height > 1 &&
-        r.top >= sr.top - 1 && r.bottom <= sr.bottom + 1 &&
-        r.left >= sr.left - 1 && r.right <= sr.right + 1;
-      if (!fully) clipped++;
+      if (!(r.width > 1 && r.height > 1)) return; // 不参与布局的卡（display:none 等）
+      const below = r.top >= sr.bottom - 1;
+      const right = r.left >= sr.right - 1;
+      if (below || right) invisible++;
     });
-    const canScroll = scroll.scrollHeight > scroll.clientHeight + 4;
-    // 需要滚动时提示必须出现；N 只数未完整露出的卡，不用行列估算。
-    els.selectMore.hidden = !(canScroll && clipped > 0);
-    if (els.selectMoreN) els.selectMoreN.textContent = String(clipped);
+    // 全部可见（N=0）时隐藏；这同时覆盖「滚到底」与「一屏放得下」。
+    els.selectMore.hidden = invisible <= 0;
+    if (els.selectMoreN) els.selectMoreN.textContent = String(invisible);
   }
 
   function clearLongPress() {
@@ -6204,6 +6258,9 @@
      ============================================================ */
   global.SGS_UI = {
     init: init,
+    // MODE-05：设置唯一读写入口（key = sgs.settings.v1），main.js 复用这两个函数。
+    readSettings: readSettings,
+    writeSettings: writeSettings,
     bindGame: bindGame,
     getSeatMarks: getSeatMarks,
     applySeatMarks: applySeatMarks,
