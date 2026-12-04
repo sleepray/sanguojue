@@ -1129,7 +1129,15 @@
   "9 项仍简化：L-L11、MODE-01/02/03/04、B-C08、B-B23、B-B24、B-C22；均按用户口径保留或暂缓。",
   "G2 已知边界：720×619 下半场侧座身份珠与托盘左沿 93.8px² 交叠；1600×900 无懈 reveal 落在托盘下方并压玩家区（未改 placeRevealForWugu）。",
   "APK 无关于页/版本号显示，版本用 aapt 与安装包 dumpsys 证明；主菜单截图已说明。",
-  "本轮不合并 main、不打 tag、不建 Release。"
+  "发版已执行：main/origin/main=94395f0，tag v1.1.0 指向 ec250a3，Release 已上传 APK；旧 APK v17～v27 已清理。"
  ],
- "need_user_decision": []
+ "need_user_decision": [],
+ "release": {
+  "tag": "v1.1.0",
+  "commit": "ec250a3",
+  "main": "94395f0",
+  "url": "https://github.com/sleepray/sanguojue/releases/tag/v1.1.0",
+  "asset": "sgs-offline-1.1.0-v28.apk",
+  "asset_bytes": 144040425
+ }
 }
