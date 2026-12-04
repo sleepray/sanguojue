@@ -45,7 +45,7 @@ const apk = require('./apk_capture');
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'out', 'ui', 'b10b');
 const TMP = path.join(ROOT, 'out', 'tmp', 'r12_apk');
-const APK_FILE = path.join(ROOT, '..', 'sgs-offline-apk', 'artifacts', 'sgs-offline-1.1.0-v27.apk');
+const APK_FILE = path.join(ROOT, '..', 'sgs-offline-apk', 'artifacts',  'sgs-offline-1.1.0-v28.apk');
 const PKG = 'io.sanguoduel.offline';
 const PREFIX = 'r12_apk_';
 
@@ -409,7 +409,7 @@ async function sceneF1(ctx) {
     domButton: { text: row.text, skill: row.skill, cls: row.cls, ready: row.ready, rect: row.rect, visible: row.visible, hitSelf: row.hitSelf },
     clickDiag: clickDiag,
     frameSig: s.sig,
-    expect: 'APK v27 998×448 CSS/DPR3：人类主公=界刘备（id 299，version 界，skills j_rende/j_jijiang），出牌阶段冻结，buildSkillActions 出现「激将」技能按钮（目标 ' + (jj.targets || []).map((x) => '座位' + x).join('/') + '，其他蜀势力 ' + info.otherShu.map((x) => '座位' + x.seat + x.general).join('/') + '）；DOM 技能按钮文字含「激将」、is-ready，真实点击进入选择态（action skill=jijiang）'
+    expect: 'APK v28 998×448 CSS/DPR3：人类主公=界刘备（id 299，version 界，skills j_rende/j_jijiang），出牌阶段冻结，buildSkillActions 出现「激将」技能按钮（目标 ' + (jj.targets || []).map((x) => '座位' + x).join('/') + '，其他蜀势力 ' + info.otherShu.map((x) => '座位' + x.seat + x.general).join('/') + '）；DOM 技能按钮文字含「激将」、is-ready，真实点击进入选择态（action skill=jijiang）'
   };
   shotExpect(s.file, result.scenes.f1.expect);
   console.log('APK12_F1_OK', JSON.stringify({ gen: info.gen.name + '/' + info.gen.version, role: info.me.role, actions: jj.label, targets: jj.targets, button: row.text, ready: row.ready, clickOpened: clickDiag.clickOpened }));
@@ -505,7 +505,7 @@ async function sceneF2(ctx) {
     afterShot: { text: after.more.text, N: NAfter, nFullyOut: after.nFullyOut, retried: retried, delta: NAfter - N },
     frameSig: s.sig,
     hiddenCards: info.cards.filter((c) => c.fullyOut).map((c) => ({ i: c.i, name: c.name, rect: c.r })),
-    expect: 'APK v27 998×448 CSS/DPR3：只开标准牌堆 + 8p + 单将，人类主公第一步 11 张候选（' + info.candidates.join('/') + '），#select-more 可见且文字「↓ 还有 ' + N + ' 张」，与当前滚动位置完全不可见的 ' + info.nFullyOut + ' 张一致（另有 ' + info.nPartial + ' 张被滚动框裁掉一部分，不计入 N）'
+    expect: 'APK v28 998×448 CSS/DPR3：只开标准牌堆 + 8p + 单将，人类主公第一步 11 张候选（' + info.candidates.join('/') + '），#select-more 可见且文字「↓ 还有 ' + N + ' 张」，与当前滚动位置完全不可见的 ' + info.nFullyOut + ' 张一致（另有 ' + info.nPartial + ' 张被滚动框裁掉一部分，不计入 N）'
   };
   shotExpect(s.file, result.scenes.f2.expect);
   console.log('APK12_F2_OK', JSON.stringify({ cards: info.cardCount, more: info.more.text, N: N, fullyOut: info.nFullyOut, partial: info.nPartial, fullyInside: info.nFullyInside, scrollTop: info.scroll.top, afterText: after.more.text, afterFully: after.nFullyOut, retried: retried }));
@@ -615,7 +615,7 @@ async function sceneF6(ctx) {
     dom: { cls: dom.cls, flipped: dom.flipped, playerFlipped: dom.playerFlipped, imgVisibility: dom.imgVisibility, afterBg: dom.afterBg, hpText: dom.hpText, hpNumColor: dom.hpNumColor, hpBg: dom.hpBg, hpRect: dom.hpRect },
     cardBack: cb, contrast: cj,
     contrastMain: c.contrast, contrastDarkHalf: c.contrastDarkHalf, textPixels: c.textPixels, hpTextClipped: dom.hpTextClipped,
-    expect: 'APK v27 998×448 CSS/DPR3：5p 双将 seed 3 座位 ' + setup.seat + '（' + setup.name + '）由真实【据守】翻面，体力块「' + dom.hpText + '」，文字色 ' + dom.hpNumColor + '，截图像素背景中位色 ' + JSON.stringify(cj.bgMedian) + ' → WCAG ' + c.contrast + ':1（≥4.5:1）'
+    expect: 'APK v28 998×448 CSS/DPR3：5p 双将 seed 3 座位 ' + setup.seat + '（' + setup.name + '）由真实【据守】翻面，体力块「' + dom.hpText + '」，文字色 ' + dom.hpNumColor + '，截图像素背景中位色 ' + JSON.stringify(cj.bgMedian) + ' → WCAG ' + c.contrast + ':1（≥4.5:1）'
   };
   shotExpect(s.file, result.scenes.f6.expect);
   console.log('APK12_F6_OK', JSON.stringify({ seat: setup.seat, hp: dom.hpText, color: dom.hpNumColor, bg: cj.bgMedian, contrast: c.contrast, darkHalf: c.contrastDarkHalf, cardBack: cb }));
@@ -680,11 +680,12 @@ function closeEmulator() {
   try {
     const d0 = runCmd(apk.ADB, ['devices']);
     if (!/emulator-\d+\s+device/.test(d0.out)) await startEmulator();
+    console.log('APK12_DEVICE', JSON.stringify({ devices: adb('devices').replace(/\s+$/, ''), wm: adb('shell', 'wm', 'size').replace(/\s+$/, ''), density: adb('shell', 'wm', 'density').replace(/\s+$/, '') }));
+    const ctx = await bootApp();
+    // 版本号必须在安装/启动之后读，否则读到的是上一版：复核12 补丁曾因此把 v28 记成 v27。
     const ver = runCmd(apk.ADB, ['shell', 'dumpsys', 'package', PKG]);
     const vm = /versionCode=(\d+)/.exec(ver.out);
     result.versionCode = vm ? Number(vm[1]) : null;
-    console.log('APK12_DEVICE', JSON.stringify({ devices: adb('devices').replace(/\s+$/, ''), wm: adb('shell', 'wm', 'size').replace(/\s+$/, ''), density: adb('shell', 'wm', 'density').replace(/\s+$/, '') }));
-    const ctx = await bootApp();
     console.log('APK12_VIEW', JSON.stringify({ viewport: ctx.viewport, dpr: ctx.DPR }));
     if (WANT('f1')) await sceneF1(ctx);
     if (WANT('f2')) await sceneF2(ctx);
