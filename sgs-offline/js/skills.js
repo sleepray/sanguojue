@@ -244,10 +244,11 @@
         const woundedMale = this.alivePlayers.filter((q) => q.seat !== p.seat && q.gender === 'male' && q.hp < q.maxHp).map((q) => q.seat);
         if (woundedMale.length) push({ kind: 'skill', skill: 'jieyin', label: '结姻：弃两张手牌，你与一名受伤男性各回复 1 点', needsCards: { min: 2, max: 2 }, targetCandidates: woundedMale, minTargets: 1, maxTargets: 1 });
       }
-      if (has(p, 'jijiang') && p.role === 'lord' && this.canUseSlash(p)) {
+      if ((has(p, 'jijiang') || has(p, 'j_jijiang')) && p.role === 'lord' && this.canUseSlash(p)) {
         const targets = this.alivePlayers.filter((q) => q.seat !== p.seat && q.kingdom === '蜀').map((q) => q.seat);
         const inRange = this.legalTargetsFor(p, 'sha', null);
         if (targets.length && inRange.length) {
+          // 复核12 F1：动作仍用 jijiang（AI 评分/结算按此 id），UI 对 j_jijiang 做别名映射。
           push({ kind: 'skill', skill: 'jijiang', label: '激将：令其他蜀势力角色替你使用【杀】', targetCandidates: inRange, minTargets: 1, maxTargets: 1 });
         }
       }
@@ -807,13 +808,19 @@
           this.announceSkill(p, '结姻');
           return;
         }
-        case 'jijiang': {
+        case 'jijiang':
+        case 'j_jijiang': {
           const allies = this.alivePlayers.filter((q) => q.seat !== p.seat && q.kingdom === '蜀');
           for (const a of allies) {
             const r = await this.askForNamedCard(a, 'sha', `主公 ${this.nameOf(p)} 发动【激将】，是否替其打出【杀】？`);
             if (r) {
               const c = { id: -3, name: 'sha', type: 'basic', nature: 'normal', suit: 'none', rank: 0, color: 'none', cards: [] };
               this.announceSkill(p, '激将', `，${this.nameOf(a)} 打出【杀】`);
+              // 界刘备【激将】①：因响应此技能打出【杀】的角色摸一张牌
+              if (p.skills.includes('j_jijiang')) {
+                this.drawCards(a, 1, '激将');
+                this.log(`${this.nameOf(a)} 响应【激将】，摸一张牌`, 'skill');
+              }
               await this.resolveSlash(p, c, targets);
               return;
             }
@@ -1799,6 +1806,44 @@
       await this.ensureHuashenSkill(p);
     },
   });
+
+  // ===== 界刘备【激将】响应入口（复核12 F1）=====
+  // cards.js 的 askForSha 只识别标准刘备的 jijiang；界刘备（j_jijiang）需要同一响应入口。
+  // cards.js 不在本轮修改范围，故在其后加载的本文件里包一层：先按激将询问其他蜀势力角色，
+  // 有人代打则复用同一结算（commitResponse + 界刘备①响应者摸一张 + ②回合外奖励钩子），
+  // 无人响应时回落到原 askForSha，界刘备仍可自己打出【杀】。
+  const baseAskForSha = Game.prototype.askForSha;
+  if (typeof baseAskForSha === 'function') {
+    Game.prototype.jijiangResponseSha = async function (p) {
+      for (const a of this.alivePlayers) {
+        if (a.seat === p.seat || a.kingdom !== '蜀') continue;
+        const ar = await this.ask(a, {
+          type: 'response', player: a, need: 'sha', options: this.shaOptions(a),
+          reason: `主公 ${this.nameOf(p)} 发动【激将】，是否替其打出【杀】？`,
+        });
+        if (!(ar && ar.cardId != null)) continue;
+        const played = this.findCard(a, ar.cardId);
+        if (!(await this.commitResponse(a, ar))) continue;
+        this.announceSkill(p, '激将', `，${this.nameOf(a)} 打出【杀】`);
+        // 界刘备【激将】①：因响应此技能打出【杀】的角色摸一张牌
+        this.drawCards(a, 1, '激将');
+        this.log(`${this.nameOf(a)} 响应【激将】，摸一张牌`, 'skill');
+        await this.jijiangReward(a);
+        if (played) await this.yajiaoTrigger(a, played);
+        await this.hujiaReward(a);
+        return { cards: [], skill: 'jijiang' };
+      }
+      return null;
+    };
+    Game.prototype.askForSha = async function (p, ctx) {
+      if (p && p.alive && !(p.flags && p.flags.noSkills) && p.role === 'lord'
+        && p.skills && p.skills.includes('j_jijiang') && !p.skills.includes('jijiang')) {
+        const r = await this.jijiangResponseSha(p);
+        if (r) return r;
+      }
+      return baseAskForSha.apply(this, arguments);
+    };
+  }
 
   // ===== 统一触发入口订阅（1.0.9 收尾2）=====
   if (Game && Game.registerHook) {

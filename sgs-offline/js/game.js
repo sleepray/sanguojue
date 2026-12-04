@@ -1643,13 +1643,26 @@
       this.emit();
     }
 
+    // 截辎（徐晃，锁定技）：当一名其他角色跳过摸牌阶段后，你摸一张牌。
+    // 只在真正的「跳过摸牌阶段」触发（兵粮寸断/神速/巧变/裸衣）；
+    // 突袭/慧识/双雄等「放弃摸牌、改为……」不是跳过阶段，不触发；徐晃自己跳过也不触发。
+    jieziAfterSkipDraw(skipper) {
+      if (!skipper) return;
+      for (const q of this.alivePlayers) {
+        if (!q || q.seat === skipper.seat || !q.skills || !q.skills.includes('jiezi')) continue;
+        this.announceSkill(q, '截辎');
+        this.drawCards(q, 1, '截辎');
+        this.emit();
+      }
+    }
+
     async phaseDraw(p) {
       this.phase = 'draw';
       this.emit();
       await this.pause(350);
-      if (p.skip.draw) { this.log(`${this.nameOf(p)} 跳过摸牌阶段`, 'turn'); return; }
+      if (p.skip.draw) { this.log(`${this.nameOf(p)} 跳过摸牌阶段`, 'turn'); this.jieziAfterSkipDraw(p); return; }
       await this.skillPhaseHook(p, 'draw');
-      if (p.skip.draw) { this.log(`${this.nameOf(p)} 跳过摸牌阶段`, 'turn'); return; }
+      if (p.skip.draw) { this.log(`${this.nameOf(p)} 跳过摸牌阶段`, 'turn'); this.jieziAfterSkipDraw(p); return; }
       const handled = await this.skillTrigger('drawPhase', p);
       if (handled) { this.emit(); return; }
       // 裸衣（许褚 Po）：摸牌阶段开始前亮出牌堆顶 3 张，可跳过摸牌并获得其中基本/武器/决斗
@@ -1672,6 +1685,7 @@
               // 裸衣已在亮出时播报，这里是同一次发动的后续结算
               this.log(`${this.nameOf(p)} 因【裸衣】获得 ${eligible.length} 张牌，直到下回合开始【杀】/【决斗】伤害 +1`, 'info');
               this.emit();
+              this.jieziAfterSkipDraw(p);
               return;
             }
             // 不跳过：按原顺序放回牌堆顶
