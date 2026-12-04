@@ -1,6 +1,7 @@
 /* 只读审计脚本：受控场景验证技能/卡牌实际行为，不改引擎 */
 const path = require('path');
-const { spawnSync } = require('child_process');
+const net = require('net');
+const { spawn, spawnSync } = require('child_process');
 const base = path.join(__dirname, '..', 'js');
 require(path.join(base, 'skilldesc.js'));
 require(path.join(base, 'data.js'));
@@ -59,6 +60,59 @@ const results = [];
 const skips = [];
 function t(id, name, cond, detail) { results.push({ id, name, pass: !!cond, detail }); console.log((cond ? 'PASS ' : 'FAIL ') + id + ' ' + name + ' :: ' + detail); }
 function skip(id, name, detail) { skips.push({ id, name, detail }); console.log('SKIP ' + id + ' ' + name + ' :: ' + detail); }
+
+/* ================= TEST-01：T215 环境自足 =================
+ * 不再依赖外部 8899 / 已启动的 Chrome：跑 T215 时自己挑一个空闲端口
+ * spawn `python3 tools/serve.py <port>`，再把 SGS_BASE_URL 传给 pause_check（无头 Chrome 由其启动），
+ * 跑完（成功/失败/超时）都在 finally 里关掉服务。服务或 Chrome 起不来 → FAIL，不再 SKIP。
+ */
+function pickFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const port = srv.address().port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+async function startLocalServer() {
+  const python = process.env.SGS_PYTHON || 'python3';
+  const port = await pickFreePort();
+  const child = spawn(python, [path.join(__dirname, 'serve.py'), String(port)], {
+    cwd: path.join(__dirname, '..'),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '', err = '', exited = false, code = null;
+  child.stdout.on('data', (d) => { out += String(d); });
+  child.stderr.on('data', (d) => { err += String(d); });
+  child.once('exit', (c) => { exited = true; code = c; });
+  child.once('error', (e) => { exited = true; code = 'spawn-error'; err += String((e && e.message) || e); });
+  // 进程被信号打断时也别把 python 留在后台
+  process.once('exit', () => { try { if (!exited) child.kill('SIGKILL'); } catch (e) { /* ignore */ } });
+  const url = 'http://127.0.0.1:' + port + '/';
+  const kill = () => { try { if (!exited) child.kill('SIGKILL'); } catch (e) { /* ignore */ } };
+  const stop = async () => {
+    if (exited) return;
+    try { child.kill('SIGTERM'); } catch (e) { /* ignore */ }
+    const t0 = Date.now();
+    while (!exited && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 50));
+    if (!exited) kill();
+  };
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    if (exited) throw new Error('serve.py 启动失败（exit=' + code + '）' + (err.trim().slice(0, 300) || out.trim().slice(0, 300)));
+    try {
+      const resp = await fetch(url, { signal: AbortSignal.timeout(1500) });
+      if (resp.ok) return { url, port, pid: child.pid, stop };
+    } catch (e) { /* 还没起来，继续等 */ }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  kill();
+  throw new Error('serve.py 启动超时（15s，port=' + port + '）' + (err.trim().slice(0, 300) || ''));
+}
 const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',');
 
 // ---- 技能语音矩阵公共工具（1.1.0 复核4）----
@@ -3461,26 +3515,39 @@ function lastRescueSave(g) {
   }
 
   // T215 暂停冻结（不变量 3/4）：调用 pause_check.js 驱动真实页面
-  // 出牌阶段 + 求桃询问 × 后台暂停/手动暂停 keepAudio，共 28 条断言
+  // 出牌阶段 + 求桃询问 × 后台暂停/手动暂停 keepAudio，共 28 条断言（实际 30 条）
+  // TEST-01：服务与无头 Chrome 由本用例自起自关；起不来判 FAIL，不 SKIP。
   {
-    const r = spawnSync(process.execPath, [path.join(__dirname, 'pause_check.js'), '--json'], {
-      encoding: 'utf8', cwd: path.join(__dirname, '..'), timeout: 180000,
-    });
+    let server = null;
+    let ok = false;
+    let detail = '';
+    let r = null;
     let parsed = null;
     try {
+      server = await startLocalServer();
+      r = spawnSync(process.execPath, [path.join(__dirname, 'pause_check.js'), '--json'], {
+        encoding: 'utf8', cwd: path.join(__dirname, '..'), timeout: 180000,
+        env: Object.assign({}, process.env, { SGS_BASE_URL: server.url }),
+      });
       const lines = String(r.stdout || '').trim().split('\n');
-      parsed = JSON.parse(lines[lines.length - 1]);
-    } catch (e) { parsed = null; }
-    const stderr = String(r.stderr || '');
-    const missChrome = /Chrome 不存在/.test(stderr);
-    const missServer = /本地服务不可用/.test(stderr);
-    if (r.status === 2 && (missChrome || missServer)) {
-      skip('T215', '暂停冻结（出牌/求桃 × 后台/手动）', missChrome ? '未找到 Chrome，跳过（不计失败）' : '本地 8899 服务不可用，跳过（不计失败）');
-    } else {
-      const ok = r.status === 0 && parsed && parsed.ok && parsed.total >= 28;
-      t('T215', '暂停冻结（出牌/求桃 × 后台/手动）', ok,
-        parsed ? ('pause_check ' + parsed.pass + '/' + parsed.total) : ('exit=' + r.status + ' ' + stderr.slice(0, 160)));
+      try { parsed = JSON.parse(lines[lines.length - 1]); } catch (e) { parsed = null; }
+      ok = r.status === 0 && !!parsed && parsed.ok && parsed.total >= 28;
+      if (parsed) {
+        detail = 'pause_check ' + parsed.pass + '/' + parsed.total + ' base=' + server.url + '（自起服务 pid=' + server.pid + '，无头 Chrome 由 pause_check 启动）';
+      } else {
+        const errText = String(r.stderr || '').trim();
+        detail = 'exit=' + (r.status == null ? 'null' : r.status) + (r.error ? ' error=' + r.error.message : '') + ' base=' + server.url +
+          ' stderr=' + (errText.slice(0, 240) || '（空）');
+      }
+    } catch (e) {
+      ok = false;
+      detail = '自起服务/Chrome 失败：' + String((e && e.message) || e);
+    } finally {
+      if (server) {
+        try { await server.stop(); } catch (e) { /* ignore */ }
+      }
     }
+    t('T215', '暂停冻结（出牌/求桃 × 后台/手动）', ok, detail);
   }
 
   // ================= 牌移动钩子回归 =================

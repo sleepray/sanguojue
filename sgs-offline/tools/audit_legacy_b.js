@@ -96,6 +96,28 @@ function endCase() {
 const src = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
 
+// 复核12 M1：12 项官方文案（逐字），来源 docs/1.1.0-规则遗留清单.md
+// B-B02/B04/B05/B07/B12/B13/B-C04/C09/C11/C12/C16/B-B22。
+// 技能说明取自 3.7.4 list6.sgs spell[] o 字段；卡牌取自 BWIKI/规则集 3.0（抓取 2026-11-23）。
+const M1_SD = {
+  放逐: '当你受到伤害后，你可以令一名其他角色摸X张牌（X为你已损失的体力值），然后其翻面。',
+  再起: '摸牌阶段，若你已受伤，你可以改为亮出牌堆顶X张牌（X为你已损失的体力值），其中每张红桃牌置入弃牌堆，然后你回复等量体力，并获得其余牌。',
+  完杀: '锁定技，你的回合内，当一名角色进入濒死状态时，你令除你和其以外的角色不能对其使用【桃】直到此次濒死结算结束。',
+  直谏: '出牌阶段，你可以将一张装备牌置入一名其他角色的装备区（不可替换原装备），然后摸一张牌。',
+  狂风: '结束阶段，你可以移去一张「星」并选择一名角色，然后直到你的下个回合开始，当该角色受到火焰伤害时，此伤害+1。',
+  大雾: '结束阶段，你可以移去任意张「星」并选择等量的角色，然后直到你的下个回合开始，当这些角色受到非雷电伤害时，防止此伤害。',
+  截辎: '锁定技，当一名其他角色跳过摸牌阶段后，你摸一张牌。',
+};
+const M1_CARD = {
+  sha: '出牌阶段限一次，你可以选择一名攻击范围内的其他角色，对其造成1点伤害。',
+  taoyuan: '出牌阶段，对所有角色使用。每名目标角色回复1点体力。◆对未受伤的角色无效。',
+  wugu: '出牌阶段，对所有角色使用。你从牌堆顶亮出等同于现存角色数量的牌，每名目标角色依次选择并获得其中一张，结算结束后剩余牌置入弃牌堆。',
+  shandian: '若判定结果为♠2~9，则当前回合角色受到3点无来源的雷电伤害',
+  qinglong: '当你使用的【杀】被目标角色使用的【闪】抵消时，你可以对其再使用一张【杀】（无距离限制）。',
+};
+const m1Skill = (nm) => SD[nm] || '';
+
+
 (async () => {
   // ============================================================
   // B 组：武将/技能
@@ -129,16 +151,16 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
   // B02 放逐（武将B §4）
   {
     startCase({
-      id: 'B02', item: '曹丕·放逐', case: '放逐：摸牌在前、翻面在后',
+      id: 'B02', item: '曹丕·放逐', case: '放逐：摸牌在前、翻面在后（文案已逐字对齐）',
       setup: 'seed=42；曹丕(fangzhu) 0血已损2（maxHp4 hp2），乙座1；skillAfterDamage 触发选乙',
-      assert: '选乙后乙手牌 +2（maxHp-hp），乙 flipped=true，日志 announce 顺序为「摸牌并翻面」',
-      official: '当你受到伤害后，你可以令一名其他角色摸X张牌（X为你已损失的体力值），然后其翻面。',
+      assert: '选乙后乙手牌 +2（maxHp-hp），乙 flipped=true，日志 announce 顺序为「摸牌并翻面」；skilldesc 逐字为官方原文',
+      official: M1_SD.放逐,
       officialSrc: '3.7.4 list6.sgs /cha_spell/GameSpells/spell[] c=放逐 o 字段',
       method: 'runtime',
-      conclusion: '仍简化', impact: '低',
-      impactReason: '引擎顺序已对齐（459d543）；但详情文案 js/skilldesc.js:69 仍写「令一名其他角色翻面，并令其摸X张牌」，与官方「摸牌然后翻面」相反',
-      officialMatch: '行为一致；详情文案顺序相反',
-      fixFile: 'js/skilldesc.js:69（详情文案）', fixType: '机械实现',
+      conclusion: '已对齐', commit: 'review12 M1', impact: '低',
+      impactReason: '引擎顺序已对齐（459d543）；详情文案在复核12 M1 按 list6.sgs 原文改为「摸X张牌，然后其翻面」',
+      officialMatch: '一致（文案逐字对齐）',
+      fixFile: 'js/skilldesc.js（放逐）', fixType: '机械实现',
     });
     const g = game([{ name: '曹丕', skills: ['fangzhu'], hp: 2, maxHp: 4 }, { name: '乙' }], {
       handler: (pl, req) => {
@@ -157,7 +179,7 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
     t('乙翻面', q.flipped === true, `flipped=${q.flipped}`);
     const drawAsk = askOrder.findIndex((s) => /chooseTargets/.test(s));
     t('公告为摸牌并翻面', logHas(g, /摸 \d+ 张牌并翻面/), (g.logs || []).map((l) => l.text).join(' / '));
-    t('详情文案仍写先翻面（记录）', /翻面，并令其摸/.test(SD['放逐'] || ''), (SD['放逐'] || '').slice(0, 40));
+    t('详情文案逐字为官方「摸牌然后翻面」', m1Skill('放逐') === M1_SD.放逐, (SD['放逐'] || '').slice(0, 48));
     endCase();
   }
 
@@ -188,16 +210,16 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
   // B04 再起（武将B §4）
   {
     startCase({
-      id: 'B04', item: '孟获·再起', case: '再起：未受伤不能发动（前置条件）',
+      id: 'B04', item: '孟获·再起', case: '再起：未受伤不能发动（前置条件；文案已逐字对齐）',
       setup: 'seed=42；孟获(zaiqi) hp4/maxHp4 未受伤；skillPhaseHook(draw)',
-      assert: '未受伤时不出现【再起】询问、不发动；改成 hp3 后才询问',
-      official: '摸牌阶段，若你已受伤，你可以改为亮出牌堆顶X张牌（X为你已损失的体力值），其中每张红桃牌置入弃牌堆，然后你回复等量体力，并获得其余牌。',
+      assert: '未受伤时不出现【再起】询问、不发动；改成 hp3 后才询问；skilldesc 逐字含「若你已受伤」前置',
+      official: M1_SD.再起,
       officialSrc: '3.7.4 list6.sgs spell[] c=再起 o 字段',
       method: 'runtime',
-      conclusion: '仍简化', impact: '低',
-      impactReason: '引擎已实现「若你已受伤」前置，但详情文案 js/skilldesc.js:79 仍无该前置，玩家会以为随时可发动',
-      officialMatch: '行为一致；详情文案缺前置',
-      fixFile: 'js/skilldesc.js:79', fixType: '机械实现',
+      conclusion: '已对齐', commit: 'review12 M1', impact: '低',
+      impactReason: '引擎已实现「若你已受伤」前置；详情文案在复核12 M1 按官方原文补齐前置与红桃牌置入弃牌堆的顺序',
+      officialMatch: '一致（文案逐字对齐）',
+      fixFile: 'js/skilldesc.js（再起）', fixType: '机械实现',
     });
     const g = game([{ name: '孟获', skills: ['zaiqi'] }, { name: '乙' }]);
     const p = g.players[0];
@@ -208,7 +230,7 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
     g._asks = [];
     await g.skillDrawPhase(p);
     t('受伤后询问再起', asksOf(g, (r) => /再起/.test(r.reason || '')).length > 0, `asks=${g._asks.filter((r) => /再起/.test(r.reason || '')).length}`);
-    t('详情文案缺前置（记录）', !/若你已受伤/.test(SD['再起'] || ''), (SD['再起'] || '').slice(0, 40));
+    t('详情文案逐字含「若你已受伤」前置', m1Skill('再起') === M1_SD.再起, (SD['再起'] || '').slice(0, 48));
     endCase();
   }
 
@@ -221,10 +243,10 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
       official: '锁定技，你的回合内，当一名角色进入濒死状态时，你令除你和其以外的角色不能对其使用【桃】直到此次濒死结算结束。',
       officialSrc: '3.7.4 list6.sgs spell[] c=完杀 o 字段',
       method: 'runtime',
-      conclusion: '仍简化', impact: '低',
-      impactReason: '引擎作用对象已对齐，但详情文案 js/skilldesc.js:80 仍写「不处于濒死状态的其他角色」，未表达「除你和其以外」',
-      officialMatch: '行为一致；详情文案不准',
-      fixFile: 'js/skilldesc.js:80', fixType: '机械实现',
+      conclusion: '已对齐', commit: 'review12 M1', impact: '低',
+      impactReason: '引擎作用对象已对齐；详情文案在复核12 M1 按官方原文改为「除你和其以外」，并补「直到此次濒死结算结束」',
+      officialMatch: '一致（文案逐字对齐）',
+      fixFile: 'js/skilldesc.js（完杀）', fixType: '机械实现',
     });
     const g = game([{ name: '贾诩', skills: ['wansha'] }, { name: '濒死' }, { name: '求桃者' }], { currentSeat: 0 });
     const cur = g.players[0], dying = g.players[1], healer = g.players[2];
@@ -234,7 +256,7 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
     t('外人不能用桃', r1 === null && logHas(g, /完杀/), `r=${r1 ? 'card' : 'null'} log=${logHas(g, /完杀/)}`);
     const r2 = await g.askForPeach(cur, dying);
     t('贾诩本人可用桃', !!r2, `r=${r2 ? 'card' : 'null'}`);
-    t('详情文案仍为旧表述（记录）', !/除你和其以外/.test(SD['完杀'] || ''), (SD['完杀'] || '').slice(0, 40));
+    t('详情文案逐字为官方「除你和其以外」', m1Skill('完杀') === M1_SD.完杀, (SD['完杀'] || '').slice(0, 48));
     endCase();
   }
 
@@ -272,14 +294,14 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
     startCase({
       id: 'B07', item: '张昭张纮·直谏', case: '直谏：目标装备槽已有装备时不可替换',
       setup: 'seed=42；张昭张纮(zhijian) 手牌[青釭剑]，乙座1 装备区空 → 发动成功；再给乙同槽[寒冰剑] 后重试',
-      assert: '第一次乙 weapon=青釭剑、张昭摸1；第二次乙 weapon 仍是寒冰剑（不替换）且日志含「不可替换」',
-      official: '出牌阶段，你可以将一张装备牌置入一名其他角色的装备区（不可替换原装备），然后摸一张牌。',
+      assert: '第一次乙 weapon=青釭剑、张昭摸1；第二次乙 weapon 仍是青釭剑（不替换）且日志含「不可替换」；skilldesc 逐字含该括号',
+      official: M1_SD.直谏,
       officialSrc: '3.7.4 list6.sgs spell[] c=直谏 o 字段',
       method: 'runtime',
-      conclusion: '仍简化', impact: '低',
-      impactReason: '引擎已实现「不可替换原装备」，但详情文案 js/skilldesc.js:96 未写这句，玩家会以为可以顶替装备',
-      officialMatch: '行为一致；详情文案缺',
-      fixFile: 'js/skilldesc.js:96', fixType: '机械实现',
+      conclusion: '已对齐', commit: 'review12 M1', impact: '低',
+      impactReason: '引擎已实现「不可替换原装备」；详情文案在复核12 M1 按官方原文补「（不可替换原装备）」',
+      officialMatch: '一致（文案逐字对齐）',
+      fixFile: 'js/skilldesc.js（直谏）', fixType: '机械实现',
     });
     const g = game([{ name: '张昭张纮', skills: ['zhijian'] }, { name: '乙' }]);
     const p = g.players[0], q = g.players[1];
@@ -293,7 +315,7 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
     await g.useSkillAction(p, { skill: 'zhijian', cards: [hanbing.id], targets: [1] });
     t('已有装备不替换', q.equips.weapon.id === qinggang.id && p.hand.length === 1, `weapon=${q.equips.weapon.name}`);
     t('日志写明不可替换', logHas(g, /不可替换/), (g.logs || []).map((l) => l.text).join(' / '));
-    t('详情文案缺不可替换（记录）', !/不可替换/.test(SD['直谏'] || ''), (SD['直谏'] || '').slice(0, 40));
+    t('详情文案逐字含「不可替换原装备」', m1Skill('直谏') === M1_SD.直谏, (SD['直谏'] || '').slice(0, 48));
     endCase();
   }
 
@@ -425,14 +447,14 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
     startCase({
       id: 'B12', item: '神诸葛亮·狂风', case: '狂风：移去1张星，目标火伤+1，持续到「你的下个回合开始」',
       setup: 'seed=42；神诸葛亮(shen_kuangfeng) marks.stars=[2张]，选乙座1；乙受火焰伤害1',
-      assert: '乙 marks.kuangfeng=1、星-1；乙受火伤实际 -2 点（1+1）；神诸葛回合开始清标记',
-      official: '结束阶段，你可以移去一张「星」并选择一名角色，然后直到你的下个回合开始，当该角色受到火焰伤害时，此伤害+1。',
+      assert: '乙 marks.kuangfeng=1、星-1；乙受火伤实际 -2 点（1+1）；神诸葛回合开始清标记；skilldesc/公告逐字为「直到你的下个回合开始」',
+      official: M1_SD.狂风,
       officialSrc: '3.7.4 list6.sgs spell[] c=狂风 o 字段',
       method: 'runtime',
-      conclusion: '仍简化', impact: '低',
-      impactReason: '行为（+1 火伤、你的下回合开始清除）已对齐；但展示/公告文案仍写「直到其下回合结束」，与 data.js 清单文案同源',
-      officialMatch: '行为一致；文案不一致',
-      fixFile: 'js/gods-b.js:375 公告文案；js/data.js 技能 desc（清单同源）', fixType: '机械实现',
+      conclusion: '已对齐', commit: 'review12 M1', impact: '低',
+      impactReason: '行为（+1 火伤、你的下回合开始清除）已对齐；详情与公告文案在复核12 M1 改为「直到你的下个回合开始」',
+      officialMatch: '一致（文案逐字对齐）',
+      fixFile: 'js/skilldesc.js、js/gods-b.js（狂风公告）', fixType: '机械实现',
     });
     const g = game([{ name: '神诸葛亮', skills: ['shen_kuangfeng'] }, { name: '乙' }, { name: '丙' }], {
       handler: (pl, req) => {
@@ -450,7 +472,8 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
     t('火焰伤害+1', q.hp === hpBefore - 2, `hp ${hpBefore}→${q.hp}`);
     const gone = /clearShenMarksForOwner/.test(src('js/gods-b.js'));
     t('标记在神诸葛回合开始清除', gone, `clearShenMarksForOwner=${gone}`);
-    t('公告文案不一致（记录）', /直到其下回合结束/.test(src('js/gods-b.js')), '公告仍写「直到其下回合结束」');
+    t('详情文案逐字为官方「当该角色」', m1Skill('狂风') === M1_SD.狂风, (SD['狂风'] || '').slice(0, 48));
+    t('公告不再写「直到其下回合结束」', !/直到其下回合结束/.test(src('js/gods-b.js')) && /【狂风】[\s\S]{0,200}直到你的下个回合开始/.test(src('js/gods-b.js')), 'gods-b.js 狂风公告');
     endCase();
   }
 
@@ -459,14 +482,14 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
     startCase({
       id: 'B13', item: '神诸葛亮·大雾', case: '大雾：移去X张星，等量角色防非雷电伤害',
       setup: 'seed=42；神诸葛亮(shen_dawu) marks.stars=[2张]，选 X=1、目标乙；乙受普通/雷电伤害各1',
-      assert: '乙 marks.dawu=1、星-1；普通伤害被防止（hp 不变）；雷电伤害仍生效',
-      official: '结束阶段，你可以移去任意张「星」并选择等量的角色，然后直到你的下个回合开始，当这些角色受到非雷电伤害时，防止此伤害。',
+      assert: '乙 marks.dawu=1、星-1；普通伤害被防止（hp 不变）；雷电伤害仍生效；skilldesc 逐字为官方原文',
+      official: M1_SD.大雾,
       officialSrc: '3.7.4 list6.sgs spell[] c=大雾 o 字段',
       method: 'runtime',
-      conclusion: '仍简化', impact: '低',
-      impactReason: '行为已对齐；公告文案仍写「直到其下回合结束」',
-      officialMatch: '行为一致；文案不一致',
-      fixFile: 'js/gods-b.js:416 公告文案；js/data.js 技能 desc', fixType: '机械实现',
+      conclusion: '已对齐', commit: 'review12 M1', impact: '低',
+      impactReason: '行为已对齐；详情文案在复核12 M1 按官方原文改为「当这些角色」',
+      officialMatch: '一致（文案逐字对齐）',
+      fixFile: 'js/skilldesc.js（大雾）', fixType: '机械实现',
     });
     const g = game([{ name: '神诸葛亮', skills: ['shen_dawu'] }, { name: '乙' }], {
       handler: (pl, req) => {
@@ -484,6 +507,7 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
     t('普通伤害被防止', q.hp === hp1, `hp ${hp1}→${q.hp}`);
     await g.damage({ source: null, target: q, amount: 1, nature: 'thunder', reason: '测试雷电伤害' });
     t('雷电伤害不防止', q.hp === hp1 - 1, `hp ${hp1}→${q.hp}`);
+    t('详情文案逐字为官方「当这些角色」', m1Skill('大雾') === M1_SD.大雾, (SD['大雾'] || '').slice(0, 48));
     endCase();
   }
 
@@ -690,25 +714,24 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
     endCase();
   }
 
-  // B22 截辎（武将B §6 附录未收录）
+  // B22 截辎（武将B §6 附录）
   {
     startCase({
-      id: 'B22', item: '徐晃·截辎（第二技能）', case: '项目未收录该技能',
-      setup: 'static：js/data.js SKILLS、js/*.js 全文搜 jiezi/截辎',
-      assert: 'SKILLS 无 jiezi，代码无「截辎」实现；徐晃(42) 技能仅 [duanliang]',
-      official: '锁定技，当一名其他角色跳过摸牌阶段后，你摸一张牌。',
+      id: 'B22', item: '徐晃·截辎（第二技能）', case: '截辎：技能 id 与会话文案已收录（触发由 core-bugs 实现）',
+      setup: 'static：js/data.js GENERALS id=42 / SKILLS；js/skilldesc.js 截辎说明',
+      assert: 'SKILLS.jiezi 存在且 name=截辎、locked=true；徐晃(42) 技能 [duanliang, jiezi]；skilldesc 逐字为官方原文',
+      official: M1_SD.截辎,
       officialSrc: 'BWIKI 徐晃页第二技能（抓取 2026-11-23，武将B §6 附录）',
       method: 'static',
-      conclusion: '仍简化', impact: '低',
-      impactReason: '第二技能未收录；徐晃在项目里只带断粮，官方经典版徐晃同时有截辎',
-      officialMatch: '不一致（缺技能）',
-      fixFile: 'js/data.js:232（技能列表）、js/skills.js（新分支）', fixType: '机械实现',
+      conclusion: '已对齐', commit: 'review12 M1', impact: '低',
+      impactReason: '第二技能已收录：技能 id 统一为 jiezi，徐晃技能表/元数据/详情文案已补齐；触发逻辑由 core-bugs（task-19）写入 game/skills，行为用例见 tools/audit_review12_f1.js',
+      officialMatch: '一致（数据与文案已收录）',
+      fixFile: 'js/data.js（徐晃技能表、SKILLS.jiezi）、js/skilldesc.js（截辎）', fixType: '机械实现',
     });
-    const all = ['js/data.js', 'js/skills.js', 'js/game.js', 'js/cards.js'].map(src).join('\n');
-    t('无 jiezi 技能 id', !/jiezi/.test(all), 'grep jiezi=0');
-    t('无「截辎」实现', !/截辎/.test(all), 'grep 截辎=0');
     const xu = (D.GENERALS || []).find((x) => x.id === 42);
-    t('徐晃仅 duanliang', !!xu && xu.skills.join(',') === 'duanliang', xu ? xu.skills.join(',') : 'null');
+    t('徐晃技能含 jiezi', !!xu && xu.skills.join(',') === 'duanliang,jiezi', xu ? xu.skills.join(',') : 'null');
+    t('SKILLS.jiezi 为锁定技截辎', !!D.SKILLS.jiezi && D.SKILLS.jiezi.name === '截辎' && D.SKILLS.jiezi.locked === true, JSON.stringify(D.SKILLS.jiezi || null));
+    t('详情文案逐字为官方原文', m1Skill('截辎') === M1_SD.截辎, (SD['截辎'] || '').slice(0, 48));
     endCase();
   }
 
@@ -802,17 +825,17 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
   // C04 青龙偃月刀（D4）
   {
     startCase({
-      id: 'C04', item: '青龙偃月刀（D4）', case: '追加杀无距离限制：行为有、文案缺',
+      id: 'C04', item: '青龙偃月刀（D4）', case: '追加杀无距离限制：行为与文案均已对齐',
       setup: 'seed=42；关羽座0 装备[青龙偃月刀] 手牌[杀]；乙座1 出闪抵消后选「发动」',
-      assert: '追加【杀】直接 resolveSlash([原目标])，不再校验距离；但 desc 未写「无距离限制」',
-      official: '当你使用的【杀】被目标角色使用的【闪】抵消时，你可以对其再使用一张【杀】（无距离限制）。',
+      assert: '追加【杀】直接 resolveSlash([原目标])，不再校验距离；desc 逐字为官方原文（含「无距离限制」）',
+      official: M1_CARD.qinglong,
       officialSrc: 'BWIKI 青龙偃月刀页 / 规则集 3.0 装备牌（抓取 2026-11-23，卡牌.md §9 D4）',
-      method: 'static', conclusion: '仍简化', impact: '低',
-      impactReason: '行为与官方一致（代码不查距离），但界面说明缺「无距离限制」，玩家不知道可以打超距目标',
-      officialMatch: '行为一致；文案缺', fixFile: 'js/data.js:50', fixType: '机械实现',
+      method: 'static', conclusion: '已对齐', commit: 'review12 M1', impact: '低',
+      impactReason: '行为与官方一致（代码不查距离）；界面说明在复核12 M1 补「（无距离限制）」',
+      officialMatch: '一致（文案逐字对齐）', fixFile: 'js/data.js（青龙偃月刀）', fixType: '机械实现',
     });
     const d = descOf('qinglong');
-    t('文案缺无距离限制（记录）', !/无距离/.test(d), d);
+    t('文案逐字含「无距离限制」', d === M1_CARD.qinglong, d);
     t('代码追加杀直连原目标', /qinglong[\s\S]{0,2000}resolveSlash\(p, vc2, \[target\]\)/.test(src('js/cards.js')), 'cards.js 青龙分支');
     endCase();
   }
@@ -891,18 +914,18 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
   // C09 闪电（D10）
   {
     startCase({
-      id: 'C09', item: '闪电（D10）', case: '无来源雷电伤害：行为有、文案缺',
-      setup: 'static：game.js 判定命中 damage({source:null,...})，data.js desc 未写「无来源」',
-      assert: '代码 source:null；desc 只写「受到3点雷电伤害」',
+      id: 'C09', item: '闪电（D10）', case: '无来源雷电伤害：行为与文案均已对齐',
+      setup: 'static：game.js 判定命中 damage({source:null,...})，data.js desc 已写「无来源」',
+      assert: '代码 source:null；desc 逐字含「3点无来源的雷电伤害」',
       official: '若判定结果为♠2~9，则当前回合角色受到3点无来源的雷电伤害。',
       officialSrc: 'BWIKI 闪电页 / 规则集 3.0 延时锦囊（抓取 2026-11-23，卡牌.md §9 D10）',
-      method: 'static', conclusion: '仍简化', impact: '低',
-      impactReason: '结算确为无来源，卖血/反伤类技能不会误触发；但说明文案未点明「无来源」，与本项目对官方原文一致性的要求不符',
-      officialMatch: '行为一致；文案未写明',
-      fixFile: 'js/data.js:43', fixType: '机械实现',
+      method: 'static', conclusion: '已对齐', commit: 'review12 M1', impact: '低',
+      impactReason: '结算确为无来源，卖血/反伤类技能不会误触发；说明文案在复核12 M1 点明「无来源」',
+      officialMatch: '一致（文案关键句对齐）',
+      fixFile: 'js/data.js（闪电）', fixType: '机械实现',
     });
     t('代码为无来源伤害', /source: null, target: p, amount: 3, nature: 'thunder', card: jc/.test(src('js/game.js')), 'game.js 闪电命中');
-    t('文案未写无来源（记录）', !/无来源/.test(descOf('shandian')), descOf('shandian'));
+    t('文案含「3点无来源的雷电伤害」', descOf('shandian').indexOf(M1_CARD.shandian) >= 0, descOf('shandian'));
     endCase();
   }
 
@@ -927,36 +950,36 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
   // C11 五谷丰登（D12）
   {
     startCase({
-      id: 'C11', item: '五谷丰登（D12）', case: '结算结束剩余牌置入弃牌堆：行为有、文案缺',
+      id: 'C11', item: '五谷丰登（D12）', case: '结算结束剩余牌置入弃牌堆：行为与文案均已对齐',
       setup: 'static：cards.js resolveWugu 末尾 toDiscard(pool)',
-      assert: '代码把未领取的牌 toDiscard；desc 未写剩余牌去向',
-      official: '出牌阶段，对所有角色使用。你从牌堆顶亮出等同于现存角色数量的牌，每名目标角色依次选择并获得其中一张，结算结束后剩余牌置入弃牌堆。',
+      assert: '代码把未领取的牌 toDiscard；desc 逐字为官方原文（含「剩余牌置入弃牌堆」）',
+      official: M1_CARD.wugu,
       officialSrc: 'BWIKI 五谷丰登页 / 规则集 3.0 锦囊牌（抓取 2026-11-23，卡牌.md §9 D12）',
-      method: 'static', conclusion: '仍简化', impact: '低',
-      impactReason: '剩余牌确实进弃牌堆，但说明文案缺「剩余牌置入弃牌堆」这一句',
-      officialMatch: '行为一致；文案缺',
-      fixFile: 'js/data.js:36', fixType: '机械实现',
+      method: 'static', conclusion: '已对齐', commit: 'review12 M1', impact: '低',
+      impactReason: '剩余牌确实进弃牌堆；说明文案在复核12 M1 补齐「剩余牌置入弃牌堆」',
+      officialMatch: '一致（文案逐字对齐）',
+      fixFile: 'js/data.js（五谷丰登）', fixType: '机械实现',
     });
     t('剩余牌进弃牌堆', /this\.toDiscard\(pool\)/.test(src('js/cards.js')), 'cards.js resolveWugu 末尾');
-    t('文案未写剩余牌（记录）', !/剩余/.test(descOf('wugu')), descOf('wugu'));
+    t('文案逐字含「剩余牌置入弃牌堆」', descOf('wugu') === M1_CARD.wugu, descOf('wugu'));
     endCase();
   }
 
   // C12 桃园结义（D13）
   {
     startCase({
-      id: 'C12', item: '桃园结义（D13）', case: '未受伤角色无效：行为有、文案缺',
+      id: 'C12', item: '桃园结义（D13）', case: '未受伤角色无效：行为与文案均已对齐',
       setup: 'static：cards.js resolveVirtualCard 里 `if (q.hp < q.maxHp) recover`',
-      assert: '满血角色不回复；desc 未写「对未受伤的角色无效」',
-      official: '出牌阶段，对所有角色使用。每名目标角色回复1点体力。◆对未受伤的角色无效。',
+      assert: '满血角色不回复；desc 逐字为官方原文（含「对未受伤的角色无效」）',
+      official: M1_CARD.taoyuan,
       officialSrc: '规则集 3.0 锦囊牌（抓取 2026-11-23，卡牌.md §9 D13）',
-      method: 'static', conclusion: '仍简化', impact: '低',
-      impactReason: '满血跳过已实现，但说明文案缺「对未受伤的角色无效」',
-      officialMatch: '行为一致；文案缺',
-      fixFile: 'js/data.js:35', fixType: '机械实现',
+      method: 'static', conclusion: '已对齐', commit: 'review12 M1', impact: '低',
+      impactReason: '满血跳过已实现；说明文案在复核12 M1 补「◆对未受伤的角色无效」',
+      officialMatch: '一致（文案逐字对齐）',
+      fixFile: 'js/data.js（桃园结义）', fixType: '机械实现',
     });
     t('满血角色跳过', /if \(q\.hp < q\.maxHp\) await this\.recover\(q, 1, p, '桃园结义'\)/.test(src('js/cards.js')), 'cards.js:425');
-    t('文案未写无效条件（记录）', !/未受伤/.test(descOf('taoyuan')), descOf('taoyuan'));
+    t('文案逐字含「对未受伤的角色无效」', descOf('taoyuan') === M1_CARD.taoyuan, descOf('taoyuan'));
     endCase();
   }
 
@@ -1015,15 +1038,15 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
   // C16 杀（D17）
   {
     startCase({
-      id: 'C16', item: '杀（D17）', case: '出牌阶段限一次：引擎有、文案缺',
-      setup: 'seed=42；座0 slashCount=1 且无连弩；cardActionFor(杀) 返回 null；desc 未写限一次',
-      assert: '次数限制由 canUseSlash 执行；desc 只写「选择一名攻击范围内的其他角色」',
-      official: '出牌阶段限一次，你可以选择一名攻击范围内的其他角色，对其造成1点伤害。',
+      id: 'C16', item: '杀（D17）', case: '出牌阶段限一次：引擎与文案均已对齐',
+      setup: 'seed=42；座0 slashCount=1 且无连弩；cardActionFor(杀) 返回 null；desc 已写「出牌阶段限一次」',
+      assert: '次数限制由 canUseSlash 执行；desc 逐字为官方原文',
+      official: M1_CARD.sha,
       officialSrc: '规则集 3.0 基本牌（抓取 2026-11-23，卡牌.md §9 D17）',
-      method: 'runtime', conclusion: '仍简化', impact: '低',
-      impactReason: '引擎次数限制正确，但说明文案未写「出牌阶段限一次」，只能靠界面提示补足',
-      officialMatch: '行为一致；文案缺',
-      fixFile: 'js/data.js:20', fixType: '机械实现',
+      method: 'runtime', conclusion: '已对齐', commit: 'review12 M1', impact: '低',
+      impactReason: '引擎次数限制正确；说明文案在复核12 M1 补「出牌阶段限一次，你可以……」，与官方逐字一致',
+      officialMatch: '一致（文案逐字对齐）',
+      fixFile: 'js/data.js（杀）', fixType: '机械实现',
     });
     const g = game([{ name: '甲' }, { name: '乙' }]);
     const p = g.players[0];
@@ -1032,7 +1055,7 @@ const descOf = (nm) => (D.CARDS[nm] && D.CARDS[nm].desc) || '';
     p.slashCount = 1;
     const blocked = g.cardActionFor(p, [sha], 'sha', null);
     t('超次数不可用', blocked === null, `act=${blocked ? 'yes' : 'null'}`);
-    t('文案未写限一次（记录）', !/限一次/.test(descOf('sha')), descOf('sha'));
+    t('文案逐字含「出牌阶段限一次」', descOf('sha') === M1_CARD.sha, descOf('sha'));
     endCase();
   }
 
@@ -1254,7 +1277,8 @@ function writeOutput() {
   md.push('## 三、结论口径与未覆盖项');
   md.push('');
   md.push('- 「已对齐」= 引擎行为与官方原文一致，且已定位修复 commit；「仍简化」= 行为或说明文案仍有缺口；「有 bug」= 与官方或自身文案互相矛盾且会产生错误结算。本次 0 条有 bug。');
-  md.push('- 影响面均按实际结算后果评估，无「高」：26 条已对齐；19 条仍简化里 15 条是说明/战报文案未同步（低），4 条口径待定（断粮距离、天香版本、铁索选择方、无懈逐目标，均中）；另有 1 条未收录界技能（低）。');
+  md.push('- 影响面均按实际结算后果评估，无「高」：复核12 M1 后 38 条已对齐、8 条仍简化（断粮距离、天香版本、铁索选择方、无懈逐目标 4 条口径待定，均中；博图、四个界技能未收录，寒冰剑「其有牌」范围口径未定、坐骑逐字来源缺口，均低）。');
+  md.push('- 复核12 M1 已把 B02/B04/B05/B07/B12/B13/B22/C04/C09/C11/C12/C16 共 12 条文案按规则遗留清单的官方描述逐字改齐（技能说明 js/skilldesc.js，卡牌说明 js/data.js，狂风公告 js/gods-b.js，徐晃截辎 id=jiezi 写入 js/data.js）。');
   md.push('- 2 条 blocked：C17 坐骑逐字原文（官方页面缺失）、C18 朱雀羽扇 BWIKI 页被破坏；均已写原因，未编造出处。');
   md.push('- 未覆盖：卡牌 §8.6 火计「原文不排除延时锦囊」属查实无差异项，未单列用例；神将主公体力上限 +1（武将B §5-8）属既有实现，不在差异清单内，未单独建用例。');
   md.push('');

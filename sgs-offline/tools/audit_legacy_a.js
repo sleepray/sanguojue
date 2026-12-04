@@ -589,7 +589,7 @@ const SKEYS = (ids) => (ids || []).map((s) => SK(s));
     startCase({
       id: 'L9', item: '贯石斧', case: '贯石斧：弃置的两张牌可以包含斧本身，且仍造成伤害',
       setup: 'seed=42；甲 装备[贯石斧]、手牌[杀,桃]；乙 手牌[闪]；甲杀乙、乙闪、甲发动斧弃[斧+桃]',
-      assert: '乙 -1 体力；斧从装备区进弃牌堆；chooseCards 候选包含斧本身；日志无官方 ae 文案',
+      assert: '乙 -1 体力；斧从装备区进弃牌堆；chooseCards 候选包含斧本身；日志含官方 ae 文案「发动了【贯石斧】…强制造成伤害」',
       official: '当你使用的【杀】被目标角色使用的【闪】抵消后，你可以弃置两张牌。若如此做，此【杀】依然会造成伤害。',
       officialSrc: '3.7.4 解包 assets/AppCfgData/list6.sgs → /cha_spell/GameSpells/spell[27]，c=贯石斧，o/ae 字段',
     });
@@ -618,7 +618,7 @@ const SKEYS = (ids) => (ids || []).map((s) => SK(s));
     t('弃斧后仍造成伤害', q.hp === 3, `乙 hp=${q.hp}`);
     t('斧进弃牌堆', p.equips.weapon === null && g.discardPile.some((c) => c.id === axe.id), `weapon=${p.equips.weapon}`);
     const officialLine = logsOf(g).some((x) => /发动了【贯石斧】/.test(x) && /强制造成伤害/.test(x));
-    t('无官方 ae 文案（当前仅询问框）', officialLine === false, `logs=${logsOf(g).join(' | ')}`);
+    t('日志含官方 ae 文案', officialLine === true, `logs=${logsOf(g).join(' | ')}`);
     endCase();
   }
 
@@ -644,10 +644,10 @@ const SKEYS = (ids) => (ids || []).map((s) => SK(s));
     const before = p.hand.length;
     await g.useVirtualCard(p, [jw], 'jiwangkailai', null, []);
     const opts = asksOf(g, (r) => r.type === 'chooseOption');
-    t('无二选一询问', opts.length === 0, `chooseOption asks=${opts.length}`);
+    t('弹出二选一询问', opts.length === 1 && (opts[0].options || []).length === 2, `chooseOption asks=${opts.length} options=${(opts[0] && opts[0].options || []).join('/')}`);
     // 牌本身已离手，选项1 弃置剩余 2 张再摸 2 张，故终态手牌 = before - 1
     t('只执行选项1', p.hand.length === before - 1, `hand=${p.hand.length}（原${before}，使用牌离手后剩 ${before - 1}）`);
-    t('日志标记未实现', logHas(g, /未实现/), `logs=${logsOf(g).join(' | ')}`);
+    t('不再标记未实现', !logHas(g, /未实现/), `logs=${logsOf(g).join(' | ')}`);
     endCase();
   }
 
@@ -684,6 +684,7 @@ const SKEYS = (ids) => (ids || []).map((s) => SK(s));
       '周泰': '不屈版本不同：项目=经典77（扣体力后置牌判定），官方新1V1=466（濒死时置「创」并回复至1点）',
       '魏延': '狂骨版本不同：项目=界295（造成伤害后回复或摸牌），官方新1V1=4068（造成伤害后判定黑则回血）；另多奇谋',
       '夏侯渊': '神速(73)一致；缺「肃资」(4056)',
+      '徐晃': '经典版技能表为「断粮+截辎」（复核12 M1 收录，id=jiezi）；官方新1V1 徐晃仅「断粮」',
       '曹操': '仅多「护驾」主公技：1v1 无其他魏势力，实际不生效',
       '孙权': '仅多「救援」主公技：1v1 无其他吴势力，实际不生效',
       '张角': '仅多「黄天」主公技：1v1 无群势力可交【闪】，实际不生效',
@@ -745,9 +746,9 @@ const SKEYS = (ids) => (ids || []).map((s) => SK(s));
     L7c: { conclusion: '已对齐', commit: 'd4f8d739', officialMatch: '一致（限定/觉醒/主公技排除）', impact: '中', impactReason: '若排除失效，左慈可拿到限定技，强度失控', fixFile: 'js/skills.js', fixType: '机械实现（已实现）' },
     L7d: { conclusion: '仍简化', commit: null, officialMatch: '不一致（官方未写上限，项目硬编码 4 张）', impact: '低', impactReason: '左慈出场率低，且 4 张后新生不再生效只影响长局', fixFile: 'js/skills.js', fixType: '需定口径（是否保留 4 张上限、依据是什么）' },
     L8: { conclusion: '已对齐', commit: '459d543', officialMatch: '一致（基本牌+普通锦囊，排除装备/延时锦囊）', impact: '中', impactReason: '蛊惑可声明范围决定于吉的爆发上限', fixFile: 'js/skills.js', fixType: '机械实现（已实现）' },
-    L9: { conclusion: '仍简化', commit: null, officialMatch: '结算一致（可弃斧本身且仍造成伤害）；文案不一致（缺「发动了【贯石斧】，弃置…强制造成伤害」战报）', impact: '低', impactReason: '只影响战报可读性，不影响结算', fixFile: 'js/cards.js', fixType: '机械实现（补一条 ae 文案即可）' },
-    L10: { conclusion: '仍简化', commit: null, officialMatch: '不一致（选项2「所有手牌当普通锦囊」未实现，且不弹二选一）', impact: '中', impactReason: '继往开来是斗地主专属牌，选项2 是其核心玩法之一', fixFile: 'js/cards.js', fixType: '机械实现（需补普通锦囊选择与目标，排除 4 张牌名）' },
-    L11: { conclusion: '仍简化', commit: null, officialMatch: '近似（24/46 将技能集与官方新1V1 不同）', impact: '高', impactReason: '新1V1 是独立模式，24/46 将技能近似会系统性改变该模式平衡（吕蒙/刘备整套技能不同，夏侯渊等缺专属技能）', fixFile: 'js/data.js、js/skills.js', fixType: '需定口径（逐将补齐新1V1 专属技能，或明确接受近似）' },
+    L9: { conclusion: '已对齐', commit: 'R12_M2', officialMatch: '一致（结算+官方 ae 战报）', impact: '低', impactReason: '只影响战报可读性，不影响结算', fixFile: 'js/cards.js', fixType: '机械实现（补一条 ae 文案即可）' },
+    L10: { conclusion: '已对齐', commit: 'R12_M2', officialMatch: '一致（二选一；选项2 排除 4 张牌名）', impact: '中', impactReason: '继往开来是斗地主专属牌，选项2 是其核心玩法之一', fixFile: 'js/cards.js', fixType: '机械实现（需补普通锦囊选择与目标，排除 4 张牌名）' },
+    L11: { conclusion: '仍简化', commit: null, officialMatch: '近似（25/46 将技能集与官方新1V1 不同）', impact: '高', impactReason: '新1V1 是独立模式，25/46 将技能近似会系统性改变该模式平衡（吕蒙/刘备整套技能不同，夏侯渊等缺专属技能，徐晃多经典版截辎）', fixFile: 'js/data.js、js/skills.js', fixType: '需定口径（逐将补齐新1V1 专属技能，或明确接受近似）' },
   };
   for (const r of results) Object.assign(r, META[r.id] || {});
   // 「影响」指当前遗留差异的影响：已对齐 = 无遗留（低），原风险写进括号备查。

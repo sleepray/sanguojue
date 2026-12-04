@@ -2,6 +2,7 @@
 /* 双将（1.1.0）引擎回归：体力、技能合并、禁用、神将、存档 */
 'use strict';
 const path = require('path');
+const fs = require('fs');
 const base = path.join(__dirname, '..', 'js');
 for (const f of ['skilldesc', 'data', 'game', 'cards', 'skills', 'gods-a', 'gods-b', 'gods-c', 'ai']) require(path.join(base, f + '.js'));
 const SGS = globalThis.SGS, D = globalThis.SGS_DATA;
@@ -104,127 +105,194 @@ function initPair(mode, aName, bName, opt = {}) {
   }
 }
 
-// D5e 身份局官方顺序选将（复核10 U1）：{默认五包,只开标准包}×{5p,8p}×{单将,双将}×seed 3/7/11。
-// 断言：主公选完前其他人无候选；主公不要的候选混回且可再次发出；显示中候选按人物互不重复；
-// 每人张数=公式；菜单 previewDraftPer()/previewLordSubPer() 与实际一致；最终阵容人物唯一。
-async function d5e() {
-  const DEFAULT = ['标准', '风', '火', '林', '山'];
-  const packsCases = [['默认五包', DEFAULT], ['只开标准包', ['标准']]];
-  const dupPersons = (g) => {
-    const seen = new Map();
-    const dup = [];
-    for (const p of g.players) {
-      for (const cand of (p.candidates || [])) {
-        const k = g.dualBaseName(cand);
-        const seat = seen.get(k);
-        if (seat != null && seat !== p.seat) dup.push(k + ':' + seat + '=' + p.seat);
-        else seen.set(k, p.seat);
-      }
+// D5e 身份局官方顺序选将（复核10 U1）：{默认五包,只开标准包}×{5p,8p}×{单将,双将}×固定 seed 3/7/11。
+// 断言：主公选完前其他人无候选；主公不要的候选混回且「再发放」必须命中；
+// 显示中候选按人物互不重复；每人张数=公式；菜单 previewDraftPer()/previewLordSubPer() 与实际一致；
+// 最终阵容人物唯一。
+// TEST-02：固定种子 + 固定池，逐局断言「混回后再发放至少命中一次」，单局 0 次即 FAIL；
+// 脚本内猴子补丁去掉混回（g.returnToDraftPool = no-op）后 D5e 必须整片 FAIL，
+// 对照组逐局输出 out/tmp/r12_test/d5e_control.txt。
+// 显示中候选（含主公第二步）按人物互不重复的检查器。
+const dupPersons = (g) => {
+  const seen = new Map();
+  const dup = [];
+  for (const p of g.players) {
+    for (const cand of (p.candidates || [])) {
+      const k = g.dualBaseName(cand);
+      const seat = seen.get(k);
+      if (seat != null && seat !== p.seat) dup.push(k + ':' + seat + '=' + p.seat);
+      else seen.set(k, p.seat);
     }
-    return dup;
+  }
+  return dup;
+};
+
+async function runD5eCase({ seed, tag, packs, mode, dual, disableMixBack }) {
+  const label = tag + ' ' + mode + (dual ? ' 双将' : ' 单将') + ' seed=' + seed;
+  const g = new SGS.Game({ mode, dual, dualGod: false, humanSeat: -1, seed, packs: packs.slice(), onUpdate() {} });
+  g.pause = async () => {};
+  // 对照组专用猴子补丁：移除「主公不要的候选混回公共池」这一步（其余流程不变）。
+  let mixBackCalls = 0;
+  if (disableMixBack) g.returnToDraftPool = () => { mixBackCalls++; };
+  g.setup();
+  const n = g.players.length, m = n - 1;
+  const U = g._draftUnique.length;
+  const expectedPer = Math.max(1, Math.min(5, Math.floor((U - (dual ? 2 : 1)) / m)));
+  const expectedSub = dual ? Math.max(1, Math.min(5, Math.floor((U - 1) / n))) : 0;
+  const lord = g.players.find((p) => p.role === 'lord');
+  const others = g.players.filter((p) => p !== lord);
+  const beforeOk = others.every((p) => p.candidates.length === 0);
+  const lordCand = lord.candidates.length;
+  // 记录每个选将存档点的显示内容（主公两步期间其他人必须一直 0 张）
+  const states = [];
+  const origSave = g._draftSave.bind(g);
+  g._draftSave = () => {
+    origSave();
+    states.push({
+      phase: g._draftPhase, step: g._draftStep, index: g._draftIndex,
+      others: others.map((p) => p.candidates.length),
+      candPersons: g.players.map((p) => (p.candidates || []).map((c) => g.dualBaseName(c))),
+    });
   };
-  const table = {};
-  let mixReuseRuns = 0;
-  for (const seed of [3, 7, 11]) {
-    for (const [tag, packs] of packsCases) {
-      for (const mode of ['5p', '8p']) {
-        for (const dual of [false, true]) {
-          const g = new SGS.Game({ mode, dual, dualGod: false, humanSeat: -1, seed, packs: packs.slice(), onUpdate() {} });
-          g.pause = async () => {};
-          g.setup();
-          const n = g.players.length, m = n - 1;
-          const U = g._draftUnique.length;
-          const expectedPer = Math.max(1, Math.min(5, Math.floor((U - (dual ? 2 : 1)) / m)));
-          const expectedSub = dual ? Math.max(1, Math.min(5, Math.floor((U - 1) / n))) : 0;
-          const lord = g.players.find((p) => p.role === 'lord');
-          const others = g.players.filter((p) => p !== lord);
-          const label = tag + ' ' + mode + (dual ? ' 双将' : ' 单将') + ' seed=' + seed;
-          const beforeOk = others.every((p) => p.candidates.length === 0);
-          const lordCand = lord.candidates.length;
-          // 记录每个选将存档点的显示内容（主公两步期间其他人必须一直 0 张）
-          const states = [];
-          const origSave = g._draftSave.bind(g);
-          g._draftSave = () => {
-            origSave();
-            states.push({
-              phase: g._draftPhase, step: g._draftStep, index: g._draftIndex,
-              others: others.map((p) => p.candidates.length),
-              candPersons: g.players.map((p) => (p.candidates || []).map((c) => g.dualBaseName(c))),
-            });
-          };
-          let subCands = null, releasedSeen = [], poolAfterRelease = [];
-          const origSub = g.lordSubCandidates.bind(g);
-          g.lordSubCandidates = (l, main) => {
-            const r = origSub(l, main);
-            subCands = r.map((x) => g.dualBaseName(x));
-            return r;
-          };
-          const origRelease = g.releaseLordFirstStep.bind(g);
-          g.releaseLordFirstStep = (l, main) => {
-            const before = (l.candidates || []).map((x) => g.dualBaseName(x));
-            const mainKey = main ? g.dualBaseName(main) : '';
-            origRelease(l, main);
-            releasedSeen = before.filter((k) => k !== mainKey);
-            poolAfterRelease = g._draftPool.map((x) => g.dualBaseName(x));
-          };
-          g.agents = [];
-          for (let i = 0; i < g.players.length; i++) g.agents.push(new SGS.AI(g, i, { speed: 0 }));
-          await g.draft();
-          // 1) 主公选完前其他人无候选
-          const lordPhaseNoCand = states.filter((s) => s.phase === 'lord').every((s) => s.others.every((x) => x === 0));
-          // 2) 张数=公式、菜单预览=实际
-          const perOk = others.every((p) => p.candidates.length === expectedPer) && g._draftPer === expectedPer;
-          const previewOk = g.previewDraftPer() === expectedPer;
-          const subOk = dual ? (subCands && subCands.length === expectedSub) : (subCands === null);
-          const subPreviewOk = dual ? g.previewLordSubPer() === expectedSub : true;
-          // 3) 主公不要的候选全部混回池，且至少一张再次出现在第二步或其他人的候选里
-          const poolHasAllReleased = releasedSeen.every((k) => poolAfterRelease.indexOf(k) >= 0);
-          const otherUnion = new Set(others.flatMap((p) => (p.candidates || []).map((c) => g.dualBaseName(c))));
-          const reused = releasedSeen.filter((k) => otherUnion.has(k) || (subCands || []).indexOf(k) >= 0);
-          // 混回判定：全部回到公共池（确定性）；「再发出去」按 24 组合汇总断言（随机抽取，不能保证每一局都抽到）。
-          const mixOk = releasedSeen.length === 0 || poolHasAllReleased;
-          if (reused.length > 0) mixReuseRuns++;
-          // 4) 任意显示时刻的候选并集按人物互不重复
-          let stateDup = '';
-          for (const s of states) {
-            const seen = new Set();
-            for (const list of s.candPersons) {
-              for (const k of list) {
-                if (seen.has(k)) stateDup = stateDup || k;
-                seen.add(k);
-              }
-            }
-          }
-          const dupNow = dupPersons(g);
-          // 5) 最终阵容人物唯一
-          const finalSeen = new Set();
-          let finalDup = '';
-          for (const p of g.players) {
-            for (const x of [p.general, p.secondGeneral]) {
-              if (!x) continue;
-              const k = g.dualBaseName(x);
-              if (finalSeen.has(k)) finalDup = finalDup || k;
-              finalSeen.add(k);
-            }
-          }
-          const ok = beforeOk && lordPhaseNoCand && perOk && previewOk && subOk && subPreviewOk &&
-            mixOk && !stateDup && !dupNow.length && !finalDup;
-          const rowKey = tag + ' ' + mode + ' ' + (dual ? '双将' : '单将');
-          table[rowKey] = '其他=' + (others[0] ? others[0].candidates.length : 0) + '/公式' + expectedPer +
-            (dual ? ' 第二步=' + (subCands || []).length + '/公式' + expectedSub : '') + ' 主公=' + lordCand;
-          t('D5e ' + label + ' 官方顺序（前无候选/混回/去重/张数/预览）', ok,
-            'U=' + U + ' 主公候选=' + lordCand + ' 其他=' + (others[0] && others[0].candidates.length) + '/公式' + expectedPer +
-            ' 第二步=' + (dual ? (subCands || []).length : '-') + '/公式' + (dual ? expectedSub : '-') +
-            ' 混回再发=' + mixOk + ' 状态去重=' + !stateDup + ' 预览=' + (previewOk && subPreviewOk) +
-            (!ok ? (' 详情：前无候选=' + beforeOk + ' 主公阶段=' + lordPhaseNoCand + ' 张数=' + perOk +
-              ' dup=' + dupNow.slice(0, 4).join(',') + ' stateDup=' + stateDup + ' finalDup=' + finalDup) : ''));
-        }
+  let subCands = null, releasedSeen = [], poolAfterRelease = [];
+  const origSub = g.lordSubCandidates.bind(g);
+  g.lordSubCandidates = (l, main) => {
+    const r = origSub(l, main);
+    subCands = r.map((x) => g.dualBaseName(x));
+    return r;
+  };
+  const origRelease = g.releaseLordFirstStep.bind(g);
+  g.releaseLordFirstStep = (l, main) => {
+    const before = (l.candidates || []).map((x) => g.dualBaseName(x));
+    const mainKey = main ? g.dualBaseName(main) : '';
+    origRelease(l, main);
+    releasedSeen = before.filter((k) => k !== mainKey);
+    poolAfterRelease = g._draftPool.map((x) => g.dualBaseName(x));
+  };
+  g.agents = [];
+  for (let i = 0; i < g.players.length; i++) g.agents.push(new SGS.AI(g, i, { speed: 0 }));
+  await g.draft();
+  // 1) 主公选完前其他人无候选
+  const lordPhaseNoCand = states.filter((s) => s.phase === 'lord').every((s) => s.others.every((x) => x === 0));
+  // 2) 张数=公式、菜单预览=实际
+  const perOk = others.every((p) => p.candidates.length === expectedPer) && g._draftPer === expectedPer;
+  const previewOk = g.previewDraftPer() === expectedPer;
+  const subOk = dual ? (subCands && subCands.length === expectedSub) : (subCands === null);
+  const subPreviewOk = dual ? g.previewLordSubPer() === expectedSub : true;
+  // 3) 主公不要的候选全部混回池，且至少一张再次出现在第二步或其他人的候选里
+  const poolHasAllReleased = releasedSeen.every((k) => poolAfterRelease.indexOf(k) >= 0);
+  const otherUnion = new Set(others.flatMap((p) => (p.candidates || []).map((c) => g.dualBaseName(c))));
+  const reused = releasedSeen.filter((k) => otherUnion.has(k) || (subCands || []).indexOf(k) >= 0);
+  // 混回判定：全部回到公共池（确定性）；「再发出去」逐局必中（TEST-02，固定种子 + 固定池）。
+  const mixOk = releasedSeen.length === 0 || poolHasAllReleased;
+  const reuseOk = reused.length > 0;
+  // 4) 任意显示时刻的候选并集按人物互不重复
+  let stateDup = '';
+  for (const s of states) {
+    const seen = new Set();
+    for (const list of s.candPersons) {
+      for (const k of list) {
+        if (seen.has(k)) stateDup = stateDup || k;
+        seen.add(k);
       }
     }
   }
-  t('D5e 汇总：主公不要的候选至少一次再发给其他人（24 组合）', mixReuseRuns > 0,
-    '再发命中组合数=' + mixReuseRuns + '/24（每局抽牌随机，单局不要求必中；混回池由逐局断言覆盖）');
+  const dupNow = dupPersons(g);
+  // 5) 最终阵容人物唯一
+  const finalSeen = new Set();
+  let finalDup = '';
+  for (const p of g.players) {
+    for (const x of [p.general, p.secondGeneral]) {
+      if (!x) continue;
+      const k = g.dualBaseName(x);
+      if (finalSeen.has(k)) finalDup = finalDup || k;
+      finalSeen.add(k);
+    }
+  }
+  const ok = beforeOk && lordPhaseNoCand && perOk && previewOk && subOk && subPreviewOk &&
+    mixOk && reuseOk && !stateDup && !dupNow.length && !finalDup;
+  const table = '其他=' + (others[0] ? others[0].candidates.length : 0) + '/公式' + expectedPer +
+    (dual ? ' 第二步=' + (subCands || []).length + '/公式' + expectedSub : '') + ' 主公=' + lordCand;
+  const detail = 'U=' + U + ' 主公候选=' + lordCand + ' 其他=' + (others[0] && others[0].candidates.length) + '/公式' + expectedPer +
+    ' 第二步=' + (dual ? (subCands || []).length : '-') + '/公式' + (dual ? expectedSub : '-') +
+    ' 混回池=' + mixOk + ' 混回再发=' + reused.length + '次/' + releasedSeen.length + '张' +
+    ' 状态去重=' + !stateDup + ' 预览=' + (previewOk && subPreviewOk) +
+    (!ok ? (' 详情：前无候选=' + beforeOk + ' 主公阶段=' + lordPhaseNoCand + ' 张数=' + perOk +
+      ' dup=' + dupNow.slice(0, 4).join(',') + ' stateDup=' + stateDup + ' finalDup=' + finalDup) : '');
+  return { label, ok, detail, table, mixReuse: reused.length, releasedCount: releasedSeen.length, poolHasAllReleased, mixBackCalls };
+}
+
+async function d5e() {
+  const DEFAULT = ['标准', '风', '火', '林', '山'];
+  const packsCases = [['默认五包', DEFAULT], ['只开标准包', ['标准']]];
+  const cases = [];
+  for (const seed of [3, 7, 11]) {
+    for (const [tag, packs] of packsCases) {
+      for (const mode of ['5p', '8p']) {
+        for (const dual of [false, true]) cases.push({ seed, tag, packs, mode, dual });
+      }
+    }
+  }
+  const table = {};
+  const rows = [];
+  for (const c of cases) {
+    let row;
+    try {
+      row = await runD5eCase(c);
+    } catch (e) {
+      row = {
+        label: c.tag + ' ' + c.mode + (c.dual ? ' 双将' : ' 单将') + ' seed=' + c.seed, ok: false,
+        detail: '异常：' + String((e && e.stack) || e), mixReuse: 0, releasedCount: 0, poolHasAllReleased: false, mixBackCalls: 0,
+      };
+    }
+    rows.push(row);
+    if (row.table) table[c.tag + ' ' + c.mode + ' ' + (c.dual ? '双将' : '单将')] = row.table;
+    t('D5e ' + row.label + ' 官方顺序（前无候选/混回后再发/去重/张数/预览）', row.ok, row.detail);
+  }
   console.log('D5E_TABLE ' + JSON.stringify(table));
+  const reuseRuns = rows.filter((r) => r.mixReuse > 0).length;
+  t('D5e 汇总：' + cases.length + ' 组合每局「混回后再发放」都必须至少命中一次',
+    rows.length === cases.length && reuseRuns === cases.length && rows.every((r) => r.poolHasAllReleased),
+    '命中组合=' + reuseRuns + '/' + cases.length + '，固定种子 3/7/11 + 固定池；单局 0 次即该局 FAIL');
+
+  // 对照组：脚本内猴子补丁移除「混回」，D5e 必须全部 FAIL。
+  // 逐局输出 out/tmp/r12_test/d5e_control.txt，证明该断言确实能拦住「不混回」的实现。
+  const controlRows = [];
+  for (const c of cases) {
+    let row;
+    try {
+      row = await runD5eCase({ ...c, disableMixBack: true });
+    } catch (e) {
+      row = {
+        label: c.tag + ' ' + c.mode + (c.dual ? ' 双将' : ' 单将') + ' seed=' + c.seed, ok: false,
+        detail: '异常：' + String((e && e.stack) || e), mixReuse: 0, releasedCount: 0, poolHasAllReleased: false, mixBackCalls: 0,
+      };
+    }
+    controlRows.push(row);
+  }
+  const controlFail = controlRows.filter((r) => !r.ok).length;
+  const controlReuse0 = controlRows.filter((r) => r.mixReuse === 0).length;
+  const controlPatched = controlRows.filter((r) => r.mixBackCalls > 0).length;
+  const controlDir = path.join(__dirname, '..', 'out', 'tmp', 'r12_test');
+  fs.mkdirSync(controlDir, { recursive: true });
+  const controlLines = [
+    '# D5e 对照组：脚本内猴子补丁移除「混回」（g.returnToDraftPool = () => {}）',
+    '# 生成命令：node tools/audit_dual.js（task-26 TEST-02；seed 3/7/11 × 默认五包/只开标准包 × 5p/8p × 单将/双将）',
+    '# 组合数=' + cases.length,
+  ];
+  for (const r of controlRows) controlLines.push((r.ok ? 'PASS' : 'FAIL') + ' D5e ' + r.label + ' :: ' + r.detail);
+  controlLines.push('SUMMARY control fail=' + controlFail + '/' + controlRows.length +
+    '，混回再发=0 的组合=' + controlReuse0 + '/' + controlRows.length +
+    '，补丁生效组合=' + controlPatched + '/' + controlRows.length);
+  controlLines.push('结论：' + (controlFail === controlRows.length && controlReuse0 === controlRows.length
+    ? '移除混回后 ' + controlRows.length + ' 个组合全部 FAIL，D5e 的「混回后再发」断言有效'
+    : '对照组未全部 FAIL，断言无效'));
+  fs.writeFileSync(path.join(controlDir, 'd5e_control.txt'), controlLines.join('\n') + '\n');
+  t('D5e 对照组「移除混回」：' + cases.length + ' 组合全部必须 FAIL',
+    controlFail === cases.length && controlReuse0 === cases.length && controlPatched === cases.length,
+    'control fail=' + controlFail + '/' + cases.length + '，混回再发=0=' + controlReuse0 + '/' + cases.length +
+    '，补丁生效=' + controlPatched + '/' + cases.length + ' → out/tmp/r12_test/d5e_control.txt');
+
   // 对照组：模拟旧算法「主公不要的牌不混回」——setup 时把主公整份候选扣掉，
   // 其他人直接按旧公式 floor((去重池 - 主公候选)/n) 切片。只开标准包 8p 双将：
   // 旧公式 2 张、新公式 3 张，新 D5e 的张数断言必须报错。
@@ -250,6 +318,7 @@ async function d5e() {
       '旧per=' + oldPer + ' 旧实际=' + legacyCounts.join(',') + ' 新公式=' + newPer + ' 新断言会通过=' + assertionWouldPass);
   }
 }
+
 // D5c 快照恢复副将
 {
   const { g, p } = initPair('8p', '刘备', '陆逊');
