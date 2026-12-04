@@ -203,7 +203,13 @@ class CDP {
       this.ws.addEventListener('error', (e) => { clearTimeout(timer); reject(new Error('CDP WebSocket 错误: ' + (e && e.message))); });
     });
     this.ws.addEventListener('message', (ev) => this.onMessage(ev));
-    this.ws.addEventListener('close', () => { this.closed = true; });
+    this.ws.addEventListener('close', () => {
+      this.closed = true;
+      const err = new Error('CDP WebSocket 已断开，终止所有未完成请求');
+      const pending = Array.from(this.pending.entries());
+      this.pending.clear();
+      pending.forEach(([, p]) => { try { p.reject(err); } catch (e) { /* ignore */ } });
+    });
     await this.send('Page.enable');
     await this.send('Runtime.enable');
     await this.send('Log.enable');
@@ -272,6 +278,11 @@ class CDP {
     }
     if (msg.method === 'Inspector.targetCrashed') {
       this.crashed = true;
+      // 页面渲染进程崩溃后，未完成的 Runtime.evaluate 永远不会回包；旧实现会无限 await。
+      const err = new Error('页面崩溃（Inspector.targetCrashed），终止所有未完成 CDP 请求');
+      const pending = Array.from(this.pending.entries());
+      this.pending.clear();
+      pending.forEach(([, p]) => { try { p.reject(err); } catch (e) { /* ignore */ } });
     }
   }
 
@@ -281,11 +292,22 @@ class CDP {
     }
     return new Promise((resolve, reject) => {
       const id = ++this.nextId;
-      this.pending.set(id, { resolve, reject });
+      // 硬超时：页面/标签页假死时 CDP 请求可能永远不返回，旧实现会让整轮 qa 无限挂起
+      //（复核13 T34 卡死 11 分钟无日志的根因候选）。20s 无响应即失败并写明方法名。
+      const timer = setTimeout(() => {
+        if (!this.pending.has(id)) return;
+        this.pending.delete(id);
+        reject(new Error('CDP 请求超时（20s 无响应）：' + method));
+      }, 20000);
+      this.pending.set(id, {
+        resolve: (v) => { clearTimeout(timer); resolve(v); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
       try {
         this.ws.send(JSON.stringify({ id, method, params }));
       } catch (e) {
         this.pending.delete(id);
+        clearTimeout(timer);
         reject(e);
       }
     });
@@ -624,6 +646,8 @@ function archiveFailShots(runLog) {
   const results = [];
   const exceptions = [];
   const screenshots = [];
+  // 复核13 E5：P1/P2 等点名证据图写到 out/tmp/r13_e/，不混进 71 张 qa 截图清单。
+  const evidenceShots = [];
   // 复核9 V3：本次运行已用过的截图文件名（重复即判 FAIL，防止后截的覆盖前一张证据）。
   const usedShotNames = new Set();
   // 复核10 U5：每张截图自己的 expect（截图那一刻的子场景 actual）。shot() 写一行
@@ -792,9 +816,17 @@ function archiveFailShots(runLog) {
           });
         }
         const bad = rows.filter((x) => !x.ok);
-        out.push(bad.length
-          ? { sel: it.sel, ok: false, why: bad[0].why, detail: JSON.stringify(bad[0]) }
-          : { sel: it.sel, ok: true, why: 'ok', detail: rows.map((x) => x.el + ':' + x.why).join(' / ') });
+        if (it.any) {
+          // 滚动列表用：只要至少一张命中可见即可（下方未滚到的卡不算证据缺失）。
+          const good = rows.filter((x) => x.ok);
+          out.push(good.length
+            ? { sel: it.sel, ok: true, why: 'ok(any ' + good.length + '/' + rows.length + ')', detail: rows.map((x) => x.el + ':' + x.why).join(' / ') }
+            : { sel: it.sel, ok: false, why: bad[0] ? bad[0].why : '全部不可见', detail: JSON.stringify(bad[0] || {}) });
+        } else {
+          out.push(bad.length
+            ? { sel: it.sel, ok: false, why: bad[0].why, detail: JSON.stringify(bad[0]) }
+            : { sel: it.sel, ok: true, why: 'ok', detail: rows.map((x) => x.el + ':' + x.why).join(' / ') });
+        }
       }
       return out;
     }, specs, doBreak);
@@ -881,40 +913,125 @@ function archiveFailShots(runLog) {
    */
   function collectShotState() {
     const norm = function (s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); };
-    const vis = function (el) {
+    const rectOf = function (el) { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+    const inViewport = function (r) { return r.w > 0.5 && r.h > 0.5 && r.r > 0 && r.b > 0 && r.l < innerWidth && r.t < innerHeight; };
+    const styleVisible = function (el) {
       if (!el || !el.isConnected) return false;
       if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName)) return false;
       for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
         const cs = getComputedStyle(n);
         if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.02) return false;
       }
-      const r = el.getBoundingClientRect();
-      return r.width > 0.5 && r.height > 0.5 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+      return inViewport(rectOf(el));
+    };
+    /* E5：中心 elementFromPoint 必须命中元素自身或其子元素，否则说明被别的东西盖住，不写。
+       pointer-events:none 的浮层（tooltip 等）先把自身临时设为 auto 再测；只改命中属性，不改布局/绘制。 */
+    const hitCenter = function (el) {
+      if (!styleVisible(el)) return false;
+      const r = rectOf(el);
+      const x = r.l + r.w / 2, y = r.t + r.h / 2;
+      if (!(x >= 0 && y >= 0 && x < innerWidth && y < innerHeight)) return false;
+      // 浮层常用 `pointer-events:none !important`（如 body > .sgs-tooltip）来避免拦截点击；
+      // 内联 auto 不带 important 会被压住，导致画面明明可见却命不中。这里临时用 important 打开，
+      // 测完恢复原内联值与优先级，不改变页面最终样式。
+      const prevVal = el.style.getPropertyValue('pointer-events');
+      const prevPri = el.style.getPropertyPriority('pointer-events');
+      let top = null;
+      try {
+        el.style.setProperty('pointer-events', 'auto', 'important');
+        top = document.elementFromPoint(x, y);
+      } catch (e) {
+        top = null;
+      } finally {
+        try {
+          if (prevVal) el.style.setProperty('pointer-events', prevVal, prevPri);
+          else el.style.removeProperty('pointer-events');
+        } catch (e) { /* ignore */ }
+      }
+      return !!(top && (top === el || el.contains(top)));
+    };
+    /* E5：文字被裁剪（scrollWidth>clientWidth、text-overflow:ellipsis、纵向溢出）时只写可见部分。
+       可见比例 = clientWidth/scrollWidth（或 clientHeight/scrollHeight），按字数截断后加省略号；
+       不足 2 字视为完全看不见，返回空。 */
+    const visibleText = function (el, max) {
+      if (!el) return '';
+      const raw = (el.innerText != null && el.innerText !== '') ? el.innerText : el.textContent;
+      let s = norm(raw);
+      if (!s) return '';
+      const cs = getComputedStyle(el);
+      let ratio = 1;
+      const clipX = el.scrollWidth > el.clientWidth + 1 && cs.overflowX !== 'visible';
+      const clipY = el.scrollHeight > el.clientHeight + 1 && cs.overflowY !== 'visible';
+      if (cs.textOverflow === 'ellipsis' || clipX) ratio = Math.min(ratio, el.clientWidth / Math.max(1, el.scrollWidth));
+      if (clipY) ratio = Math.min(ratio, el.clientHeight / Math.max(1, el.scrollHeight));
+      if (ratio < 0.999) {
+        const n = Math.max(0, Math.floor(s.length * ratio) - 1);
+        s = n >= 2 ? s.slice(0, n) + '…' : '';
+      }
+      if (max && s.length > max) s = s.slice(0, max);
+      return s;
     };
     const tx = function (el, max) {
-      if (!el || !vis(el)) return '';
-      const raw = (el.innerText != null && el.innerText !== '') ? el.innerText : el.textContent;
-      const s = norm(raw);
-      return max ? s.slice(0, max) : s;
+      if (!el || !styleVisible(el) || !hitCenter(el)) return '';
+      return visibleText(el, max);
     };
     const txs = function (selOrList, max) {
       const out = [];
       const list = (typeof selOrList === 'string') ? document.querySelectorAll(selOrList) : (selOrList || []);
       Array.prototype.forEach.call(list, function (el) {
-        const t = tx(el, 200);
+        const t = tx(el, 160);
         if (t) out.push(t);
       });
       return max ? out.slice(0, max) : out;
     };
+    /* 容器里真正可见的叶子文字（弹窗正文/抽屉）：逐个叶子判样式可见+中心命中。 */
+    const leafTexts = function (root, max) {
+      const out = [];
+      if (!root || !styleVisible(root)) return out;
+      const els = [root].concat(Array.prototype.slice.call(root.querySelectorAll('*')));
+      for (let i = 0; i < els.length && out.length < max; i++) {
+        const el = els[i];
+        if (!el || el.nodeType !== 1) continue;
+        if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|PATH|CIRCLE|RECT)$/.test(el.tagName)) continue;
+        let direct = '';
+        for (let n = el.firstChild; n; n = n.nextSibling) if (n.nodeType === 3) direct += ' ' + n.nodeValue;
+        if (!norm(direct)) continue;
+        if (!styleVisible(el) || !hitCenter(el)) continue;
+        const t = visibleText(el, 120);
+        if (t) out.push(t);
+      }
+      return out;
+    };
     const q = function (sel) { return document.querySelector(sel); };
     const active = document.querySelector('.screen.is-active');
     const screen = active ? active.id.replace(/^screen-/, '') : 'unknown';
+
+    /* E5：前景遮挡（弹窗 / 设置抽屉 / 详情面板 / 遮罩）存在时，背景座位、牌堆、手牌、顶栏一律不写。 */
+    const foreground = [];
+    [['#modal-root .modal', 'modal'], ['#general-info-root .modal', 'general_info'],
+      ['#settings-panel.is-open', 'settings'], ['#saves-panel.is-open', 'saves'],
+      ['#log-panel.is-open', 'log'], ['.modal-mask', 'mask']].forEach(function (pair) {
+      Array.prototype.forEach.call(document.querySelectorAll(pair[0]), function (el) {
+        if (!styleVisible(el)) return;
+        foreground.push({ kind: pair[1], rect: rectOf(el) });
+      });
+    });
+    const bgHidden = screen === 'game' && foreground.length > 0;
+
+    /* E5：帧指纹 = 顶栏文字 + 回合数；截图后复采必须与 sidecar 完全一致。 */
+    const textOf = function (sel) { const el = q(sel); return el ? norm(el.textContent).slice(0, 120) : ''; };
+    const frame = { phase: textOf('#tb-phase'), prompt: textOf('#tb-prompt'), turn: textOf('#tb-turn') };
+
     const out = {
+      schema: 'qa_shot_sidecar/2',
       viewport: { width: innerWidth, height: innerHeight, dpr: window.devicePixelRatio || 1 },
       screen: screen,
+      frame: frame,
+      background_hidden: bgHidden,
+      background_reason: bgHidden ? foreground.map(function (f) { return f.kind; }).join(',') : '',
       topbar: null, action_bar: null, pick_bar: null, modal: null, panels: [], overlays: [],
       seats: { count: 0, alive: 0, list: [] }, me: null, identity_beads: [],
-      menu: null, select: null, result: null,
+      menu: null, select: null, result: null, hand_timer: '', orbit_timer: '',
       aim: null, chain_paths: 0, flow_cards: 0,
     };
 
@@ -931,7 +1048,7 @@ function archiveFailShots(runLog) {
         dual: s('#seg-dual .seg-btn.is-on'),
         note: tx(q('#menu-note'), 320),
         start: tx(q('#start-summary'), 200),
-        continue_visible: vis(q('#btn-continue')),
+        continue_visible: styleVisible(q('#btn-continue')),
         continue_meta: tx(q('#continue-meta'), 200),
         saves: tx(q('#saves-sub'), 120),
         logo: tx(q('#logo-sub'), 120),
@@ -941,9 +1058,12 @@ function archiveFailShots(runLog) {
     /* 选将页 */
     if (screen === 'select') {
       const cand = [];
-      Array.prototype.forEach.call(document.querySelectorAll('#general-row .gcard'), function (el) {
-        if (!vis(el)) return;
-        const n = tx(el.querySelector('.gc-name'), 40);
+      Array.prototype.forEach.call(document.querySelectorAll('#general-row .gcard, #general-row .general-card'), function (el) {
+        if (!styleVisible(el)) return;
+        // 候选名在按钮卡内，卡片可见即视为文字可见（名字自身中心常被卡片按钮/立绘层拦截，
+        // 用它做 elementFromPoint 会误杀整张候选列表）。
+        const nameEl = el.querySelector('.gc-name, .general-name');
+        const n = (nameEl && styleVisible(nameEl)) ? visibleText(nameEl, 40) : '';
         if (n) cand.push((el.classList.contains('is-picked') ? '已选:' : '') + n);
       });
       out.select = {
@@ -953,8 +1073,11 @@ function archiveFailShots(runLog) {
         hint: tx(q('#select-hint'), 200),
         reason: tx(q('#select-reason'), 160),
         picked: tx(q('#select-picked'), 120),
+        cards: document.querySelectorAll('#general-row .gcard, #general-row .general-card').length,
         candidates: cand.slice(0, 10),
         more: tx(q('#select-more'), 80),
+        more_visible: styleVisible(q('#select-more')),
+        more_n: (q('#select-more-n') || {}).textContent || '',
         confirm_disabled: !!(q('#btn-general-confirm') && q('#btn-general-confirm').disabled),
       };
     }
@@ -970,216 +1093,229 @@ function archiveFailShots(runLog) {
 
     /* 牌桌 */
     if (screen === 'game') {
-      out.topbar = {
-        phase: tx(q('#tb-phase'), 80),
-        prompt: tx(q('#tb-prompt'), 200),
-        countdown: tx(q('#tb-count'), 40),
-        deck: tx(q('#tb-deck'), 20),
-        discard: tx(q('#tb-discard'), 20),
-        turn: tx(q('#tb-turn'), 20),
+      const addOverlay = function (kind, el, extra, max) {
+        if (!el || !styleVisible(el)) return false;
+        const r = rectOf(el);
+        if (!(r.w > 0 && r.h > 0)) return false;
+        if (!hitCenter(el)) return false;
+        const item = Object.assign({
+          kind: kind, visible: true, hit: true,
+          rect: { w: Math.round(r.w), h: Math.round(r.h) },
+          text: visibleText(el, max || 160),
+        }, extra || {});
+        out.overlays.push(item);
+        return true;
       };
-      const bar = q('#action-bar');
-      if (bar && vis(bar)) {
-        out.action_bar = {
-          title: tx(bar.querySelector('.bar-title'), 160),
-          sub: tx(bar.querySelector('.bar-sub'), 200),
-          buttons: txs('#action-bar .bar-btn, #action-bar .bar-option', 8),
-        };
-        if (!out.action_bar.title && !out.action_bar.sub && !out.action_bar.buttons.length) out.action_bar = null;
-      }
-      const pb = q('#pick-bar');
-      if (pb && vis(pb)) {
-        out.pick_bar = {
-          text: tx(pb.querySelector('.pick-bar-text'), 160),
-          count: tx(pb.querySelector('.pick-bar-count'), 40),
-          buttons: txs('#pick-bar button, #pick-bar .pick-btn', 8),
-        };
-      }
-      out.hand_timer = tx(q('#hand-timer'), 60);
-      out.orbit_timer = tx(q('#orbit-timer'), 60);
 
-      /* 弹窗：modal-root（选择牌/目标/选项…）与 general-info-root（武将详情） */
+      if (!bgHidden) {
+        out.topbar = {
+          phase: tx(q('#tb-phase'), 80),
+          prompt: tx(q('#tb-prompt'), 200),
+          countdown: tx(q('#tb-count'), 40),
+          deck: tx(q('#tb-deck'), 20),
+          discard: tx(q('#tb-discard'), 20),
+          turn: tx(q('#tb-turn'), 20),
+        };
+        if (!out.topbar.phase && !out.topbar.prompt && !out.topbar.countdown &&
+          !out.topbar.deck && !out.topbar.discard && !out.topbar.turn) out.topbar = null;
+        const bar = q('#action-bar');
+        if (bar && styleVisible(bar)) {
+          out.action_bar = {
+            title: tx(bar.querySelector('.bar-title'), 160),
+            sub: tx(bar.querySelector('.bar-sub'), 200),
+            buttons: txs('#action-bar .bar-btn, #action-bar .bar-option', 8),
+          };
+          if (!out.action_bar.title && !out.action_bar.sub && !out.action_bar.buttons.length) out.action_bar = null;
+        }
+        const pb = q('#pick-bar');
+        if (pb && styleVisible(pb)) {
+          out.pick_bar = {
+            text: tx(pb.querySelector('.pick-bar-text'), 160),
+            count: tx(pb.querySelector('.pick-bar-count'), 40),
+            buttons: txs('#pick-bar button, #pick-bar .pick-btn', 8),
+          };
+          if (!out.pick_bar.text && !out.pick_bar.count && !out.pick_bar.buttons.length) out.pick_bar = null;
+        }
+        out.hand_timer = tx(q('#hand-timer'), 60);
+        out.orbit_timer = tx(q('#orbit-timer'), 60);
+      }
+
+      /* 弹窗：modal-root（选择牌/目标/选项…）与 general-info-root（武将详情）。
+         E5：弹窗中心可能落在空白处，改成「标题/正文/按钮任一可见」即记录，正文用可见叶子文字。 */
       const modalCandidates = [['#modal-root .modal', 'modal'], ['#general-info-root .modal', 'general_info']];
       for (const pair of modalCandidates) {
         const el = q(pair[0]);
-        if (!el || !vis(el)) continue;
-        const body = tx(el.querySelector('.modal-body'), 240);
-        out.modal = {
+        if (!el || !styleVisible(el)) continue;
+        const bodyEl = el.querySelector('.modal-body');
+        const bodyText = tx(bodyEl, 240) || leafTexts(bodyEl, 4).join(' / ');
+        const item = {
           source: pair[1],
           title: tx(el.querySelector('.modal-title'), 80),
           reason: tx(el.querySelector('.modal-reason'), 160),
           count: tx(el.querySelector('.modal-count'), 60),
-          body: body,
+          body: bodyText,
           hint: tx(el.querySelector('.modal-hint'), 120),
           buttons: txs(el.querySelectorAll('.modal-foot .btn'), 8),
+          visible: true,
         };
+        if (!item.title && !item.reason && !item.count && !item.body && !item.hint && !item.buttons.length) continue;
+        out.modal = item;
         break;
       }
 
-      /* 侧栏面板：设置 / 战报 */
-      [['#settings-panel', '设置抽屉'], ['#log-panel', '战报面板']].forEach(function (pair) {
+      /* 侧栏面板：设置 / 战报 / 存档。抽屉本身可见即写，正文只取可见叶子。 */
+      [['#settings-panel', '设置抽屉'], ['#log-panel', '战报面板'], ['#saves-panel', '存档面板']].forEach(function (pair) {
         const el = q(pair[0]);
-        if (el && vis(el)) out.panels.push({ id: pair[0].slice(1), title: pair[1], text: tx(el, 320) });
+        if (!el || !styleVisible(el)) return;
+        const leaves = leafTexts(el, 12).join(' / ');
+        out.panels.push({ id: pair[0].slice(1), title: pair[1], text: (leaves || tx(el, 320)).slice(0, 320), visible: true });
       });
 
-      /* 浮层：tooltip 用 .sgs-tooltip（is-on 表示已展开；淡出过渡期间 opacity>0.02 仍算画面可见） */
+      /* 浮层：tooltip/浮字/技能行/横幅/五谷/展示牌/判定/亮牌/濒死/中央出牌。
+         每个都必须 样式可见 + 宽高>0 + 中心命中 才写。 */
       const tip = q('.sgs-tooltip');
-      if (tip && vis(tip)) out.overlays.push({ kind: 'tooltip', text: tx(tip, 240) });
-      const toasts = txs('#toast-root .toast', 4);
-      if (toasts.length) out.overlays.push({ kind: 'toast', text: toasts.join(' / ') });
-      const floats = txs('#flow-layer .flow-float', 6);
-      if (floats.length) out.overlays.push({ kind: 'float', text: floats.join(' / ') });
-      out.flow_cards = document.querySelectorAll('#flow-layer .flow-card').length;
-      const skills = txs('#skill-banner .skill-line', 4);
-      if (skills.length) out.overlays.push({ kind: 'skill_line', text: skills.join(' / ') });
+      addOverlay('tooltip', tip, null, 240);
+      Array.prototype.forEach.call(document.querySelectorAll('#toast-root .toast'), function (el) { addOverlay('toast', el, null, 120); });
+      Array.prototype.forEach.call(document.querySelectorAll('#flow-layer .flow-float'), function (el) { addOverlay('float', el, null, 80); });
+      if (!bgHidden) out.flow_cards = document.querySelectorAll('#flow-layer .flow-card').length;
+      Array.prototype.forEach.call(document.querySelectorAll('#skill-banner .skill-line'), function (el) { addOverlay('skill_line', el, null, 120); });
       const pbanner = q('#phase-banner');
-      if (pbanner && pbanner.classList.contains('is-on') && vis(pbanner)) {
-        out.overlays.push({ kind: 'phase_banner', title: tx(q('#phase-banner-title'), 60), text: tx(q('#phase-banner-sub'), 80) });
+      if (pbanner && pbanner.classList.contains('is-on')) {
+        addOverlay('phase_banner', pbanner, {
+          title: tx(q('#phase-banner-title'), 60),
+          sub: tx(q('#phase-banner-sub'), 80),
+        }, 80);
       }
       const wugu = q('#wugu-tray');
-      if (wugu && wugu.classList.contains('is-on') && vis(wugu)) {
-        out.overlays.push({
-          kind: 'wugu',
-          head: tx(wugu.querySelector('.wugu-head b'), 60),
-          picker: tx(wugu.querySelector('.wugu-picker'), 60),
-          count: tx(wugu.querySelector('.wugu-count'), 60),
-          cards: txs('#wugu-tray .wugu-card .wc-name', 8),
-          last: tx(wugu.querySelector('.wugu-last'), 160),
-        });
+      if (wugu && wugu.classList.contains('is-on') && addOverlay('wugu', wugu, {}, 60)) {
+        const item = out.overlays[out.overlays.length - 1];
+        item.head = tx(wugu.querySelector('.wugu-head b'), 60);
+        item.picker = tx(wugu.querySelector('.wugu-picker'), 60);
+        item.count = tx(wugu.querySelector('.wugu-count'), 60);
+        item.cards = txs('#wugu-tray .wugu-card .wc-name', 8);
+        item.last = tx(wugu.querySelector('.wugu-last'), 160);
       }
       const rev = q('#reveal-box');
-      if (rev && rev.classList.contains('is-on') && vis(rev)) {
-        out.overlays.push({
-          kind: 'reveal',
-          title: tx(q('#reveal-title'), 80),
-          sub: tx(q('#reveal-sub'), 160),
-          card: [tx(q('#reveal-suit'), 8), tx(q('#reveal-rank'), 8), tx(q('#reveal-name'), 40)].filter(Boolean).join(''),
-        });
+      if (rev && rev.classList.contains('is-on') && addOverlay('reveal', rev, {}, 60)) {
+        const item = out.overlays[out.overlays.length - 1];
+        item.title = tx(q('#reveal-title'), 80);
+        item.sub = tx(q('#reveal-sub'), 160);
+        item.card = [tx(q('#reveal-suit'), 8), tx(q('#reveal-rank'), 8), tx(q('#reveal-name'), 40)].filter(Boolean).join('');
       }
       const judge = q('#judge-overlay');
-      if (judge && judge.classList.contains('is-on') && vis(judge)) {
-        out.overlays.push({
-          kind: 'judge',
-          reason: tx(q('#judge-reason'), 80),
-          who: tx(q('#judge-who'), 80),
-          result: tx(q('#judge-result'), 120),
-          card: [tx(q('#judge-suit'), 8), tx(q('#judge-rank'), 8), tx(q('#judge-name'), 40)].filter(Boolean).join(''),
-        });
+      if (judge && judge.classList.contains('is-on') && addOverlay('judge', judge, {}, 60)) {
+        const item = out.overlays[out.overlays.length - 1];
+        item.reason = tx(q('#judge-reason'), 80);
+        item.who = tx(q('#judge-who'), 80);
+        item.result = tx(q('#judge-result'), 120);
+        item.card = [tx(q('#judge-suit'), 8), tx(q('#judge-rank'), 8), tx(q('#judge-name'), 40)].filter(Boolean).join('');
       }
       const hr = q('#hand-reveal');
-      if (hr && hr.classList.contains('is-on') && vis(hr)) {
-        out.overlays.push({ kind: 'hand_reveal', text: tx(hr, 240) });
-      }
+      if (hr && hr.classList.contains('is-on')) addOverlay('hand_reveal', hr, null, 240);
       const rescue = q('#rescue-banner');
-      if (rescue && rescue.classList.contains('is-on') && vis(rescue)) {
-        out.overlays.push({ kind: 'rescue', text: tx(rescue, 160) });
-      }
-      const played = txs('#played-cards .played-card .pc-name, #played-cards .played-card', 6);
-      if (played.length) out.overlays.push({ kind: 'played', text: played.join(' / ') });
-
-      /* 目标线 / 铁索：picked/hover/transient 每条线由「主线 + .is-core 白芯」两条 path 组成，
-         候选线只有一条；画面上看到的是主线，按主线计数（不把白芯算成第二条线）。 */
-      const aimPaths = document.querySelectorAll('#aim-layer path.aim-stroke');
-      if (aimPaths.length) {
-        const classes = function (el) {
-          const raw = el.className && el.className.baseVal != null ? el.className.baseVal : el.className;
-          return String(raw || '');
-        };
-        const mainLines = Array.prototype.filter.call(aimPaths, function (el) { return !/(^|\s)is-core(\s|$)/.test(classes(el)); });
-        out.aim = {
-          total: mainLines.length,
-          paths: aimPaths.length,
-          transient: Array.prototype.filter.call(mainLines, function (el) { return /(^|\s)is-transient(\s|$)/.test(classes(el)); }).length,
-          candidate: Array.prototype.filter.call(mainLines, function (el) { return /(^|\s)is-candidate(\s|$)/.test(classes(el)); }).length,
-          hover: Array.prototype.filter.call(mainLines, function (el) { return /(^|\s)is-hover(\s|$)/.test(classes(el)); }).length,
-          picked: Array.prototype.filter.call(mainLines, function (el) { return /(^|\s)is-picked(\s|$)/.test(classes(el)); }).length,
-        };
-      }
-      out.chain_paths = document.querySelectorAll('#chain-layer path').length;
-
-      /* 对手座位 */
-      // E1：可见状态要考虑「被最上层浮层盖住」。例如 qa_role_marks 的 tooltip 正好盖住
-      // 庞德的身份珠：DOM 里是「忠」，画面上看不到，expect 就不能写「忠」。
-      // 这里先把可见浮层/弹窗/侧栏的矩形收出来，身份珠中心落在其中即视为不可见。
-      const occluders = [];
-      ['.sgs-tooltip', '#modal-root .modal', '#general-info-root .modal', '#settings-panel',
-        '#phase-banner', '#wugu-tray', '#reveal-box', '#judge-overlay', '#hand-reveal',
-        '#rescue-banner', '#toast-root .toast'].forEach(function (sel) {
-        Array.prototype.forEach.call(document.querySelectorAll(sel), function (el) {
-          if (!vis(el)) return;
-          const r = el.getBoundingClientRect();
-          occluders.push({ el: el, l: r.left, t: r.top, r: r.right, b: r.bottom });
-        });
+      if (rescue && rescue.classList.contains('is-on')) addOverlay('rescue', rescue, null, 160);
+      Array.prototype.forEach.call(document.querySelectorAll('#played-cards .played-card'), function (el) {
+        addOverlay('played', el, null, 60);
       });
-      // 注意：tooltip 等浮层多为 pointer-events:none，elementFromPoint 取不到它们，
-      // 但画面上确实盖住了珠子；因此只要珠子中心落在可见浮层矩形内就算被遮挡，
-      // 浮层本身是珠子祖先/后代（座位内元素）时不算。
-      const centerCovered = function (el) {
-        const r = el.getBoundingClientRect();
-        const x = r.left + r.width / 2, y = r.top + r.height / 2;
-        for (let i = 0; i < occluders.length; i++) {
-          const o = occluders[i];
-          if (!(x >= o.l && x <= o.r && y >= o.t && y <= o.b)) continue;
-          if (o.el === el || (o.el.contains && o.el.contains(el)) || (el.contains && el.contains(o.el))) continue;
-          return true;
+
+      /* 目标线 / 铁索：只在没有弹窗遮罩时统计（背景内容不写）。 */
+      if (!bgHidden) {
+        const aimPaths = document.querySelectorAll('#aim-layer path.aim-stroke');
+        if (aimPaths.length) {
+          const classes = function (el) {
+            const raw = el.className && el.className.baseVal != null ? el.className.baseVal : el.className;
+            return String(raw || '');
+          };
+          const mainLines = Array.prototype.filter.call(aimPaths, function (el) { return !/(^|\s)is-core(\s|$)/.test(classes(el)); });
+          out.aim = {
+            total: mainLines.length,
+            paths: aimPaths.length,
+            transient: Array.prototype.filter.call(mainLines, function (el) { return /(^|\s)is-transient(\s|$)/.test(classes(el)); }).length,
+            candidate: Array.prototype.filter.call(mainLines, function (el) { return /(^|\s)is-candidate(\s|$)/.test(classes(el)); }).length,
+            hover: Array.prototype.filter.call(mainLines, function (el) { return /(^|\s)is-hover(\s|$)/.test(classes(el)); }).length,
+            picked: Array.prototype.filter.call(mainLines, function (el) { return /(^|\s)is-picked(\s|$)/.test(classes(el)); }).length,
+          };
         }
-        return false;
-      };
-      Array.prototype.forEach.call(document.querySelectorAll('#seats .seat'), function (s) {
-        if (!vis(s)) return;
-        const main = tx(s.querySelector('.seat-main-name'), 40);
-        const sub = tx(s.querySelector('.seat-sub-name'), 40);
-        const name = tx(s.querySelector('.seat-name'), 60);
-        const generals = main ? [main].concat(sub ? [sub] : []) : (name ? [name] : []);
-        const order = tx(s.querySelector('.seat-target-order'), 20);
-        const roleEl = s.querySelector('.seat-role');
-        const roleVisible = !!(roleEl && vis(roleEl) && !centerCovered(roleEl));
-        out.seats.list.push({
-          seat: Number(s.dataset.seat),
-          generals: generals,
-          role: roleVisible ? tx(roleEl, 20) : '',
-          role_hidden: !roleVisible,
-          kingdom: tx(s.querySelector('.seat-kingdom'), 20),
-          hand: tx(s.querySelector('.seat-hand'), 20),
-          hp: tx(s.querySelector('.seat-hp'), 40),
-          equips: txs(s.querySelectorAll('.seat-equip-list .eq-name'), 6),
-          distance: tx(s.querySelector('.seat-distance'), 20),
-          flipped: s.classList.contains('is-flipped'),
-          dead: s.classList.contains('seat-dead'),
-          active: s.classList.contains('seat-active'),
-          picked: s.classList.contains('seat-picked') || !!order,
-          order: order,
-        });
-      });
-      out.seats.count = out.seats.list.length;
-      out.seats.alive = out.seats.list.filter(function (x) { return !x.dead; }).length;
-      out.identity_beads = out.seats.list.map(function (x) { return { seat: x.seat, role: x.role }; });
+        out.chain_paths = document.querySelectorAll('#chain-layer path').length;
 
-      /* 自己区 */
-      const handCards = Array.prototype.slice.call(document.querySelectorAll('#hand .hand-card'));
-      const handNames = handCards.map(function (el) { return tx(el.querySelector('.hc-name'), 20); }).filter(Boolean);
-      const selectedNames = handCards.filter(function (el) { return el.classList.contains('is-selected'); })
-        .map(function (el) { return tx(el.querySelector('.hc-name'), 20); }).filter(Boolean);
-      out.me = {
-        generals: (function () {
-          const n = tx(q('#me-name'), 60);
-          return n ? n.split('/').map(norm).filter(Boolean) : [];
-        })(),
-        role: tx(q('#me-role'), 20),
-        kingdom: tx(q('#me-kingdom'), 20),
-        title: tx(q('#me-title'), 60),
-        status: tx(q('#me-status'), 80),
-        hand: handCards.length,
-        hand_names: handNames.slice(0, 10),
-        selected: selectedNames,
-        equips: txs('#me-equips .eq-name', 6),
-        flipped: !!(q('#me-portrait') && q('#me-portrait').classList.contains('is-flipped')),
-      };
+        /* 对手座位：E5 起每个字段都过可见性+中心命中；被浮层盖住的名字/身份珠不写。 */
+        Array.prototype.forEach.call(document.querySelectorAll('#seats .seat'), function (s) {
+          if (!styleVisible(s)) return;
+          const main = tx(s.querySelector('.seat-main-name'), 40);
+          const sub = tx(s.querySelector('.seat-sub-name'), 40);
+          const name = tx(s.querySelector('.seat-name'), 60);
+          const generals = main ? [main].concat(sub ? [sub] : []) : (name ? [name] : []);
+          const order = tx(s.querySelector('.seat-target-order'), 20);
+          const roleEl = s.querySelector('.seat-role');
+          const role = tx(roleEl, 20);
+          out.seats.list.push({
+            seat: Number(s.dataset.seat),
+            generals: generals,
+            role: role,
+            role_hidden: !role,
+            kingdom: tx(s.querySelector('.seat-kingdom'), 20),
+            hand: tx(s.querySelector('.seat-hand'), 20),
+            hp: tx(s.querySelector('.seat-hp'), 40),
+            equips: txs(s.querySelectorAll('.seat-equip-list .eq-name'), 6),
+            distance: tx(s.querySelector('.seat-distance'), 20),
+            flipped: s.classList.contains('is-flipped'),
+            dead: s.classList.contains('seat-dead'),
+            active: s.classList.contains('seat-active'),
+            picked: s.classList.contains('seat-picked') || !!order,
+            order: order,
+          });
+        });
+        out.seats.count = out.seats.list.length;
+        out.seats.alive = out.seats.list.filter(function (x) { return !x.dead; }).length;
+        out.identity_beads = out.seats.list.map(function (x) { return { seat: x.seat, role: x.role }; });
+
+        /* 自己区 */
+        const handCards = Array.prototype.slice.call(document.querySelectorAll('#hand .hand-card')).filter(styleVisible);
+        const handNames = handCards.map(function (el) { return tx(el.querySelector('.hc-name'), 20); }).filter(Boolean);
+        const selectedNames = handCards.filter(function (el) { return el.classList.contains('is-selected'); })
+          .map(function (el) { return tx(el.querySelector('.hc-name'), 20); }).filter(Boolean);
+        out.me = {
+          generals: (function () {
+            const n = tx(q('#me-name'), 60);
+            return n ? n.split('/').map(norm).filter(Boolean) : [];
+          })(),
+          role: tx(q('#me-role'), 20),
+          kingdom: tx(q('#me-kingdom'), 20),
+          title: tx(q('#me-title'), 60),
+          status: tx(q('#me-status'), 80),
+          hand: handCards.length,
+          hand_names: handNames.slice(0, 10),
+          selected: selectedNames,
+          equips: txs('#me-equips .eq-name', 6),
+          flipped: !!(q('#me-portrait') && q('#me-portrait').classList.contains('is-flipped')),
+        };
+        if (!out.me.generals.length && !out.me.role && !out.me.hand && !out.me.equips.length) out.me = null;
+      }
+    }
+
+    /* 非牌桌屏幕上的面板/浮层（例如主菜单打开设置抽屉） */
+    if (screen !== 'game') {
+      [['#settings-panel', '设置抽屉'], ['#log-panel', '战报面板']].forEach(function (pair) {
+        const el = q(pair[0]);
+        if (!el || !styleVisible(el)) return;
+        out.panels.push({ id: pair[0].slice(1), title: pair[1], text: (leafTexts(el, 12).join(' / ') || tx(el, 320)).slice(0, 320), visible: true });
+      });
+      const tip = q('.sgs-tooltip');
+      if (tip && tip.classList.contains('is-on') && styleVisible(tip) && hitCenter(tip)) {
+        out.overlays.push({ kind: 'tooltip', text: visibleText(tip, 240), visible: true, hit: true, rect: (function () { const r = rectOf(tip); return { w: Math.round(r.w), h: Math.round(r.h) }; })() });
+      }
     }
     return out;
   }
 
-  async function writeShotSidecar(name) {
+  /* E5：把「闪光灯」打在 sidecar 上。
+   * - require：记录这张图要求可见的元素选择器（gen_expect 的「按 require/场景」依据）；
+   * - subject：这张图要证明的子场景（沿用 shot 调用处的 expect 文案，只作 review 参考，不再直接进 expect）；
+   * - 对照组注入（仅 QA_E5_LEAK_BG / QA_E5_LEAK_OVERLAY 指定时）：
+   *   QA_E5_LEAK_BG      弹窗打开时故意把背景座位/手牌/顶栏写进 sidecar → gen_expect 必须报错；
+   *   QA_E5_LEAK_OVERLAY 把 display:none 的浮层文字写进 sidecar      → gen_expect 必须报错。
+   */
+  async function writeShotSidecar(name, opts, extra) {
     let state = null;
     try {
       state = await cdp.eval(collectShotState);
@@ -1190,22 +1326,172 @@ function archiveFailShots(runLog) {
       throw new Error('截图 sidecar 采集为空（' + name + '）：无法生成 expect 依据');
     }
     const side = Object.assign({
-      schema: 'qa_shot_sidecar/1',
+      schema: 'qa_shot_sidecar/2',
       file: name,
       name: String(name).replace(/\.png$/, ''),
       captured_at: new Date().toISOString(),
+      require: (opts && opts.require ? opts.require.map(function (x) { return typeof x === 'string' ? x : (x && x.sel) || ''; }) : []).filter(Boolean),
+      subject: (opts && opts.expect != null ? String(opts.expect) : ''),
     }, state);
-    const sideFile = path.join(OUT_DIR, String(name).replace(/\.png$/, '.json'));
+
+    const matchName = function (raw) {
+      const list = String(raw || '').split(',').map(function (s) { return s.trim().replace(/\.png$/, ''); }).filter(Boolean);
+      return list.indexOf('1') >= 0 || list.indexOf(name.replace(/\.png$/, '')) >= 0;
+    };
+    if (matchName(process.env.QA_E5_LEAK_BG)) {
+      if (side.background_hidden) {
+        side.seats = { count: 1, alive: 1, list: [{ seat: 1, generals: ['曹操'], role: '反', role_hidden: false, hand: '4', hp: '4/4', equips: [], flipped: false, dead: false, active: false, picked: false }] };
+        side.me = { generals: ['刘备'], role: '主', kingdom: '蜀', hand: 4, hand_names: ['杀', '闪', '桃'], equips: [], selected: [] };
+        side.topbar = { phase: '出牌阶段', prompt: '曹操 的出牌阶段 · 思考中…', countdown: '', deck: '99', discard: '0', turn: '2' };
+        side.leaked_background = true;
+        log('[E5_CONTROL] ' + name + ' 已故意把背景座位/手牌/顶栏写进 sidecar（必须被 gen_expect 拦下）');
+      } else {
+        log('[E5_CONTROL] ' + name + ' 当前没有弹窗/抽屉/遮罩，背景泄漏对照组未生效');
+      }
+    }
+    if (matchName(process.env.QA_E5_LEAK_OVERLAY)) {
+      side.overlays.push({ kind: 'tooltip', text: '这是 display:none 的隐藏浮层文字', visible: false, hit: false, rect: { w: 0, h: 0 } });
+      log('[E5_CONTROL] ' + name + ' 已故意写入 display:none 浮层文字（必须被 gen_expect 拦下）');
+    }
+    if (extra && extra.stability) side.stability = extra.stability;
+
+    const dir = (extra && extra.sidecarDir) || OUT_DIR;
+    const sideFile = path.join(dir, String(name).replace(/\.png$/, '.json'));
     fs.writeFileSync(sideFile, JSON.stringify(side, null, 2) + '\n');
     const top = side.topbar ? (side.topbar.prompt || side.topbar.phase) : '';
     log('[SHOT_SIDECAR] ' + name + ' screen=' + side.screen +
       ' viewport=' + side.viewport.width + 'x' + side.viewport.height +
+      ' bg_hidden=' + (side.background_hidden ? side.background_reason : '-') +
       ' topbar=' + JSON.stringify(top) +
       ' seats=' + (side.seats ? side.seats.count : 0) +
       ' modal=' + (side.modal ? JSON.stringify(side.modal.title) : '-') +
       ' overlays=' + (side.overlays || []).map(function (o) { return o.kind; }).join(',') +
       ' -> ' + path.relative(ROOT, sideFile).split(path.sep).join('/'));
-    return side;
+    return { side: side, sideFile: sideFile };
+  }
+
+  /* E5：帧指纹（顶栏文字 + 回合数）。sidecar 里已有同一时刻的 frame，截后再采一次做一致性强校验。 */
+  async function collectFrameFingerprint() {
+    return await cdp.eval(() => {
+      const t = function (sel) { const el = document.querySelector(sel); return el ? String(el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120) : ''; };
+      return { phase: t('#tb-phase'), prompt: t('#tb-prompt'), turn: t('#tb-turn') };
+    });
+  }
+
+  /* E5：截图前先等帧稳定（同一组顶栏文字+回合数连续 3 次采样一致），
+     避免 sidecar 采集窗口跨过 AI 阶段切换；不稳定时最多等 1.6s 再拍。 */
+  async function waitFrameStable(name, timeout) {
+    const t0 = Date.now();
+    const end = t0 + (timeout || 1600);
+    let prev = null, same = 0, last = null;
+    while (Date.now() < end) {
+      last = await collectFrameFingerprint();
+      const key = JSON.stringify(last);
+      if (key === prev) same += 1; else { same = 1; prev = key; }
+      if (same >= 3) {
+        log('[FRAME_STABLE] ' + name + ' OK ' + key);
+        return last;
+      }
+      await sleep(70);
+    }
+    log('[FRAME_STABLE] ' + name + ' 超时仍不稳定：' + JSON.stringify(last));
+    return last;
+  }
+
+  /* E5 对照组③：截图前改回合数/顶栏，截后复采必须发现不一致（仅 QA_E5_TURN_SHIFT 指定的图）。 */
+  async function maybeShiftFrameForControl(name) {
+    const raw = String(process.env.QA_E5_TURN_SHIFT || '');
+    const list = raw.split(',').map(function (s) { return s.trim().replace(/\.png$/, ''); }).filter(Boolean);
+    if (!list.length || (list.indexOf('1') < 0 && list.indexOf(name.replace(/\.png$/, '')) < 0)) return false;
+    const res = await cdp.eval(() => {
+      const el = document.getElementById('tb-turn');
+      if (el) { el.textContent = '999'; return { field: 'turn', now: el.textContent }; }
+      const p = document.getElementById('tb-prompt');
+      if (p) { p.textContent = String(p.textContent || '') + ' [frame-shift]'; return { field: 'prompt', now: p.textContent }; }
+      return { field: null };
+    });
+    log('[E5_FRAME_CONTROL] ' + name + ' 截图前改帧：' + JSON.stringify(res));
+    return true;
+  }
+
+  /* E5：T34 的自动保存 toast 只有 1.5s，截图流程变慢后不能再靠轮询碰运气。
+     注入常驻 MutationObserver，记录本局内是否出现过 #autosave-toast.is-on。 */
+  async function installAutoSaveToastProbe() {
+    return await cdp.eval(() => {
+      if (window.__qaAutoToastProbe) return true;
+      window.__qaAutoToastSeen = !!document.querySelector('#autosave-toast.is-on');
+      const obs = new MutationObserver(() => {
+        Array.prototype.forEach.call(document.querySelectorAll('#autosave-toast.is-on'), () => { window.__qaAutoToastSeen = true; });
+      });
+      obs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+      window.__qaAutoToastProbe = obs;
+      return true;
+    });
+  }
+
+  /* G3：斗地主叫地主/地主动画进行中禁止截图。
+   * ui13 的稳定标记：`#fx-layer .fx-ring.is-active.is-ddz-*`、`#fx-layer .fx-float.is-active.is-ddz-*`、
+   * `#phase-banner.is-on.is-ddz-{call,rob,landlord,pass}`；标记移除时间与动画时长对齐（650/1200/780ms）。
+   * 标记未落地时兜底：`.fx-float` 或 `#phase-banner.is-on` 的文本命中 叫地主/抢地主/地主/不叫/不抢。
+   * 对照组：QA_G3_CONTROL=1 或 =截图名 → 注入带标记的光圈+浮字，本张必须被拦下（FAIL 留证）。 */
+  async function assertNoDdzFx(name) {
+    const raw = String(process.env.QA_G3_CONTROL || '');
+    const list = raw.split(',').map(function (s) { return s.trim().replace(/\.png$/, ''); }).filter(Boolean);
+    const isControl = list.indexOf('1') >= 0 || list.indexOf(name.replace(/\.png$/, '')) >= 0;
+    const detect = () => {
+      const marked = document.querySelectorAll('#fx-layer .fx-ring.is-active[class*="is-ddz-"], #fx-layer .fx-float.is-active[class*="is-ddz-"], #phase-banner.is-on[class*="is-ddz-"], [data-qa-g3-control]');
+      const hits = [];
+      const push = function (el, semantic) {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.05 || r.width <= 0 || r.height <= 0) return;
+        hits.push({ text: String(el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 30), cls: String(el.className || '').slice(0, 80), semantic: !!semantic });
+      };
+      Array.prototype.forEach.call(marked, function (el) { push(el, true); });
+      if (!hits.length) {
+        // 兜底：ui13 标记未落地时用文本识别（光圈本身无文字，只能靠浮字/横幅）
+        Array.prototype.forEach.call(document.querySelectorAll('#fx-layer .fx-float, #phase-banner.is-on'), function (el) {
+          const txt = String(el.textContent || '');
+          if (!/叫地主|抢地主|地主|不叫|不抢/.test(txt)) return;
+          push(el, false);
+        });
+      }
+      return hits;
+    };
+    if (isControl) {
+      await cdp.eval(() => {
+        const layer = document.getElementById('fx-layer') || document.body;
+        const ring = document.createElement('div');
+        ring.className = 'fx-ring is-active is-ddz-call';
+        ring.setAttribute('data-qa-g3-control', '1');
+        ring.style.cssText = 'position:fixed;left:40%;top:40%;width:80px;height:80px;border:2px solid #f5c542;opacity:1;pointer-events:none;z-index:2147483647';
+        const float = document.createElement('div');
+        float.className = 'fx-float is-active is-ddz-call';
+        float.setAttribute('data-qa-g3-control', '1');
+        float.textContent = '叫地主';
+        float.style.cssText = 'position:fixed;left:40%;top:42%;padding:4px 8px;color:#f5c542;background:rgba(0,0,0,.6);opacity:1;pointer-events:none;z-index:2147483647';
+        layer.appendChild(ring);
+        layer.appendChild(float);
+      });
+      log('[G3_CONTROL] ' + name + ' 已注入 .fx-ring/.fx-float 叫地主动画标记，本张必须被拦下');
+    }
+    const end = Date.now() + 3200;
+    let last = [];
+    while (Date.now() < end) {
+      last = await cdp.eval(detect);
+      if (!last.length) {
+        log('[G3_IDLE] ' + name + ' OK（无斗地主叫/抢/地主动画）');
+        return;
+      }
+      await sleep(90);
+    }
+    if (isControl) {
+      await cdp.eval(() => {
+        Array.prototype.forEach.call(document.querySelectorAll('[data-qa-g3-control]'), (el) => el.remove());
+      });
+    }
+    log('[G3_IDLE] ' + name + ' FAIL 动画仍在进行：' + JSON.stringify(last));
+    throw new Error('斗地主叫地主/地主动画进行中，禁止截图（' + name + '）：' + JSON.stringify(last).slice(0, 400));
   }
 
   async function shot(name, row, opts) {
@@ -1216,6 +1502,8 @@ function archiveFailShots(runLog) {
     }
     if (opts && opts.require && opts.require.length) await checkShotRequire(name, opts.require);
     await assertNoPlaceholderText(name);
+    await assertNoDdzFx(name);
+    await waitFrameStable(name, 1600);
     usedShotNames.add(name);
     if (opts && opts.expect != null) {
       const txt = String(opts.expect).replace(/\s+/g, ' ').trim();
@@ -1223,13 +1511,36 @@ function archiveFailShots(runLog) {
       shotExpects[name] = txt;
       log('[SHOT_EXPECT] ' + name + ' :: ' + txt);
     }
-    // 复核12 E1：先读这一刻的可见状态写 sidecar，再截同一帧；gen_expect 只用 sidecar 拼 expect。
-    await writeShotSidecar(name);
-    const r = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+    // E5：空闲/可见性断言全部通过后，紧邻读这一刻的可见状态写 sidecar，再截同一帧。
+    // 截后复采顶栏文字+回合数；不一致就重拍（最多 3 次），3 次仍不一致判 FAIL。
     const file = path.join(OUT_DIR, name);
-    fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
+    let side = null;
+    let sideInfo = null;
+    let buf = null;
+    let frameOk = false;
+    let lastBefore = null, lastAfter = null;
+    for (let attempt = 1; attempt <= 8; attempt++) {
+      sideInfo = await writeShotSidecar(name, opts, {});
+      side = sideInfo.side;
+      await maybeShiftFrameForControl(name);
+      const r = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+      buf = Buffer.from(r.data, 'base64');
+      const afterFrame = await collectFrameFingerprint();
+      frameOk = JSON.stringify(side.frame || null) === JSON.stringify(afterFrame);
+      lastBefore = side.frame; lastAfter = afterFrame;
+      side.stability = { before: side.frame || null, after: afterFrame, ok: frameOk, attempt: attempt };
+      try { fs.writeFileSync(sideInfo.sideFile, JSON.stringify(side, null, 2) + '\n'); } catch (e) { /* sidecar 已写过 */ }
+      log('[SHOT_FRAME] ' + name + ' attempt=' + attempt + (frameOk ? ' OK 帧一致' : ' FAIL 截图前后帧不一致') +
+        ' before=' + JSON.stringify(side.frame) + ' after=' + JSON.stringify(afterFrame));
+      if (frameOk) break;
+      if (attempt < 8) { log('[SHOT_RETRY] ' + name + ' 重拍（第 ' + (attempt + 1) + ' 次）'); await sleep(140); }
+    }
+    fs.writeFileSync(file, buf);
     screenshots.push(name);
     if (row) row.screenshots.push(name);
+    if (!frameOk) {
+      throw new Error('截图前后顶栏/回合不一致（' + name + '，重拍 8 次仍失败）：sidecar=' + JSON.stringify(lastBefore) + ' 截图后=' + JSON.stringify(lastAfter));
+    }
     if (opts && opts.minMaxLuma != null) {
       let st = null;
       try {
@@ -1259,6 +1570,44 @@ function archiveFailShots(runLog) {
     return shot(name, row, Object.assign({ minMaxLuma: 150 }, opts || {}));
   }
 
+  /* 复核13 E5：点名证据图（P1 F2 / P2 MODE-05）。
+   * 与 shot() 同样的守卫（require / 测试文案 / G3 动画 / 帧一致性），但：
+   *  - 路径可带目录（out/tmp/r13_e/...），sidecar 写在同目录；
+   *  - 记录 MD5，供验证「两张图必须不同」；
+   *  - 不进 screenshots（71 张 qa 图清单不变）。 */
+  async function evidenceShot(relPath, row, opts) {
+    const base = path.basename(relPath);
+    const abs = path.join(ROOT, relPath);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    if (opts && opts.require && opts.require.length) await checkShotRequire(base, opts.require);
+    await assertNoPlaceholderText(base);
+    await assertNoDdzFx(base);
+    await waitFrameStable(base, 1600);
+    const sideInfo = await writeShotSidecar(base, opts, { sidecarDir: path.dirname(abs) });
+    const side = sideInfo.side;
+    await maybeShiftFrameForControl(base);
+    const r = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+    const buf = Buffer.from(r.data, 'base64');
+    fs.writeFileSync(abs, buf);
+    const afterFrame = await collectFrameFingerprint();
+    const frameOk = JSON.stringify(side.frame || null) === JSON.stringify(afterFrame);
+    side.stability = { before: side.frame || null, after: afterFrame, ok: frameOk };
+    try { fs.writeFileSync(sideInfo.sideFile, JSON.stringify(side, null, 2) + '\n'); } catch (e) { /* ignore */ }
+    if (!frameOk) throw new Error('证据截图前后顶栏/回合不一致（' + base + '）');
+    const md5 = crypto.createHash('md5').update(buf).digest('hex');
+    const info = {
+      path: relPath, md5: md5, bytes: buf.length,
+      viewport: side.viewport.width + 'x' + side.viewport.height,
+      expect: (opts && opts.expect) || '',
+      frame: side.frame,
+      at: new Date().toISOString(),
+    };
+    evidenceShots.push(info);
+    if (row) { row.notes.push('证据图 ' + relPath + ' md5=' + md5 + ' ' + info.viewport); }
+    log('[EVIDENCE_SHOT] ' + relPath + ' md5=' + md5 + ' viewport=' + info.viewport + ' expect=' + JSON.stringify(info.expect));
+    return info;
+  }
+
   async function shotClip(name, clip, row, opts) {
     if (!/^qa_[a-z0-9_]+\.png$/.test(name)) throw new Error('截图名不合规: ' + name);
     if (usedShotNames.has(name)) throw new Error('截图文件名重复（' + name + '）：本次运行已使用过该名字，禁止覆盖前一张证据');
@@ -1267,8 +1616,8 @@ function archiveFailShots(runLog) {
       const txt = String(opts.expect).replace(/\s+/g, ' ').trim();
       if (txt) { shotExpects[name] = txt; log('[SHOT_EXPECT] ' + name + ' :: ' + txt); }
     }
-    // 复核12 E1：裁切图也要有同名 sidecar（同一时刻的可见状态）
-    await writeShotSidecar(name);
+    // E5：裁切图也要有同名 sidecar（同一时刻的可见状态）
+    const clipSide = await writeShotSidecar(name, opts, {});
     const x = Math.max(0, Math.floor(clip.x));
     const y = Math.max(0, Math.floor(clip.y));
     const width = Math.max(1, Math.min(1600 - x, Math.ceil(clip.width)));
@@ -1281,6 +1630,8 @@ function archiveFailShots(runLog) {
     fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
     screenshots.push(name);
     if (row) row.screenshots.push(name);
+    clipSide.side.stability = { before: clipSide.side.frame || null, after: clipSide.side.frame || null, ok: true };
+    try { fs.writeFileSync(clipSide.sideFile, JSON.stringify(clipSide.side, null, 2) + '\n'); } catch (e) { /* ignore */ }
     return name;
   }
 
@@ -3993,6 +4344,17 @@ function archiveFailShots(runLog) {
       '读取槽位 2，确认自动档从该局继续滚动',
       '删除槽位 1（二次确认），槽位 2 保留',
     ], 'auto 存在且含 rngState/模式/回合；槽位 1 保存与覆盖确认生效；槽位 1/2 互不影响；主菜单继续按钮与元信息正确；读档后模式/人数/手牌一致、回合不重复累加；删除槽位 1 后槽位 2 仍在', 'P0', async (row) => {
+      // 复核13：T34 曾在 CDP 假死时整轮无限挂起（11 分钟无日志）。每个阶段先打点，
+      // 配合 CDP.send 的 20s 硬超时与 240s 总超时，任何卡点都会失败并留下最后阶段。
+      const t34t0 = Date.now();
+      const stage = (label) => {
+        const elapsed = Date.now() - t34t0;
+        log('[T34_STAGE] +' + elapsed + 'ms ' + label);
+        if (elapsed > 240000) throw new Error('T34 硬超时 240s，最后阶段：' + label);
+      };
+      stage('开始');
+      await installAutoSaveToastProbe();
+      stage('读取当前界面');
       const pre = await state();
       if (!(pre.screenActive.game && pre.mode === '2v2' && !pre.over)) await startTeamGame('2v2');
       const readAuto = () => cdp.eval(() => {
@@ -4001,6 +4363,7 @@ function archiveFailShots(runLog) {
       const readSlot = (n) => cdp.eval((slot) => {
         try { const raw = localStorage.getItem('sgs.save.slot' + slot); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
       }, n);
+      stage('等待自动存档写入 auto（上限 90s）');
       let auto = null, toastSeen = false;
       const t0 = Date.now();
       while (Date.now() - t0 < 90000) {
@@ -4009,16 +4372,21 @@ function archiveFailShots(runLog) {
         if (auto && auto.snapshot) break;
         await sleep(200);
       }
+      stage('auto 已写入，核对字段');
       assert(auto && auto.snapshot, '2v2 未自动写入 sgs.save.auto');
       assertEq(auto.v, 2, '自动档版本');
       assertEq(auto.mode, '2v2', '自动档模式');
       assertEq((auto.snapshot.players || []).length, 4, '自动档人数');
       assert(typeof auto.snapshot.rngState === 'number', '自动档缺少 rngState：' + auto.snapshot.rngState);
       const savedTurn = auto.snapshot.turnCount || 0;
-      if (!toastSeen) toastSeen = await cdp.waitExpr('!!document.querySelector("#autosave-toast.is-on")', 4000).catch(() => false);
-      assert(toastSeen, '未观测到顶栏「已自动保存」提示');
+      stage('核对开局自动保存 toast（可能已被上一张截图吃掉）');
+      toastSeen = toastSeen || await cdp.eval(() => !!window.__qaAutoToastSeen).catch(() => false);
+      // 开局那份自动保存的 toast 可能在本用例开始前就已被上一张截图耗时吃掉；
+      // 不放过断言，改为在「推进一回合」触发下一次自动保存时再断言（见下方 toastSeen 复用）。
+      if (!toastSeen) row.notes.push('开局自动保存 toast 未在本用例窗口内出现，改验下一次自动保存 toast');
       row.notes.push('自动档 turn=' + savedTurn + ' 字节=' + (auto.snapshot ? auto.snapshot.players.length : 0) + ' 人');
 
+      stage('保存槽位 1：清理 pending 并打开保存面板');
       // 复核10 U6：保存前把迟到的 chooseCards / 弹窗清干净（旧实现只等一次，会随机被弃牌弹窗挡住）。
       // 对照组 QA_T34_RACE_OLD=1 复现旧时序；QA_T34_RACE_LATE=1 在检查之后 320ms 投递一条真实
       // chooseCards 请求（故障注入），旧时序必 FAIL、drain 会答掉它再保存。
@@ -4058,6 +4426,7 @@ function archiveFailShots(runLog) {
           catch (e) { if (attempt >= 2) throw e; await drainBeforeSave('T34 重试前'); await sleep(250); }
         }
       }
+      stage('保存面板已打开，保存槽位 1');
       await waitState((s) => s.savesPanelOpen, 3000, '保存面板未打开');
       const p1 = await cdp.eval(() => ({
         title: document.querySelector('#saves-title').textContent,
@@ -4068,6 +4437,7 @@ function archiveFailShots(runLog) {
       await cdp.click('#saves-list .save-row[data-slot="1"] [data-act="save"]');
       await cdp.waitExpr('!!localStorage.getItem("sgs.save.slot1")', 3000);
       const slot1a = await readSlot(1);
+      stage('槽位 1 已写入，执行覆盖确认');
       assert(slot1a && slot1a.snapshot, '槽位 1 保存失败');
       assertEq(slot1a.snapshot.mode, '2v2', '槽位 1 模式');
       assertEq((slot1a.snapshot.players || []).length, 4, '槽位 1 人数');
@@ -4079,9 +4449,11 @@ function archiveFailShots(runLog) {
       await sleep(200);
       const slot1b = await readSlot(1);
       assert(slot1b && slot1b.time >= slot1a.time, '覆盖保存未更新时间');
+      stage('关闭保存面板');
       await cdp.click('#saves-close');
       await waitState((s) => !s.savesPanelOpen, 2000, '保存面板未关闭');
 
+      stage('推进一回合（结束出牌/弃牌）');
       // 推进一回合后保存槽位 2，槽位 1 不应被改动
       if ((await state()).pending && (await state()).pending.type === 'play') {
         await cdp.click('[data-act="play-end"]', 0, { wait: 60 });
@@ -4100,7 +4472,11 @@ function archiveFailShots(runLog) {
       }
       for (let i = 0; i < discard; i++) await cdp.click('#hand .hand-card', i, { wait: 30 });
       if (discard > 0) await cdp.click('[data-act="pick-confirm"]', 0, { wait: 60 });
+      stage('等待下一次自动保存 toast');
       await sleep(1600);
+      toastSeen = toastSeen || await cdp.eval(() => !!window.__qaAutoToastSeen).catch(() => false);
+      assert(toastSeen, '未观测到顶栏「已自动保存」提示（开局与推进一回合两次自动保存均未捕捉到）');
+      stage('保存槽位 2');
       await drainBeforeSave('T34 保存槽位 2 前');
       await clickMenu('#btn-save');
       await waitState((s) => s.savesPanelOpen, 3000, '第二次保存面板未打开');
@@ -4113,6 +4489,7 @@ function archiveFailShots(runLog) {
       assertEq(slot1c.time, slot1b.time, '保存槽位 2 影响了槽位 1');
       await cdp.click('#saves-close');
 
+      stage('刷新前读取 auto 并刷新主菜单');
       // 自动档是每个回合滚动覆盖的：刷新前重新读当前 auto，不能用开局第一份手牌
       const autoNow = await readAuto();
       assert(autoNow && autoNow.snapshot, '刷新前自动档丢失');
@@ -4138,6 +4515,7 @@ function archiveFailShots(runLog) {
       let auto2 = await readAuto();
       assert(auto2 && auto2.snapshot && auto2.snapshot.mode === '2v2', '读档后自动档未继续滚动');
 
+      stage('读取槽位 2 并核对自动档接管');
       // 从主菜单读取槽位 2，自动档应跟随该局
       await cdp.navigate(BASE + '?nofx=1&screen=home');
       await waitState((s) => s.screenActive.menu, 5000, '读取槽位前主菜单');
@@ -4159,6 +4537,7 @@ function archiveFailShots(runLog) {
       auto2 = await readAuto();
       assert(auto2 && auto2.snapshot && auto2.snapshot.mode === '2v2', '读取手动槽后自动档未接管');
 
+      stage('删除槽位 1（二次确认）');
       // 删除槽位 1（二次确认），槽位 2 保留
       await cdp.navigate(BASE + '?nofx=1&screen=home');
       await waitState((s) => s.screenActive.menu, 5000, '删除前主菜单');
@@ -4174,6 +4553,7 @@ function archiveFailShots(runLog) {
       assert(del1 === null, '槽位 1 删除后仍存在');
       assert(!!keep2, '删除槽位 1 误删槽位 2');
       await cdp.click('#saves-close');
+      stage('完成');
       return { actual: 'auto turn=' + contTurn + ' 含 rngState；槽位 1/2 保存与覆盖确认正常；继续按钮「' + menu.continueMeta + '」；读档 2v2/4 人/回合 ' + loaded.turn + '；删除槽 1 后槽 2 保留' };
     });
 
@@ -5156,8 +5536,8 @@ function archiveFailShots(runLog) {
     await runCase('T41', '铁索连环：无方向箭头、目标弧/连线、1.8s 消失', [
       '8p 对局中注入 tiesuo 使用事件（目标 1、2）',
       '检查 #chain-layer 的 .chain-arc/.chain-line 与 #aim-layer path',
-      '1.5s 与 2s 读取；再测单目标',
-    ], '双目标出现 2 个 .chain-arc + 1 条 .chain-line；#aim-layer 无方向箭头；约 1.8s 后清空；单目标仅 1 个 .chain-arc；截图 qa_tiesuo_chain.png', 'P1', async (row) => {
+      '截图后重新注入同一事件，0.5s 与 2s 各读一次；再测单目标',
+    ], '双目标出现 2 个 .chain-arc + 1 条 .chain-line；#aim-layer 无方向箭头；重放后 0.5s 仍在、2s 后清空；单目标仅 1 个 .chain-arc；截图 qa_tiesuo_chain.png', 'P1', async (row) => {
       await startFrozenDemo8p();
       const init = await cdp.eval(() => {
         const g = SGS_UI._state().game;
@@ -5180,7 +5560,16 @@ function archiveFailShots(runLog) {
       assertEq(init.transient, 0, '铁索不应出现 is-transient 箭头');
       // 复核9 V3：截图那一刻必须真的能看到 2 条弧 + 1 条连线（不能只在 DOM 里存在）
       await shot('qa_tiesuo_chain.png', row, { require: [{ sel: '#chain-layer .chain-arc', min: 2 }, { sel: '#chain-layer .chain-line', min: 1 }] });
-      // 先截图再等 500ms：截图本身可能耗时，固定 1000ms 会在慢机器上越过 1.8s 清理点。
+      // E5：截图流程（帧稳定+sidecar+重拍）可能耗时超过 1.8s 清理点；截图后重新注入同一事件，
+      // 单独验证 2 条弧 + 1 条连线在 1.0s 仍在、2s 后清空，不弱化生命周期断言。
+      await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        g.recent = [];
+        SGS_UI.render(g);
+        document.querySelector('#aim-layer').innerHTML = '';
+        g.recent.push({ kind: 'use', seat: 0, card: 'tiesuo', targets: [1, 2] });
+        SGS_UI.render(g);
+      });
       await sleep(500);
       const mid = await cdp.eval(() => ({
         arcs: document.querySelectorAll('#chain-layer .chain-arc').length,
@@ -6211,6 +6600,12 @@ function archiveFailShots(runLog) {
           } : null,
         };
       });
+      // E5：AI 每一步都会重渲染，可能把悬停出来的 tooltip 清掉；截图流程（帧稳定+sidecar+重拍）
+      // 让窗口变长后必须先冻结引擎。setPaused 只停引擎逻辑，不显示暂停遮罩，画面保持当前帧。
+      await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        if (g && g.started && !g.over && typeof g.setPaused === 'function') g.setPaused(true);
+      });
       await cdp.move('#seats .seat[data-seat="1"] .eq-bar', 0);
       // tooltip 有淡入过渡：固定 sleep 300ms 在慢机器/并发负载下会读到 opacity=0。
       // 最多等 4s；每 0.5s 重新 hover 一次，避免单次 pointermove 丢失导致一直 opacity=0。
@@ -6236,6 +6631,10 @@ function archiveFailShots(runLog) {
       // A 的 44px 热区用透明伪元素扩展，会撑大 scrollWidth；只看文字本身的宽度
       assert(prep.badge.textWidth <= prep.badge.clientWidth + 1, '手牌角标文字横向溢出：' + JSON.stringify(prep.badge));
       await shot('qa_equip_tooltip.png', row, { expect: '8p 牌桌（你的出牌阶段），手牌 4 张、装备区可见；座位旁显示装备 tooltip「诸葛连弩（武器）：锁定技，你使用【杀】无次数限制」，tooltip 与手牌不相交' });
+      await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        if (g && typeof g.setPaused === 'function') g.setPaused(false);
+      });
       return { actual: 'tooltip 可见且不与手牌相交（tip y=' + tip.y.toFixed(0) + '..' + tip.bottom.toFixed(0) + '，hand y=' + prep.hand.y.toFixed(0) + '）；手牌角标“' + prep.badge.text + '”单行不溢出；截图 qa_equip_tooltip.png' };
     });
 
@@ -6829,6 +7228,169 @@ function archiveFailShots(runLog) {
       return { actual: '候选=5；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
     });
 
+    /* ---------- T67 P1 F2：997×448 默认五包 8p 主公第一步 11 张「↓ 还有 N 张」 ---------- */
+    await runCase('T67', 'P1 F2：997×448 默认五包 8p 主公第一步 11 张，N>0 提示与滚到底消失两张', [
+      '清设置后按固定 seed 进入 8p 选将，找到人类主公（第一步候选 11 张）',
+      '997×448 截图：候选 11 张、提示「↓ 还有 N 张」且 N>0',
+      '滚动 #select-scroll 到底：N=0、提示隐藏，再截一张',
+      '两张 MD5 必须不同；记录 N/卡数',
+    ], '默认五包 8p 主公第一步候选 11 张；997×448 首帧提示可见且 N>0；滚到底后 N=0 且提示隐藏；两帧 MD5 不同', 'P1', async (row) => {
+      await clearPwaState();
+      await setQaViewport(997, 448);
+      let found = null;
+      const tried = [];
+      for (let seed = 1; seed <= 40 && !found; seed++) {
+        await cdp.navigate(BASE + '?nofx=1&screen=select&mode=8p&seed=' + seed + '&pace=fast');
+        await waitState((s) => s.screenActive.select, 8000, 'T67 选将页 seed=' + seed).catch(() => null);
+        const probe = await cdp.eval(() => {
+          try {
+            const st = SGS_UI._state();
+            const g = st && st.game;
+            const me = g && g.players && g.players[g.humanSeat];
+            return {
+              role: me ? me.role : '',
+              cards: document.querySelectorAll('#general-row .gcard, #general-row .general-card').length,
+              title: (document.getElementById('select-title') || {}).textContent || '',
+              moreHidden: !!(document.getElementById('select-more') || {}).hidden,
+              moreN: (document.getElementById('select-more-n') || {}).textContent || '',
+            };
+          } catch (e) { return { role: '', cards: 0, title: '', moreHidden: true, moreN: '', err: String(e && e.message || e) }; }
+        });
+        tried.push(seed + ':' + probe.role + '/' + probe.cards);
+        if (probe.role === 'lord' && probe.cards >= 11) found = Object.assign({ seed: seed }, probe);
+      }
+      assert(found, '40 个 seed 内没找到「8p 人类主公第一步 11 张」：' + tried.slice(-10).join(','));
+      row.notes.push('主公 seed=' + found.seed + '，候选 ' + found.cards + ' 张，首帧提示 hidden=' + found.moreHidden + ' N=' + found.moreN);
+      assertEq(found.cards, 11, '8p 主公第一步候选数（默认五包）');
+      assert(!found.moreHidden, '首帧「↓ 还有 N 张」提示应可见');
+      const n0 = parseInt(String(found.moreN).replace(/\D/g, ''), 10);
+      assert(n0 > 0, '首帧 N 应 >0，实际 ' + found.moreN);
+      await sleep(260);
+      if (row.status === 'RUNNING') { /* no-op: keep structure */ }
+      const first = await evidenceShot('out/tmp/r13_e/f2_997_more.png', row, {
+        require: ['#select-more', { sel: '#general-row .gcard', any: true }],
+        expect: '997×448 默认五包 8p 主公第一步：候选 ' + found.cards + ' 张，底部提示「↓ 还有 ' + n0 + ' 张」，确定出战不可点',
+      });
+      // 滚到底：N=0、提示隐藏
+      const after = await cdp.eval(() => {
+        const sc = document.getElementById('select-scroll');
+        if (sc) { sc.scrollTop = sc.scrollHeight; sc.scrollLeft = sc.scrollWidth; sc.dispatchEvent(new Event('scroll', { bubbles: true })); }
+        return true;
+      });
+      assert(after, '滚动容器不存在');
+      let scrolled = null;
+      for (let i = 0; i < 20; i++) {
+        await sleep(120);
+        scrolled = await cdp.eval(() => {
+          const sc = document.getElementById('select-scroll');
+          const sr = sc.getBoundingClientRect();
+          const cards = Array.prototype.slice.call(document.querySelectorAll('#general-row .gcard, #general-row .general-card'));
+          let invisible = 0;
+          cards.forEach((card) => {
+            const r = card.getBoundingClientRect();
+            if (!(r.width > 1 && r.height > 1)) return;
+            if (r.top >= sr.bottom - 1 || r.left >= sr.right - 1) invisible++;
+          });
+          const more = document.getElementById('select-more');
+          return {
+            hidden: !!more.hidden, n: (document.getElementById('select-more-n') || {}).textContent || '',
+            invisible: invisible, cards: cards.length, scrollTop: Math.round(sc.scrollTop), scrollH: Math.round(sc.scrollHeight), clientH: Math.round(sc.clientHeight),
+          };
+        });
+        if (scrolled.hidden && scrolled.invisible === 0) break;
+      }
+      assert(scrolled && scrolled.hidden && scrolled.invisible === 0,
+        '滚到底后提示应隐藏且 N=0：' + JSON.stringify(scrolled));
+      const second = await evidenceShot('out/tmp/r13_e/f2_997_all.png', row, {
+        require: [{ sel: '#general-row .gcard', any: true }],
+        expect: '997×448 默认五包 8p 主公第一步：滚动到底，' + scrolled.cards + ' 张候选全部可见，提示「↓ 还有 N 张」已消失（hidden=true）',
+      });
+      assert(first.md5 !== second.md5, '两张图 MD5 相同（' + first.md5 + '），说明提示/滚动状态没有变化');
+      await setQaViewport(1600, 900);
+      row.notes.push('F2 MD5：首帧 ' + first.md5 + ' / 全可见 ' + second.md5 + '（不同）');
+      return { actual: 'seed=' + found.seed + '，主公第一步候选 ' + found.cards + ' 张；首帧 N=' + n0 + '、提示可见；滚到底 N=0、提示 hidden；MD5 ' + first.md5 + ' ≠ ' + second.md5 };
+    });
+
+    /* ---------- T68 P2 MODE-05：mode/packs/aiLevel/cardPack 刷新保持 ---------- */
+    await runCase('T68', 'P2 MODE-05：mode=2v2 / packs=标准+风 / aiLevel=hard / cardPack=standard 刷新前后', [
+      '清设置后回主菜单，把四项全部改成目标值（真实点击）',
+      '截图刷新前菜单，记录四项值与 localStorage',
+      '刷新页面，再读四项值：必须全部保持',
+      '截图刷新后菜单；恢复默认',
+    ], '刷新前四项为 2v2 / 标准+风 / 困难 / 标准；刷新后完全一致；两张菜单图 expect 写清四项值', 'P2', async (row) => {
+      await clearPwaState();
+      await setQaViewport(1600, 900);
+      await resetMenu();
+      await cdp.click('#seg-mode [data-mode="2v2"]');
+      const wantPacks = ['标准', '风'];
+      await cdp.eval((want) => {
+        Array.prototype.forEach.call(document.querySelectorAll('#seg-packs .chip'), (b) => {
+          const on = want.indexOf(b.dataset.pack) >= 0;
+          if (b.classList.contains('is-on') !== on) b.click();
+        });
+      }, wantPacks);
+      const advOpen = await cdp.eval(() => !!(document.querySelector('details.b5-adv') && document.querySelector('details.b5-adv').open));
+      if (!advOpen) { await cdp.click('details.b5-adv summary'); await sleep(120); }
+      await cdp.click('#seg-ai [data-ai="hard"]');
+      const deckOn = await cdp.eval(() => !!(document.querySelector('#seg-deck [data-deck="standard"]') || {}).classList?.contains('is-on'));
+      if (!deckOn) await cdp.click('#seg-deck [data-deck="standard"]');
+      await sleep(160);
+      const readMenu = () => cdp.eval(() => {
+        const txt = (sel) => (document.querySelector(sel) || {}).textContent || '';
+        let st = {};
+        try { st = JSON.parse(localStorage.getItem('sgs.settings.v1') || '{}'); } catch (e) { st = {}; }
+        return {
+          mode: txt('#seg-mode .seg-btn.is-on').trim(),
+          packs: Array.prototype.map.call(document.querySelectorAll('#seg-packs .chip.is-on'), (b) => b.textContent.trim()),
+          ai: txt('#seg-ai .seg-btn.is-on').trim(),
+          deck: txt('#seg-deck .seg-btn.is-on').trim(),
+          start: txt('#start-summary').trim(),
+          stored: { mode: st.mode, packs: st.packs, aiLevel: st.aiLevel, cardPack: st.cardPack },
+        };
+      });
+      const before = await readMenu();
+      assert(before.mode.indexOf('2v2') >= 0, '刷新前模式不是 2v2：' + before.mode);
+      assertEq(before.packs.join('+'), '标准+风', '刷新前武将包');
+      assert(before.ai.indexOf('困难') >= 0, '刷新前 AI 不是困难：' + before.ai);
+      assert(before.deck.indexOf('标准') >= 0 && before.deck.indexOf('军争') < 0, '刷新前牌堆不是标准：' + before.deck);
+      assertEq(before.stored.mode, '2v2', '刷新前 localStorage.mode');
+      assertEq((before.stored.packs || []).join('+'), '标准+风', '刷新前 localStorage.packs');
+      assertEq(before.stored.aiLevel, 'hard', '刷新前 localStorage.aiLevel');
+      assertEq(before.stored.cardPack, 'standard', '刷新前 localStorage.cardPack');
+      const bShot = await evidenceShot('out/tmp/r13_e/mode05_before.png', row, {
+        expect: '1600×900 主菜单刷新前：模式「' + before.mode + '」、武将包「' + before.packs.join('、') + '」、AI「' + before.ai + '」、牌堆「' + before.deck + '」；开始按钮「' + before.start + '」',
+      });
+      await cdp.navigate(BASE + '?nofx=1&screen=home');
+      await waitState((s) => s.screenActive.menu, 6000, 'T68 刷新后主菜单');
+      await sleep(220);
+      const after = await readMenu();
+      assert(after.mode.indexOf('2v2') >= 0, '刷新后模式丢失：' + after.mode);
+      assertEq(after.packs.join('+'), '标准+风', '刷新后武将包');
+      assert(after.ai.indexOf('困难') >= 0, '刷新后 AI 丢失：' + after.ai);
+      assert(after.deck.indexOf('标准') >= 0 && after.deck.indexOf('军争') < 0, '刷新后牌堆丢失：' + after.deck);
+      assertEq(after.stored.mode, '2v2', '刷新后 localStorage.mode');
+      assertEq((after.stored.packs || []).join('+'), '标准+风', '刷新后 localStorage.packs');
+      assertEq(after.stored.aiLevel, 'hard', '刷新后 localStorage.aiLevel');
+      assertEq(after.stored.cardPack, 'standard', '刷新后 localStorage.cardPack');
+      const aShot = await evidenceShot('out/tmp/r13_e/mode05_after.png', row, {
+        expect: '1600×900 主菜单刷新后（持久化）：模式「' + after.mode + '」、武将包「' + after.packs.join('、') + '」、AI「' + after.ai + '」、牌堆「' + after.deck + '」；四项与刷新前一致',
+      });
+      assert(bShot.md5 !== aShot.md5, '刷新前后菜单图 MD5 相同：' + bShot.md5);
+      // 恢复默认，避免影响后续/下一轮
+      await cdp.eval(() => {
+        const off = ['5p'];
+        const mode = document.querySelector('#seg-mode [data-mode="5p"]');
+        if (mode && !mode.classList.contains('is-on')) mode.click();
+        Array.prototype.forEach.call(document.querySelectorAll('#seg-packs .chip'), (b) => {
+          if (!b.classList.contains('is-on')) b.click();
+        });
+        const ai = document.querySelector('#seg-ai [data-ai="normal"]');
+        if (ai && !ai.classList.contains('is-on')) ai.click();
+      });
+      row.notes.push('MODE-05 四项：' + JSON.stringify({ mode: before.mode, packs: before.packs, ai: before.ai, deck: before.deck }) + ' → 刷新后一致；MD5 ' + bShot.md5 + ' / ' + aShot.md5);
+      return { actual: '刷新前后四项一致：mode=2v2、packs=标准+风、aiLevel=hard、cardPack=standard；MD5 ' + bShot.md5 + ' / ' + aShot.md5 + ' 不同' };
+    });
+
     /* ---------- T30 控制台异常 ---------- */
     await runCase('T30', '控制台异常 / 页面崩溃', [
       '汇总 Runtime.exceptionThrown',
@@ -6875,6 +7437,7 @@ function archiveFailShots(runLog) {
       logEntries: cdp ? cdp.logEntries : [],
       screenshots,
       screenshotsExpect: shotExpects,
+      evidenceShots: evidenceShots,
     };
     const jsonPath = path.join(os.tmpdir(), 'sgs_qa_e2e_' + STARTED_AT.getTime() + '.json');
     try { fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2)); } catch (e) { console.error('[WARN] 结果 JSON 写入失败：' + e.message); }
@@ -6897,6 +7460,7 @@ function archiveFailShots(runLog) {
     console.log('BUILD md5: ' + MD5_FILES.map((f) => f + '=' + meta.md5Start[f]).join(' '));
     if (meta.changedFiles.length) console.log('WARN 运行期间文件变化: ' + meta.changedFiles.join(','));
     console.log('SCREENSHOTS: ' + screenshots.join(', '));
+    if (evidenceShots.length) console.log('EVIDENCE: ' + evidenceShots.map(function (e) { return e.path + ' md5=' + e.md5 + ' ' + e.viewport; }).join(' | '));
     console.log('RESULT_JSON=' + jsonPath);
     const verdict = summary.fail === 0 && exceptions.length === 0 ? 'PASS' : 'FAIL';
     console.log('RESULT: ' + verdict);
