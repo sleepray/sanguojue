@@ -378,7 +378,7 @@ const SKEYS = (ids) => (ids || []).map((s) => SK(s));
       startCase({
         id: 'L5a', item: '崩坏', case: '崩坏：由玩家选择「减体力上限」',
         setup: 'seed=42；董卓(bengqiang) 5/5 体力；乙 3血；结束阶段',
-        assert: 'skillTrigger("endPhase") 询问 chooseOption[yes=减上限/no=失去体力]，选 yes 后 maxHp=4、hp=5',
+        assert: 'skillTrigger("endPhase") 询问 chooseOption[yes=减上限/no=失去体力]，选 yes 后 maxHp=4、hp=4（统一入口把体力压到新上限）',
         official: '你失去1点体力或减少1点体力上限（玩家选择）',
         officialSrc: '3.7.4 解包 assets/AppCfgData/list6.sgs → /cha_spell/GameSpells/spell[110]，c=崩坏，o 字段',
       });
@@ -389,7 +389,7 @@ const SKEYS = (ids) => (ids || []).map((s) => SK(s));
       await g.skillTrigger('endPhase', p);
       const opt = asksOf(g, (r) => r.type === 'chooseOption');
       t('是玩家选择而非随机', opt.length === 1 && opt[0].options.map((o) => o.id).join(',') === 'yes,no', `asks=${opt.length} ids=${opt[0] && opt[0].options.map((o) => o.id)}`);
-      t('选减上限生效', p.maxHp === 4 && p.hp === 5, `hp/maxHp=${p.hp}/${p.maxHp}`);
+      t('选减上限生效', p.maxHp === 4 && p.hp === 4, `hp/maxHp=${p.hp}/${p.maxHp}`);
       endCase();
     }
     // L5b 玩家选择：失去体力
@@ -520,9 +520,9 @@ const SKEYS = (ids) => (ids || []).map((s) => SK(s));
     // L7d 新生上限
     {
       startCase({
-        id: 'L7d', item: '化身/新生', case: '新生：每受1点伤害获得1张化身牌，上限4张',
+        id: 'L7d', item: '化身/新生', case: '新生：每受1点伤害获得1张化身牌（无上限）',
         setup: 'seed=42；左慈 已有2张化身牌；连续 5 次 afterDamage(amount=1)',
-        assert: '第1/2次后 options=3/4；第3次起不再增加（上限4）',
+        assert: '已有2张，连续5次后 options=3/4/5/6/7（无上限）',
         official: '当你受到1点伤害后，你可以获得一张新的「化身」牌。（官方未写上限）',
         officialSrc: '3.7.4 解包 assets/AppCfgData/list6.sgs → /cha_spell/GameSpells/spell[135]，c=新生，o 字段',
       });
@@ -536,7 +536,7 @@ const SKEYS = (ids) => (ids || []).map((s) => SK(s));
         await g.skillTrigger('afterDamage', p, { amount: 1, source: g.players[1] });
         seqLen.push(p.marks.huashen.options.length);
       }
-      t('新生每次+1且上限4', seqLen.join(',') === '3,4,4,4,4', `len序列=${seqLen.join(',')}`);
+      t('新生每次+1且无上限', seqLen.join(',') === '3,4,5,6,7', `len序列=${seqLen.join(',')}`);
       endCase();
     }
   }
@@ -744,7 +744,7 @@ const SKEYS = (ids) => (ids || []).map((s) => SK(s));
     L7a: { conclusion: '已对齐', commit: 'd4f8d739', officialMatch: '一致（2 张化身牌）', impact: '中', impactReason: '化身是左慈唯一玩法，数量/技能/性别势力都影响技能可用性', fixFile: 'js/skills.js', fixType: '机械实现（已实现）' },
     L7b: { conclusion: '已对齐', commit: 'd4f8d739', officialMatch: '一致（3.7.4 配置：展示一张、获得一个技能）；性别/势力变化符合 BWIKI 经典版', impact: '中', impactReason: '同上', fixFile: 'js/skills.js', fixType: '机械实现（已实现）' },
     L7c: { conclusion: '已对齐', commit: 'd4f8d739', officialMatch: '一致（限定/觉醒/主公技排除）', impact: '中', impactReason: '若排除失效，左慈可拿到限定技，强度失控', fixFile: 'js/skills.js', fixType: '机械实现（已实现）' },
-    L7d: { conclusion: '仍简化', commit: null, officialMatch: '不一致（官方未写上限，项目硬编码 4 张）', impact: '低', impactReason: '左慈出场率低，且 4 张后新生不再生效只影响长局', fixFile: 'js/skills.js', fixType: '需定口径（是否保留 4 张上限、依据是什么）' },
+    L7d: { conclusion: '已对齐', commit: 'R13_K9', officialMatch: '一致（官方未写上限，复核13 K9 删除 4 张上限）', impact: '低', impactReason: '左慈出场率低', fixFile: 'js/skills.js', fixType: '机械实现（已实现）' },
     L8: { conclusion: '已对齐', commit: '459d543', officialMatch: '一致（基本牌+普通锦囊，排除装备/延时锦囊）', impact: '中', impactReason: '蛊惑可声明范围决定于吉的爆发上限', fixFile: 'js/skills.js', fixType: '机械实现（已实现）' },
     L9: { conclusion: '已对齐', commit: 'R12_M2', officialMatch: '一致（结算+官方 ae 战报）', impact: '低', impactReason: '只影响战报可读性，不影响结算', fixFile: 'js/cards.js', fixType: '机械实现（补一条 ae 文案即可）' },
     L10: { conclusion: '已对齐', commit: 'R12_M2', officialMatch: '一致（二选一；选项2 排除 4 张牌名）', impact: '中', impactReason: '继往开来是斗地主专属牌，选项2 是其核心玩法之一', fixFile: 'js/cards.js', fixType: '机械实现（需补普通锦囊选择与目标，排除 4 张牌名）' },
