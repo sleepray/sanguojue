@@ -462,15 +462,76 @@
           break;
         }
         case 'jiwangkailai': {
-          // 选项1：弃置所有手牌，然后摸等量张牌；选项2（将所有手牌当普通锦囊）未实现
+          // 官方（3.7.4 list6.sgs spell[1338]）：出牌阶段选择一项——
+          //   1.对自己使用，弃置所有手牌，然后摸等量张牌；
+          //   2.将所有手牌当一张普通锦囊牌使用（【炸弹】【继往开来】【进退自如】【攻守兼备】除外）。
+          // 选项2 的声明池来自普通锦囊（spell[1338].w「请选择要发动的锦囊牌」），并过滤无合法目标的牌。
           const hand = p.hand.slice();
+          const exclude = ['zhadan', 'jiwangkailai', 'jintuiziru', 'gongshoujianbei'];
+          const trickPool = [];
+          if (hand.length) {
+            for (const n of Object.keys(CARDS)) {
+              if (CARDS[n].type !== 'trick' || exclude.includes(n) || n === 'wuxie') continue; // 无懈只在响应时可用
+              if (['juedou', 'guohe', 'shunshou', 'huogong', 'tiesuo', 'jiedao'].includes(n)) {
+                const seats = this.legalTargetsFor(p, n, null, hand);
+                if (!seats.length) continue;
+                if (n === 'jiedao' && !seats.some((s) => this.legalSecondTargetsFor(p, 'jiedao', s).length)) continue;
+              }
+              trickPool.push(n);
+            }
+          }
+          let opt = 'opt1';
+          if (trickPool.length) {
+            opt = await this.askOption(p, '【继往开来】请选择要进行的操作', ['opt1', 'opt2'],
+              ['弃置所有手牌，然后摸等量张牌', '将所有手牌当一张普通锦囊牌使用']);
+          }
+          if (opt === 'opt2' && trickPool.length) {
+            const declared = await this.askOption(p, '【继往开来】请选择要发动的锦囊牌', trickPool,
+              trickPool.map((n) => this.cardName(n)));
+            let used = false;
+            if (declared && trickPool.includes(declared)) {
+              let targets = [];
+              if (['juedou', 'guohe', 'shunshou', 'huogong', 'tiesuo'].includes(declared)) {
+                const seats = this.legalTargetsFor(p, declared, null, hand);
+                const picked = await this.ask(p, {
+                  type: 'chooseTargets', player: p, reason: `【继往开来】：为 ${this.cardName(declared)} 选择目标`,
+                  candidates: seats, min: 1, max: declared === 'tiesuo' ? Math.min(2, seats.length) : 1,
+                });
+                targets = (picked || []).map((s) => this.players[s]).filter((q) => q && q.alive);
+              } else if (declared === 'jiedao') {
+                const first = await this.ask(p, {
+                  type: 'chooseTargets', player: p, reason: '【继往开来】：为【借刀杀人】选择持武器角色',
+                  candidates: this.legalTargetsFor(p, 'jiedao', null, hand), min: 1, max: 1,
+                });
+                const holder = this.players[(first || [])[0]];
+                if (holder) {
+                  const seconds = this.legalSecondTargetsFor(p, 'jiedao', holder.seat);
+                  const second = await this.ask(p, {
+                    type: 'chooseTargets', player: p, reason: `【继往开来】：令 ${this.nameOf(holder)} 对谁使用【杀】`,
+                    candidates: seconds, min: 1, max: 1,
+                  });
+                  const victim = this.players[(second || [])[0]];
+                  if (victim) targets = [holder, victim];
+                }
+              }
+              const auto = ['nanman', 'wanjian', 'taoyuan', 'wugu', 'wuzhong'];
+              if (targets.length || auto.includes(declared)) {
+                // 所有手牌作为这一张锦囊的牌面，统一走出牌入口（含无懈与伤害/回复结算）
+                await this.useVirtualCard(p, hand, declared, null, targets);
+                used = true;
+              }
+            }
+            if (!used) this.log('【继往开来】：未选择合法锦囊，此牌无额外效果', 'info');
+            return; // 已选选项2：声明/目标取消时不回退到选项1
+          }
+          // 选项1
           if (hand.length) {
             p.hand = p.hand.filter((c) => !hand.some((x) => x.id === c.id));
             this.toDiscard(hand);
             await this.afterLoseCards(p, hand);
           }
           this.drawCards(p, hand.length, '继往开来');
-          this.log(`【继往开来】：弃置 ${hand.length} 张手牌并摸 ${hand.length} 张（“将手牌当锦囊”未实现）`, 'skill');
+          this.log(`【继往开来】：弃置 ${hand.length} 张手牌并摸 ${hand.length} 张`, 'skill');
           break;
         }
         default:
@@ -837,6 +898,8 @@
                 if (lostHand.length) await this.afterLoseCards(p, lostHand, true, false, false);
                 if (lostEquip.length) await this.afterLoseCards(p, lostEquip, false, false, true);
                 dodged = false;
+                // 官方战报（3.7.4 list6.sgs spell[27].ae）：{Source}发动了【贯石斧】，弃置{Card}强制造成伤害
+                if (moved.length) this.log(`${this.nameOf(p)} 发动了【贯石斧】，弃置 ${moved.map((c) => this.cardText(c)).join('、')} 强制造成伤害`, 'skill');
               }
             }
           }
