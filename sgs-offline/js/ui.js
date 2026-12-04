@@ -453,6 +453,25 @@
       '<div class="gi-live-row"><span class="gi-live-label">手牌</span><div class="gi-live-chips"><span class="gi-chip">' + (p.hand ? p.hand.length : 0) + ' 张</span>' +
       (p.chained ? '<span class="gi-chip is-warn">横置</span>' : '') + (p.flipped ? '<span class="gi-chip is-warn">翻面</span>' : '') +
       (p.drank ? '<span class="gi-chip is-warn">酒</span>' : '') + '</div></div></div>';
+    // 复核13 K9：左慈【化身】可累积到 8 张以上，长按详情面板必须能完整查看。
+    // 复用 .gi-chip 现有组件，整块随 .modal-body 滚动，不新建弹层；看其他角色只显示已展示的
+    // 那张化身牌（暗置化身牌属于隐藏信息，不在别人的详情里泄露）。
+    const hs = p.marks && p.marks.huashen;
+    let huashenHTML = '';
+    if (hs && Array.isArray(hs.options) && hs.options.length) {
+      const mineHS = seat === humanSeat;
+      const hsRows = mineHS
+        ? hs.options.map(function (o, i) { return { o: o, i: i }; })
+        : (hs.options[hs.active] ? [{ o: hs.options[hs.active], i: hs.active }] : []);
+      huashenHTML = '<div class="gi-huashen">' +
+        '<div class="gi-huashen-head">化身 <b>' + hs.options.length + '</b> 张' +
+        (mineHS ? '' : '<span>仅显示已展示</span>') + '</div>' +
+        '<div class="gi-huashen-list">' + hsRows.map(function (it) {
+          const nm = it.o && it.o.general ? it.o.general.name : '—';
+          return '<span class="gi-chip gi-huashen-chip' + (it.i === hs.active ? ' is-active' : '') + '">' +
+            esc(nm) + (it.i === hs.active ? '<em>展示中</em>' : '') + '</span>';
+        }).join('') + '</div></div>';
+    }
     if (!els.generalInfoRoot) return;
     els.generalInfoRoot.innerHTML = '<div class="modal-mask general-info-mask">' +
       '<div class="modal general-info-modal" role="dialog" aria-modal="true" aria-label="武将详情">' +
@@ -469,6 +488,7 @@
       (p.alive ? '' : '<span style="color:#e07062">已阵亡</span>') + '</div>' +
       '</div></div>' +
       liveHTML +
+      huashenHTML +
       '<div class="gi-skills">' + skillHTML + '</div>' +
       '</div>' +
       '<div class="modal-foot"><button class="btn btn-outline" data-gi-close>关闭</button></div>' +
@@ -1429,17 +1449,28 @@
   }
 
   /* ---------- 阶段横幅 ---------- */
-  function showBannerText(title, sub) {
+  // 复核13 G3：斗地主叫/抢/地主动画的稳定状态类。与 FX 定时器同寿命（横幅 780ms），
+  // 供 qa_e2e 的 shot idle 断言直接查询「动画是否还在播」，不新增 UI 组件。
+  const DDZ_FX_CLASSES = ['is-ddz-call', 'is-ddz-rob', 'is-ddz-landlord', 'is-ddz-pass'];
+  function clearDdzFxClasses(el) {
+    if (!el) return;
+    DDZ_FX_CLASSES.forEach(function (c) { el.classList.remove(c); });
+  }
+  function showBannerText(title, sub, fxCls) {
     if (!els.phaseBanner || !title) return;
     els.phaseBannerTitle.textContent = title;
     els.phaseBannerSub.textContent = sub || '';
     els.phaseBanner.classList.remove('is-on');
+    clearDdzFxClasses(els.phaseBanner);
+    if (fxCls) String(fxCls).split(/\s+/).forEach(function (c) {
+      if (c && DDZ_FX_CLASSES.indexOf(c) >= 0) els.phaseBanner.classList.add(c);
+    });
     if (els.phaseOrbit) els.phaseOrbit.classList.add('is-suppressed');
     void els.phaseBanner.offsetWidth;
     els.phaseBanner.classList.add('is-on');
     if (phaseTimer) clearTimeout(phaseTimer);
     phaseTimer = setTimeout(function () {
-      if (els.phaseBanner) els.phaseBanner.classList.remove('is-on');
+      if (els.phaseBanner) { els.phaseBanner.classList.remove('is-on'); clearDdzFxClasses(els.phaseBanner); }
       if (els.phaseOrbit) els.phaseOrbit.classList.remove('is-suppressed');
     }, 780);
   }
@@ -1467,20 +1498,20 @@
       if (ev.kind === 'ddzAuction') {
         const nm = (g.players[ev.seat] && displayName(g.players[ev.seat])) || '';
         if (ev.action === 'call') {
-          showBannerText('叫地主', nm);
-          if (ev.seat != null) { floatAt(ev.seat, '叫地主', 'is-info'); ringAt(ev.seat, 'gold'); }
+          showBannerText('叫地主', nm, 'is-ddz-call');
+          if (ev.seat != null) { floatAt(ev.seat, '叫地主', 'is-info', 'is-ddz-call'); ringAt(ev.seat, 'gold', 'is-ddz-call'); }
           playSfxKey('click');
         } else if (ev.action === 'rob') {
-          showBannerText('抢地主', nm + (ev.mult > 1 ? ' · 倍率 ×' + ev.mult : ''));
-          if (ev.seat != null) { floatAt(ev.seat, '×' + ev.mult, 'is-info'); ringAt(ev.seat, 'gold'); }
+          showBannerText('抢地主', nm + (ev.mult > 1 ? ' · 倍率 ×' + ev.mult : ''), 'is-ddz-rob');
+          if (ev.seat != null) { floatAt(ev.seat, '×' + ev.mult, 'is-info', 'is-ddz-rob'); ringAt(ev.seat, 'gold', 'is-ddz-rob'); }
           playSfxKey('click');
         } else {
-          showBannerText(ev.rob ? '不抢' : '不叫', nm);
+          showBannerText(ev.rob ? '不抢' : '不叫', nm, 'is-ddz-pass');
         }
       } else if (ev.kind === 'ddzLandlord') {
         const nm = (g.players[ev.seat] && displayName(g.players[ev.seat])) || '';
-        showBannerText(ev.forced ? '指定地主' : '地主', nm + ' · 倍率 ×' + ev.mult);
-        if (ev.seat != null) { floatAt(ev.seat, '地主', 'is-info'); ringAt(ev.seat, 'gold'); }
+        showBannerText(ev.forced ? '指定地主' : '地主', nm + ' · 倍率 ×' + ev.mult, 'is-ddz-landlord');
+        if (ev.seat != null) { floatAt(ev.seat, '地主', 'is-info', 'is-ddz-landlord'); ringAt(ev.seat, 'gold', 'is-ddz-landlord'); }
       }
     }
     last.ddzAuctionLen = list.length;
@@ -1820,6 +1851,66 @@
     else { s = +Math.max(0.4, below / h).toFixed(3); top = tr.bottom + GAP; }
     box.style.setProperty('--reveal-scale', String(s));
     box.style.setProperty('--reveal-top', (top + (h * s) / 2 - hr.top).toFixed(1) + 'px');
+  }
+
+  /* 复核13 G2：五谷托盘（含选牌中 is-picking / 逐目标询问无懈态）的唯一位置来源。
+     CLAUDE.md「全屏浮层用同一套实测约束」：
+       上界 = 与托盘横向相交的顶排座位内容（座位矩形 + 外挂装备栏 .seat-equip-list +
+              身份珠 .seat-role + 势力珠 .seat-kingdom）的最大下沿；
+       下界 = 玩家区 #human-panel 上沿；
+     可用高度放不下时整体缩放（--wugu-scale，最低 .35 倍），位置只写 --wugu-top。
+     顶排判定：座位自身矩形中心在牌桌中线以上；下半场侧座（3v3 的 18%/82%）只按横向相交过滤，
+     不参与上界，否则会把托盘挤到玩家区（复核13 layout13 实测 1280×800）。CSS 不再按视口写死 top。 */
+  const WUGU_GAP = 8;
+  const WUGU_TOP_RATIO = 0.52; // 唯一基准位置（居中 y = 浮层宿主 #screen-game 高度 52%），不是各视口各写一条
+  function placeWuguTray() {
+    const tray = els.wuguTray;
+    if (!tray) return;
+    if (!tray.classList.contains('is-on')) {
+      tray.style.removeProperty('--wugu-top');
+      tray.style.removeProperty('--wugu-scale');
+      return;
+    }
+    const tr = tray.getBoundingClientRect();
+    if (!(tr.width > 1 && tr.height > 1)) return;
+    const cur = parseFloat(tray.style.getPropertyValue('--wugu-scale')) || 1;
+    const w = tr.width / cur, h = tr.height / cur;
+    const host = tray.offsetParent || q('screen-game');
+    const hr = host ? host.getBoundingClientRect() : { top: 0, left: 0, width: innerWidth, height: innerHeight };
+    const human = document.getElementById('human-panel');
+    const humanTop = human ? human.getBoundingClientRect().top : hr.top + hr.height;
+    const hostMid = hr.top + hr.height / 2;
+    // 托盘水平居中：只统计与这一列横向相交的座位内容，两翼侧座不参与上界。
+    const colL = hr.left + hr.width / 2 - w / 2 - WUGU_GAP;
+    const colR = hr.left + hr.width / 2 + w / 2 + WUGU_GAP;
+    let topBound = hr.top;
+    Array.prototype.forEach.call(document.querySelectorAll('#seats .seat'), function (root) {
+      const rr = root.getBoundingClientRect();
+      const own = getComputedStyle(root);
+      if (!(rr.width > 0 && rr.height > 0)) return;
+      if (own.display === 'none' || own.visibility === 'hidden' || Number(own.opacity) <= 0.01) return;
+      if ((rr.top + rr.bottom) / 2 >= hostMid) return; // 下半场座位不参与上界
+      [root].concat(Array.prototype.slice.call(root.querySelectorAll('.seat-equip-list,.seat-role,.seat-kingdom'))).forEach(function (el) {
+        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+        if (!(r.width > 0 && r.height > 0) || c.display === 'none' || c.visibility === 'hidden' || Number(c.opacity) <= 0.01) return;
+        if (r.right <= colL || r.left >= colR) return;
+        if (r.bottom > topBound) topBound = r.bottom;
+      });
+    });
+    const topLimit = topBound + WUGU_GAP;
+    const bottomLimit = humanTop - WUGU_GAP;
+    const avail = bottomLimit - topLimit;
+    let s = 1;
+    if (h > avail) s = Math.max(0.35, +(avail / h).toFixed(3));
+    const scaledH = h * s;
+    let center = hr.top + hr.height * WUGU_TOP_RATIO;
+    const minCenter = topLimit + scaledH / 2;
+    const maxCenter = bottomLimit - scaledH / 2;
+    if (center < minCenter) center = minCenter;
+    if (center > maxCenter) center = maxCenter;
+    if (maxCenter < minCenter) center = (minCenter + maxCenter) / 2;
+    tray.style.setProperty('--wugu-scale', String(s));
+    tray.style.setProperty('--wugu-top', (center - hr.top).toFixed(1) + 'px');
   }
 
   function showNextReveal() {
@@ -5476,7 +5567,9 @@
           '<i class="mul-name">' + esc(cardDef(c.name).name) + '</i></span>';
       }).join('') + '</div>';
     }
-    body += '<div class="option-grid">' + options.map(function (o) {
+    // 复核13 K9：左慈【化身】可达 8 张以上，选项多时改两列，避免单列把弹窗撑到必须滚动
+    const optMany = options.length > 6;
+    body += '<div class="option-grid' + (optMany ? ' is-many' : '') + '">' + options.map(function (o) {
       return '<button class="option-btn" data-m="option" data-id="' + esc(o.id) + '">' + esc(o.label) + '</button>';
     }).join('') + '</div>';
     const reasonText = String(req.reason || '');
@@ -5830,13 +5923,16 @@
     return root || null;
   }
 
-  function floatAt(seat, text, cls) {
+  /* 复核13 G3：fx 浮字/光圈是 DOM 节点，存在即「动画在播」。
+     .is-active 是稳定标记（不是 CSS 样式），语义类 is-ddz-* 供 qa shot idle 断言精确匹配；
+     节点移除时间与 CSS 动画时长对齐（浮字 1.15s→1200ms，光圈 .6s→650ms）。 */
+  function floatAt(seat, text, cls, fxCls) {
     const target = seatAnchor(seat);
     if (!target || !els.fx) return;
     const r = target.getBoundingClientRect();
     const lr = els.fx.getBoundingClientRect();
     const node = document.createElement('div');
-    node.className = 'fx-float ' + (cls || '');
+    node.className = 'fx-float ' + (cls || '') + ' is-active' + (fxCls ? ' ' + fxCls : '');
     node.textContent = text;
     node.style.left = (r.left - lr.left + r.width / 2) + 'px';
     node.style.top = (r.top - lr.top + r.height * 0.42) + 'px';
@@ -5844,13 +5940,13 @@
     setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, 1200);
   }
 
-  function ringAt(seat, color) {
+  function ringAt(seat, color, fxCls) {
     const target = seatAnchor(seat);
     if (!target || !els.fx) return;
     const r = target.getBoundingClientRect();
     const lr = els.fx.getBoundingClientRect();
     const node = document.createElement('div');
-    node.className = 'fx-ring';
+    node.className = 'fx-ring is-active' + (fxCls ? ' ' + fxCls : '');
     node.style.left = (r.left - lr.left + r.width / 2) + 'px';
     node.style.top = (r.top - lr.top + r.height * 0.5) + 'px';
     if (color) node.style.borderColor = color;
@@ -6078,6 +6174,7 @@
       }
     }
     last.recentLen = recent.length;
+    placeWuguTray();
   }
 
   /* ============================================================
