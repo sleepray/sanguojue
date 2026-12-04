@@ -4754,3 +4754,10 @@ body.no-anim #screen-game #me-portrait.is-flipped #me-art::before { animation: n
     line-height: 14px;
   }
 }
+
+/* 复核12 补丁：翻面牌背盖住了 seat-veil 的势力色边（左侧 5px）。
+   在牌背伪元素上补同色 inset 边，保证翻面座位仍能一眼看出阵营；
+   不新建元素、不改布局、不影响未翻面座位。 */
+#screen-game .seat.is-flipped .seat-art::after {
+  box-shadow: inset 5px 0 0 var(--k, #6b6250);
+}
