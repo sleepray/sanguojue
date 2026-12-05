@@ -6353,6 +6353,28 @@ function lastRescueSave(g) {
   }
 
 
+  // T330 5p/8p 非主公 AI 也全候选加权随机：不固定最高分武将
+  {
+    const counts = {};
+    let total = 0;
+    for (let seed = 1000; seed < 1100; seed++) {
+      const g = new SGS.Game({ mode: '5p', seed, humanSeat: -1, onUpdate() {} });
+      g.setup();
+      g.agents = Array.from({ length: 5 }, (_, i) => new SGS.AI(g, i, { speed: 0 }));
+      await g.draft();
+      for (const p of g.players) {
+        if (p.role === 'lord' || !p.general) continue;
+        counts[p.general.name] = (counts[p.general.name] || 0) + 1;
+        total++;
+      }
+    }
+    const names = Object.keys(counts);
+    const max = Math.max.apply(null, Object.values(counts));
+    t('T330', '非主公 AI 选将也覆盖全候选', total > 0 && names.length >= 40 && max / total < 0.12,
+      '非主公选择=' + JSON.stringify(counts) + '，最高占比=' + (max / total).toFixed(3));
+  }
+
+
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);
   const total = results.length + skips.length;

@@ -834,17 +834,17 @@
             pairs.push({ i, j, s });
           }
         }
-        pairs.sort((a, b) => b.s - a.s);
-        if (pairs.length) { choice = pairs[0].i; choice2 = pairs[0].j; }
+        const pairPick = this.weightedPickByScore(pairs, (x) => x.s, null);
+        if (pairPick >= 0) { choice = pairs[pairPick].i; choice2 = pairs[pairPick].j; }
         else { choice = 0; choice2 = p.candidates.length > 1 ? 1 : -1; }
       } else if (p.role === 'lord') {
         // AI 主公：前 3 名内随机，避免固定某一名将。
         choice = this.aiLordPickIndex(p, p.candidates);
         if (choice < 0) choice = 0;
       } else {
-        // AI 偏好：忠臣偏防御辅助，反贼偏输出
-        const scored = p.candidates.map((g, i) => ({ i, s: this.aiGeneralScore(p, g) })).sort((a, b) => b.s - a.s);
-        choice = scored.length ? scored[0].i : 0;
+        // 非主公也全候选加权随机：忠臣/反贼的评分差只影响权重，不再固定最高分。
+        choice = this.weightedPickByScore(p.candidates, (g) => this.aiGeneralScore(p, g), null);
+        if (choice < 0) choice = 0;
       }
       if (!p.candidates.length) return { g: null, g2: null };
       const idx = Math.max(0, Math.min(choice, p.candidates.length - 1));
@@ -1039,20 +1039,24 @@
       }
     }
 
-    // 复核14：AI 主公对所有候选按分数加权随机；每个候选都有机会，不做固定前 N 名。
-    aiLordPickIndex(p, list) {
-      if (!list || !list.length) return -1;
-      const scored = list.map((g, i) => ({ i: i, g: g, s: this.aiGeneralScore(p, g) }));
-      const min = Math.min.apply(null, scored.map((x) => x.s));
-      const seen = new Set(this.lordHistory || []);
-      // 未上场候选额外 +2 权重，逐步补偿冷门将；已有保底权重 1。
-      const weights = scored.map((x) => Math.max(1, x.s - min + 1) + (seen.has(x.g.name) ? 0 : 2));
+    // 复核14：按分数加权随机，每项保底权重 1；bonus 用来给未上场主公候选补偿。
+    weightedPickByScore(items, scoreFn, bonusFn) {
+      if (!items || !items.length) return -1;
+      const scored = items.map((x, i) => ({ i: i, x: x, s: scoreFn(x) }));
+      const min = Math.min.apply(null, scored.map((q) => q.s));
+      const weights = scored.map((q) => Math.max(1, q.s - min + 1) + (bonusFn ? bonusFn(q.x) : 0));
       let roll = this.rand(weights.reduce((a, b) => a + b, 0));
       for (let i = 0; i < scored.length; i++) {
         if (roll < weights[i]) return scored[i].i;
         roll -= weights[i];
       }
       return scored[scored.length - 1].i;
+    }
+
+    // 复核14：AI 主公对所有候选按分数加权随机；每个候选都有机会，不做固定前 N 名。
+    aiLordPickIndex(p, list) {
+      const seen = new Set(this.lordHistory || []);
+      return this.weightedPickByScore(list, (g) => this.aiGeneralScore(p, g), (g) => (seen.has(g.name) ? 0 : 2));
     }
 
     aiGeneralScore(p, g) {
