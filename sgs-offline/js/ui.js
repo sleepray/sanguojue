@@ -4600,6 +4600,10 @@
 
   function setMore(open) {
     moreOpen = !!open;
+    // 小屏 HUD 的 action-bar 是 z140，topbar 默认只有 6；菜单打开时整体抬 topbar，
+    // 否则「结束出牌」会压在菜单上。
+    const gameScreen = document.getElementById('screen-game');
+    if (gameScreen) gameScreen.classList.toggle('is-more-open', moreOpen);
     if (els.moreMenu) els.moreMenu.classList.toggle('is-open', moreOpen);
     if (els.btnMore) {
       els.btnMore.classList.toggle('is-on', moreOpen);

@@ -3626,6 +3626,8 @@ body > .sgs-tooltip {
 .pick-bar { top: 4px !important; }
 .pick-bar-inner { height: 34px !important; }
 body.is-table-pick #screen-game .topbar { visibility: hidden; }
+/* 「更多」菜单打开时 topbar 必须压过小屏 action-bar(z140)，菜单不能被结束出牌按钮穿透 */
+#screen-game.is-more-open .topbar { z-index: 300; }
 body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 
 /* ===== 1.0.7 B2: 对局顶栏三按钮 + 「更多」菜单 + 选目标暂停 ===== */

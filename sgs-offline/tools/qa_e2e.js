@@ -7269,6 +7269,40 @@ function archiveFailShots(runLog) {
       return { actual: '候选=5；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
     });
 
+    /* ---------- T70 「更多」菜单必须压过小屏 action-bar ---------- */
+    await runCase('T70', '「更多」菜单层级：结束出牌不能穿透菜单', [
+      '997×448 直接进入 1v1 对局并展开「更多」菜单',
+      '取菜单与 action-bar 的重叠中心，查 elementFromPoint',
+      '断言命中菜单而不是 action-bar',
+    ], '菜单打开时 #more-menu 覆盖 action-bar；结束出牌按钮不可穿透点击', 'P1', async (row) => {
+      await setQaViewport(997, 448);
+      await cdp.navigate(BASE + '?screen=game&mode=1v1&dual=1&seed=15&freeze=play&speed=0');
+      await waitState((s) => s.screenActive.game, 8000, 'T70 牌桌');
+      await openMoreMenu();
+      const st = await cdp.eval(() => {
+        const menu = document.querySelector('#more-menu');
+        const bar = document.querySelector('#action-bar');
+        if (!menu || !bar) return null;
+        const a = menu.getBoundingClientRect(), c = bar.getBoundingClientRect();
+        const overlap = a.left < c.right && a.right > c.left && a.top < c.bottom && a.bottom > c.top;
+        let hit = null;
+        if (overlap) {
+          const x = (Math.max(a.left, c.left) + Math.min(a.right, c.right)) / 2;
+          const y = (Math.max(a.top, c.top) + Math.min(a.bottom, c.bottom)) / 2;
+          const el = document.elementFromPoint(x, y);
+          hit = el ? { tag: el.tagName, cls: el.className, inMenu: !!(el.closest && el.closest('#more-menu')) } : null;
+        }
+        return { overlap, hit, screenCls: document.getElementById('screen-game').className };
+      });
+      assert(st, 'T70 未找到菜单或 action-bar');
+      assert(st.overlap, 'T70 菜单与 action-bar 未重叠，测试夹具失去意义');
+      assert(st.hit && st.hit.inMenu, 'T70 结束出牌穿透菜单：' + JSON.stringify(st));
+      assert(st.screenCls.indexOf('is-more-open') >= 0, 'T70 screen-game 缺少 is-more-open');
+      await shot('qa_more_menu.png', row, { require: ['#more-menu.is-open'], expect: '997×448 「更多」菜单打开：设置/托管/保存/投降/退出可见，结束出牌按钮不穿透菜单' });
+      await closeMoreMenu();
+      return { actual: '菜单覆盖 action-bar；命中=' + JSON.stringify(st.hit) };
+    });
+
     /* ---------- T67 P1 F2：997×448 默认五包 8p 主公第一步 11 张「↓ 还有 N 张」 ---------- */
     await runCase('T67', 'P1 F2：997×448 默认五包 8p 主公第一步 11 张，N>0 提示与滚到底消失两张', [
       '清设置后按固定 seed 进入 8p 选将，找到人类主公（第一步候选 11 张）',
