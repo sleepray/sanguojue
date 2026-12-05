@@ -2303,7 +2303,7 @@
       // 利驭：拿装备会触发由对方指定的【决斗】，优先拿手牌/判定牌
       if (/利驭/.test(cfromReason) && target && !friend) {
         if (hands.length) return { zone: 'hand' };
-        if (judges.length) return { zone: 'judge', cardId: judges[0].card.id };
+        if (judges.length && judges[0].card) return { zone: 'judge', cardId: judges[0].card.id };
         if (eqs.length) return { zone: 'equip', slot: eqs[0].slot };
       }
 
@@ -2314,7 +2314,8 @@
           if (best) return { zone: 'equip', slot: best.slot };
         }
         if (hands.length) return { zone: 'hand' };
-        return { zone: 'judge', cardId: judges[0].card.id };
+        if (judges.length && judges[0].card) return { zone: 'judge', cardId: judges[0].card.id };
+        return null;
       }
       if (target && friend) {
         const bad = judges.find((c) => c.card && HARM_JUDGE.includes(c.card.name));

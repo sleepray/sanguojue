@@ -4386,7 +4386,11 @@ function archiveFailShots(runLog) {
       await installAutoSaveToastProbe();
       stage('读取当前界面');
       const pre = await state();
-      if (!(pre.screenActive.game && pre.mode === '2v2' && !pre.over)) await startTeamGame('2v2');
+      if (!(pre.screenActive.game && pre.mode === '2v2' && !pre.over)) {
+        await startTeamGame('2v2');
+        // startTeamGame 会导航到新文档，导航前安装的 observer 随旧文档销毁，必须重装。
+        await installAutoSaveToastProbe();
+      }
       const readAuto = () => cdp.eval(() => {
         try { const raw = localStorage.getItem('sgs.save.auto'); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
       });
@@ -6303,7 +6307,11 @@ function archiveFailShots(runLog) {
       row.notes.push('飞牌慢速开关 ' + slow.switch + '=' + slow.ms + 'ms（仅截图取证，产品动画未改）');
       const injected = await cdp.eval(({ owner, target }) => {
         const g = SGS_UI._state().game;
-        g.logs = [];
+        // 先停引擎并清掉旧技能横幅，再追加仁德日志；否则 AI 的固政会排在仁德之后。
+        if (g.setPaused) g.setPaused(true);
+        const sb = document.querySelector('#skill-banner');
+        if (sb) sb.innerHTML = '';
+        g.recent = [];
         const text = owner + ' 发动【仁德】交给 ' + target + ' 2 张牌';
         g.logs.push({ type: 'skill', text: text });
         SGS_UI.render(g);

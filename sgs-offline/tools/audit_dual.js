@@ -428,6 +428,11 @@ async function d8() {
     found++;
     g.agents = [];
     for (let i = 0; i < g.players.length; i++) g.agents.push(new SGS.AI(g, i, { speed: 0 }));
+    // 复核14：AI 主公已改为加权随机，测试需直接钉住主公选择，不能依赖概率。
+    g.aiLordPickIndex = (p, list) => {
+      const idx = (list || []).findIndex((c) => person(c) === '刘备');
+      return idx >= 0 ? idx : 0;
+    };
     // 强制主公第一步选刘备：其余角色候选由主公选完后从「混回池」按顺序发放。
     g.agents[lord.seat] = {
       decide: async (req) => {
