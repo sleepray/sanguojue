@@ -6290,6 +6290,29 @@ function lastRescueSave(g) {
       '空城目标=' + JSON.stringify(tg1) + ' 马术距离=' + dist + ' 帷幕黑决斗=' + JSON.stringify(tg3) + ' 红颜黑桃=' + suit);
   }
 
+
+  // T326 2v2/3v3 先手：先随机队，再在队内随机一名；人类第 1..N 位都能出现
+  {
+    const rows = [];
+    let ok = true;
+    for (const [mode, n] of [['2v2', 4], ['3v3', 6]]) {
+      const positions = new Set();
+      let teamOk = true;
+      for (let seed = 1000; seed < 1060; seed++) {
+        const g = new SGS.Game({ mode, seed, humanSeat: 0, onUpdate() {} });
+        g.setup();
+        const s = g.teamStartSeat();
+        positions.add(((0 - s + n) % n) + 1);
+        for (let k = 0; k < n; k += 2) teamOk = teamOk && g.players[k].role === g.players[0].role;
+        for (let k = 1; k < n; k += 2) teamOk = teamOk && g.players[k].role === g.players[1].role;
+        teamOk = teamOk && g.players[0].role !== g.players[1].role;
+      }
+      ok = ok && positions.size === n && teamOk;
+      rows.push(mode + '=' + Array.from(positions).sort((a, b) => a - b).join('/') + (teamOk ? '' : ' teamBAD'));
+    }
+    t('T326', '2v2/3v3 两队内先手随机覆盖 1..N 位', ok, rows.join('；'));
+  }
+
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);
   const total = results.length + skips.length;

@@ -136,6 +136,10 @@
       }
       return seat;
     }
+    // 复核14：2v2/3v3 先随机队，再在队内随机一名先手；全座位等概率。
+    teamStartSeat() {
+      return this.rand(this.players.length);
+    }
     log(text, type = 'info') {
       const entry = { text, type, turn: this.turnCount, time: Date.now() };
       this.logs.push(entry);
@@ -1217,7 +1221,10 @@
       let startSeat = 0;
       if (this.lordSeat >= 0) startSeat = this.lordSeat;
       else if (this.ddzMode) startSeat = (this.players.find((p) => p.role === 'landlord') || {}).seat || 0;
-      else if (this.teamMode) startSeat = this.rand(2); // 随机一方（队0的1号位/队1的1号位）先手
+      else if (this.teamMode) {
+        // 2v2/3v3：先随机队，再在队内随机一名；人类不再只可能第 1/最后。
+        startSeat = this.teamStartSeat();
+      }
       this.currentSeat = startSeat;
       // 开局先落一次快照：若人类不是先手，刷新/关闭也能继续，而不是等到自己回合
       if (typeof this.onSnapshot === 'function') {
