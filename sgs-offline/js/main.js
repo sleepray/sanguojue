@@ -13,8 +13,9 @@
   const EXTRA_PACK = 'extras';
   const ALL_PACKS = BASE_PACKS.concat([EXTRA_PACK, GOD_PACK]);
   const menu = { mode: '8p', cardPack: 'standard', packs: BASE_PACKS.slice(), pace: 'normal', aiLevel: 'normal', duelPool: 'classic', dualModes: { '5p': false, '8p': false, '1v1': false, '2v2': false, '3v3': false }, dualGod: false };
-  // 复核14：最近 120 局主公，用于候选轮换/未上场补偿；存 sgs.settings.v1.lordHistory。
-  let lordHistory = [];
+  // 复核14：按模式分开的最近 120 局主公，用于候选轮换/未上场补偿；
+  // 存 sgs.settings.v1.lordHistory = { '5p': [], '8p': [] }。
+  const lordHistories = { '5p': [], '8p': [] };
   // 整体节奏档位：AI 决策间隔、阶段停顿、托管速度一起缩放
   const PACE_PROFILES = {
     slow: { ai: 2200, pause: 1.70, trust: 760, label: '慢' },
@@ -45,17 +46,35 @@
     if (UI && UI.writeSettings) UI.writeSettings(patch);
   }
 
-  function loadLordHistory() {
+  function loadLordHistories() {
     const h = readSettings().lordHistory;
-    lordHistory = Array.isArray(h) ? h.slice(-120) : [];
+    if (Array.isArray(h)) {
+      // 旧版单数组：兼容迁移到两个模式，之后各走各的。
+      lordHistories['5p'] = h.slice(-120);
+      lordHistories['8p'] = h.slice(-120);
+    } else if (h && typeof h === 'object') {
+      ['5p', '8p'].forEach(function (k) {
+        lordHistories[k] = Array.isArray(h[k]) ? h[k].slice(-120) : [];
+      });
+    } else {
+      lordHistories['5p'] = [];
+      lordHistories['8p'] = [];
+    }
   }
 
-  function lordHistoryOpts(track) {
+  function lordHistoryOpts(track, mode) {
+    const key = mode === '8p' ? '8p' : '5p';
+    const use = mode === '5p' || mode === '8p';
     return {
-      lordHistory: lordHistory,
-      trackLordHistory: track !== false,
-      onLordPicked: track === false ? null : function () {
-        writeSettings({ lordHistory: lordHistory.slice(-120) });
+      lordHistory: use ? lordHistories[key] : [],
+      trackLordHistory: use && track !== false,
+      onLordPicked: !use || track === false ? null : function () {
+        writeSettings({
+          lordHistory: {
+            '5p': lordHistories['5p'].slice(-120),
+            '8p': lordHistories['8p'].slice(-120),
+          },
+        });
       },
     };
   }
@@ -428,7 +447,7 @@
     battleBgmOn = false;
     try { UI.setTrust(false); } catch (e) { /* ignore */ }
     let game = null;
-    loadLordHistory();
+    loadLordHistories();
     game = new SGS.Game({
       mode: menu.mode,
       dual: snap.dual != null ? !!snap.dual : (isDualMode(menu.mode) && dualAllowedMode(menu.mode)),
@@ -440,7 +459,7 @@
       seed: snap.seed,
       humanSeat: snap.humanSeat == null ? 0 : snap.humanSeat,
       agents: [],
-      ...lordHistoryOpts(true),
+      ...lordHistoryOpts(true, menu.mode),
       onUpdate: function (g) {
         if (mySession !== session) return;
         try { UI.render(g); } catch (err) { console.error(err); UI.showError(err); }
@@ -948,7 +967,7 @@
     try { UI.setTrust(false); } catch (e) { /* ignore */ }
     // 演示完全不读写玩家存档；正常新游戏只覆盖自动档，手动槽位一律保留
     if (!opts.demo) clearAuto();
-    loadLordHistory();
+    loadLordHistories();
     const game = new SGS.Game({
       mode: menu.mode,
       dual: isDualMode(menu.mode) && dualAllowedMode(menu.mode),
@@ -962,7 +981,7 @@
       seed: seed,
       humanSeat: 0,
       agents: [],
-      ...lordHistoryOpts(!opts.demo),
+      ...lordHistoryOpts(!opts.demo, menu.mode),
       onUpdate: function (g) {
         if (mySession !== session) return;
         try { UI.render(g); } catch (err) { console.error(err); UI.showError(err); }
