@@ -529,6 +529,8 @@
   function onSeatPointerDown(e) {
     if (generalInfoOpen) return;
     if (e.button != null && e.button !== 0) return;
+    // 身份珠有自己的点击标记逻辑，不能启动座位长按；否则按住身份珠会同时弹出武将详情。
+    if (e.target.closest && e.target.closest('.seat-role')) { cancelSeatPress(); return; }
     const selfEl = e.target.closest ? e.target.closest('#me-portrait') : null;
     if (selfEl) {
       cancelSeatPress();
@@ -4209,6 +4211,9 @@
   }
 
   function selectPlayAction(t) {
+    // 新出牌动作开始：上一手（如借刀）的瞬时指向不能继续叠在新目标线上。
+    transientAim = [];
+    if (flashAimTimer) { clearTimeout(flashAimTimer); flashAimTimer = 0; }
     sel.action = t;
     sel.cards = (t.kind === 'card' && t.subcards) ? t.subcards.slice() : [];
     sel.targets = [];
@@ -4220,6 +4225,8 @@
   }
 
   function cancelPlay() {
+    transientAim = [];
+    if (flashAimTimer) { clearTimeout(flashAimTimer); flashAimTimer = 0; }
     sel.action = null; sel.cards = []; sel.targets = [];
     chooser = null; closeChooser();
     render(game);

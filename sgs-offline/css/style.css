@@ -878,12 +878,14 @@ img { display: block; }
 .cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 10px; }
 .pick-card {
   position: relative; aspect-ratio: 126 / 174; border-radius: 6px; overflow: hidden;
+  /* button 默认 padding 会缩小图片内容区，object-fit:cover 横向裁掉牌名和边框 */
+  padding: 0; display: block;
   border: 1px solid rgba(216,179,106,.24); background: #111;
   transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease;
 }
-.pick-card img { width: 100%; height: 100%; object-fit: cover; }
+.pick-card img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .pick-card .pc-suit { position: absolute; left: 4px; top: 2px; font-size: 14px; font-weight: 700; text-shadow: 0 1px 3px #000; }
-.pick-card .pc-rank { position: absolute; right: 5px; top: 3px; font-size: 11px; color: #f2e8d2; text-shadow: 0 1px 3px #000; }
+.pick-card .pc-rank { position: absolute; right: 4px; top: 3px; z-index: 4; font-size: 11px; color: #f2e8d2; padding: 0 3px; border-radius: 3px; background: rgba(0,0,0,.62); text-shadow: 0 1px 3px #000; }
 .pick-card .pc-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 3px 3px; text-align: center; font-size: 11px; background: linear-gradient(180deg, transparent, rgba(0,0,0,.85)); }
 .pick-card:hover { transform: translateY(-4px); border-color: var(--gold-dim); }
 .pick-card.is-picked { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(216,179,106,.45), 0 8px 20px rgba(0,0,0,.6); transform: translateY(-4px); }

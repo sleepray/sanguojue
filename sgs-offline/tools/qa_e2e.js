@@ -3242,6 +3242,21 @@ function archiveFailShots(runLog) {
       });
       assert(target != null, '未找到可点击的身份未知对手座位');
       const sel = '.seat[data-seat="' + target + '"] .seat-role';
+      // 身份珠 pointerdown 不能启动座位长按；按住 650ms 后也不应弹出武将详情。
+      await cdp.eval((s) => {
+        const el = document.querySelector(s);
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+      }, sel);
+      await sleep(650);
+      await cdp.eval((s) => {
+        const el = document.querySelector(s);
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+      }, sel);
+      assert(!(await cdp.eval(() => !!document.querySelector('#general-info-root .general-info-mask'))), '按住身份珠后弹出了武将详情');
       await cdp.eval((s) => { const e = document.querySelector(s); if (e) e.click(); }, sel);
       let m = await cdp.eval((s) => {
         const el = document.querySelector(s);
@@ -5650,6 +5665,15 @@ function archiveFailShots(runLog) {
       assertEq(init.anim, 'fadeIn', '初始 modal-mask 应播放 fadeIn');
       // 等弹窗 fadeIn/缩放动画结束再量坐标，避免点击落在动画中间态
       await sleep(350);
+      const cardCss = await cdp.eval(() => {
+        const el = document.querySelector('#modal-root .pick-card');
+        const img = el && el.querySelector('img');
+        const r = el.getBoundingClientRect();
+        const ir = img.getBoundingClientRect();
+        return { pad: getComputedStyle(el).paddingLeft, cw: r.width, iw: ir.width, ih: ir.height, ch: r.height };
+      });
+      assertEq(cardCss.pad, '0px', 'pick-card 按钮默认 padding 未清零');
+      assert(cardCss.iw >= cardCss.cw - 4, 'pick-card 图片宽度未铺满卡片内容区：' + JSON.stringify(cardCss));
       const cardPoint = await cdp.eval(() => {
         const el = document.querySelector('#modal-root .pick-card');
         const r = el.getBoundingClientRect();
