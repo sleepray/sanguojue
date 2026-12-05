@@ -4651,6 +4651,10 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   border-left-width: 0 !important;
   box-shadow: none !important;
 }
+/* 双将不再需要单将左侧 5px 势力色边的让位；立绘铺满座位，座位底色透明，
+   避免立绘四周露出一圈 #0d1114 黑框。 */
+#screen-game .seat.seat-dual { background: transparent; }
+#screen-game .seat.seat-dual .seat-art { left: 0 !important; }
 /* 双将自己头像：色条保留，移到立绘外侧；两半各自圆角，主将画面完整 */
 #human-panel.is-dual-human #me-art.has-general::after {
   left: -5px !important;

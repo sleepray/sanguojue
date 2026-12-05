@@ -2244,6 +2244,19 @@ function archiveFailShots(runLog) {
     return { cards, roleText, st: entered.st };
   }
 
+  async function assertNoDualSeatFrame(label) {
+    const f = await cdp.eval(() => {
+      const s = document.querySelector('#seats .seat.seat-dual');
+      if (!s) return null;
+      const art = s.querySelector('.seat-art');
+      const sr = s.getBoundingClientRect(), ar = art.getBoundingClientRect();
+      return { gap: +(ar.left - sr.left).toFixed(2), bg: getComputedStyle(s).backgroundColor, artLeft: getComputedStyle(art).left };
+    });
+    assert(f, label + '：没有找到双将座位');
+    assert(f.gap <= 2, label + '：双将立绘左侧仍有 ' + f.gap + 'px 空隙（座位底色会露出黑框）');
+    assert(f.bg === 'rgba(0, 0, 0, 0)' || f.bg === 'transparent', label + '：双将座位底色未透明：' + f.bg);
+  }
+
   // 启动双将局：开关→选两张→交换主副→确定→牌桌
   // 5p 主公现在是两步选将（第一步主将、第二步副将），无法交换主副；T63 需要验证交换，
   // 因此 5p 随机到主公时重开，最多 6 次（每次主公概率约 1/5）。
@@ -7240,6 +7253,7 @@ function archiveFailShots(runLog) {
       assertEq(r.cards, 5, '2v2 双将候选数');
       assert(r.info.second, '2v2 未选中副将');
       assert([3, 4].indexOf(r.info.maxHp) >= 0, '2v2 双将体力异常：' + r.info.maxHp);
+      await assertNoDualSeatFrame('T65 2v2 双将');
       return { actual: '候选=5；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
     });
 
@@ -7251,6 +7265,7 @@ function archiveFailShots(runLog) {
       assertEq(r.cards, 5, '3v3 双将候选数');
       assert(r.info.second, '3v3 未选中副将');
       assert([3, 4].indexOf(r.info.maxHp) >= 0, '3v3 双将体力异常：' + r.info.maxHp);
+      await assertNoDualSeatFrame('T66 3v3 双将');
       return { actual: '候选=5；主将=' + r.info.general + '，副将=' + r.info.second + '，体力=' + r.info.maxHp };
     });
 
