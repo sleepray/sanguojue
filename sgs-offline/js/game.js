@@ -51,6 +51,10 @@
       this.ddzMultiplier = 1;
       this.agents = opts.agents || [];
       this.humanSeat = opts.humanSeat == null ? 0 : opts.humanSeat;
+      // 复核14：跨局主公历史，用于候选轮换和未上场补偿；不传则等价于空历史。
+      this.lordHistory = Array.isArray(opts.lordHistory) ? opts.lordHistory : [];
+      this.trackLordHistory = opts.trackLordHistory !== false;
+      this.onLordPicked = typeof opts.onLordPicked === 'function' ? opts.onLordPicked : null;
       this.players = [];
       this.deck = [];
       this.discardPile = [];
@@ -307,10 +311,14 @@
         // 原版身份局：主公候选 = 全部已启用主公技武将 + 恰好 2 名随机非主公武将（按人物去重）。
         const info = this.draftLordInfo(unique);
         const nonLord = info.nonLord.slice();
+        // 优先让还没当过主公的非主公进候选；全部上过一轮后再回到全池随机。
+        const seenLords = new Set(this.lordHistory || []);
+        const freshNonLord = nonLord.filter((g) => !seenLords.has(g.name));
+        const extraPool = freshNonLord.length ? freshNonLord : nonLord;
         const extra = [];
-        while (extra.length < 2 && nonLord.length) {
-          const idx = this.rand(nonLord.length);
-          extra.push(nonLord.splice(idx, 1)[0]);
+        while (extra.length < 2 && extraPool.length) {
+          const idx = this.rand(extraPool.length);
+          extra.push(extraPool.splice(idx, 1)[0]);
         }
         const lordCandidates = this.dedupeByPerson(info.lordBase.concat(extra));
         // 固定段 = 去重后仍带主公技的武将数（去重可能少掉同人物的另一个版本）
@@ -1034,9 +1042,11 @@
     // 复核14：AI 主公对所有候选按分数加权随机；每个候选都有机会，不做固定前 N 名。
     aiLordPickIndex(p, list) {
       if (!list || !list.length) return -1;
-      const scored = list.map((g, i) => ({ i: i, s: this.aiGeneralScore(p, g) }));
+      const scored = list.map((g, i) => ({ i: i, g: g, s: this.aiGeneralScore(p, g) }));
       const min = Math.min.apply(null, scored.map((x) => x.s));
-      const weights = scored.map((x) => Math.max(1, x.s - min + 1));
+      const seen = new Set(this.lordHistory || []);
+      // 未上场候选额外 +2 权重，逐步补偿冷门将；已有保底权重 1。
+      const weights = scored.map((x) => Math.max(1, x.s - min + 1) + (seen.has(x.g.name) ? 0 : 2));
       let roll = this.rand(weights.reduce((a, b) => a + b, 0));
       for (let i = 0; i < scored.length; i++) {
         if (roll < weights[i]) return scored[i].i;
@@ -1060,6 +1070,12 @@
     initGeneral(p, g, g2) {
       p.general = g;
       p.secondGeneral = g2 || null;
+      if (this.trackLordHistory && p.role === 'lord' && g) {
+        if (!Array.isArray(this.lordHistory)) this.lordHistory = [];
+        this.lordHistory.push(g.name);
+        while (this.lordHistory.length > 120) this.lordHistory.shift();
+        if (this.onLordPicked) { try { this.onLordPicked(g.name); } catch (e) { /* 存档失败不影响对局 */ } }
+      }
       p.dualInactiveSkills = [];
       p.kingdom = g.kingdom;
       p.gender = g.gender;

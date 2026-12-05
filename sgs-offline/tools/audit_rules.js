@@ -6333,6 +6333,26 @@ function lastRescueSave(g) {
       '主公选择=' + JSON.stringify(picks) + '，最高占比=' + (max / total).toFixed(2));
   }
 
+  // T329 主公候选轮换：未上场的非主公优先进入候选，并在选将后写入历史
+  {
+    const probe = new SGS.Game({ mode: '5p', seed: 7, humanSeat: -1, onUpdate() {} });
+    const unique = probe.dedupeByPerson(probe.draftPool());
+    const nonLord = unique.filter((g) => !probe.hasLordSkill(g)).map((g) => g.name);
+    const target = nonLord.slice(-2);
+    const history = nonLord.slice(0, -2);
+    const g = new SGS.Game({ mode: '5p', seed: 7, humanSeat: -1, loreHistory: [], lordHistory: history, onUpdate() {} });
+    g.setup();
+    const lord = g.players.find((p) => p.role === 'lord');
+    const candNames = (lord.candidates || []).map((c) => c.name);
+    const both = target.every((n) => candNames.indexOf(n) >= 0);
+    const before = g.lordHistory.length;
+    g.initGeneral(lord, lord.candidates[0], null);
+    const appended = g.lordHistory.length === before + 1 && g.lordHistory[g.lordHistory.length - 1] === lord.candidates[0].name;
+    t('T329', '主公候选轮换与历史写入', both && appended,
+      '未上场=' + JSON.stringify(target) + ' 候选=' + JSON.stringify(candNames) + ' history写入=' + appended);
+  }
+
+
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);
   const total = results.length + skips.length;
