@@ -3346,13 +3346,14 @@ function archiveFailShots(runLog) {
       const stroke = String(found.transientStroke).replace(/\s+/g, '');
       const marker = String(found.transientMarker || '');
       assert(found.transient >= 1, '未找到 is-transient 箭头路径');
-      await shot('qa_ai_arrow.png', row, { expect: 'AI 出牌方向箭头：' + found.transient + ' 条 is-transient 单段直线，stroke=' + found.transientStroke + '、marker=' + (marker || '—') + '；历史审计原版为蓝色虚线 #80CEFF（docs/原版箭头样式审计.md 19/221/236/273 行），本轮颜色/箭头不改' });
+      assert(marker.indexOf('aimArrow') >= 0, 'AI 瞬时方向线缺少箭头 marker：' + (marker || '—'));
+      await shot('qa_ai_arrow.png', row, { expect: 'AI 出牌方向箭头：' + found.transient + ' 条 is-transient 单段直线，stroke=' + found.transientStroke + '、marker=' + (marker || '—') + '；箭头按起点→终点自动定向；历史审计原版为蓝色虚线 #80CEFF（docs/原版箭头样式审计.md 19/221/236/273 行）' });
       const isBlue = stroke.indexOf('128,206,255') >= 0 || marker.indexOf('aimArrowBlue') >= 0;
       // 复核10 U5：「蓝色需求」出处已查实——docs/原版箭头样式审计.md 第 19/221/236/273 行记录原版/旧实现
       // AI 瞬时线是蓝色 #80CEFF 虚线；docs/QA回归报告.md 第 294/388 行写「橙色，与蓝色需求不一致」。
       // 它指原版/历史审计的蓝色瞬时线基线，不是本轮新需求；本轮颜色与箭头不改。
       if (!isBlue) row.notes.push('箭头实际颜色 stroke=' + found.transientStroke + ' marker=' + marker + '；历史审计中原版为蓝色虚线 #80CEFF（docs/原版箭头样式审计.md 19/221/236/273 行），本轮颜色/箭头不改');
-      return { actual: '捕获 ' + found.transient + ' 条瞬时箭头，stroke=' + found.transientStroke + '，marker=' + (marker || '—') + (isBlue ? '（蓝色）' : '（橙色；历史审计原版为蓝色虚线 #80CEFF，本轮颜色/箭头不改）') };
+      return { actual: '捕获 ' + found.transient + ' 条瞬时箭头，stroke=' + found.transientStroke + '，marker=' + (marker || '—') + '（已带方向箭头；历史审计原版为蓝色虚线 #80CEFF）' };
     });
 
     /* ---------- T13b 投降确认框在 AI 回合的稳定性 ---------- */

@@ -2801,7 +2801,8 @@
     trans.forEach(function (t) {
       const fromR = aimActorRect(t.from), toR = aimActorRect(t.to);
       if (!fromR || !toR) return;
-      html += aimDrawPair(fromR, toR, 'is-transient', 0, null);
+      // 复核14：瞬时线也按设计补箭头（固定像素 marker + orient=auto），方向由起点→终点决定。
+      html += aimDrawPair(fromR, toR, 'is-transient', aimArrowPx(), 'aimArrowGold');
     });
     if (active && sel.action && sel.action.as === 'tiesuo') {
       els.aim.innerHTML = html;
