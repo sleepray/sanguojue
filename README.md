@@ -2,9 +2,9 @@
 
 离线单机三国杀：原生 HTML/CSS/JS Web 版本体 + Android WebView 壳。
 
-- **当前版本：1.1.0（2026-12-04）**，分支 `main`
-- 发布：<https://github.com/sleepray/sanguojue/releases/tag/v1.1.0>
-- 下载：[`sgs-offline-1.1.0-v28.apk`](https://github.com/sleepray/sanguojue/releases/download/v1.1.0/sgs-offline-1.1.0-v28.apk)
+- **当前版本：1.1.1（2026-12-05）**，分支 `main`
+- 发布：<https://github.com/sleepray/sanguojue/releases/tag/v1.1.1>
+- 下载：[`sgs-offline-1.1.1-v29.apk`](https://github.com/sleepray/sanguojue/releases/download/v1.1.1/sgs-offline-1.1.1-v29.apk)
 
 ## 特性
 
@@ -16,7 +16,7 @@
 - AI 不读取未公开身份/他人手牌/牌堆顺序；有公开行为阵营推断
 - 手机横屏 HUD、v7 主菜单、座位外挂装备栏、手牌横向滑动、暂停/后台冻结
 
-版本变更见 [`sgs-offline/docs/1.1.0-发版说明.md`](sgs-offline/docs/1.1.0-发版说明.md)。
+版本变更见 [`sgs-offline/docs/1.1.1-发版说明.md`](sgs-offline/docs/1.1.1-发版说明.md)。
 
 ## 目录
 
@@ -42,15 +42,15 @@ cd sgs-offline-apk
 # 输出 sgs-offline-apk/artifacts/sgs-offline.apk
 ```
 
-1.1.0 发布包：versionCode 28 / versionName 1.1.0，144,040,425 B，SHA-256 `ba0c53894a31af2dd42fefed0b2147bf9853f56bd2bf261448694ff6f7bcba5d`。详见 [`docs/1.1.0-复核13报告.md`](sgs-offline/docs/1.1.0-复核13报告.md)。
+1.1.1 发布包：versionCode 29 / versionName 1.1.1，144,079,777 B，SHA-256 `41238104e13dbb0e7d1a4f2c5e5340fa37ca5f8db8b657092252f4638467e0df`。详见 [`docs/1.1.1-发版说明.md`](sgs-offline/docs/1.1.1-发版说明.md)。
 
 ## 验证
 
 ```bash
 cd sgs-offline
-node tools/audit_rules.js       # 375/375，skip=0
+node tools/audit_rules.js       # 379/379，skip=0
 node tools/audit_dual.js        # 84/84
-node tools/qa_e2e.js            # 76/76（两次独立全量）
+node tools/qa_e2e.js            # 77/77
 node tools/verify_data.js       # ALL PASS
 node tools/layout_check.js      # 9 视口 P0=0、P1=37（与复核12 基线一致）
 node tools/audit_fallback.js --games=300  # 2400/2400，自然兜底 0
@@ -58,7 +58,8 @@ node tools/audit_fallback.js --games=300  # 2400/2400，自然兜底 0
 
 ## 文档
 
-- [`sgs-offline/docs/1.1.0-发版说明.md`](sgs-offline/docs/1.1.0-发版说明.md)
+- [`sgs-offline/docs/1.1.1-发版说明.md`](sgs-offline/docs/1.1.1-发版说明.md)
+- [`sgs-offline/docs/1.1.1-发版说明.md`](sgs-offline/docs/1.1.1-发版说明.md)
 - [`sgs-offline/docs/1.1.0-复核13报告.md`](sgs-offline/docs/1.1.0-复核13报告.md)
 - [`sgs-offline/docs/1.1.0-复核13报告.review.json`](sgs-offline/docs/1.1.0-复核13报告.review.json)
 - [`sgs-offline/docs/1.1.0-规则遗留清单.md`](sgs-offline/docs/1.1.0-规则遗留清单.md)
