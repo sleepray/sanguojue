@@ -1031,14 +1031,18 @@
       }
     }
 
-    // 复核14：AI 主公从前 3 名里随机，避免永远选同一个（董卓→刘备的换庄问题）。
+    // 复核14：AI 主公对所有候选按分数加权随机；每个候选都有机会，不做固定前 N 名。
     aiLordPickIndex(p, list) {
       if (!list || !list.length) return -1;
-      const scored = list.map((g, i) => ({ i: i, s: this.aiGeneralScore(p, g) }))
-        .sort((a, b) => (b.s - a.s) || (a.i - b.i));
-      const best = scored[0].s;
-      const pool = scored.filter((x) => x.s >= best - 2).slice(0, 4);
-      return pool.length ? pool[this.rand(pool.length)].i : scored[0].i;
+      const scored = list.map((g, i) => ({ i: i, s: this.aiGeneralScore(p, g) }));
+      const min = Math.min.apply(null, scored.map((x) => x.s));
+      const weights = scored.map((x) => Math.max(1, x.s - min + 1));
+      let roll = this.rand(weights.reduce((a, b) => a + b, 0));
+      for (let i = 0; i < scored.length; i++) {
+        if (roll < weights[i]) return scored[i].i;
+        roll -= weights[i];
+      }
+      return scored[scored.length - 1].i;
     }
 
     aiGeneralScore(p, g) {

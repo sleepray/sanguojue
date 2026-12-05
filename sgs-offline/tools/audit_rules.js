@@ -6314,7 +6314,7 @@ function lastRescueSave(g) {
   }
 
 
-  // T328 5p AI 主公不再永远选董卓：前 3 名内随机
+  // T328 5p AI 主公：所有候选按分数加权随机，不再固定某一名将
   {
     const picks = {};
     let total = 0;
@@ -6329,7 +6329,7 @@ function lastRescueSave(g) {
     }
     const names = Object.keys(picks);
     const max = Math.max.apply(null, Object.values(picks));
-    t('T328', '5p AI 主公不再固定某一名将', total > 0 && names.length >= 3 && max / total < 0.6,
+    t('T328', '5p AI 主公不再固定某一名将', total > 0 && names.length >= 5 && max / total < 0.5,
       '主公选择=' + JSON.stringify(picks) + '，最高占比=' + (max / total).toFixed(2));
   }
 
