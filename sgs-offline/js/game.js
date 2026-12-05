@@ -829,8 +829,12 @@
         pairs.sort((a, b) => b.s - a.s);
         if (pairs.length) { choice = pairs[0].i; choice2 = pairs[0].j; }
         else { choice = 0; choice2 = p.candidates.length > 1 ? 1 : -1; }
+      } else if (p.role === 'lord') {
+        // AI 主公：前 3 名内随机，避免固定某一名将。
+        choice = this.aiLordPickIndex(p, p.candidates);
+        if (choice < 0) choice = 0;
       } else {
-        // AI 偏好：主公/忠臣偏防御辅助，反贼偏输出
+        // AI 偏好：忠臣偏防御辅助，反贼偏输出
         const scored = p.candidates.map((g, i) => ({ i, s: this.aiGeneralScore(p, g) })).sort((a, b) => b.s - a.s);
         choice = scored.length ? scored[0].i : 0;
       }
@@ -896,12 +900,10 @@
         } else {
           // 让非主公人类看得到「等待主公选将」；paceFactor=0 的测试/快进不受影响。
           await this.pause(600);
-          let best = -Infinity;
-          for (let i = 0; i < mainCands.length; i++) {
-            if (godsAllowed && mainCands[i].pack === '神') continue; // 神将只能做副将
-            const s = this.aiGeneralScore(lord, mainCands[i]);
-            if (s > best) { best = s; mainIdx = i; }
-          }
+          const eligible = mainCands.filter((g) => !(godsAllowed && g.pack === '神')); // 神将只能做副将
+          const pick = eligible[this.aiLordPickIndex(lord, eligible)];
+          if (pick) mainIdx = mainCands.indexOf(pick);
+          else mainIdx = 0;
         }
         if (!Number.isFinite(mainIdx) || mainIdx < 0 || mainIdx >= mainCands.length) mainIdx = 0;
         if (godsAllowed && mainCands[mainIdx] && mainCands[mainIdx].pack === '神') {
@@ -1029,8 +1031,20 @@
       }
     }
 
+    // 复核14：AI 主公从前 3 名里随机，避免永远选同一个（董卓→刘备的换庄问题）。
+    aiLordPickIndex(p, list) {
+      if (!list || !list.length) return -1;
+      const scored = list.map((g, i) => ({ i: i, s: this.aiGeneralScore(p, g) }))
+        .sort((a, b) => (b.s - a.s) || (a.i - b.i));
+      const best = scored[0].s;
+      const pool = scored.filter((x) => x.s >= best - 2).slice(0, 4);
+      return pool.length ? pool[this.rand(pool.length)].i : scored[0].i;
+    }
+
     aiGeneralScore(p, g) {
-      let s = g.hp * 2;
+      // 复核14：高体力按 5 点封顶计分，避免 AI 主公永远选 8 血董卓；
+      // 5 点以内仍按真实体力线性计分，董卓保留高体力优势。
+      let s = Math.min(5, g.hp) * 2;
       const offensive = { 关羽: 3, 张飞: 3, 吕布: 4, 马超: 2, 黄盖: 2, 许褚: 2, 貂蝉: 2, 甘宁: 2, 张辽: 2, 周瑜: 2 };
       const support = { 刘备: 3, 郭嘉: 3, 华佗: 3, 孙权: 2, 大乔: 2, 孙尚香: 2, 甄姬: 2, 陆逊: 2 };
       if (p.role === 'rebel') s += offensive[g.name] || 0;

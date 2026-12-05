@@ -6313,6 +6313,26 @@ function lastRescueSave(g) {
     t('T326', '2v2/3v3 两队内先手随机覆盖 1..N 位', ok, rows.join('；'));
   }
 
+
+  // T328 5p AI 主公不再永远选董卓：前 3 名内随机
+  {
+    const picks = {};
+    let total = 0;
+    for (let seed = 1000; seed < 1200; seed++) {
+      const g = new SGS.Game({ mode: '5p', seed, humanSeat: -1, onUpdate() {} });
+      g.setup();
+      const lord = g.players.find((p) => p.role === 'lord');
+      if (!lord) continue;
+      const idx = g.aiLordPickIndex(lord, lord.candidates || []);
+      const best = (lord.candidates || [])[idx];
+      if (best) { picks[best.name] = (picks[best.name] || 0) + 1; total++; }
+    }
+    const names = Object.keys(picks);
+    const max = Math.max.apply(null, Object.values(picks));
+    t('T328', '5p AI 主公不再固定某一名将', total > 0 && names.length >= 3 && max / total < 0.6,
+      '主公选择=' + JSON.stringify(picks) + '，最高占比=' + (max / total).toFixed(2));
+  }
+
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);
   const total = results.length + skips.length;
