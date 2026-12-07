@@ -1731,16 +1731,19 @@ body.reduce-motion .fx-ring { animation: none !important; opacity: .5; }
 
 /* 五谷亮牌托盘 */
 .wugu-tray {
-  /* 复核13 G2：位置只由 js/ui.js placeWuguTray() 实测写入 --wugu-top/--wugu-scale；
-     这里只保留一个基准比例，禁止再按视口写 top 百分比。
-     width:max-content：绝对定位 + left:50% 时 shrink-to-fit 只有半个牌桌宽，
-     8 张五谷会被迫换行把托盘撑高；按内容取宽后只在超过 max-width 时才换行。 */
-  position: absolute; left: 50%; top: var(--wugu-top, 52%);
+  /* 复核13 G2 + 1.1.2 修复1 A3：位置只由 js/ui.js placeWuguTray() 实测写入
+     --wugu-left/--wugu-top/--wugu-scale；这里只保留一个基准比例，禁止再按视口写 top 百分比。
+     width:max-content：绝对定位 + left:var(--wugu-left,50%) 时 shrink-to-fit 只有半个牌桌宽，
+     8 张五谷会被迫换行把托盘撑高；按内容取宽后只在超过 max-width 时才换行。
+     1.1.2 修复1 A2：背景改不透明（原 rgba(7,10,12,.84) 会让背后的【五谷丰登】展示牌透出来），
+     顶部保留一层极淡的金色高光以维持原边框/阴影的层次。 */
+  position: absolute; left: var(--wugu-left, 50%); top: var(--wugu-top, 52%);
   transform: translate(-50%, -50%) scale(var(--wugu-scale, 1));
   width: max-content;
   z-index: 24; pointer-events: none; opacity: 0; visibility: hidden;
   padding: 8px 12px 7px; border-radius: 10px;
-  background: rgba(7,10,12,.84); border: 1px solid rgba(216,179,106,.3);
+  background: radial-gradient(circle at 50% 0, rgba(216,179,106,.07), transparent 62%), #070a0c;
+  border: 1px solid rgba(216,179,106,.3);
   box-shadow: 0 14px 34px rgba(0,0,0,.45);
   transition: opacity .18s ease;
 }
@@ -1787,13 +1790,17 @@ body.reduce-motion .fx-ring { animation: none !important; opacity: .5; }
   to { transform: translateY(0) scale(1) rotateY(0); opacity: 1; }
 }
 
-/* 复核10 U3（取代复核9 V4 的 4 条按视口写 top 的规则）：五谷托盘亮出期间打出【无懈可击】是
-   真实对局（js/cards.js resolveWugu() 先亮出、再逐目标 isNullified()），reveal-box 与托盘会同时可见。
-   位置不再由 CSS 按视口猜：js/ui.js 的 placeRevealForWugu() 实测「与 reveal 横向相交的座位内容
-   （座位 + 名字条 + 手牌数 + 体力 + 判定块 + 外挂装备栏）下沿」与「托盘上沿/下沿」，统一算一个
-   居中的 top（--reveal-top），放不下时整体缩放（--reveal-scale）。CSS 只消费这两个变量。
-   --reveal-top 是「中心 y」：transform 里 translate(-50%,-50%) 把盒子以该点为中心放置。 */
+/* 复核10 U3 + 1.1.2 修复1 A2（取代复核9 V4 的 4 条按视口写 top 的规则）：五谷托盘亮出期间
+   打出【无懈可击】是真实对局（js/cards.js resolveWugu() 先亮出、再逐目标 isNullified()），
+   reveal-box 与托盘会同时可见。位置不再由 CSS 按视口猜：js/ui.js 的 placeRevealForWugu() 实测
+   「与 reveal 横向相交的座位内容（座位 + 名字条 + 手牌数 + 体力 + 判定块 + 外挂装备栏 +
+   身份珠 + 势力珠）下沿」「托盘上/下沿」「#human-panel 上沿（仅宽度 ≥1100）」，统一算
+   中心坐标（--reveal-left/--reveal-top），宽度 ≥1100 且上下都放不下时改放托盘左右两侧；
+   放不下时整体缩放（--reveal-scale）。CSS 只消费这三个变量，默认 left 仍是 50%：
+   --reveal-left 不存在时保持原来的水平居中，行为与 1.1.1 一致。
+   --reveal-left/--reveal-top 都是「中心坐标」，transform 里 translate(-50%,-50%) 负责居中。 */
 #screen-game:has(.wugu-tray.is-on) .reveal-box.is-on {
+  left: var(--reveal-left, 50%) !important;
   top: var(--reveal-top, 39%) !important;
   bottom: auto !important;
   transform: translate(-50%, -50%) scale(var(--reveal-scale, 1)) !important;

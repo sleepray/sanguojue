@@ -24,6 +24,10 @@
  *   node tools/layout_check.js --scene=wugu_tray --viewport=792x323 --no-shot
  *   node tools/layout_check.js --scene=wugu_tray --g2-control       # 对照组：注入旧 CSS 位置，792 必须 P1
  *   node tools/layout_check.js --scene=wugu_tray --g2-control=top   # 对照组：注入旧 top 百分比（792=46%）
+ *   node tools/layout_check.js --scene=wugu_tray --wugu-control=toprow --viewport=720x619 --no-shot
+ *     # 1.1.2 A3 对照组：按旧「只算顶排」上界重摆托盘，720×619 侧座身份珠必须重新交叠（P1）
+ *   node tools/layout_check.js --scene=wugu_tray --reveal-control=below --viewport=1600x900 --no-shot
+ *     # 1.1.2 A2 对照组：强制 reveal 紧贴托盘正下方，1600×900 必须与 #human-panel 相交（P1）
  * 说明：puppeteer-core 启动本机 Chrome，不下载 Chromium；只读页面，不修改业务源码。
  */
 'use strict';
@@ -865,24 +869,40 @@ async function main() {
     try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch (e) { /* ignore */ }
     return;
   }
-  /* 复核13 G2：五谷托盘（含选牌中 / 询问无懈）与顶排座位内容、玩家区不相交 —— 9 视口 × 3 态 + 对照组。 */
+  /* 复核13 G2 + 1.1.2 A2/A3：五谷托盘与所有座位内容、玩家区不相交 —— 9 视口 × 3 态 + 两组对照组。
+   * 1.1.2 A3：托盘避障从「只算顶排」改为「所有座位」—— .seat / .seat-equip-list / .seat-role /
+   *   .seat-kingdom 任一与托盘相交即 P1（含侧座/下半场；复核13 720×619 侧座身份珠 93.8px² 被旧口径放过）。
+   * 1.1.2 A2：wuxie 态真实触发 .reveal-box.is-on，宽度 ≥1100 时 reveal（含 .reveal-meta 说明框）不得与
+   *   #human-panel、.wugu-tray、顶排座位内容相交；宽度 <1100 只记「已决定维持现状」，不报 P1。
+   * 对照组：--wugu-control=toprow 按旧「只算顶排」上界重摆托盘（720×619 必须 P1）；
+   *         --reveal-control=below 强制 reveal 紧贴托盘正下方（1600×900 必须 P1，压玩家区）。 */
   if (A.scene === 'wugu_tray' || A.scene === 'g2') {
-    const control = !!A['g2-control'];
-    const controlMode = A['g2-control'] === 'top' ? 'top' : 'old';
-    const vps = A.viewport ? VIEWPORTS.filter((v) => v.id === A.viewport || String(v.width) === A.viewport) : VIEWPORTS;
+    const controlMode = A['wugu-control'] === 'toprow'
+      ? 'toprow'
+      : (A['g2-control'] ? (A['g2-control'] === 'top' ? 'top' : 'old') : null);
+    const control = !!controlMode;
+    const revealControl = A['reveal-control'] === 'below' ? 'below' : null;
+    let vps = A.viewport ? VIEWPORTS.filter((v) => v.id === A.viewport || String(v.width) === A.viewport) : VIEWPORTS;
+    if (A.viewport && !vps.length) {
+      // 对照组专用视口（任务书要求 --reveal-control=below --viewport=1600x900，1600×900 不在标准 9 视口内）
+      const mx = /^(\d+)x(\d+)$/.exec(String(A.viewport));
+      if (mx) vps = [{ id: A.viewport, width: Number(mx[1]), height: Number(mx[2]) }];
+    }
     if (!vps.length) { console.error('G2: 未知视口', A.viewport); process.exit(2); }
     fs.mkdirSync(G2_OUT, { recursive: true });
     const rows = [], issues = [];
     for (const vp of vps) {
-      const one = await runWuguTrayScene(page, vp, { control: control, controlMode: controlMode });
+      const one = await runWuguTrayScene(page, vp, { controlMode: controlMode, revealControl: revealControl });
       one.issues.forEach((i) => issues.push(i));
       const stateRows = one.rows.map((r) => ({
         state: r.state,
         controlSpec: r.control ? r.control.spec : null,
+        revealControlSpec: r.revealControl ? r.revealControl.spec : null,
         tray: r.measure ? r.measure.tray : null,
         topBound: r.measure ? r.measure.topBound : null,
         topSeats: r.measure ? r.measure.topSeats : null,
         topCands: r.measure ? (r.measure.topCands || []).slice(0, 8) : null,
+        allHits: r.measure ? r.measure.allHits : null,
         hits: r.measure ? r.measure.hits : null,
         otherHits: r.measure ? r.measure.otherHits : null,
         hostMid: r.measure ? r.measure.hostMid : null,
@@ -902,25 +922,65 @@ async function main() {
         host: r.measure ? r.measure.host : null,
         human: r.measure ? r.measure.human : null,
         css: r.measure ? r.measure.css : null,
+        revealOn: r.measure ? r.measure.revealOn : null,
+        revealName: r.measure ? r.measure.revealName : null,
+        revealTitle: r.measure ? r.measure.revealTitle : null,
+        reveal: r.measure ? r.measure.reveal : null,
+        revealCard: r.measure ? r.measure.revealCard : null,
+        revealMeta: r.measure ? r.measure.revealMeta : null,
+        revealUnion: r.measure ? r.measure.revealUnion : null,
+        revealHitHuman: r.measure ? r.measure.revealHitHuman : null,
+        revealHitTray: r.measure ? r.measure.revealHitTray : null,
+        revealHitTop: r.measure ? r.measure.revealHitTop : null,
+        revealHitAll: r.measure ? r.measure.revealHitAll : null,
+        revealWithinViewport: r.measure ? r.measure.revealWithinViewport : null,
+        revealSkipped: r.measure ? r.measure.revealSkipped : null,
         judge: r.judge,
       }));
-      rows.push({ viewport: vp.id, width: vp.width, height: vp.height, control: control, controlMode: control ? controlMode : null, controlSpec: one.controlSpec, setup: one.setup, draft: one.draft, states: stateRows, issues: one.issues });
+      rows.push({ viewport: vp.id, width: vp.width, height: vp.height, control: control, controlMode: controlMode, revealControl: revealControl, controlSpec: one.controlSpec, revealControlSpec: one.revealControlSpec, setup: one.setup, draft: one.draft, states: stateRows, issues: one.issues });
       stateRows.forEach((s) => console.log('G2_STATE', JSON.stringify({
-        vp: vp.id, state: s.state, control: control, controlSpec: s.controlSpec,
+        vp: vp.id, state: s.state, control: controlMode, controlSpec: s.controlSpec,
         tray: s.tray, topBound: s.topBound, humanTop: s.humanTop, band: s.band,
         naturalH: s.naturalH, scale: s.scale, scaleVar: s.scaleVar, cards: s.cards,
         picking: s.picking, title: s.title, withinTable: s.withinTable,
-        hits: (s.hits || []).length, otherHits: (s.otherHits || []).length, issues: s.judge.length,
+        allHits: (s.allHits || []).length, topHits: (s.hits || []).length, otherHits: (s.otherHits || []).length,
+        reveal: s.revealUnion, revealName: s.revealName, revealHitHuman: s.revealHitHuman, revealHitTray: s.revealHitTray,
+        revealTopHits: (s.revealHitTop || []).length, revealSkipped: s.revealSkipped, issues: s.judge.length,
       })));
     }
-    const outFile = path.join(G2_OUT, control ? (controlMode === 'top' ? 'g2_control_top_matrix.json' : 'g2_control_matrix.json') : 'g2_matrix.json');
-    fs.writeFileSync(outFile, JSON.stringify({ generated: new Date().toISOString(), scene: 'wugu_tray', control: control, controlMode: control ? controlMode : null, viewports: vps.map((v) => v.id), rows: rows, issues: issues }, null, 2));
+    const outFile = path.join(G2_OUT, revealControl ? 'g2_112_control_reveal_below_matrix.json'
+      : (controlMode === 'toprow' ? 'g2_112_control_toprow_matrix.json'
+        : (controlMode === 'top' ? 'g2_112_control_top_matrix.json'
+          : (controlMode === 'old' ? 'g2_112_control_matrix.json' : 'g2_112_matrix.json'))));
+    fs.writeFileSync(outFile, JSON.stringify({ generated: new Date().toISOString(), scene: 'wugu_tray', version: '1.1.2', control: control, controlMode: controlMode, revealControl: revealControl, viewports: vps.map((v) => v.id), rows: rows, issues: issues }, null, 2));
     const bad = issues.filter((x) => x.level === 'P0' || x.level === 'P1');
-    console.log('G2_SUMMARY', JSON.stringify({ rows: rows.length, states: rows.length * G2_STATES.length, control: control, controlMode: control ? controlMode : null, P0: bad.filter((x) => x.level === 'P0').length, P1: bad.filter((x) => x.level === 'P1').length }));
-    if (control) {
+    const skipped = [];
+    rows.forEach((r) => r.states.forEach((s) => { if (s.revealSkipped && s.state === 'wuxie') skipped.push({ vp: r.viewport, state: s.state, reason: s.revealSkipped }); }));
+    rows.forEach((r) => console.log('G2_VP', JSON.stringify({
+      vp: r.viewport,
+      P1: r.issues.length,
+      states: r.states.map((s) => ({ state: s.state, allHits: (s.allHits || []).length, reveal: s.revealSkipped ? 'skipped' : (s.revealUnion ? { hitHuman: s.revealHitHuman, hitTray: s.revealHitTray, hitTop: (s.revealHitTop || []).length } : null), p1: s.judge.length })),
+    })));
+    console.log('G2_SUMMARY', JSON.stringify({ rows: rows.length, states: rows.length * G2_STATES.length, control: control, controlMode: controlMode, revealControl: revealControl, revealSkipped: skipped.length, P0: bad.filter((x) => x.level === 'P0').length, P1: bad.filter((x) => x.level === 'P1').length }));
+    skipped.forEach((s) => console.log('G2_REVEAL_SKIP', JSON.stringify(s)));
+    const expected = [];
+    if (controlMode === 'toprow') {
+      const c = rows.find((r) => r.viewport === '720x619');
+      if (!c || !c.issues.length) { console.log('P1 对照组 toprow 720x619 没有报错（检测无效）'); process.exitCode = 1; }
+      else expected.push('toprow 720x619 P1=' + c.issues.length + ' ' + c.issues.slice(0, 3).map((x) => x.type).join(' | '));
+    } else if (controlMode) {
       const c = rows.find((r) => r.viewport === '792x323');
       if (!c || !c.issues.length) { console.log('P1 对照组 792x323 没有报错（检测无效）'); process.exitCode = 1; }
-      else console.log('G2_CONTROL_AS_EXPECTED', '792x323', 'P1=' + c.issues.length, c.issues.slice(0, 4).map((x) => x.type).join(' | '));
+      else expected.push(controlMode + ' 792x323 P1=' + c.issues.length + ' ' + c.issues.slice(0, 3).map((x) => x.type).join(' | '));
+    }
+    if (revealControl) {
+      const c = rows.find((r) => r.viewport === '1600x900');
+      if (!c || !c.issues.length) { console.log('P1 对照组 reveal-below 1600x900 没有报错（检测无效）'); process.exitCode = 1; }
+      else expected.push('reveal-below 1600x900 P1=' + c.issues.length + ' ' + c.issues.slice(0, 3).map((x) => x.type).join(' | '));
+    }
+    if (control || revealControl) {
+      bad.slice(0, 30).forEach((i) => console.log(i.level, i.type, i.viewport, i.state, i.selector));
+      expected.forEach((t) => console.log('G2_CONTROL_AS_EXPECTED', t));
     } else if (bad.length) {
       bad.slice(0, 60).forEach((i) => console.log(i.level, i.type, i.viewport, i.state, i.selector));
       process.exitCode = 1;
@@ -2007,24 +2067,30 @@ async function runWuguRevealScene(page, vp, opts) {
   return { issues: issues, measure: m, draft: draft, shotPath: '' };
 }
 
-/* ---------- 复核13 G2：五谷托盘（含选牌中 / 询问无懈）与顶排座位内容、玩家区不相交 ----------
+/* ---------- 复核13 G2 + 1.1.2 A2/A3：五谷托盘（含选牌中 / 询问无懈）与所有座位内容、玩家区不相交 ----------
  * 场景：8p 真实牌桌（demo freeze=play）→ 给顶排座位注入 4 件装备，让 .seat-equip-list 真实出现
  *       → g.logs 推【五谷丰登】（8 张 = 8p 真实张数）→ .wugu-tray.is-on，再依次测三态：
  *         show  亮出（无 pending）；wuxie 逐目标询问无懈（g.pendingRequest={type:'response',need:'wuxie',
- *         card:{name:'wugu'},targetSeat,...}）；pick 选牌中（g.pendingRequest={type:'pickFrom',
- *         reason:'五谷丰登：选择一张牌获得'} + SGS_UI.request()，出现 .wugu-tray.is-picking）。
+ *         card:{name:'wugu'},targetSeat,...}）+ 同帧推一条真实无懈战报触发 .reveal-box.is-on；
+ *         pick 选牌中（g.pendingRequest={type:'pickFrom',reason:'五谷丰登：选择一张牌获得'}
+ *         + SGS_UI.request()，出现 .wugu-tray.is-picking）。
  * 断言（9 视口 × 3 态，全部 P1）：
- *   1) 托盘矩形与所有顶排座位的 .seat / .seat-equip-list / .seat-kingdom / .seat-role 均不相交；
- *   2) 托盘上沿 ≥ 这些内容的最大下沿（含外挂装备栏下探，即托盘不压顶排）；
- *   3) 托盘下沿 ≤ #human-panel 上沿（不压玩家区），且矩形不相交；
- *   4) 托盘完整落在 #screen-game 牌桌内、视口内；
- *   5) 自然高 > 「顶排下沿..玩家区上沿」可用带高时，必须整体等比缩放（rect/offset 实测），缩放后仍落在带内。
- * 顶排判定（与 U3 reveal 同款口径）：座位中心在玩家区上沿以上，且其某个内容矩形与托盘横向相交。
- * 对照组 --g2-control：清掉 --wugu-top/--wugu-scale 后按旧 css/style.css 的媒体查询优先级注入旧位置
- *   （top 百分比 / 792 的 bottom:168px），792×323 必须报 P1；--g2-control=top 改为注入旧「top 百分比」
- *   档（792 = 46%），同样必须报 P1。证据写 out/tmp/r13_layout/g2_*.json，控制台 g2_*.log 由调用方 tee。
+ *   1) A3：托盘矩形与 **所有座位**（顶排 + 侧座/下半场）的 .seat / .seat-equip-list / .seat-kingdom /
+ *      .seat-role 均不相交；allHits 任一非空即 P1（复核13 720×619 侧座身份珠 93.8px² 旧口径漏报）；
+ *   2) 托盘下沿 ≤ #human-panel 上沿（不压玩家区），且矩形不相交；
+ *   3) 托盘完整落在 #screen-game 牌桌内、视口内；
+ *   4) 自然高 > 「顶排下沿..玩家区上沿」可用带高时，必须整体等比缩放（rect/offset 实测），缩放后仍落在带内；
+ *   5) A2：wuxie 态的 reveal（.reveal-box + .reveal-card + .reveal-meta 并集）在视口宽 ≥1100 时不得与
+ *      #human-panel、.wugu-tray、顶排座位内容相交，也不得出视口；宽 <1100 只记 skipped_reveal
+ *      「已决定维持现状」，不报 P1（997/792/915/1067/720）。
+ * 对照组（都要求「撤掉修复」后重新报 P1，否则检测无效）：
+ *   --wugu-control=toprow：清 --wugu-top/--wugu-scale 后按旧「只算顶排」算法重摆托盘，720×619 必须 P1；
+ *   --g2-control[=top]   ：按旧 css/style.css 的媒体查询优先级注入旧位置（旧对照组，792×323 必须 P1）；
+ *   --reveal-control=below：清 --reveal-top/--reveal-scale 后强制 reveal 紧贴托盘下沿 +6，
+ *     1600×900（临时视口，不在标准 9 视口内）必须 P1（与 #human-panel 相交）。
+ * 证据写 out/tmp/r112_layout/g2_112_*.json（不复用不复核13 的 r13_layout 旧文件），控制台 g2_112_*.log 由调用方 tee。
  */
-const G2_OUT = path.join(TMP_OUT, 'r13_layout');
+const G2_OUT = path.join(TMP_OUT, 'r112_layout');
 const G2_STATES = ['show', 'wuxie', 'pick'];
 
 function measureWuguTrayInPage() {
@@ -2034,6 +2100,19 @@ function measureWuguTrayInPage() {
     if (c.display === 'none' || c.visibility === 'hidden' || Number(c.opacity) <= 0.01 || r.width <= 0 || r.height <= 0) return null;
     return { l: +r.left.toFixed(2), t: +r.top.toFixed(2), r: +r.right.toFixed(2), b: +r.bottom.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2) };
   };
+  const union = (list) => {
+    const u = list.filter(Boolean);
+    if (!u.length) return null;
+    const o = {
+      l: +Math.min.apply(null, u.map((x) => x.l)).toFixed(2),
+      t: +Math.min.apply(null, u.map((x) => x.t)).toFixed(2),
+      r: +Math.max.apply(null, u.map((x) => x.r)).toFixed(2),
+      b: +Math.max.apply(null, u.map((x) => x.b)).toFixed(2),
+    };
+    o.w = +(o.r - o.l).toFixed(2);
+    o.h = +(o.b - o.t).toFixed(2);
+    return o;
+  };
   const tray = document.getElementById('wugu-tray');
   const host = document.getElementById('screen-game');
   const human = document.getElementById('human-panel');
@@ -2042,6 +2121,7 @@ function measureWuguTrayInPage() {
     picking: !!(tray && tray.classList.contains('is-picking')),
     trayCls: tray ? tray.className : null,
     title: '', picker: '', cards: 0,
+    vpWidth: innerWidth, vpHeight: innerHeight,
   };
   if (!out.on) return out;
   const tr = R(tray);
@@ -2070,12 +2150,14 @@ function measureWuguTrayInPage() {
     seats.push({ id: root.dataset.seat, centerY: (rr.t + rr.b) / 2, parts: parts });
   });
   out.seats = seats;
+  out.seatCount = seats.length;
   const hitX = (a) => !!(a && a.r > tr.l && a.l < tr.r);
   const hit2 = (a, b) => !!(a && b && a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5);
   const area = (a, b) => +((Math.min(a.r, b.r) - Math.max(a.l, b.l)) * (Math.min(a.b, b.b) - Math.max(a.t, b.t))).toFixed(1);
   const hostMid = sr ? (sr.t + sr.b) / 2 : innerHeight / 2; // 牌桌竖中线：中心在它下方的下半场座位不是顶排
   out.hostMid = +hostMid.toFixed(2);
   const isTopSeat = (s) => !!hr && s.centerY < hr.t && s.centerY < hostMid;
+  /* 旧口径（只算顶排）样本：保留给对照组与证据，不再作为唯一断言 */
   const topCands = [];
   seats.forEach((s) => {
     if (!isTopSeat(s)) return;
@@ -2089,18 +2171,19 @@ function measureWuguTrayInPage() {
   out.topCands = topCands;
   out.topBound = topCands.length ? topCands[0].bottom : null;
   out.topSeats = Array.prototype.slice.call(new Set(topCands.map((c) => c.seat)));
-  const hits = [];
-  const otherHits = []; // 非顶排（下半场）座位被压：只记证据，G2 任务书只要求顶排
+  /* A3：所有座位（含侧座/下半场）的四类内容都算障碍，任一相交即 P1 */
+  const allHits = [];
   seats.forEach((s) => {
     Object.keys(s.parts).forEach((k) => {
       const r = s.parts[k];
       if (!r || !hit2(tr, r)) return;
-      const hit = { seat: s.id, part: k, area: area(tr, r), rect: r };
-      if (isTopSeat(s)) hits.push(hit); else otherHits.push(hit);
+      allHits.push({ seat: s.id, part: k, area: area(tr, r), rect: r, top: isTopSeat(s) });
     });
   });
-  out.hits = hits;
-  out.otherHits = otherHits;
+  allHits.sort((a, b) => b.area - a.area);
+  out.allHits = allHits;
+  out.hits = allHits.filter((h) => h.top);        // 兼容旧证据字段：顶排命中
+  out.otherHits = allHits.filter((h) => !h.top);  // 兼容旧证据字段：侧座/下半场命中
   out.overlapHuman = hit2(tr, hr);
   out.withinViewport = !!(tr.l >= -0.5 && tr.t >= -0.5 && tr.r <= innerWidth + 0.5 && tr.b <= innerHeight + 0.5);
   out.withinTable = !!(sr && tr.l >= sr.l - 0.5 && tr.t >= sr.t - 0.5 && tr.r <= sr.r + 0.5 && tr.b <= sr.b + 0.5);
@@ -2112,6 +2195,36 @@ function measureWuguTrayInPage() {
   out.scaleUniform = (out.scaleW != null && out.scaleH != null) ? Math.abs(out.scaleW - out.scaleH) <= 0.02 : null;
   out.naturalH = out.offset.h;
   out.band = (hr && out.topBound != null) ? +(hr.t - out.topBound).toFixed(2) : null;
+  /* A2：无懈 reveal（wuxie 态）—— .reveal-box 与牌面 / 说明框并集 */
+  const rev = document.getElementById('reveal-box');
+  out.revealOn = !!(rev && rev.classList.contains('is-on'));
+  out.revealCls = rev ? rev.className : null;
+  out.revealName = rev ? ((rev.querySelector('.reveal-name') || {}).textContent || '').trim() : '';
+  out.revealTitle = rev ? ((rev.querySelector('.reveal-meta b') || {}).textContent || '').trim() : '';
+  out.reveal = R(rev);
+  out.revealCard = rev ? R(rev.querySelector('.reveal-card')) : null;
+  out.revealMeta = rev ? R(rev.querySelector('.reveal-meta')) : null;
+  const ru = union([out.reveal, out.revealCard, out.revealMeta]);
+  out.revealUnion = ru;
+  if (ru) {
+    out.revealHitHuman = hit2(ru, hr);
+    out.revealHitTray = hit2(ru, tr);
+    const rTop = [], rAll = [];
+    seats.forEach((s) => {
+      Object.keys(s.parts).forEach((k) => {
+        const r = s.parts[k];
+        if (!r || !hit2(ru, r)) return;
+        const h = { seat: s.id, part: k, area: area(ru, r), rect: r, top: isTopSeat(s) };
+        rAll.push(h);
+        if (h.top) rTop.push(h);
+      });
+    });
+    out.revealHitTop = rTop;
+    out.revealHitAll = rAll;
+    out.revealWithinViewport = !!(ru.l >= -0.5 && ru.t >= -0.5 && ru.r <= innerWidth + 0.5 && ru.b <= innerHeight + 0.5);
+    // A2 只对宽度 ≥1100 断言；窄屏（997/792/915/1067/720）已由用户决定维持现状
+    out.revealSkipped = innerWidth >= 1100 ? null : '已决定维持现状（宽度 ' + innerWidth + ' < 1100，不报 P1）';
+  }
   return out;
 }
 
@@ -2126,12 +2239,9 @@ function judgeWuguTray(m, vpId, state) {
   if (state === 'show' && m.picking) issues.push(tag + '五谷亮出态不应带 .is-picking');
   if (!m.withinViewport) issues.push(tag + '托盘超出视口 tray=[' + fmt(m.tray) + '] vp=' + vpId);
   if (!m.withinTable) issues.push(tag + '托盘超出牌桌 #screen-game tray=[' + fmt(m.tray) + '] host=[' + fmt(m.host) + ']');
-  if (!m.topCands || !m.topCands.length) issues.push(tag + '没有与托盘横向相交的顶排座位内容样本，顶排避让断言无效');
-  if ((m.hits || []).length) {
-    m.hits.forEach((h) => issues.push(tag + '托盘压住顶排座位内容 seat=' + h.seat + ' ' + h.part + ' 交叠 ' + h.area + 'px² rect=[' + fmt(h.rect) + ']'));
-  } else if (m.topBound != null && m.tray.t < m.topBound - 0.5) {
-    issues.push(tag + '托盘上沿 ' + m.tray.t + ' 高于顶排内容下沿 ' + m.topBound + '（' + (m.topBound - m.tray.t).toFixed(2) + 'px）');
-  }
+  if (!m.seatCount) issues.push(tag + '没有任何座位矩形样本，托盘避让断言无效');
+  /* A3：所有座位（顶排 + 侧座/下半场）的四类内容都不得与托盘相交 */
+  (m.allHits || []).forEach((h) => issues.push(tag + '托盘压住' + (h.top ? '顶排' : '侧座/下半场') + '座位内容 seat=' + h.seat + ' ' + h.part + ' 交叠 ' + h.area + 'px² rect=[' + fmt(h.rect) + ']'));
   if (!m.human) issues.push(tag + '缺少 #human-panel');
   else if (m.overlapHuman) issues.push(tag + '托盘与玩家区 #human-panel 相交 tray=[' + fmt(m.tray) + '] human=[' + fmt(m.human) + ']');
   else if (m.tray.b > m.human.t + 0.5) issues.push(tag + '托盘下沿 ' + m.tray.b + ' 低于玩家区上沿 ' + m.human.t + '（压 ' + (m.tray.b - m.human.t).toFixed(2) + 'px）');
@@ -2139,8 +2249,25 @@ function judgeWuguTray(m, vpId, state) {
     if (!(m.scale < 0.995)) issues.push(tag + '空间不足未整体缩放 naturalH=' + m.naturalH + ' band=' + m.band + ' scale=' + m.scale);
     else if (m.scaleUniform === false) issues.push(tag + '缩放非等比 scaleW=' + m.scaleW + ' scaleH=' + m.scaleH);
   }
+  /* A2：reveal（含 .reveal-meta 说明框）只在 wuxie 态断言，且只对宽度 ≥1100 生效 */
+  if (state === 'wuxie') {
+    if (!m.revealOn || !m.revealUnion) {
+      issues.push(tag + '无懈 reveal 未出现（.reveal-box.is-on / .reveal-name 夹具未就绪）');
+    } else {
+      if (m.revealName !== '无懈可击') issues.push(tag + 'reveal 牌名不是「无懈可击」（ reveal-name=' + (m.revealName || '') + '）');
+      if (m.revealSkipped) {
+        // 已决定维持现状（宽度 <1100）：不报 P1，记录在 evidence.revealSkipped
+      } else {
+        if (m.revealHitHuman) issues.push(tag + 'reveal 压住玩家区 #human-panel reveal=[' + fmt(m.revealUnion) + '] human=[' + fmt(m.human) + ']');
+        if (m.revealHitTray) issues.push(tag + 'reveal 压住五谷托盘 reveal=[' + fmt(m.revealUnion) + '] tray=[' + fmt(m.tray) + ']');
+        (m.revealHitTop || []).forEach((h) => issues.push(tag + 'reveal 压住顶排座位内容 seat=' + h.seat + ' ' + h.part + ' 交叠 ' + h.area + 'px² rect=[' + fmt(h.rect) + ']'));
+        if (m.revealWithinViewport === false) issues.push(tag + 'reveal 超出视口 reveal=[' + fmt(m.revealUnion) + '] vp=' + vpId);
+      }
+    }
+  }
   return issues;
 }
+
 
 /* 对照组：注入旧 css/style.css 的定位。mode='old' 按旧媒体查询优先级还原（792 的旧规则是 bottom:168px）；
  * mode='top' 只注入旧「top 百分比」档（忽略 bottom 规则，792 = 46%）。两种都必须让 792 报 P1。 */
@@ -2177,10 +2304,91 @@ function applyG2ControlInPage(mode) {
   return { ok: true, spec: spec };
 }
 
+/* 1.1.2 A3 对照组：按旧「只算顶排」的算法重新摆托盘（清 --wugu-top/--wugu-scale 后注入旧结果）。
+ * 旧算法 = 复核13 placeWuguTray()：中心 y 在牌桌中线以上的座位才参与上界，下半场侧座不参与；
+ * 720×619 的侧座身份珠因此会重新与托盘左沿交叠（复核13 实测 93.8px²）。修复后按旧上界摆必须 FAIL。 */
+function applyWuguTopRowControlInPage() {
+  const tray = document.getElementById('wugu-tray');
+  if (!tray || !tray.classList.contains('is-on')) return { ok: false, spec: null };
+  // 注入前的位置（页面现行算法的结果），用于证明对照组确实重新摆过托盘
+  const pr = tray.getBoundingClientRect();
+  const prev = { topVar: tray.style.getPropertyValue('--wugu-top').trim(), rect: { l: +pr.left.toFixed(2), t: +pr.top.toFixed(2), w: +pr.width.toFixed(2), h: +pr.height.toFixed(2) } };
+  ['--wugu-left', '--wugu-top', '--wugu-scale', 'top', 'bottom', 'left', 'transform'].forEach((k) => tray.style.removeProperty(k));
+  const tr = tray.getBoundingClientRect();
+  if (!(tr.width > 1 && tr.height > 1)) return { ok: false, spec: null };
+  const host = tray.offsetParent || document.getElementById('screen-game');
+  const hr = host ? host.getBoundingClientRect() : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+  const human = document.getElementById('human-panel');
+  const humanTop = human ? human.getBoundingClientRect().top : hr.top + hr.height;
+  const hostMid = hr.top + hr.height / 2;
+  const w = tr.width, h = tr.height;
+  const GAP = 8;
+  const colL = hr.left + hr.width / 2 - w / 2 - GAP;
+  const colR = hr.left + hr.width / 2 + w / 2 + GAP;
+  let topBound = hr.top;
+  Array.prototype.forEach.call(document.querySelectorAll('#seats .seat'), (root) => {
+    const rr = root.getBoundingClientRect();
+    if (!(rr.width > 0 && rr.height > 0)) return;
+    if ((rr.top + rr.bottom) / 2 >= hostMid) return; // 旧口径：下半场座位不参与上界
+    [root].concat(Array.prototype.slice.call(root.querySelectorAll('.seat-equip-list,.seat-role,.seat-kingdom'))).forEach((el) => {
+      const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+      if (!(r.width > 0 && r.height > 0) || c.display === 'none' || c.visibility === 'hidden' || Number(c.opacity) <= 0.01) return;
+      if (r.right <= colL || r.left >= colR) return;
+      if (r.bottom > topBound) topBound = r.bottom;
+    });
+  });
+  const topLimit = topBound + GAP;
+  const bottomLimit = humanTop - GAP;
+  const avail = bottomLimit - topLimit;
+  let s = 1;
+  if (h > avail) s = Math.max(0.35, +(avail / h).toFixed(3));
+  const scaledH = h * s;
+  let center = hr.top + hr.height * 0.52;
+  const minCenter = topLimit + scaledH / 2;
+  const maxCenter = bottomLimit - scaledH / 2;
+  if (center < minCenter) center = minCenter;
+  if (center > maxCenter) center = maxCenter;
+  if (maxCenter < minCenter) center = (minCenter + maxCenter) / 2;
+  const topPx = (center - hr.top).toFixed(1) + 'px';
+  tray.style.setProperty('--wugu-top', topPx);
+  tray.style.setProperty('--wugu-scale', String(s));
+  tray.style.setProperty('top', topPx, 'important');
+  tray.style.setProperty('bottom', 'auto', 'important');
+  tray.style.setProperty('left', '50%', 'important');
+  tray.style.setProperty('transform', 'translate(-50%,-50%) scale(' + s + ')', 'important');
+  return { ok: true, spec: { mode: 'toprow', topBound: +topBound.toFixed(2), top: topPx, scale: s, humanTop: +humanTop.toFixed(2), prev: prev } };
+}
+
+/* 1.1.2 A2 对照组：把 reveal 放回「紧贴托盘正下方」的旧位置（清 --reveal-top/--reveal-scale，
+ * 设 top = 托盘下沿 + 6）。1600×900 必须与 #human-panel 相交 → P1。 */
+function applyRevealBelowControlInPage() {
+  const box = document.getElementById('reveal-box');
+  if (!box) return { ok: false, spec: null };
+  // 注入前的位置（页面现行算法的结果），用于证明对照组确实重新摆过 reveal
+  const pr = box.getBoundingClientRect();
+  const prev = { topVar: box.style.getPropertyValue('--reveal-top').trim(), rect: { l: +pr.left.toFixed(2), t: +pr.top.toFixed(2), w: +pr.width.toFixed(2), h: +pr.height.toFixed(2) } };
+  ['--reveal-left', '--reveal-top', '--reveal-scale', 'top', 'bottom', 'left', 'transform'].forEach((k) => box.style.removeProperty(k));
+  const br = box.getBoundingClientRect();
+  if (!(br.width > 1 && br.height > 1)) return { ok: false, spec: null };
+  const tray = document.getElementById('wugu-tray');
+  const tr = tray ? tray.getBoundingClientRect() : null;
+  const host = box.offsetParent || document.getElementById('screen-game');
+  const hr = host ? host.getBoundingClientRect() : { top: 0, height: innerHeight };
+  const topEdge = (tr && tr.height > 1 ? tr.bottom : hr.top + hr.height * 0.5) + 6;
+  const center = topEdge + br.height / 2;
+  const topPx = (center - hr.top).toFixed(1) + 'px';
+  box.style.setProperty('top', topPx, 'important');
+  box.style.setProperty('bottom', 'auto', 'important');
+  box.style.setProperty('left', '50%', 'important');
+  box.style.setProperty('transform', 'translate(-50%,-50%) scale(1)', 'important');
+  return { ok: true, spec: { mode: 'below', top: topPx, topEdge: +topEdge.toFixed(2), h: +br.height.toFixed(2), prev: prev } };
+}
+
 async function runWuguTrayScene(page, vp, opts) {
   opts = opts || {};
-  const control = !!opts.control;
-  const controlMode = opts.controlMode === 'top' ? 'top' : 'old';
+  const controlMode = opts.controlMode || null;
+  const revealControl = opts.revealControl || null;
+  const control = !!controlMode;
   await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.width < 800, hasTouch: vp.width < 800 });
   await page.goto(BASE + '?nofx=1&demo=1&freeze=play&mode=8p&seed=2026&t=' + Date.now(), { waitUntil: 'domcontentloaded', timeout: 40000 });
   await page.waitForFunction(() => {
@@ -2225,10 +2433,13 @@ async function runWuguTrayScene(page, vp, opts) {
   // 同步执行可消除竞态，测到的就是该状态当帧的真实布局。
   await page.evaluate((src) => { window.__g2Measure = (new Function('return (' + src + ')'))(); }, measureWuguTrayInPage.toString());
   await page.evaluate((src) => { window.__g2Control = (new Function('return (' + src + ')'))(); }, applyG2ControlInPage.toString());
-  const rows = await page.evaluate(({ control, controlMode }) => {
+  await page.evaluate((src) => { window.__wuguTopRowControl = (new Function('return (' + src + ')'))(); }, applyWuguTopRowControlInPage.toString());
+  await page.evaluate((src) => { window.__revealBelowControl = (new Function('return (' + src + ')'))(); }, applyRevealBelowControlInPage.toString());
+  const rows = await page.evaluate(({ controlMode, revealControl }) => {
     const g = SGS_UI._state().game;
     const M = window.__g2Measure;
-    const C = window.__g2Control;
+    const C = controlMode === 'toprow' ? window.__wuguTopRowControl : window.__g2Control;
+    const RC = revealControl === 'below' ? window.__revealBelowControl : null;
     const out = [];
     const N = Math.max(1, Math.min(8, g.players.filter((p) => p && p.alive !== false).length));
     const names = ['杀', '闪', '桃', '过河拆桥', '顺手牵羊', '决斗', '南蛮入侵', '万箭齐发'].slice(0, N);
@@ -2238,12 +2449,18 @@ async function runWuguTrayScene(page, vp, opts) {
     g.logs = [];
     g.logs.push({ type: 'info', text: '【五谷丰登】亮出：' + names.map((n, i) => '【' + n + '】' + suits[i]).join('、') });
     SGS_UI.render(g);
-    out.push({ state: 'show', control: control ? C(controlMode) : null, measure: M() });
+    out.push({ state: 'show', control: controlMode ? C(controlMode) : null, revealControl: null, measure: M() });
     // wuxie：逐目标询问无懈（真实请求形状：type=response need=wuxie card.name=wugu）
+    // 同帧再推一条真实无懈战报（js/ui.js handleRevealLog 的正则口径），触发 .reveal-box.is-on：
+    // 950ms 定时器在同步 evaluate 内不会触发，所以 render 后立刻测量就是 reveal 的真实当帧位置。
     const t = g.players.find((p) => p && !p.isHuman && p.alive !== false);
     g.pendingRequest = { type: 'response', need: 'wuxie', card: { name: 'wugu' }, targetSeat: t ? t.seat : 0, negated: false };
+    const caster = t && t.general && t.general.name ? t.general.name : '貂蝉';
+    g.logs.push({ type: 'wuxie', text: caster + ' 使用【无懈可击】抵消了 【五谷丰登】' });
     SGS_UI.render(g);
-    out.push({ state: 'wuxie', control: control ? C(controlMode) : null, measure: M() });
+    // A2 对照组：清掉 --reveal-top/--reveal-scale，强制 reveal 紧贴托盘正下方（旧位置）
+    const rc = RC ? RC() : null;
+    out.push({ state: 'wuxie', control: controlMode ? C(controlMode) : null, revealControl: rc, measure: M() });
     // pick：五谷选牌中（.is-picking）
     const me = g.players[g.humanSeat];
     const mk = (n, s, r, id) => g.makeCard(n, s, r, id);
@@ -2251,13 +2468,13 @@ async function runWuguTrayScene(page, vp, opts) {
     const req = { type: 'pickFrom', player: me, cards: cards, reason: '五谷丰登：选择一张牌获得' };
     g.pendingRequest = req;
     SGS_UI.request(req, function () {});
-    out.push({ state: 'pick', control: control ? C(controlMode) : null, measure: M() });
+    out.push({ state: 'pick', control: controlMode ? C(controlMode) : null, revealControl: null, measure: M() });
     return out;
-  }, { control: control, controlMode: controlMode });
+  }, { controlMode: controlMode, revealControl: revealControl });
   rows.forEach((row) => { row.judge = judgeWuguTray(row.measure, vp.id, row.state); });
   const issues = [];
   rows.forEach((row) => row.judge.forEach((msg) => issues.push({ level: 'P1', type: msg, selector: '.wugu-tray.is-on', viewport: vp.id, state: row.state, scene: 'wugu_tray', measure: '' })));
-  return { viewport: vp.id, width: vp.width, height: vp.height, control: control, controlMode: control ? controlMode : null, controlSpec: rows[0] && rows[0].control ? rows[0].control.spec : null, setup: setup, draft: draft, rows: rows, issues: issues, shotPath: '' };
+  return { viewport: vp.id, width: vp.width, height: vp.height, control: control, controlMode: controlMode, revealControl: revealControl, controlSpec: rows[0] && rows[0].control ? rows[0].control.spec : null, revealControlSpec: (rows[1] && rows[1].revealControl) ? rows[1].revealControl.spec : null, setup: setup, draft: draft, rows: rows, issues: issues, shotPath: '' };
 }
 
 // E1/E8/E9：新增场景需要真实对局（等引擎把人类出牌请求送上来），不再用 demo/freeze 伪造。

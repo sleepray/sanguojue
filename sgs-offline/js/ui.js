@@ -1811,14 +1811,108 @@
     if (!revealShowing) showNextReveal();
   }
 
-  /* 复核10 U3：五谷托盘可见时的 reveal 位置（唯一算位置的地方）。
-     上界 = 与 reveal 横向相交的座位内容（座位 + 名字条 + 手牌数 + 体力 + 判定块 + 外挂装备栏）下沿；
-     下界 = 托盘下沿之下的座位内容上沿（放托盘下方时用）。空间够就贴边放，不够整体缩放（--reveal-scale），
-     再不够优先选空间大的一侧并保留最小 .4 倍。结果只写两个 CSS 变量，CSS 不按视口写 top。 */
+  /* 1.1.2 修复1 A2/A3：收集当前真实可见的座位内容矩形。
+     口径 = 座位本体 + 名字条/手牌数/体力/判定块/外挂装备栏 + 身份珠 + 势力珠，
+     包含下半场侧座；A2 的 reveal 避让与 A3 的托盘边界共用这一份，避免两处口径漂移。 */
+  function seatContentRects() {
+    const out = [];
+    document.querySelectorAll('#seats .seat').forEach(function (root) {
+      [root].concat(Array.prototype.slice.call(root.querySelectorAll('.seat-name,.seat-hand,.seat-hp,.seat-judges,.seat-equip-list,.seat-role,.seat-kingdom'))).forEach(function (el) {
+        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+        if (!(r.width > 0 && r.height > 0) || c.display === 'none' || c.visibility === 'hidden' || Number(c.opacity) <= 0.01) return;
+        out.push(r);
+      });
+    });
+    return out;
+  }
+
+  /* 把 [top,bottom] 去掉若干障碍区间后剩下的可用竖带。 */
+  function freeBands(top, bottom, blocked) {
+    let segs = [[top, bottom]];
+    blocked.forEach(function (b) {
+      const next = [];
+      segs.forEach(function (a) {
+        const b0 = Math.max(a[0], b[0]), b1 = Math.min(a[1], b[1]);
+        if (b1 <= b0 + 0.5) { next.push(a); return; }
+        if (b[0] > a[0]) next.push([a[0], Math.min(b[0], a[1])]);
+        if (b[1] < a[1]) next.push([Math.max(b[1], a[0]), a[1]]);
+      });
+      segs = next;
+    });
+    return segs.filter(function (s) { return s[1] - s[0] > 1; });
+  }
+
+  /* 1.1.2 修复1 A2：宽度 ≥1100 且托盘上下都放不下 reveal 时，改放托盘左侧或右侧空白区。
+     做法：每一侧从 1.0 起按 2.5% 递减试缩放，并在该侧枚举所有可用竖槽——
+       左侧：右沿贴托盘左沿，或贴任一障碍左沿，或贴牌桌左沿；
+       右侧：左沿贴托盘右沿，或贴任一障碍右沿，或贴牌桌右沿。
+     竖槽的纵向可用带 = 顶栏下沿..玩家区上沿，减去与该列横向相交的所有座位内容（各留 GAP）；
+     取能容纳候选高度的最大缩放。两侧都记录后按「缩放大 → 可用带高 → 离托盘中心近」选一侧。
+     返回 null 表示两侧任何竖槽都放不下。 */
+  function placeRevealBeside(tr, hr, GAP, w, h, parts, humanTop) {
+    const topbar = document.querySelector('#screen-game .topbar');
+    const topLimit = Math.max(hr.top, topbar ? topbar.getBoundingClientRect().bottom : hr.top) + GAP;
+    const bottomLimit = Math.min(hr.bottom, humanTop) - GAP;
+    if (bottomLimit - topLimit <= 1) return null;
+    const trayMid = (tr.top + tr.bottom) / 2;
+    const found = [];
+    ['left', 'right'].forEach(function (side) {
+      for (let i = 0; i <= 27; i++) {
+        const s = 1 - i * 0.025;
+        if (s < 0.32) break;
+        const ws = w * s, hs = h * s;
+        const anchors = side === 'left' ? [tr.left - GAP] : [tr.right + GAP];
+        parts.forEach(function (r) {
+          if (side === 'left' && r.right < tr.left - 1) anchors.push(r.left - GAP);
+          else if (side === 'right' && r.left > tr.right + 1) anchors.push(r.right + GAP);
+        });
+        anchors.push(side === 'left' ? hr.left + GAP + ws : hr.right - GAP - ws);
+        const seen = {};
+        let hit = null;
+        anchors.forEach(function (anchor) {
+          const x0 = side === 'left' ? anchor - ws : anchor;
+          const x1 = x0 + ws;
+          if (x0 < hr.left + GAP - 0.5 || x1 > hr.right - GAP + 0.5) return;
+          if (side === 'left' && x1 > tr.left - GAP + 0.5) return;
+          if (side === 'right' && x0 < tr.right + GAP - 0.5) return;
+          const key = x0.toFixed(1);
+          if (seen[key]) return;
+          seen[key] = 1;
+          const blocked = [];
+          parts.forEach(function (r) {
+            if (r.right <= x0 + 0.5 || r.left >= x1 - 0.5) return;
+            blocked.push([r.top - GAP, r.bottom + GAP]);
+          });
+          let best = null;
+          freeBands(topLimit, bottomLimit, blocked).forEach(function (band) {
+            const bandH = band[1] - band[0];
+            if (bandH < hs) return;
+            const y = Math.max(band[0] + hs / 2, Math.min(trayMid, band[1] - hs / 2));
+            const dist = Math.abs(y - trayMid);
+            if (!best || dist < best.dist - 0.01) best = { y: y, dist: dist, bandH: bandH };
+          });
+          if (best && !hit) hit = { side: side, s: s, x: (x0 + x1) / 2, y: best.y, bandH: best.bandH, dist: best.dist };
+        });
+        if (hit) { found.push(hit); break; }
+      }
+    });
+    if (!found.length) return null;
+    found.sort(function (a, b) { return (b.s - a.s) || (b.bandH - a.bandH) || (a.dist - b.dist); });
+    return found[0];
+  }
+
+  /* 复核10 U3 + 1.1.2 修复1 A2：五谷托盘可见时的 reveal 位置（唯一算位置的地方）。
+     上界 = 与 reveal 横向相交的座位内容（座位 + 名字条 + 手牌数 + 体力 + 判定块 +
+     外挂装备栏 + 身份珠 + 势力珠）下沿；下界 = 托盘下沿之下的座位内容上沿；
+     宽度 ≥1100 时再把 #human-panel 上沿作为硬下界。
+     空间够就贴边放，不够整体缩放（--reveal-scale）；宽度 ≥1100 且上下都不足最小高度时，
+     改放托盘左/右空白区（--reveal-left/--reveal-top），两侧仍放不下再按可用带整体缩放。
+     宽度 <1100 完全保持旧逻辑与旧位置（不写 --reveal-left）。 */
   function placeRevealForWugu() {
     const box = els.revealBox, tray = els.wuguTray;
     if (!box) return;
     box.style.removeProperty('--reveal-top');
+    box.style.removeProperty('--reveal-left');
     box.style.removeProperty('--reveal-scale');
     if (!tray || !tray.classList.contains('is-on')) return;
     const tr = tray.getBoundingClientRect();
@@ -1827,48 +1921,113 @@
     const cur = parseFloat(getComputedStyle(box).getPropertyValue('--reveal-scale')) || 1;
     const h = br.height / cur, w = br.width / cur;
     const host = box.offsetParent || document.getElementById('screen-game');
-    const hr = host ? host.getBoundingClientRect() : { top: 0, left: 0, width: innerWidth, height: innerHeight };
+    const hr = host ? host.getBoundingClientRect() : { top: 0, left: 0, right: innerWidth, bottom: innerHeight, width: innerWidth, height: innerHeight };
     const GAP = 6;
+    const wide = hr.width >= 1100;
+    const human = document.getElementById('human-panel');
+    const humanTop = human ? human.getBoundingClientRect().top : hr.top + hr.height;
+    const parts = seatContentRects();
     const left = hr.left + (hr.width - w) / 2;
     let topBound = hr.top, bottomBound = hr.top + hr.height;
-    document.querySelectorAll('#seats .seat').forEach(function (root) {
-      const list = [root].concat(Array.prototype.slice.call(root.querySelectorAll('.seat-name,.seat-hand,.seat-hp,.seat-judges,.seat-equip-list')));
-      list.forEach(function (el) {
-        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
-        if (!(r.width > 0 && r.height > 0) || c.display === 'none' || c.visibility === 'hidden' || Number(c.opacity) <= 0.01) return;
-        if (r.right <= left || r.left >= left + w) return; // 横向不相交的座位压不到 reveal
-        if (r.bottom <= tr.top) { if (r.bottom > topBound) topBound = r.bottom; }
-        else if (r.top >= tr.bottom) { if (r.top < bottomBound) bottomBound = r.top; }
-        else if (r.bottom > topBound) topBound = r.bottom;
-      });
+    parts.forEach(function (r) {
+      if (r.right <= left || r.left >= left + w) return; // 横向不相交的座位压不到 reveal
+      if (r.bottom <= tr.top) { if (r.bottom > topBound) topBound = r.bottom; }
+      else if (r.top >= tr.bottom) { if (r.top < bottomBound) bottomBound = r.top; }
+      else if (r.bottom > topBound) topBound = r.bottom;
     });
+    if (wide && humanTop < bottomBound) bottomBound = humanTop;
     const above = tr.top - GAP - (topBound + GAP);
     const below = bottomBound - GAP - (tr.bottom + GAP);
     const minS = 0.55;
-    let top, s;
-    if (above >= h) { s = 1; top = topBound + GAP; }
-    else if (above >= h * minS) { s = +(above / h).toFixed(3); top = topBound + GAP; }
-    else if (below >= h * minS) { s = +Math.min(1, below / h).toFixed(3); top = tr.bottom + GAP; }
-    else if (above >= below) { s = +Math.max(0.4, above / h).toFixed(3); top = topBound + GAP; }
-    else { s = +Math.max(0.4, below / h).toFixed(3); top = tr.bottom + GAP; }
-    box.style.setProperty('--reveal-scale', String(s));
-    box.style.setProperty('--reveal-top', (top + (h * s) / 2 - hr.top).toFixed(1) + 'px');
+    if (above >= h) {
+      box.style.setProperty('--reveal-scale', '1');
+      box.style.setProperty('--reveal-top', (topBound + GAP + h / 2 - hr.top).toFixed(1) + 'px');
+      return;
+    }
+    if (above >= h * minS || below >= h * minS) {
+      let s, top;
+      if (above >= h * minS) { s = +(above / h).toFixed(3); top = topBound + GAP; }
+      else { s = +Math.min(1, below / h).toFixed(3); top = tr.bottom + GAP; }
+      box.style.setProperty('--reveal-scale', String(s));
+      box.style.setProperty('--reveal-top', (top + (h * s) / 2 - hr.top).toFixed(1) + 'px');
+      return;
+    }
+    if (!wide) {
+      // 宽度 <1100：保持 HEAD 的原逻辑与原位置（不引入侧放，不动 --reveal-left）。
+      let s, top;
+      if (above >= below) { s = +Math.max(0.4, above / h).toFixed(3); top = topBound + GAP; }
+      else { s = +Math.max(0.4, below / h).toFixed(3); top = tr.bottom + GAP; }
+      box.style.setProperty('--reveal-scale', String(s));
+      box.style.setProperty('--reveal-top', (top + (h * s) / 2 - hr.top).toFixed(1) + 'px');
+      return;
+    }
+    const beside = placeRevealBeside(tr, hr, GAP, w, h, parts, humanTop);
+    if (beside && beside.s >= 0.6) {
+      box.style.setProperty('--reveal-scale', String(beside.s));
+      box.style.setProperty('--reveal-left', (beside.x - hr.left).toFixed(1) + 'px');
+      box.style.setProperty('--reveal-top', (beside.y - hr.top).toFixed(1) + 'px');
+      return;
+    }
+    /* ② 左右竖槽都太窄（<.6，1280×800 这类「顶排低、玩家区高、侧座夹住」的矮桌面）时，
+       临时把托盘等比缩小（仍在顶排与玩家区之间、不压任何座位），把 reveal 以 .55 放到托盘正上方。
+       比贴在屏幕边缘的 70px 小牌更易读；reveal 收起后由 showNextReveal() 调 placeWuguTray() 恢复。 */
+    {
+      const curT = parseFloat(tray.style.getPropertyValue('--wugu-scale')) || 1;
+      const ht = tr.height / curT;
+      const sR = 0.55;
+      const wsr = w * sR;
+      const cx = tr.left + tr.width / 2;
+      let tb2 = hr.top;
+      parts.forEach(function (r) {
+        if (r.right <= cx - wsr / 2 || r.left >= cx + wsr / 2) return;
+        if (r.bottom <= tr.top && r.bottom > tb2) tb2 = r.bottom;
+      });
+      const trayRoom = humanTop - GAP - (tb2 + GAP + h * sR + GAP);
+      const sT = Math.min(curT, +(trayRoom / ht).toFixed(3));
+      if (sT >= 0.6) {
+        const revealTop = tb2 + GAP;
+        const trayTop = revealTop + h * sR + GAP;
+        tray.style.setProperty('--wugu-scale', String(sT));
+        tray.style.setProperty('--wugu-top', (trayTop + (ht * sT) / 2 - hr.top).toFixed(1) + 'px');
+        box.style.setProperty('--reveal-scale', String(sR));
+        box.style.setProperty('--reveal-left', (cx - hr.left).toFixed(1) + 'px');
+        box.style.setProperty('--reveal-top', (revealTop + (h * sR) / 2 - hr.top).toFixed(1) + 'px');
+        return;
+      }
+    }
+    if (beside) {
+      box.style.setProperty('--reveal-scale', String(beside.s));
+      box.style.setProperty('--reveal-left', (beside.x - hr.left).toFixed(1) + 'px');
+      box.style.setProperty('--reveal-top', (beside.y - hr.top).toFixed(1) + 'px');
+      return;
+    }
+    // 两侧都放不下：在上下两条可用带里取更大的一条，按可用带精确缩放（不加 .4 下限，避免压托盘）。
+    const band = Math.max(above, below);
+    if (band > 2) {
+      const s = +Math.max(0.2, Math.min(1, band / h)).toFixed(3);
+      const top = above >= below ? topBound + GAP : tr.bottom + GAP;
+      box.style.setProperty('--reveal-scale', String(s));
+      box.style.setProperty('--reveal-top', (top + (h * s) / 2 - hr.top).toFixed(1) + 'px');
+      return;
+    }
+    box.style.setProperty('--reveal-scale', '0.4');
+    box.style.setProperty('--reveal-top', (hr.top + hr.height / 2 - hr.top).toFixed(1) + 'px');
   }
 
-  /* 复核13 G2：五谷托盘（含选牌中 is-picking / 逐目标询问无懈态）的唯一位置来源。
+  /* 复核13 G2 + 1.1.2 修复1 A3：五谷托盘（含选牌中 is-picking / 逐目标询问无懈态）的唯一位置来源。
      CLAUDE.md「全屏浮层用同一套实测约束」：
-       上界 = 与托盘横向相交的顶排座位内容（座位矩形 + 外挂装备栏 .seat-equip-list +
-              身份珠 .seat-role + 势力珠 .seat-kingdom）的最大下沿；
-       下界 = 玩家区 #human-panel 上沿；
-     可用高度放不下时整体缩放（--wugu-scale，最低 .35 倍），位置只写 --wugu-top。
-     顶排判定：座位自身矩形中心在牌桌中线以上；下半场侧座（3v3 的 18%/82%）只按横向相交过滤，
-     不参与上界，否则会把托盘挤到玩家区（复核13 layout13 实测 1280×800）。CSS 不再按视口写死 top。 */
+       纵向：上界 = 与托盘列横向相交、且位于托盘带以上的座位内容最大下沿（含外挂装备栏、
+             身份珠、势力珠）；下界 = 玩家区 #human-panel 上沿；可用高度不足整体缩放；
+       横向：与托盘竖向带相交的座位内容（含下半场侧座）用来收窄左右边界——列宽不够整体缩放，
+             列仍放得下时在边界内平移；不再按「上半场/下半场」把侧座排除在外。
+     位置只写 --wugu-left/--wugu-top/--wugu-scale；CSS 不再按视口写死 top。 */
   const WUGU_GAP = 8;
   const WUGU_TOP_RATIO = 0.52; // 唯一基准位置（居中 y = 浮层宿主 #screen-game 高度 52%），不是各视口各写一条
   function placeWuguTray() {
     const tray = els.wuguTray;
     if (!tray) return;
     if (!tray.classList.contains('is-on')) {
+      tray.style.removeProperty('--wugu-left');
       tray.style.removeProperty('--wugu-top');
       tray.style.removeProperty('--wugu-scale');
       return;
@@ -1878,41 +2037,53 @@
     const cur = parseFloat(tray.style.getPropertyValue('--wugu-scale')) || 1;
     const w = tr.width / cur, h = tr.height / cur;
     const host = tray.offsetParent || q('screen-game');
-    const hr = host ? host.getBoundingClientRect() : { top: 0, left: 0, width: innerWidth, height: innerHeight };
+    const hr = host ? host.getBoundingClientRect() : { top: 0, left: 0, right: innerWidth, bottom: innerHeight, width: innerWidth, height: innerHeight };
     const human = document.getElementById('human-panel');
     const humanTop = human ? human.getBoundingClientRect().top : hr.top + hr.height;
-    const hostMid = hr.top + hr.height / 2;
-    // 托盘水平居中：只统计与这一列横向相交的座位内容，两翼侧座不参与上界。
-    const colL = hr.left + hr.width / 2 - w / 2 - WUGU_GAP;
-    const colR = hr.left + hr.width / 2 + w / 2 + WUGU_GAP;
-    let topBound = hr.top;
-    Array.prototype.forEach.call(document.querySelectorAll('#seats .seat'), function (root) {
-      const rr = root.getBoundingClientRect();
-      const own = getComputedStyle(root);
-      if (!(rr.width > 0 && rr.height > 0)) return;
-      if (own.display === 'none' || own.visibility === 'hidden' || Number(own.opacity) <= 0.01) return;
-      if ((rr.top + rr.bottom) / 2 >= hostMid) return; // 下半场座位不参与上界
-      [root].concat(Array.prototype.slice.call(root.querySelectorAll('.seat-equip-list,.seat-role,.seat-kingdom'))).forEach(function (el) {
-        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
-        if (!(r.width > 0 && r.height > 0) || c.display === 'none' || c.visibility === 'hidden' || Number(c.opacity) <= 0.01) return;
-        if (r.right <= colL || r.left >= colR) return;
-        if (r.bottom > topBound) topBound = r.bottom;
-      });
-    });
-    const topLimit = topBound + WUGU_GAP;
-    const bottomLimit = humanTop - WUGU_GAP;
-    const avail = bottomLimit - topLimit;
+    const parts = seatContentRects();
+    const cx0 = hr.left + hr.width / 2;
+    const bottomLimit = Math.min(hr.bottom, humanTop) - WUGU_GAP;
     let s = 1;
-    if (h > avail) s = Math.max(0.35, +(avail / h).toFixed(3));
-    const scaledH = h * s;
-    let center = hr.top + hr.height * WUGU_TOP_RATIO;
-    const minCenter = topLimit + scaledH / 2;
-    const maxCenter = bottomLimit - scaledH / 2;
-    if (center < minCenter) center = minCenter;
-    if (center > maxCenter) center = maxCenter;
-    if (maxCenter < minCenter) center = (minCenter + maxCenter) / 2;
-    tray.style.setProperty('--wugu-scale', String(s));
-    tray.style.setProperty('--wugu-top', (center - hr.top).toFixed(1) + 'px');
+    let centerX = cx0;
+    let centerY = hr.top + hr.height * WUGU_TOP_RATIO;
+    for (let iter = 0; iter < 3; iter++) {
+      const ws = w * s, hs = h * s;
+      let bandT = centerY - hs / 2, bandB = centerY + hs / 2;
+      // 横向：与托盘候选带「实质相交」的座位内容，按在托盘中心的左右侧收窄可用边界。
+      // 只擦到边（如顶排外挂装备栏下探几个像素）不算侧向障碍，否则会把 792 的列宽误判收窄。
+      let leftBound = hr.left, rightBound = hr.right;
+      parts.forEach(function (r) {
+        const ov = Math.min(r.bottom, bandB) - Math.max(r.top, bandT);
+        if (ov <= 0.5) return;
+        if (ov < Math.min(r.bottom - r.top, hs) * 0.25) return;
+        if ((r.left + r.right) / 2 < centerX) leftBound = Math.max(leftBound, r.right + WUGU_GAP);
+        else rightBound = Math.min(rightBound, r.left - WUGU_GAP);
+      });
+      const availW = Math.max(0, rightBound - leftBound);
+      if (availW > 1 && ws > availW) s = Math.max(0.35, availW / w);
+      const nws = w * s;
+      const low = leftBound + nws / 2, high = rightBound - nws / 2;
+      centerX = low <= high ? Math.max(low, Math.min(cx0, high)) : (leftBound + rightBound) / 2;
+      // 纵向：与最终列横向相交、且整段在托盘带以上的座位内容取最大下沿；跨进带内的按压住处理。
+      const colL = centerX - nws / 2, colR = centerX + nws / 2;
+      let topBound = hr.top;
+      parts.forEach(function (r) {
+        if (r.right <= colL + 0.5 || r.left >= colR - 0.5) return;
+        if (r.bottom <= bandT + 0.5) { if (r.bottom > topBound) topBound = r.bottom; }
+        else if (r.top < bandT + 0.5 && r.bottom > topBound) topBound = r.bottom;
+      });
+      const topLimit = topBound + WUGU_GAP;
+      const availH = bottomLimit - topLimit;
+      const nh = h * s;
+      if (availH > 1 && nh > availH) s = Math.max(0.35, availH / h);
+      const nh2 = h * s;
+      centerY = nh2 / 2 <= bottomLimit - topLimit
+        ? Math.max(topLimit + nh2 / 2, Math.min(hr.top + hr.height * WUGU_TOP_RATIO, bottomLimit - nh2 / 2))
+        : (topLimit + bottomLimit) / 2;
+    }
+    tray.style.setProperty('--wugu-scale', String(+s.toFixed(3)));
+    tray.style.setProperty('--wugu-left', (centerX - hr.left).toFixed(1) + 'px');
+    tray.style.setProperty('--wugu-top', (centerY - hr.top).toFixed(1) + 'px');
   }
 
   function showNextReveal() {
@@ -1923,6 +2094,8 @@
       if (els.played) els.played.classList.remove('is-cover');
       const sg0 = q('screen-game');
       if (sg0) sg0.classList.remove('is-revealing');
+      // 1.1.2 修复1 A2：reveal 可能临时缩过托盘（见 placeRevealForWugu 的 ② 分支），收层后恢复。
+      placeWuguTray();
       return;
     }
     revealShowing = true;
@@ -6187,6 +6360,10 @@
     }
     last.recentLen = recent.length;
     placeWuguTray();
+    // 1.1.2 修复1 A2：reveal 先于 placeWuguTray() 被摆放（renderLog → showNextReveal），
+    // 而托盘标题/内容（如「正在询问无懈可击」、选牌人名字）可能在同一次 render 里变宽变高；
+    // 托盘定位完再复算一次，保证 reveal 用的是最终托盘矩形。
+    if (els.revealBox && els.revealBox.classList.contains('is-on')) placeRevealForWugu();
   }
 
   /* ============================================================
