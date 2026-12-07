@@ -220,3 +220,9 @@
 - **K1 断粮官方版**：距离 1 照常；对手牌数不小于徐晃手牌数者无距离限制；旧「距离 2」放宽已删除。
 - **K2 天香 3.7.4 新版**：标准小乔 a=382；K9 新生无 4 张上限；K4 无懈文案 OL；K7 六坐骑 3.7.4 原文。
 - **浏览器证据脚本只许无头**：`qa_e2e.js`、`layout_check.js`、APK/截图脚本一律 headless（`--headless=new` / `headless:true`），禁止 headful、`HEADFUL` 开关或可见 Chrome 窗口；证据进程命令行必须能查到 headless 标志。
+
+## 1.1.2 修复1（2026-12-07）
+
+- **A1 截图空闲断言**：`shot()` 必须拦 `#flow-layer .flow-float`、`#flow-layer .flow-card`、`#autosave-toast`（可见即拦，不只看 `is-on`），等待超时记 FAIL。只有「被测对象本身就是该元素」的图才能在 `opts.allow` 里显式豁免（`flow-float` / `flow-card` / `autosave`），豁免必须逐图写并进报告；后台持续出牌导致等不到空闲时，先暂停引擎或等回合切换，不能靠豁免过关。对照组用 `QA_A1_CONTROL=float|card|autosave` 注入，普通图必须被拦下。
+- **A2 五谷 reveal 放法**：宽度 <1100 完全沿用原逻辑与原位置（只写 `--reveal-top/--reveal-scale`，不写 `--reveal-left`）。宽度 ≥1100 时，reveal（含 `.reveal-meta`）上界取与 reveal 横向相交的座位内容（含身份珠/势力珠、含下半场侧座）最大下沿，下界取 `#human-panel` 上沿；上方够高优先上、其次下，够 `0.55×h` 整体缩放到可用带。上下都不足 `0.55×h` 时侧放：在托盘左右枚举竖槽（贴托盘边/贴障碍边/贴牌桌边），按竖槽可用带求最大缩放，取「缩放大 → 带高 → 离托盘中心近」的一侧，写 `--reveal-left/--reveal-top`（中心坐标）。侧槽最佳缩放 <0.6（典型 1280×800）时，临时把托盘等比缩到 ≥0.6（实测 .756），reveal 以 .55 放托盘正上方，reveal 收起后由 `showNextReveal()` 调 `placeWuguTray()` 恢复托盘。任何情况下不得压 `#human-panel`、托盘或座位内容。托盘背景必须不透明（`#070a0c` + 顶部极淡金色高光），不允许背后展示牌透出。
+- **A3 五谷托盘边界**：横向用与托盘竖向带实质重叠（≥25%）的所有座位内容收窄左右边界（含下半场侧座的身份珠 `.seat-role`、势力珠 `.seat-kingdom`、外挂栏 `.seat-equip-list`），列宽不够整体缩放、放得下则在边界内平移（`--wugu-left`）；纵向只把托盘带以上的座位内容作为上界，侧座不参与上界，避免把托盘挤进玩家区。位置只由 `placeWuguTray()` 实测写 `--wugu-left/--wugu-top/--wugu-scale`，CSS 不再按视口写死 top。
