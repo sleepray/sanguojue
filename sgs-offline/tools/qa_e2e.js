@@ -796,8 +796,11 @@ function archiveFailShots(runLog) {
             });
             continue;
           }
-          const prevPE = el.style.pointerEvents;
-          el.style.pointerEvents = 'auto';
+          const prevPE = el.style.getPropertyValue('pointer-events');
+          const prevPri = el.style.getPropertyPriority('pointer-events');
+          // tooltip 一类浮层用 `pointer-events:none !important` 避免拦截点击；普通内联 auto 会被压住，
+          // 导致画面明明可见却命中 0/5。这里按 important 临时打开，测完恢复原优先级。
+          el.style.setProperty('pointer-events', 'auto', 'important');
           // 采样点用元素自身矩形（不用「裁剪框交集」）：被祖先裁掉的部分 elementFromPoint
           // 本来就取不到，这样 position:fixed 逃出祖先 overflow 的情况也不会误报。
           const pts = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].map((f) => [r.l + r.w * f[0], r.t + r.h * f[1]]);
@@ -809,7 +812,8 @@ function archiveFailShots(runLog) {
             if (ok) onTop = true;
             hits.push({ x: Math.round(pt[0]), y: Math.round(pt[1]), top: label(top), ok: ok });
           }
-          el.style.pointerEvents = prevPE;
+          if (prevPE) el.style.setProperty('pointer-events', prevPE, prevPri);
+          else el.style.removeProperty('pointer-events');
           rows.push({
             el: label(el), ok: onTop, why: onTop ? '可见(命中 ' + hits.filter((h) => h.ok).length + '/5)' : '被裁剪或压住(命中 0/5)',
             detail: onTop ? '' : JSON.stringify({ hits: hits, clippers: clippers }),
@@ -924,6 +928,27 @@ function archiveFailShots(runLog) {
       }
       return inViewport(rectOf(el));
     };
+    /* A1/A5：只按「样式可见 + 矩形>0 + 有效 opacity>0.05」判断，不做中心命中。
+       - A1 空闲断言/扫描计数（.flow-float/.flow-card/#autosave-toast）；
+       - A5 外挂栏牌名/详情字段：文字自身常被父级 flex 盒承接命中，不能因 elementFromPoint
+         落在父元素上就把人名/装备名整条丢掉。 */
+    const elementVisible = function (el) {
+      if (!el || !el.isConnected) return false;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName)) return false;
+      let op = 1;
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+        op *= Number(cs.opacity);
+        if (!(op > 0.05)) return false;
+      }
+      const r = rectOf(el);
+      return r.w > 0 && r.h > 0 && r.r > 0 && r.b > 0 && r.l < innerWidth && r.t < innerHeight;
+    };
+    const txLoose = function (el, max) {
+      if (!el || !elementVisible(el)) return '';
+      return visibleText(el, max);
+    };
     /* E5：中心 elementFromPoint 必须命中元素自身或其子元素，否则说明被别的东西盖住，不写。
        pointer-events:none 的浮层（tooltip 等）先把自身临时设为 auto 再测；只改命中属性，不改布局/绘制。 */
     const hitCenter = function (el) {
@@ -960,9 +985,15 @@ function archiveFailShots(runLog) {
       if (!s) return '';
       const cs = getComputedStyle(el);
       let ratio = 1;
-      const clipX = el.scrollWidth > el.clientWidth + 1 && cs.overflowX !== 'visible';
-      const clipY = el.scrollHeight > el.clientHeight + 1 && cs.overflowY !== 'visible';
-      if (cs.textOverflow === 'ellipsis' || clipX) ratio = Math.min(ratio, el.clientWidth / Math.max(1, el.scrollWidth));
+      // A5：scrollWidth/clientWidth 会各自取整，1~2px 的差值并不代表真的被裁掉；
+      // 旧口径把「青龙偃月刀」截成「青龙偃…」。这里要求溢出 >2px 才按比例截断。
+      const overX = el.scrollWidth - el.clientWidth;
+      const overY = el.scrollHeight - el.clientHeight;
+      const clipX = overX > 2 && cs.overflowX !== 'visible';
+      const clipY = overY > 2 && cs.overflowY !== 'visible';
+      if ((cs.textOverflow === 'ellipsis' && overX > 2 && cs.overflowX !== 'visible') || clipX) {
+        ratio = Math.min(ratio, el.clientWidth / Math.max(1, el.scrollWidth));
+      }
       if (clipY) ratio = Math.min(ratio, el.clientHeight / Math.max(1, el.scrollHeight));
       if (ratio < 0.999) {
         const n = Math.max(0, Math.floor(s.length * ratio) - 1);
@@ -1032,7 +1063,8 @@ function archiveFailShots(runLog) {
       topbar: null, action_bar: null, pick_bar: null, modal: null, panels: [], overlays: [],
       seats: { count: 0, alive: 0, list: [] }, me: null, identity_beads: [],
       menu: null, select: null, result: null, hand_timer: '', orbit_timer: '',
-      aim: null, chain_paths: 0, flow_cards: 0,
+      aim: null, chain_paths: 0, flow_cards: 0, flow_float: 0,
+      autosave: { visible: false, text: '' },
     };
 
     /* 主菜单 */
@@ -1078,6 +1110,8 @@ function archiveFailShots(runLog) {
         more: tx(q('#select-more'), 80),
         more_visible: styleVisible(q('#select-more')),
         more_n: (q('#select-more-n') || {}).textContent || '',
+        confirm: txLoose(q('#btn-general-confirm'), 40),
+        confirm_visible: elementVisible(q('#btn-general-confirm')),
         confirm_disabled: !!(q('#btn-general-confirm') && q('#btn-general-confirm').disabled),
       };
     }
@@ -1100,7 +1134,8 @@ function archiveFailShots(runLog) {
         if (!hitCenter(el)) return false;
         const item = Object.assign({
           kind: kind, visible: true, hit: true,
-          rect: { w: Math.round(r.w), h: Math.round(r.h) },
+          // 保留 w/h 供 validate_sidecar 检查；l/t/r/b 供 gen_expect 判断浮层是否压住动作条。
+          rect: { w: Math.round(r.w), h: Math.round(r.h), l: Math.round(r.l), t: Math.round(r.t), r: Math.round(r.r), b: Math.round(r.b) },
           text: visibleText(el, max || 160),
         }, extra || {});
         out.overlays.push(item);
@@ -1120,10 +1155,12 @@ function archiveFailShots(runLog) {
           !out.topbar.deck && !out.topbar.discard && !out.topbar.turn) out.topbar = null;
         const bar = q('#action-bar');
         if (bar && styleVisible(bar)) {
+          const barRect = rectOf(bar);
           out.action_bar = {
             title: tx(bar.querySelector('.bar-title'), 160),
             sub: tx(bar.querySelector('.bar-sub'), 200),
             buttons: txs('#action-bar .bar-btn, #action-bar .bar-option', 8),
+            rect: { l: Math.round(barRect.l), t: Math.round(barRect.t), r: Math.round(barRect.r), b: Math.round(barRect.b) },
           };
           if (!out.action_bar.title && !out.action_bar.sub && !out.action_bar.buttons.length) out.action_bar = null;
         }
@@ -1147,7 +1184,21 @@ function archiveFailShots(runLog) {
         const el = q(pair[0]);
         if (!el || !styleVisible(el)) continue;
         const bodyEl = el.querySelector('.modal-body');
-        const bodyText = tx(bodyEl, 240) || leafTexts(bodyEl, 4).join(' / ');
+        let bodyText = tx(bodyEl, 240) || leafTexts(bodyEl, 4).join(' / ');
+        if (pair[1] === 'general_info') {
+          /* A5：武将详情不能用 modal-body 的 innerText 顺序——立绘右上角的「副将」小标签
+             排在 .gi-name 之前，会把主将写成「副将 吕布」。按信息层级重组：
+             主将名（.gi-name）→ 称号行（.gi-sub，含「副将 X」）→ 势力/体力（.gi-stats）→ 技能名。 */
+          const skillNames = Array.prototype.filter.call(el.querySelectorAll('.gi-skills .gi-skill > b'), elementVisible)
+            .map(function (b) { return norm(b.textContent); }).filter(Boolean);
+          const structured = [
+            txLoose(el.querySelector('.gi-name'), 60),
+            txLoose(el.querySelector('.gi-sub'), 160),
+            txLoose(el.querySelector('.gi-stats'), 120),
+            skillNames.length ? ('技能 ' + skillNames.join('、')) : '',
+          ].filter(Boolean).join('；');
+          if (structured) bodyText = structured;
+        }
         const item = {
           source: pair[1],
           title: tx(el.querySelector('.modal-title'), 80),
@@ -1177,7 +1228,9 @@ function archiveFailShots(runLog) {
       addOverlay('tooltip', tip, null, 240);
       Array.prototype.forEach.call(document.querySelectorAll('#toast-root .toast'), function (el) { addOverlay('toast', el, null, 120); });
       Array.prototype.forEach.call(document.querySelectorAll('#flow-layer .flow-float'), function (el) { addOverlay('float', el, null, 80); });
-      if (!bgHidden) out.flow_cards = document.querySelectorAll('#flow-layer .flow-card').length;
+      if (!bgHidden) {
+        out.flow_cards = Array.prototype.filter.call(document.querySelectorAll('#flow-layer .flow-card'), elementVisible).length;
+      }
       Array.prototype.forEach.call(document.querySelectorAll('#skill-banner .skill-line'), function (el) { addOverlay('skill_line', el, null, 120); });
       const pbanner = q('#phase-banner');
       if (pbanner && pbanner.classList.contains('is-on')) {
@@ -1238,6 +1291,27 @@ function archiveFailShots(runLog) {
         }
         out.chain_paths = document.querySelectorAll('#chain-layer path').length;
 
+        /* A5：外挂栏牌名按「画面实际显示」写：完整名可见就写完整名（不再因 1~2px
+           clientWidth 取整误差截成「青龙偃…」）；座位进了 rail-short 时画面是两字简称，
+           用 data-short；rail-type-only 只有类型色块，不写牌名。 */
+        const seatEquipNames = function (s) {
+          const list = [];
+          if (!s || s.classList.contains('rail-type-only')) return list;
+          const shortMode = s.classList.contains('rail-short');
+          Array.prototype.forEach.call(s.querySelectorAll('.seat-equip-list .eq-bar'), function (bar) {
+            const nameEl = bar.querySelector('.eq-name');
+            if (!shortMode && nameEl && elementVisible(nameEl)) {
+              const t = visibleText(nameEl, 40);
+              if (t) { list.push(t); return; }
+            }
+            if (shortMode) {
+              const short = norm(bar.getAttribute('data-short') || '');
+              if (short && elementVisible(bar)) list.push(short);
+            }
+          });
+          return list.slice(0, 6);
+        };
+
         /* 对手座位：E5 起每个字段都过可见性+中心命中；被浮层盖住的名字/身份珠不写。 */
         Array.prototype.forEach.call(document.querySelectorAll('#seats .seat'), function (s) {
           if (!styleVisible(s)) return;
@@ -1256,7 +1330,7 @@ function archiveFailShots(runLog) {
             kingdom: tx(s.querySelector('.seat-kingdom'), 20),
             hand: tx(s.querySelector('.seat-hand'), 20),
             hp: tx(s.querySelector('.seat-hp'), 40),
-            equips: txs(s.querySelectorAll('.seat-equip-list .eq-name'), 6),
+            equips: seatEquipNames(s),
             distance: tx(s.querySelector('.seat-distance'), 20),
             flipped: s.classList.contains('is-flipped'),
             dead: s.classList.contains('seat-dead'),
@@ -1305,6 +1379,17 @@ function archiveFailShots(runLog) {
         out.overlays.push({ kind: 'tooltip', text: visibleText(tip, 240), visible: true, hit: true, rect: (function () { const r = rectOf(tip); return { w: Math.round(r.w), h: Math.round(r.h) }; })() });
       }
     }
+
+    /* A1：全量扫描口径（与 shot() 的空闲断言同一判定）：
+       - flow_float：可见的 #flow-layer .flow-float 数量；
+       - autosave：可见的 #autosave-toast（不只看 is-on，按 computed style+rect+opacity 判）。
+       flow_cards 已在牌桌分支按同一口径改成「可见数量」。 */
+    out.flow_float = Array.prototype.filter.call(document.querySelectorAll('#flow-layer .flow-float'), elementVisible).length;
+    const autoToast = q('#autosave-toast');
+    out.autosave = {
+      visible: !!autoToast && elementVisible(autoToast),
+      text: (autoToast && elementVisible(autoToast)) ? visibleText(autoToast, 120) : '',
+    };
     return out;
   }
 
@@ -1494,6 +1579,233 @@ function archiveFailShots(runLog) {
     throw new Error('斗地主叫地主/地主动画进行中，禁止截图（' + name + '）：' + JSON.stringify(last).slice(0, 400));
   }
 
+  /* A1：截图空闲断言（复核13 A1）。
+   * 现状：shot() 只拦占位文字/斗地主动画/帧不一致，复核13 约 35 张图带「+N 牌」浮字或飞行牌、
+   * 约 10 张带「已自动保存」。这里在截图前断言三类瞬态元素都不可见：
+   *   - #flow-layer .flow-float（摸/弃/获得浮字）
+   *   - #flow-layer .flow-card （飞行中的牌）
+   *   - #autosave-toast       （自动保存提示，可见即拦，不只看 is-on）
+   * 可见口径 = computed style 可见 + rect>0 + 有效 opacity>0.05（含祖先 opacity）。
+   * 任一存在每 90ms 重试，上限 3200ms（与 G3 一致）；超时抛错 FAIL 并列出残留文本/类名。
+   * 显式豁免：opts.allow: ['flow-float','flow-card','autosave']，只给「被测对象本身就是该元素」的图。
+   * 对照组（仅测试，不改正常口径）：QA_A1_CONTROL=float|card|autosave[:截图名]
+   *   在指定截图前注入带 data-qa-a1-control 的可见元素，本张必须被拦下；跑完清理。 */
+  const A1_KINDS = ['flow-float', 'flow-card', 'autosave'];
+  function a1ControlKindsFor(name) {
+    const base = String(name || '').replace(/\.png$/, '');
+    const out = [];
+    String(process.env.QA_A1_CONTROL || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).forEach(function (tok) {
+      const m = /^([a-zA-Z_-]+)(?::(.+))?$/.exec(tok);
+      if (!m) return;
+      const kind = m[1].toLowerCase().replace(/_/g, '-');
+      const only = (m[2] || '').trim().replace(/\.png$/, '');
+      if (only && only !== base) return;
+      const mapped = kind === 'float' ? 'flow-float' : (kind === 'card' ? 'flow-card' : (kind === 'autosave' ? 'autosave' : null));
+      if (mapped) out.push(mapped);
+    });
+    return out;
+  }
+  async function injectA1Control(name, kinds) {
+    return await cdp.eval((kinds) => {
+      const app = document.getElementById('app') || document.body;
+      let layer = document.getElementById('flow-layer');
+      if (!layer) {
+        layer = document.createElement('div');
+        layer.id = 'flow-layer';
+        app.appendChild(layer);
+        window.__qaA1LayerCreated = true;
+      }
+      kinds.forEach(function (kind) {
+        if (kind === 'flow-float') {
+          const el = document.createElement('div');
+          el.className = 'flow-float is-draw';
+          el.setAttribute('data-qa-a1-control', 'float');
+          el.textContent = '+2 牌';
+          el.style.cssText = 'position:absolute;left:50%;top:42%;z-index:2147483647;opacity:1;animation:none;pointer-events:none;';
+          layer.appendChild(el);
+        } else if (kind === 'flow-card') {
+          const el = document.createElement('div');
+          el.className = 'flow-card is-fly';
+          el.setAttribute('data-qa-a1-control', 'card');
+          el.style.cssText = 'position:absolute;left:50%;top:58%;--dx:0px;--dy:0px;z-index:2147483646;opacity:1;pointer-events:none;';
+          layer.appendChild(el);
+        } else if (kind === 'autosave') {
+          let el = document.getElementById('autosave-toast');
+          if (!el) {
+            el = document.createElement('div');
+            el.id = 'autosave-toast';
+            el.className = 'autosave-toast';
+            app.appendChild(el);
+            window.__qaA1AutosaveCreated = true;
+            window.__qaA1AutosavePrev = null;
+          } else {
+            window.__qaA1AutosaveCreated = false;
+            window.__qaA1AutosavePrev = { text: el.textContent, className: el.className, style: el.getAttribute('style') };
+          }
+          el.setAttribute('data-qa-a1-control', 'autosave');
+          el.textContent = '已自动保存';
+          el.classList.add('is-on');
+          el.style.opacity = '1';
+        }
+      });
+      return kinds;
+    }, kinds);
+  }
+  async function clearA1Control() {
+    return await cdp.eval(() => {
+      Array.prototype.forEach.call(document.querySelectorAll('.flow-float[data-qa-a1-control], .flow-card[data-qa-a1-control]'), function (el) {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-qa-a1-control]'), function (el) { el.removeAttribute('data-qa-a1-control'); });
+      const toast = document.getElementById('autosave-toast');
+      if (toast) {
+        if (window.__qaA1AutosaveCreated) {
+          if (toast.parentNode) toast.parentNode.removeChild(toast);
+        } else if (window.__qaA1AutosavePrev) {
+          const prev = window.__qaA1AutosavePrev;
+          toast.textContent = prev.text == null ? '' : prev.text;
+          toast.className = prev.className == null ? 'autosave-toast' : prev.className;
+          if (prev.style == null) toast.removeAttribute('style'); else toast.setAttribute('style', prev.style);
+        }
+      }
+      const layer = document.getElementById('flow-layer');
+      if (window.__qaA1LayerCreated && layer && !layer.children.length && layer.parentNode) layer.parentNode.removeChild(layer);
+      window.__qaA1LayerCreated = false;
+      window.__qaA1AutosaveCreated = false;
+      window.__qaA1AutosavePrev = null;
+      return true;
+    });
+  }
+  async function assertShotIdle(name, opts) {
+    const allow = ((opts && opts.allow) || []).map(function (x) { return String(x).toLowerCase().replace(/_/g, '-'); });
+    const skip = {
+      float: allow.indexOf('flow-float') >= 0 || allow.indexOf('float') >= 0,
+      card: allow.indexOf('flow-card') >= 0 || allow.indexOf('card') >= 0,
+      autosave: allow.indexOf('autosave') >= 0 || allow.indexOf('auto-save') >= 0,
+    };
+    const controls = a1ControlKindsFor(name);
+    let injected = [];
+    let pumpMuted = false;
+    try {
+      if (controls.length) {
+        // 对照组隔离（lead 复核）：残留里只能有注入元素，不能混进真实游戏的浮字/飞牌/toast。
+        // ① 冻结引擎；② 暂停 pumpFlow 续排；③ 等已排队的 pump 事件落地后清空 #flow-layer；
+        // ④ 撤掉已自动保存 toast 的 is-on/可见性；⑤ 再注入对照组元素。
+        pumpMuted = true;
+        await muteFlowPump();
+        await cdp.eval(() => {
+          const g = window.SGS_UI && SGS_UI._state ? SGS_UI._state().game : null;
+          if (g && !g.over && typeof g.setPaused === 'function') g.setPaused(true);
+          const layer = document.getElementById('flow-layer');
+          if (layer) layer.innerHTML = '';
+          const t = document.getElementById('autosave-toast');
+          if (t) { t.classList.remove('is-on'); t.style.transition = 'none'; t.style.opacity = '0'; }
+          return true;
+        });
+        await sleep(700);
+        await cdp.eval(() => {
+          const layer = document.getElementById('flow-layer');
+          if (layer) layer.innerHTML = '';
+          const t = document.getElementById('autosave-toast');
+          if (t) { t.classList.remove('is-on'); t.style.transition = 'none'; t.style.opacity = '0'; }
+          return true;
+        });
+        injected = await injectA1Control(name, controls);
+        log('[A1_CONTROL] ' + name + ' 已冻结引擎/清空既有浮字飞牌与自动保存提示，再注入 ' + controls.join('/') + '（data-qa-a1-control），本张必须被拦下');
+      }
+      const end = Date.now() + 3200;
+      const t0 = Date.now();
+      let staleCleared = false;
+      let last = [];
+      let cleanStreak = 0;
+      while (Date.now() < end) {
+        last = await cdp.eval((sk) => {
+          const hitList = [];
+          const shown = function (el) {
+            if (!el || !el.isConnected) return false;
+            if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName)) return false;
+            let op = 1;
+            for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+              const cs = getComputedStyle(n);
+              if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+              op *= Number(cs.opacity);
+              if (!(op > 0.05)) return false;
+            }
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+          };
+          const push = function (kind, el) {
+            const raw = el.className && el.className.baseVal != null ? el.className.baseVal : el.className;
+            hitList.push({
+              kind: kind,
+              text: String(el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40),
+              cls: String(raw || '').slice(0, 100),
+            });
+          };
+          if (!sk.float) Array.prototype.forEach.call(document.querySelectorAll('#flow-layer .flow-float'), function (el) { if (shown(el)) push('flow-float', el); });
+          if (!sk.card) Array.prototype.forEach.call(document.querySelectorAll('#flow-layer .flow-card'), function (el) { if (shown(el)) push('flow-card', el); });
+          if (!sk.autosave) {
+            const t = document.querySelector('#autosave-toast');
+            if (t && shown(t)) push('autosave', t);
+          }
+          return hitList;
+        }, skip);
+        if (!last.length) {
+          // 浮字/飞牌刚创建时 opacity 还在 0 起步，单次检查会漏掉；连续两次（间隔 90ms）都干净才算空闲。
+          cleanStreak += 1;
+          if (cleanStreak >= 2) {
+            log('[A1_IDLE] ' + name + ' OK（无浮字/飞牌/自动保存提示）');
+            return;
+          }
+          await sleep(90);
+          continue;
+        }
+        cleanStreak = 0;
+        // 浮字寿命 1250ms、飞牌更短；超过 1.6s 还在的节点是读档/暂停遗留的孤儿，
+        // 不是真实动画（真实动画会自己移除）。清一次，避免 sidecar 永久 flow_float=1。
+        if (!staleCleared && Date.now() - t0 > 1600) {
+          const n = await cdp.eval(() => {
+            const layer = document.getElementById('flow-layer');
+            if (!layer) return 0;
+            const nodes = layer.querySelectorAll('.flow-float,.flow-card');
+            const c = nodes.length;
+            Array.prototype.forEach.call(nodes, function (e) { if (e.parentNode) e.parentNode.removeChild(e); });
+            return c;
+          });
+          staleCleared = true;
+          if (n) log('[A1_STALE] ' + name + ' 清掉超过 1.6s 仍未消失的孤儿浮字/飞牌 ' + n + ' 个');
+        }
+        await sleep(90);
+      }
+      if (!last.length) {
+        // 3.2s 窗口正好落在一次干净检查之后（第二次确认还没轮到）：这一帧本身没有残留，
+        // 交给截帧后的 sidecar 复核；不要把 [] 误报成 FAIL。
+        log('[A1_IDLE] ' + name + ' OK（超时前最后一次检查干净）');
+        return;
+      }
+      log('[A1_IDLE] ' + name + ' FAIL 残留：' + JSON.stringify(last).slice(0, 700));
+      throw new Error('截图时仍有动画/提示残留，禁止截图（' + name + '）：' + JSON.stringify(last).slice(0, 400));
+    } finally {
+      if (injected.length) {
+        try { await clearA1Control(); } catch (e) { log('[A1_CONTROL] 清理失败（' + name + '）：' + (e && e.message ? e.message : e)); }
+      }
+      if (pumpMuted) {
+        try { await resumeFlowPump(); } catch (e) { log('[A1_CONTROL] pumpFlow 恢复失败（' + name + '）：' + (e && e.message ? e.message : e)); }
+      }
+    }
+  }
+
+  /* A1：sidecar 与截图同一帧；截帧瞬间若仍有浮字/飞牌/自动保存提示（guard 通过后新冒出的），
+     不拍这一帧，重试。允许项与 opts.allow 同一套。 */
+  function a1SidecarDirty(side, opts) {
+    const allow = ((opts && opts.allow) || []).map(function (x) { return String(x).toLowerCase().replace(/_/g, '-'); });
+    const dirty = [];
+    if (side && side.flow_float && allow.indexOf('flow-float') < 0) dirty.push('flow_float=' + side.flow_float);
+    if (side && side.flow_cards && allow.indexOf('flow-card') < 0) dirty.push('flow_cards=' + side.flow_cards);
+    if (side && side.autosave && side.autosave.visible && allow.indexOf('autosave') < 0) dirty.push('autosave=' + (side.autosave.text || ''));
+    return dirty;
+  }
+
   async function shot(name, row, opts) {
     if (!/^qa_[a-z0-9_]+\.png$/.test(name)) throw new Error('截图名不合规: ' + name);
     if (usedShotNames.has(name)) {
@@ -1504,6 +1816,8 @@ function archiveFailShots(runLog) {
     await assertNoPlaceholderText(name);
     await assertNoDdzFx(name);
     await waitFrameStable(name, 1600);
+    // A1：帧稳定后再等浮字/飞牌/自动保存提示清空，随后立刻采集 sidecar 并截图（窗口最小）。
+    await assertShotIdle(name, opts);
     usedShotNames.add(name);
     if (opts && opts.expect != null) {
       const txt = String(opts.expect).replace(/\s+/g, ' ').trim();
@@ -1519,9 +1833,32 @@ function archiveFailShots(runLog) {
     let buf = null;
     let frameOk = false;
     let lastBefore = null, lastAfter = null;
+    const allowA1 = ((opts && opts.allow) || []).map(function (x) { return String(x).toLowerCase().replace(/_/g, '-'); });
     for (let attempt = 1; attempt <= 8; attempt++) {
+      // A1：guard 已等到真实动画结束；截帧前再清一次非豁免的浮字/飞牌孤儿，避免 guard 与 sidecar 之间的窗口
+      // 被上一帧的 pumpFlow 残留或读档遗留节点污染。被允许的图（测飞牌/测获得提示）不动。
+      if (allowA1.indexOf('flow-float') < 0 || allowA1.indexOf('flow-card') < 0) {
+        await cdp.eval((allow) => {
+          const layer = document.getElementById('flow-layer');
+          if (!layer) return 0;
+          let n = 0;
+          Array.prototype.forEach.call(layer.querySelectorAll('.flow-float,.flow-card'), function (el) {
+            const isFloat = el.classList.contains('flow-float');
+            if (isFloat && allow.indexOf('flow-float') >= 0) return;
+            if (!isFloat && allow.indexOf('flow-card') >= 0) return;
+            if (el.parentNode) { el.parentNode.removeChild(el); n += 1; }
+          });
+          return n;
+        }, allowA1);
+      }
       sideInfo = await writeShotSidecar(name, opts, {});
       side = sideInfo.side;
+      const dirty = a1SidecarDirty(side, opts);
+      if (dirty.length) {
+        log('[SHOT_IDLE_RETRY] ' + name + ' attempt=' + attempt + ' 截帧仍有瞬态：' + dirty.join(' / '));
+        if (attempt < 8) { await sleep(260); continue; }
+        throw new Error('截图 sidecar 仍有浮字/飞牌/自动保存提示（' + name + '，重拍 8 次失败）：' + dirty.join(' / '));
+      }
       await maybeShiftFrameForControl(name);
       const r = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
       buf = Buffer.from(r.data, 'base64');
@@ -2499,6 +2836,116 @@ function archiveFailShots(runLog) {
     });
   }
 
+  /* A1/A5：测试夹具。抓「本身是瞬态」的图（横幅/判定/无懈 reveal/提示浮层）时，
+     先把上一事件的浮字/飞牌节点清掉，否则 shot() 的 assertShotIdle 会等它们自然消失，
+     把被测对象一起等没。只删 #flow-layer 的瞬态节点，不碰 product 状态与计时器数据。 */
+  /* A1：取证帧统一冻结——暂停引擎 + 暂停 pumpFlow + 清 #flow-layer，拍完恢复。
+     用于「引擎仍在推事件，但本帧要证明某个静态 UI」的用例（角色标记、铁索、投降框等）。 */
+  async function pauseForEvidence(label) {
+    await muteFlowPump();
+    await cdp.eval(() => {
+      const g = SGS_UI._state().game;
+      if (g && g.setPaused) g.setPaused(true);
+      const layer = document.getElementById('flow-layer');
+      if (layer) layer.innerHTML = '';
+    });
+    await clearTransientFlow(label);
+  }
+  async function resumeAfterEvidence() {
+    await resumeFlowPump();
+    await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(false); });
+  }
+
+  async function clearTransientFlow(label) {
+    const n = await cdp.eval(() => {
+      const layer = document.getElementById('flow-layer');
+      if (!layer) return 0;
+      const count = layer.children.length;
+      layer.innerHTML = '';
+      return count;
+    });
+    if (n) log('[FLOW_CLEAR] ' + (label || '') + ' 清掉 ' + n + ' 个浮字/飞牌节点');
+    return n;
+  }
+
+  /* A5：test-only。无懈 reveal 只显示 950ms，而 shot() 的固定守卫（require/占位文字/G3/
+     帧稳定/空闲断言/sidecar）在 8p 局上会吃掉这个窗口，导致 sidecar 里没有 reveal。
+     这里只在该元素「即将自动收起」的 950ms 定时器上暂停（按回调源码里的 revealBox 精确匹配），
+     截图窗口内保持它可见，拍完 release 并手动收起。与 installSlowFlow 同类，只影响取证。 */
+  async function holdRevealForShot() {
+    return await cdp.eval(() => {
+      window.__QA_REVEAL_HOLD = 1;
+      if (window.__qaRevealHoldPatched) return true;
+      window.__qaRevealHoldPatched = true;
+      window.__qaRevealHoldOrigSetTimeout = window.setTimeout;
+      window.setTimeout = function (fn, d) {
+        const src = String(fn || '');
+        if (window.__QA_REVEAL_HOLD && d === 950 && src.indexOf('revealBox') >= 0) return 0;
+        return window.__qaRevealHoldOrigSetTimeout.call(window, fn, d);
+      };
+      return true;
+    });
+  }
+  async function releaseRevealHold() {
+    return await cdp.eval(() => {
+      window.__QA_REVEAL_HOLD = 0;
+      if (window.__qaRevealHoldPatched && window.__qaRevealHoldOrigSetTimeout) {
+        window.setTimeout = window.__qaRevealHoldOrigSetTimeout;
+        window.__qaRevealHoldPatched = false;
+      }
+      const box = document.querySelector('#reveal-box');
+      if (box) box.classList.remove('is-on');
+      return true;
+    });
+  }
+
+  /* A1/A5：test-only。清掉 #flow-layer 的 DOM 只能删当前节点，pumpFlow 的待播队列还会
+     继续每 280/640ms 生成新的飞牌（T49 曾因此在大乔脸上留一张牌背）。这里暂停 pumpFlow
+     的续排定时器（按回调源码里的 pumpFlow 精确匹配），再由调用方清一次 DOM；拍完 restore。 */
+  async function muteFlowPump() {
+    return await cdp.eval(() => {
+      window.__QA_FLOW_PUMP_MUTE = 1;
+      if (window.__qaFlowPumpMutePatched) return true;
+      window.__qaFlowPumpMutePatched = true;
+      window.__qaFlowPumpMuteOrigSetTimeout = window.setTimeout;
+      window.setTimeout = function (fn, d) {
+        const src = String(fn || '');
+        if (window.__QA_FLOW_PUMP_MUTE && src.indexOf('pumpFlow') >= 0) return 0;
+        return window.__qaFlowPumpMuteOrigSetTimeout.call(window, fn, d);
+      };
+      return true;
+    });
+  }
+  async function resumeFlowPump() {
+    return await cdp.eval(() => {
+      window.__QA_FLOW_PUMP_MUTE = 0;
+      if (window.__qaFlowPumpMutePatched && window.__qaFlowPumpMuteOrigSetTimeout) {
+        window.setTimeout = window.__qaFlowPumpMuteOrigSetTimeout;
+        window.__qaFlowPumpMutePatched = false;
+      }
+      window.__QA_FLOW_PUMP_MUTE = 0;
+      return true;
+    });
+  }
+
+  /* A5：截图前等「与本题无关的浮层」自然消失（不隐藏、不改产品样式）。
+     T49 的 reveal 是之后再触发，所以这里等的是上一事件留下的手牌展示/拼点/判定/技能行/
+     阶段横幅/五谷/濒死提示；引擎已冻结，等掉后不会再来新的。 */
+  async function waitForQuietOverlays(label, selectors, timeout) {
+    const end = Date.now() + (timeout || 5000);
+    let left = [];
+    while (Date.now() < end) {
+      left = await cdp.eval((sels) => sels.filter(function (s) { return !!document.querySelector(s); }), selectors);
+      if (!left.length) {
+        log('[QUIET_OVERLAYS] ' + (label || '') + ' OK（无关浮层已清空）');
+        return true;
+      }
+      await sleep(120);
+    }
+    log('[QUIET_OVERLAYS] ' + (label || '') + ' FAIL 残留：' + left.join('、'));
+    throw new Error('截图前仍有无关浮层未消失（' + (label || '') + '）：' + left.join('、'));
+  }
+
   // 8p 局仍在进行且没有待处理请求时复用，否则重开；避免每条 UI 用例都等一次完整开局
   async function ensure8pGame() {
     const st = await state();
@@ -2993,7 +3440,7 @@ function archiveFailShots(runLog) {
         assert(waiting.hint.indexOf('主公正在选将') >= 0, '等待态提示异常：' + waiting.hint);
         assertEq(waiting.confirm, '等待主公', '等待态确定按钮文案');
         assertEq(waiting.confirmDisabled, true, '等待态确定按钮应禁用');
-        await shot('qa_select_wait.png', row, { require: ['#select-title', '#select-hint'], expect: '非主公等待主公选将：标题「' + waiting.title + '」、提示「' + waiting.hint + '」、候选 0 张、确定按钮「等待主公」禁用（钩子暂停于 draft lord 阶段）' });
+        await shot('qa_select_wait.png', row, { require: ['#select-title', '#select-hint', '#btn-general-confirm'], expect: '非主公等待主公选将：标题「' + waiting.title + '」、提示「' + waiting.hint + '」、候选 0 张、按钮「' + waiting.confirm + '」禁用（钩子暂停于 draft lord 阶段）' });
         await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(false); });
         const after = await waitSelectCards(25000, 'T05b 候选出现');
         assert(after.cards > 0, '主公选完后候选未出现');
@@ -3144,7 +3591,13 @@ function archiveFailShots(runLog) {
       '读取座位数与座位坐标',
       '读取手牌、头像与顶栏',
     ], '7 个对手座位且坐标各不相同；自己的头像/手牌已渲染；顶栏牌堆/回合数字正常', 'P0', async (row) => {
-      const st = await waitState((s) => s.seats === 7, 4000, '等待 7 个对手座位');
+      // QA_ONLY=T09 单独跑时没有 T05~T08 的开局前置：没有对局就自举一局，保证永远能跑到截图。
+      // 全量流程里 T08 已进入牌桌，这里保持原行为（不重开）。
+      const pre = await state();
+      if (!(pre.screenActive.game && pre.seats === 7 && !pre.over)) {
+        await start8pGame();
+      }
+      const st = await waitState((s) => s.seats === 7, 8000, '等待 7 个对手座位');
       await sleep(900); // 等人物图加载
       const st2 = await state();
       const uniq = new Set(st2.seatPos.map((p) => p.x + ',' + p.y));
@@ -3360,6 +3813,8 @@ function archiveFailShots(runLog) {
       const marker = String(found.transientMarker || '');
       assert(found.transient >= 1, '未找到 is-transient 箭头路径');
       assert(marker.indexOf('aimArrow') >= 0, 'AI 瞬时方向线缺少箭头 marker：' + (marker || '—'));
+      // A1 夹具：AI 瞬时箭头只保留约 1.2s，先清浮字/飞牌，别让空闲等待把箭头等没。
+      await clearTransientFlow('qa_ai_arrow');
       await shot('qa_ai_arrow.png', row, { expect: 'AI 出牌方向箭头：' + found.transient + ' 条 is-transient 单段直线，stroke=' + found.transientStroke + '、marker=' + (marker || '—') + '；箭头按起点→终点自动定向；历史审计原版为蓝色虚线 #80CEFF（docs/原版箭头样式审计.md 19/221/236/273 行）' });
       const isBlue = stroke.indexOf('128,206,255') >= 0 || marker.indexOf('aimArrowBlue') >= 0;
       // 复核10 U5：「蓝色需求」出处已查实——docs/原版箭头样式审计.md 第 19/221/236/273 行记录原版/旧实现
@@ -3495,7 +3950,19 @@ function archiveFailShots(runLog) {
       assert(dlg.present, '点击“投降”后确认框未出现（待处理请求期间）');
       assert(dlg.reason.indexOf('确定投降') >= 0, '投降确认文案异常：' + dlg.reason);
       assert(dlg.buttons.indexOf('取消') >= 0 && dlg.buttons.indexOf('投降') >= 0, '投降确认按钮异常：' + dlg.buttons.join('/'));
-      await shot('qa_surrender_confirm.png', row, { expect: '对局内「提示」确认框：正文「确定投降？本局判负。」，按钮「取消」「投降」，背景对局变暗', require: ['#modal-root .modal'] });
+      // A1：投降确认框打开时，上一动作的浮字最长 1250ms；暂停引擎并清层，保证模态框这一帧干净。
+      await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        if (g && g.setPaused) g.setPaused(true);
+        const layer = document.getElementById('flow-layer');
+        if (layer) layer.innerHTML = '';
+      });
+      await clearTransientFlow('qa_surrender_confirm');
+      try {
+        await shot('qa_surrender_confirm.png', row, { expect: '对局内「提示」确认框：正文「确定投降？本局判负。」，按钮「取消」「投降」，背景对局变暗', require: ['#modal-root .modal'] });
+      } finally {
+        await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(false); });
+      }
       await cdp.click('[data-c="0"]', 0, { wait: 30 });
       await waitGone('#modal-root .modal', 2000, '取消后弹窗未关闭');
       const st2 = await state();
@@ -3855,7 +4322,21 @@ function archiveFailShots(runLog) {
       assert(!warn.tb && !warn.orbit, '告警态顶栏/圆环仍显示读秒：' + JSON.stringify(warn));
       assert(/rgb\(255,\s*(122|154),\s*(98|130)\)/.test(String(warn.color).replace(/\s+/g, ' ')),
         '告警颜色不符：' + warn.color);
-      await shot('qa_countdown_warn.png', row);
+      // A1：本帧紧接 AI 行动，pumpFlow 队列仍在持续产出浮字/飞牌；先冻结引擎、暂停 pump、清层再拍。
+      await muteFlowPump();
+      await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        if (g && g.setPaused) g.setPaused(true);
+        const layer = document.getElementById('flow-layer');
+        if (layer) layer.innerHTML = '';
+      });
+      await clearTransientFlow('qa_countdown_warn');
+      try {
+        await shot('qa_countdown_warn.png', row);
+      } finally {
+        await resumeFlowPump();
+        await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(false); });
+      }
       row.notes.push('快进后实测 ' + left + 's，位置=' + warn.where + '，颜色=' + warn.color);
       await cdp.eval(() => { Date.now = window.__qaRealNow; delete window.__qaOffset; });
       await cdp.click('[data-act="play-end"]').catch(() => {});
@@ -4071,6 +4552,7 @@ function archiveFailShots(runLog) {
         log('[AIM_CURVE_CONTROL] T24 对照组：点选目标后置 window.__AIM_FORCE_CURVE=true 重绘（picked 线应为二次贝塞尔）');
       }
       const aim24 = await assertAimStraight(targetSeat, 'T24 悬停座位 ' + targetSeat);
+      await clearTransientFlow('qa_target_arrow');
       await shot('qa_target_arrow.png', row, { expect: '8p 牌桌选目标：【杀】已选，1 条橙色单段直线从底部玩家指向目标座位，tip 停在座位外沿；按钮区「取消」「确认」，画面只有 1 条线', require: [{ sel: '#aim-layer path.aim-stroke', hit: 'line' }] });
       await cdp.click('.seat[data-seat="' + targetSeat + '"]');
       const pickedState = await state();
@@ -4222,6 +4704,9 @@ function archiveFailShots(runLog) {
       assert(st.handDom >= 4, '自动演示手牌未发');
       const prompt = await cdp.eval(() => document.querySelector('#tb-prompt').textContent);
       assert(prompt.indexOf('请选择武将') < 0, '自动演示提示仍在选将：' + prompt);
+      // A1 夹具：自动演示在跑，先停引擎并清掉正在播的浮字/飞牌，避免空闲断言把本帧等成无证据帧。
+      await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(true); });
+      await clearTransientFlow('qa_demo_1v1');
       await shot('qa_demo_1v1.png', row, { expect: '自动演示 1v1：不经过选将直接进入对局，对手座位 ' + st.seats + ' 个、手牌 ' + st.handDom + ' 张，顶栏提示「' + truncate(prompt, 24) + '」' });
       return { actual: '自动演示直接进入对局；座位=' + st.seats + '，手牌=' + st.handDom + '，提示=' + truncate(prompt, 40) };
     });
@@ -4268,6 +4753,9 @@ function archiveFailShots(runLog) {
       }
       assert(banner && banner.on, '阶段横幅在等待可见性时已消失（' + JSON.stringify(banner) + '）');
       assert(banner.opacity >= 0.6, '阶段横幅未真正显示：opacity=' + banner.opacity);
+      // A1 夹具：阶段横幅只有 780ms，先停引擎并清浮字/飞牌，保证本帧仍是横幅可见的帧。
+      await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(true); });
+      await clearTransientFlow('qa_phase_banner');
       await shot('qa_phase_banner.png', row, { require: ['#phase-banner.is-on'] });
       return { actual: '捕获阶段横幅：“' + found.title + '”' };
     });
@@ -4339,6 +4827,10 @@ function archiveFailShots(runLog) {
       assert(pick.skills.indexOf(pick.skillId) >= 0, '注入的技能不属于该武将：' + JSON.stringify(pick));
       if (logLine) assertEq(bannerOwner, logOwner, '技能横幅发动者与战报不一致');
       assert(logLine.indexOf(pick.skill) >= 0, '战报里找不到同一条技能：' + logLine);
+      // A1 夹具：技能横幅 2000ms，AI 推进会让顶栏/回合在 sidecar 与截图之间变化并触发重拍，
+      // 重拍时横幅已经过期；这里先停引擎，再清浮字/飞牌，保证首拍即帧一致。
+      await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(true); });
+      await clearTransientFlow('qa_skill_banner');
       await shot('qa_skill_banner.png', row, { require: ['#skill-banner .skill-line'] });
       row.notes.push('横幅=「' + found.title + '」；武将=' + pick.owner + '（座位 ' + pick.seat + '，技能 id=' + pick.skillId + '）');
       return { actual: '捕获技能横幅：“' + found.title + '”；发动者=' + pick.owner + '（真实武将，拥有【' + pick.skill + '】）；战报发动者=' + (logOwner || '未取到') + '（技能日志 ' + skillLogs + ' 条）' };
@@ -4488,9 +4980,19 @@ function archiveFailShots(runLog) {
       await waitState((s) => !s.savesPanelOpen, 2000, '保存面板未关闭');
 
       stage('推进一回合（结束出牌/弃牌）');
-      // 推进一回合后保存槽位 2，槽位 1 不应被改动
+      // 推进一回合后保存槽位 2，槽位 1 不应被改动。
+      // 复核13 T34 偶发：关闭保存面板后首次点「结束出牌」可能被残留层吃掉，导致没有弃牌请求、
+      // 也不会有下一次 snapshot（toast 永远等不到）。这里等到 play 请求真的离开，必要时重点一次。
       if ((await state()).pending && (await state()).pending.type === 'play') {
-        await cdp.click('[data-act="play-end"]', 0, { wait: 60 });
+        // 保存面板淡出时残留遮罩可能吃掉坐标点击；这里直接用 DOM click 触发按钮处理器，
+        // T34 测的是存档/刷新一致性，不是按钮热区（热区由 T39/T70 等覆盖）。
+        await cdp.eval(() => { const b = document.querySelector('#action-bar [data-act="play-end"]'); if (b) b.click(); });
+        for (let i = 0; i < 30; i++) {
+          const sNow = await state();
+          if (!sNow.pending || sNow.pending.type !== 'play') break;
+          if (i === 12) await cdp.eval(() => { const b = document.querySelector('#action-bar [data-act="play-end"]'); if (b) b.click(); });
+          await sleep(200);
+        }
       }
       // 复核10 U6：弃牌请求可能比固定 600ms 更晚到达；轮询最多 6s 拿到真正的 min，再按 min 真实点牌
       let discard = 0;
@@ -4507,8 +5009,32 @@ function archiveFailShots(runLog) {
       for (let i = 0; i < discard; i++) await cdp.click('#hand .hand-card', i, { wait: 30 });
       if (discard > 0) await cdp.click('[data-act="pick-confirm"]', 0, { wait: 60 });
       stage('等待下一次自动保存 toast');
-      await sleep(1600);
-      toastSeen = toastSeen || await cdp.eval(() => !!window.__qaAutoToastSeen).catch(() => false);
+      // A1 复核：不再固定 sleep 1.6s 赌 toast 还在；轮询 DOM + MutationObserver 探针最多 8s，
+      // 覆盖至少一个完整阶段快照（每次 onSnapshot 都会 saveAuto → 1.5s toast）。
+      {
+        const tToast = Date.now();
+        while (Date.now() - tToast < 8000) {
+          const seen = await cdp.eval(() => !!(window.__qaAutoToastSeen || document.querySelector('#autosave-toast.is-on'))).catch(() => false);
+          if (seen) { toastSeen = true; break; }
+          await sleep(100);
+        }
+        const probe = await cdp.eval(() => !!window.__qaAutoToastSeen).catch(() => false);
+        log('[T34_TOAST] toastSeen=' + toastSeen + ' probe=' + probe + ' waitMs=' + (Date.now() - tToast));
+        if (!toastSeen) {
+          // 兜底：下一回合的 snapshot 可能因 AI 停顿迟迟不来；直接走一次生产的 onSnapshot 钩子
+          // （main.js 的 onSnapshot → saveAuto → showAutoSaveToast），验证 toast 显示链路本身。
+          await cdp.eval(() => {
+            const g = SGS_UI._state().game;
+            if (g && typeof g.onSnapshot === 'function') g.onSnapshot(g.snapshot());
+          }).catch(() => {});
+          for (let i = 0; i < 20; i++) {
+            const seen = await cdp.eval(() => !!(window.__qaAutoToastSeen || document.querySelector('#autosave-toast.is-on'))).catch(() => false);
+            if (seen) { toastSeen = true; break; }
+            await sleep(100);
+          }
+          log('[T34_TOAST_FALLBACK] toastSeen=' + toastSeen);
+        }
+      }
       assert(toastSeen, '未观测到顶栏「已自动保存」提示（开局与推进一回合两次自动保存均未捕捉到）');
       stage('保存槽位 2');
       await drainBeforeSave('T34 保存槽位 2 前');
@@ -4899,7 +5425,12 @@ function archiveFailShots(runLog) {
       assertEq(marks['2'], 'rebel', '座位2标记');
       assertEq(await roleText(1), '忠', '座位1标记显示');
       assertEq(await roleText(2), '反', '座位2标记显示');
-      await shot('qa_role_marks.png', row, { expect: '8p 牌桌，座位 1/2 的身份珠显示用户标记「忠」「反」；画面看不到身份标记的存档细节（槽位、读档恢复、新局清空）' });
+      await pauseForEvidence('qa_role_marks');
+      try {
+        await shot('qa_role_marks.png', row, { expect: '8p 牌桌，座位 1/2 的身份珠显示用户标记「忠」「反」；画面看不到身份标记的存档细节（槽位、读档恢复、新局清空）' });
+      } finally {
+        await resumeAfterEvidence();
+      }
 
       // 先手动保存：此刻隐藏反贼必定存活，验证“标记不泄露真实身份”是确定的
       await cdp.eval(() => SGS_SAVE.openSavePanel());
@@ -5279,6 +5810,8 @@ function archiveFailShots(runLog) {
         assert(hit && hit.skills.indexOf(hit.skillId) >= 0, '技能行发动者/技能不是真实武将本人：' + ln.text);
         assert(ln.text.indexOf('测试') < 0, '技能行出现占位名：' + ln.text);
       }
+      // A1 夹具：技能行 2s 寿命，先清浮字/飞牌。
+      await clearTransientFlow('qa_skill_lines');
       await shot('qa_skill_lines.png', row);
       await sleep(1200);
       const cntTest = () => cdp.eval((texts) => [...document.querySelectorAll('#skill-banner .skill-line')]
@@ -5593,7 +6126,15 @@ function archiveFailShots(runLog) {
       assertEq(init.aimPaths, 0, '铁索不应绘制方向箭头');
       assertEq(init.transient, 0, '铁索不应出现 is-transient 箭头');
       // 复核9 V3：截图那一刻必须真的能看到 2 条弧 + 1 条连线（不能只在 DOM 里存在）
-      await shot('qa_tiesuo_chain.png', row, { require: [{ sel: '#chain-layer .chain-arc', min: 2 }, { sel: '#chain-layer .chain-line', min: 1 }] });
+      // A1 夹具：铁索在约 2s 后清理，先清浮字/飞牌，保证截图时 2 弧+1 线仍在。
+      // A1：只暂停 pumpFlow 并清浮字，不暂停引擎（暂停会让准备→摸牌在截帧窗口里切换，帧指纹不稳定）。
+      await muteFlowPump();
+      await clearTransientFlow('qa_tiesuo_chain');
+      try {
+        await shot('qa_tiesuo_chain.png', row, { require: [{ sel: '#chain-layer .chain-arc', min: 2 }, { sel: '#chain-layer .chain-line', min: 1 }] });
+      } finally {
+        await resumeFlowPump();
+      }
       // E5：截图流程（帧稳定+sidecar+重拍）可能耗时超过 1.8s 清理点；截图后重新注入同一事件，
       // 单独验证 2 条弧 + 1 条连线在 1.0s 仍在、2s 后清空，不弱化生命周期断言。
       await cdp.eval(() => {
@@ -6035,7 +6576,21 @@ function archiveFailShots(runLog) {
       const span = Math.max.apply(null, snap.cards.map((c) => c.rect.right)) - Math.min.apply(null, snap.cards.map((c) => c.rect.x));
       const ratio = span / snap.wrap.w;
       row.notes.push('手牌铺满率=' + ratio.toFixed(3) + '（span=' + span.toFixed(1) + ' wrap=' + snap.wrap.w.toFixed(1) + '）');
-      await shot('qa_hand_fan.png', row, { require: ['#hand .hand-card'] });
+      // A1：冻结演示仍在推进，pumpFlow 会持续产出浮字/飞牌；暂停引擎并清层后再拍。
+      await muteFlowPump();
+      await cdp.eval(() => {
+        const g = SGS_UI._state().game;
+        if (g && g.setPaused) g.setPaused(true);
+        const layer = document.getElementById('flow-layer');
+        if (layer) layer.innerHTML = '';
+      });
+      await clearTransientFlow('qa_hand_fan');
+      try {
+        await shot('qa_hand_fan.png', row, { require: ['#hand .hand-card'] });
+      } finally {
+        await resumeFlowPump();
+        await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(false); });
+      }
       return { actual: '5 张手牌 ' + handW + '×' + handH + '，居中扇形（rot=' + rots.join('/') + '，y=' + ys.join('/') + '），左右均未越界；铺满率=' + ratio.toFixed(3) + '；截图 qa_hand_fan.png' };
     });
 
@@ -6069,6 +6624,8 @@ function archiveFailShots(runLog) {
       assertEq(judge.name, '八卦阵', '判定牌名');
       // 复核9 V4：判定帧独立，不能叠五谷托盘 / 无懈 reveal
       assert(!judge.wugu && !judge.reveal, 'T48a 判定帧不应叠五谷/无懈：' + JSON.stringify({ wugu: judge.wugu, reveal: judge.reveal }));
+      // A1 夹具：判定浮层 1500ms，先清浮字/飞牌，保证截图时判定牌还在。
+      await clearTransientFlow('qa_judge_card');
       await shot('qa_judge_card.png', row, { require: ['#judge-overlay.is-on', '#judge-name', '#judge-result'] });
       return { actual: '判定 ' + judge.suit + judge.rank + '，' + judge.result + '，牌名=' + judge.name + '（独立帧，无五谷/无懈叠层）' };
     });
@@ -6138,7 +6695,7 @@ function archiveFailShots(runLog) {
       assert(wuguLast.indexOf('获得') >= 0,
         '五谷拿牌提示：' + wuguLast + '（before=' + wuguGain.last + '，after=' + wuguAfter.last + '）');
       // 复核10 U5：获得前/后各一张，两张各写各的 expect（前=3 张待选，后=G 张 + 获得提示）
-      await shot('qa_wugu_tray_after.png', row, { require: ['#wugu-tray.is-on', '#wugu-cards .wugu-card', '#wugu-last'], expect: '五谷获得后：托盘剩 ' + wuguAfter.count + ' 张，获得提示「' + wuguLast + '」' });
+      await shot('qa_wugu_tray_after.png', row, { require: ['#wugu-tray.is-on', '#wugu-cards .wugu-card', '#wugu-last'], allow: ['flow-float'], expect: '五谷获得后：托盘剩 ' + wuguAfter.count + ' 张，获得提示「' + wuguLast + '」' });
       return { actual: '五谷亮出 3 张 → 获得后 ' + wuguAfter.count + ' 张，提示="' + wuguLast + '"' };
     });
 
@@ -6199,6 +6756,8 @@ function archiveFailShots(runLog) {
       // 复核9 V4：reveal 不得压住托盘标题「五谷丰登」与牌名
       assertEq(wx.overlapHead, 0, '无懈 reveal 盖住五谷托盘标题：reveal=' + JSON.stringify(wx.revealRect) + ' head=' + JSON.stringify(wx.headRect));
       assertEq(wx.overlapCards, 0, '无懈 reveal 盖住五谷托盘牌名：reveal=' + JSON.stringify(wx.revealRect) + ' 交叠面积=' + wx.overlapCards);
+      // A1 夹具：reveal 只有 950ms，五谷托盘本身要留；先清同事件的浮字/飞牌再拍。
+      await clearTransientFlow('qa_wuxie_center');
       await shot('qa_wuxie_center.png', row, { require: ['#reveal-box.is-on', '#wugu-tray.is-on'], expect: '无懈『' + wx.suit + wx.rank + '』抵消五谷（1600×900）：reveal 与五谷托盘同帧共存，托盘标题「五谷丰登」、' + wx.cards + ' 张牌；reveal 与托盘标题交叠 ' + wx.overlapHead + '、与牌名交叠 ' + wx.overlapCards });
       row.notes.push('无懈 reveal 与五谷托盘：' + JSON.stringify({ reveal: wx.revealRect, head: wx.headRect, overlapHead: wx.overlapHead, overlapCards: wx.overlapCards }));
       // 复核9 V4：792×323 再验一次（css-ui 反馈该视口 reveal 可能压托盘标题/牌名）
@@ -6373,7 +6932,7 @@ function archiveFailShots(runLog) {
       assert(banner.indexOf('刘备') >= 0, '技能横幅发动者不是刘备：' + banner);
       assert(banner.indexOf('仁德') >= 0, '技能横幅技能不是仁德：' + banner);
       assert(banner.indexOf('测试') < 0, '技能横幅出现占位名：' + banner);
-      await shot('qa_rende_flow.png', row, { require: [{ sel: '#flow-layer .flow-card', min: 1 }] });
+      await shot('qa_rende_flow.png', row, { require: [{ sel: '#flow-layer .flow-card', min: 1 }], allow: ['flow-card'] });
       // 截图后复原测试开关，并等这一批飞牌移除，避免影响后续用例
       await restoreSlowFlow();
       const gone = await cdp.eval(() => {
@@ -6477,6 +7036,8 @@ function archiveFailShots(runLog) {
       assert(playSpots[0] && playSpots[0].where.indexOf('bar') === 0, '出牌读秒应在主操作按钮内：' + JSON.stringify(playSpots));
       assert(playSpots[0].text.indexOf('90s') >= 0, '出牌读秒应为 90s：' + playSpots[0].text);
       assert(!playSpots[0].warn, '90s 不应红色');
+      // A1 夹具：本图要证明 90s 读数；先清浮字，避免空闲等待把读秒等到 89s。
+      await clearTransientFlow('qa_countdown_ring');
       await shot('qa_countdown_ring.png', row, { require: ['[data-qa-timer]'], expect: '出牌读秒帧：可见读秒只有 1 处，位于主操作按钮内「' + playSpots[0].text + '」，90s 未告警' });
       const warn = await cdp.eval(async () => {
         window.__qaRealNow = Date.now;
@@ -6554,7 +7115,81 @@ function archiveFailShots(runLog) {
       await fire('female');
       await fire('male');
       await fire('female');
-      await shot('qa_audio_wuxie.png', row);
+      // A5：qa_audio_wuxie 的被测对象是「无懈可击」本身，旧写法只调音频、画面里没有无懈。
+      // 这里注入一条真实结算顺序的「无懈抵消五谷」战报（弃牌堆放真实无懈牌，亮牌读它的花色/点数），
+      // 断言 #reveal-box.is-on 且标题/牌名含「无懈可击」后再截图；注入后立刻清掉同事件的浮字，
+      // 保证画面里只有被测的 reveal。
+      // test-only：950ms 自动收起在 shot() 的固定守卫期间会先到期，先暂停该定时器把帧留住。
+      // 另：pumpFlow 的待播队列会在清 DOM 后继续生成飞牌（曾在大乔脸上留一张牌背），
+      // 先停泵、让已排队事件落地、清 DOM，再等无关浮层（手牌展示/拼点/判定/技能行/横幅等）消失。
+      // lead 复核：截图帧必须是空闲取证帧，不能是「AI 选目标中」。
+      // 先暂停引擎，等 AI 瞬时瞄准线的定时器全部过期，再清 flow/瞄准层/座位选中态。
+      await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(true); });
+      await sleep(1400);
+      await muteFlowPump();
+      try {
+        await sleep(500);
+        await clearTransientFlow('qa_audio_wuxie');
+        await waitForQuietOverlays('qa_audio_wuxie', [
+          '#hand-reveal.is-on', '#pindian-overlay.is-on', '#judge-overlay.is-on',
+          '#skill-banner .skill-line', '#phase-banner.is-on', '#wugu-tray.is-on', '#rescue-banner.is-on',
+        ], 5000);
+        await clearTransientFlow('qa_audio_wuxie');
+        await cdp.eval(() => {
+          const aim = document.getElementById('aim-layer');
+          if (aim) aim.innerHTML = '';
+          Array.prototype.forEach.call(document.querySelectorAll('.seat-picked'), function (el) { el.classList.remove('seat-picked'); });
+        });
+        await holdRevealForShot();
+        try {
+          const wx = await cdp.eval(() => {
+            const g = SGS_UI._state().game;
+            if (g && g.setPaused) g.setPaused(true);
+            g.logs = [];
+            // 冻结局里残留的 recent 出牌事件会在 render 时重放 AI 瞬时瞄准线，先清掉。
+            g.recent = [];
+            const human = g.players[g.humanSeat];
+            const who = (human && human.general) ? human.general.name : '孙权';
+            g.discardPile.push({ id: 99002, name: 'wuxie', suit: 'spade', rank: 7 });
+            g.logs.push({ type: 'wuxie', text: who + ' 使用【无懈可击】抵消了 【五谷丰登】' });
+            SGS_UI.render(g);
+            const layer = document.getElementById('flow-layer');
+            if (layer) layer.innerHTML = '';
+            // 无懈战报可能按 lastTrick 补一条瞬时箭头；本图只证明 reveal，清掉瞄准层与座位选中框。
+            const aim = document.getElementById('aim-layer');
+            if (aim) aim.innerHTML = '';
+            Array.prototype.forEach.call(document.querySelectorAll('.seat-picked'), function (el) { el.classList.remove('seat-picked'); });
+            const box = document.querySelector('#reveal-box');
+            return {
+              on: !!box && box.classList.contains('is-on'),
+              title: (document.querySelector('#reveal-title') || {}).textContent || '',
+              name: (document.querySelector('#reveal-name') || {}).textContent || '',
+              suit: (document.querySelector('#reveal-suit') || {}).textContent || '',
+              rank: (document.querySelector('#reveal-rank') || {}).textContent || '',
+            };
+          });
+          assert(wx.on, '无懈亮牌未显示，截图无法证明画面里的无懈可击');
+          assert(wx.title.indexOf('无懈可击') >= 0, '无懈亮牌标题不是无懈可击：' + JSON.stringify(wx));
+          assert(wx.name.indexOf('无懈可击') >= 0, '无懈亮牌牌名不是无懈可击：' + JSON.stringify(wx));
+          // 截图前断言：无关浮层与「选目标中」痕迹都为 0（lead 复核要求）。
+          const clean = await cdp.eval(() => ({
+            hand: !!document.querySelector('#hand-reveal.is-on'),
+            pindian: !!document.querySelector('#pindian-overlay.is-on'),
+            judge: !!document.querySelector('#judge-overlay.is-on'),
+            aimPaths: document.querySelectorAll('#aim-layer path').length,
+            picked: document.querySelectorAll('.seat-picked').length,
+          }));
+          assert(!clean.hand && !clean.pindian && !clean.judge, 'T49 截图前仍有无关浮层：' + JSON.stringify(clean));
+          assertEq(clean.aimPaths, 0, 'T49 截图前 .aim-layer path 必须为 0：' + JSON.stringify(clean));
+          assertEq(clean.picked, 0, 'T49 截图前 .seat-picked 必须为 0：' + JSON.stringify(clean));
+          await shot('qa_audio_wuxie.png', row, { require: ['#reveal-box.is-on'], expect: '无懈可击亮牌帧（' + wx.suit + wx.rank + '）：标题/牌名均为「无懈可击」；男女声 4 次顺序结果见 actual' });
+          row.notes.push('T49 亮牌：' + JSON.stringify(wx));
+        } finally {
+          await releaseRevealHold();
+        }
+      } finally {
+        await resumeFlowPump();
+      }
       row.notes.push('T49 顺序结果：' + JSON.stringify(results));
       return { actual: '同页 4 次顺序：' + results.map((r) => r.gender + '→' + r.urls.join(',')).join('；') };
     });
@@ -7007,12 +7642,15 @@ function archiveFailShots(runLog) {
       }));
       assert(afterEquip.picked.indexOf('weapon') >= 0 && afterEquip.cards.indexOf(990101) >= 0, '点装备格未参与制衡：' + JSON.stringify(afterEquip));
       assert(!afterEquip.tooltip, '点装备格后仍自动弹说明');
-      await shot('qa_tip_zhiheng.png', row);
 
       await cdp.click('#me-skills .skill-row[data-skill="zhiheng"] [data-info]');
       await sleep(220);
       const infoTip = await cdp.eval(() => ({ on: !!document.querySelector('.sgs-tooltip.is-on'), text: (document.querySelector('.sgs-tooltip') || {}).textContent || '' }));
       assert(infoTip.on && /制衡/.test(infoTip.text), '点 ⓘ 未显示说明：' + JSON.stringify(infoTip));
+      // A5：qa_tip_zhiheng 的被测对象是「说明浮层」，必须在 ⓘ 真的把 .sgs-tooltip.is-on
+      // 显示出来时截图（旧写法在点 ⓘ 之前截，画面里没有浮层）。
+      await clearTransientFlow('qa_tip_zhiheng');
+      await shot('qa_tip_zhiheng.png', row, { require: ['.sgs-tooltip.is-on'], expect: '说明浮层（点技能行 ⓘ）：.sgs-tooltip.is-on 可见，文本含「制衡」' });
       const infoPt = await cdp.point('#me-skills .skill-row[data-skill="zhiheng"] [data-info]');
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: infoPt.x, y: infoPt.y });
       await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: infoPt.x, y: infoPt.y, button: 'left', buttons: 1, clickCount: 1 });

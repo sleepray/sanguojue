@@ -105,7 +105,7 @@ SCREENSHOTS = [
     ('qa_rende_flow.png', 'T48d', '仁德飞牌独立帧（刘备至目标，飞牌可见）'),
     ('qa_center_card.png', 'T48e', '中央牌独立帧（无 reveal/五谷/判定）'),
     ('qa_countdown_ring.png', 'T48f', '出牌读秒帧（主操作按钮内 90s）'),
-    ('qa_audio_wuxie.png', 'T49', '无懈可击男女声顺序'),
+    ('qa_audio_wuxie.png', 'T49', '无懈可击亮牌帧（抵消五谷）'),
     ('qa_role_death_reveal.png', 'T50', '死亡后揭示真实身份'),
     ('qa_equip_tooltip.png', 'T52', '装备 tooltip 不压手牌'),
     ('qa_3v3_result.png', 'T51', '3v3 AI 对局结算'),
@@ -115,6 +115,7 @@ SCREENSHOTS = [
     ('qa_choosecards_equip.png', 'T60', 'chooseCards 弹窗打开且装备牌（麒麟弓）选中时'),
     ('qa_tip_zhiheng.png', 'T61', '说明浮层（ⓘ/长按）'),
     ('qa_dual_detail.png', 'T63', '双将详情弹窗打开时（两将技能合并列表）'),
+    ('qa_more_menu.png', 'T70', '「更多」菜单打开（不穿透结束出牌）'),
 ]
 
 COUNTDOWN_SCREENS = [
@@ -336,6 +337,19 @@ def _scene_clean(scene):
     return s
 
 
+def _rect_overlap(a, b):
+    """两个 sidecar 矩形是否真的相交（像素面积 > 4）。缺 l/t/r/b 的旧 sidecar 返回 0。"""
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return 0
+    if not all(isinstance(a.get(k), (int, float)) for k in ('l', 't', 'r', 'b')):
+        return 0
+    if not all(isinstance(b.get(k), (int, float)) for k in ('l', 't', 'r', 'b')):
+        return 0
+    w = max(0.0, min(a['r'], b['r']) - max(a['l'], b['l']))
+    h = max(0.0, min(a['b'], b['b']) - max(a['t'], b['t']))
+    return w * h
+
+
 def compose_expect(side, scene=''):
     vp = side.get('viewport') or {}
     w, h = vp.get('width') or 0, vp.get('height') or 0
@@ -399,7 +413,14 @@ def compose_expect(side, scene=''):
             parts.append('候选区为空')
         if sel.get('more'):
             parts.append('滚动提示' + quote(clip(sel['more'], 60)))
-        if sel.get('confirm_disabled'):
+        # A5：按钮文案以画面可见文字为准（等待主公 / 确定出战），不能固定写「确定出战不可点」。
+        confirm = norm(sel.get('confirm'))
+        if confirm:
+            s = '按钮' + quote(confirm)
+            if sel.get('confirm_disabled'):
+                s += '（禁用）'
+            parts.append(s)
+        elif sel.get('confirm_disabled'):
             parts.append('确定出战不可点')
         return norm('；'.join(parts))
 
@@ -423,6 +444,16 @@ def compose_expect(side, scene=''):
             parts.append('顶栏读秒' + quote(tb['countdown']))
 
         ab = side.get('action_bar') or {}
+        if ab:
+            # A5：无懈 reveal 的说明框会压到动作条上沿（非五谷场景的既有行为，不改产品）；
+            # 被浮层遮住的操作条文字不能写进 expect。
+            ab_rect = ab.get('rect')
+            covered = any(
+                ov.get('kind') == 'reveal' and _rect_overlap(ab_rect, ov.get('rect')) > 4
+                for ov in (side.get('overlays') or [])
+            )
+            if covered:
+                ab = {}
         if ab:
             s = '操作条'
             if ab.get('title'):
