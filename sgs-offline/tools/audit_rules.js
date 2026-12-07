@@ -5473,16 +5473,33 @@ function lastRescueSave(g) {
       '官方（界谦逊）：扣置于武将牌上属于失去手牌，连营摸 1。实际手牌=' + p.hand.length + '（应1），扣置=' + p.marks.exile.length + '（应2）');
   }
 
-  // T295 断粮：只能对距离 2 以内使用【兵粮寸断】，不是无距离限制
+  // T295 断粮（3.7.4 官方版：list6.sgs → cha_spell/GameSpells/spell[] a=380 c=断粮 o）：
+  // 距离 1 照常；「你对手牌数不小于你的角色使用【兵粮寸断】无距离限制」，与目标距离无关。
+  // 旧「距离上限为 2」口径已删除。8 人局全部用真实 distance() 计算，不 mock。
   {
-    const g = game([{ name: '徐晃', skills: ['duanliang'] }, { name: '甲', skills: [] }, { name: '乙', skills: [] }, { name: '丙', skills: [] }, { name: '丁', skills: [] }]);
-    const seats = g.legalTargetsFor(g.players[0], 'bingliang', 'duanliang', [C('sha', 'spade', 5)]);
-    const d3 = g.players.filter((q) => q.seat !== 0 && g.distance(g.players[0], q) >= 3).map((q) => q.seat);
-    const bad = seats.filter((x) => d3.indexOf(x) >= 0);
-    const d2 = g.players.filter((q) => g.distance(g.players[0], q) === 2).map((q) => q.seat);
-    const ok2 = d2.every((x) => seats.indexOf(x) >= 0);
-    t('T295', '断粮距离上限为2', bad.length === 0 && ok2,
-      '官方（移动版）：可对距离为2的角色使用兵粮寸断，不是无限制。实际距离3入选=' + JSON.stringify(bad) + '（应空），距离2全部入选=' + ok2);
+    const specs = [{ name: '徐晃', skills: ['duanliang'] }];
+    for (const nm of ['甲', '乙', '丙', '丁', '戊', '己', '庚']) specs.push({ name: nm, skills: [] });
+    const g = game(specs);
+    const p = g.players[0];
+    // 8 人局 0 号位（无装备、全存活）：1/7 距离1，2/6 距离2，3/5 距离3，4 距离4
+    const s1 = g.players[1], s2 = g.players[2], s3 = g.players[3], s4 = g.players[4];
+    p.hand = [C('shan', 'heart', 2), C('sha', 'club', 7)]; // 徐晃 2 张
+    s1.hand = []; // 距离1，手牌0
+    s2.hand = [C('tao', 'heart', 3)]; // 距离2，手牌1 < 徐晃2
+    s3.hand = [C('shan', 'club', 4), C('sha', 'spade', 5)]; // 距离3，手牌2 >= 徐晃2
+    s4.hand = [C('tao', 'heart', 6), C('tao', 'heart', 7), C('shan', 'diamond', 8)]; // 距离4，手牌3 >= 徐晃2
+    const seats = g.legalTargetsFor(p, 'bingliang', 'duanliang', [C('sha', 'spade', 10)]); // 黑色非锦囊
+    const d1 = g.distance(p, s1), d2 = g.distance(p, s2), d3 = g.distance(p, s3), d4 = g.distance(p, s4);
+    const farOk = d3 >= 3 && d4 >= 3; // 前置：真实距离确实≥3，保证不是空跑
+    const a1 = farOk && seats.includes(s3.seat) && seats.includes(s4.seat);
+    const a2 = d2 >= 2 && s2.hand.length < p.hand.length && !seats.includes(s2.seat);
+    const a3 = d1 === 1 && seats.includes(s1.seat);
+    const desc = '实算距离/手牌：甲' + d1 + '/' + s1.hand.length + '、乙' + d2 + '/' + s2.hand.length
+      + '、丙' + d3 + '/' + s3.hand.length + '、丁' + d4 + '/' + s4.hand.length
+      + '；徐晃手牌=' + p.hand.length + '；可选=' + JSON.stringify(seats);
+    t('T295', '断粮距离≥3且手牌≥徐晃可选（3.7.4 a=380）', a1, desc + '（应含距离3/4的丙、丁）');
+    t('T295b', '断粮距离≥2且手牌<徐晃不可选', a2, desc + '（应不含乙）');
+    t('T295c', '断粮距离1照常可选', a3, desc + '（应含甲）');
   }
 
   // T296 闪电被无懈抵消：不造成伤害，且闪电传给下家（不能直接弃置）
