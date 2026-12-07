@@ -2,8 +2,8 @@
   "round": "1.1.2-修复1",
   "branch": "fix/1.1.0-finish1",
   "base": "76624a5",
-  "head": "81fd370",
-  "head_note": "head 写报告 commit 的父提交（最后一个内容 commit）；报告 commit 自身哈希无法写入自身，推送后以 git rev-parse --short HEAD 为准。",
+  "head": "b25844e",
+  "head_note": "head 为报告 commit b25844e；本文件在该 commit 中提交，随后仅追加「8899 关闭」证据的 docs commit。",
   "pushed": {
     "remote_head": null,
     "ahead_after_push": 0,
