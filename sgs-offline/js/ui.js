@@ -1621,8 +1621,21 @@
     if (!flowPumpTimer) pumpFlow();
   }
 
+  /* 1.1.2 修复2 B1：引擎暂停时冻结浮字/飞牌队列。
+   * 修复1 的截图空闲断言被架空，根因之一是 pumpFlow 只按时间推进、不看暂停：
+   * 游戏已 setPaused(true)（后台/手动暂停/截图冻结）时，队列仍每 280/640ms 生成新节点，
+   * 表现为「暂停后 #flow-layer 不断冒浮字」。这里让队列原地等待，恢复后自动续播。 */
   function pumpFlow() {
     if (!flowQueue.length) { flowPumpTimer = 0; return; }
+    // __QA_FLOW_PUMP_FORCE 是取证脚本的测试开关（正常对局不设置）：飞牌取证需要冻结引擎、
+    // 但保留飞牌动画时用它绕过节流；产品行为不变。
+    if (game && game.paused && !global.__QA_FLOW_PUMP_FORCE) {
+      flowPumpTimer = setTimeout(function () {
+        flowPumpTimer = 0;
+        pumpFlow();
+      }, 120);
+      return;
+    }
     const ev = flowQueue.shift();
     animateFlow(ev);
     flowPumpTimer = setTimeout(function () {

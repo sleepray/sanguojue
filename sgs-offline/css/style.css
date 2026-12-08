@@ -1748,6 +1748,10 @@ body.reduce-motion .fx-ring { animation: none !important; opacity: .5; }
   transition: opacity .18s ease;
 }
 .wugu-tray.is-on { opacity: 1; visibility: visible; }
+/* 1.1.2 修复2 B4：五谷托盘打开时中央展示牌让位。
+   实测（1496×672，7 张托盘）：托盘上沿 281，中央【五谷丰登】展示牌 242~354，牌图上沿会从托盘
+   上沿露出约 39px（卡面印字的顶端）；托盘在 z 24、展示牌在 z 9，无法靠层级盖住，故整块隐藏。 */
+#screen-game:has(#wugu-tray.is-on) #played-cards { opacity: 0; }
 .wugu-head { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; margin-bottom: 6px; }
 .wugu-head b { font-family: var(--font-kai); font-size: 15px; font-weight: 400; letter-spacing: .1em; color: var(--gold-2); }
 .wugu-head em { font-style: normal; font-size: 10px; letter-spacing: .08em; color: var(--muted); }
