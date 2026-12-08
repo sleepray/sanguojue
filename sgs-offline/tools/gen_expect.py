@@ -133,6 +133,18 @@ EXTERNAL_SCREENSHOTS = {
     'r9_apk_aim_straight_rects.png': 'APK 瞄准线叠框图',
     'r9_apk_equip_strip_792.png': 'APK 外挂栏取证（武将名来自 DOM）',
     'r9_apk_equip_strip_792_rects.png': 'APK 外挂栏叠框图',
+    # 1.1.2 修复2：APK 实机两图 + B2/B4 放大图。expect 全部来自取证脚本写出的 [SHOT_EXPECT]。
+    '112_apk_wugu_wuxie.png': 'APK v30 五谷托盘询问无懈态（实机）',
+    '112_apk_table_idle.png': 'APK v30 普通牌桌空闲帧（实机）',
+    'r112f2_tiesuo_2x.png': '铁索连环 2 倍放大（web 取证）',
+    'r112f2_tooltip_3x.png': '装备说明浮层 3 倍放大（web 取证）',
+    'r112f2_apk_tray_4x.png': 'APK 五谷托盘上沿 4 倍放大（实机取证）',
+    # 1.1.2 修复2：B1 外部取证截图（evidenceShot）；expect 由 sidecar 经
+    # tools/finish_112f2_evidence_expects.py 生成。
+    'f2_997_more.png': 'B1 外部取证：997 选将页未滚动',
+    'f2_997_all.png': 'B1 外部取证：997 选将页滚到底',
+    'mode05_before.png': 'B1 外部取证：刷新前菜单',
+    'mode05_after.png': 'B1 外部取证：刷新后菜单',
 }
 
 LINE_RE = re.compile(r'^\[(PASS|FAIL|SKIP)\]\s+(\S+)\s+(.*?)\s+\(([\d.]+)(ms|s)\)\s+—\s+(.*)$')

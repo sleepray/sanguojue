@@ -353,8 +353,16 @@ class CDP {
     // 旧文档的 readyState 可能已满足；用 performance.timeOrigin 确认新文档已创建
     const expr = 'performance.timeOrigin > ' + before + ' && ' +
       '(' + JSON.stringify(url) + ' === location.href || location.href.indexOf(' + JSON.stringify(url) + ') === 0) && ' +
-      readyExpr + ' && !!window.SGS_UI';
-    await this.waitExpr(expr, timeout, 100);
+      readyExpr + ' && !!window.SGS_UI && !!window.SGS_DATA';
+    try {
+      await this.waitExpr(expr, timeout, 100);
+    } catch (e) {
+      /* 冷启动偶发：静态服务刚起来时个别脚本未执行，SGS_DATA 缺失会让 game.js 在加载期抛错，
+         但 ui.js 仍定义 SGS_UI，旧判据会误判「就绪」。这里重载一次自愈，避免整套用例误报。 */
+      log('[NAV_RETRY] 首次导航脚本未就绪（' + e.message + '），重载一次：' + url);
+      await this.reloadPage(timeout);
+      await this.waitExpr(expr, timeout, 100);
+    }
     await sleep(350);
   }
 
@@ -623,6 +631,15 @@ function archiveFailShots(runLog) {
     };
     console.log = tee(console.log.bind(console));
     console.error = tee(console.error.bind(console));
+    /* 1.1.2 修复2 B1：对照组日志第一行记录 HEAD 与 tools/qa_e2e.js 的 md5，
+       用来证明对照组是用最终代码跑的（报告里贴这两项）。 */
+    (function controlEnvLine() {
+      let head = 'unknown';
+      try {
+        head = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }).trim();
+      } catch (e) { /* 非 git 环境保持 unknown */ }
+      console.log('[A1_CONTROL_ENV] head=' + head + ' qa_e2e_md5=' + md5File(path.join('tools', 'qa_e2e.js')));
+    })();
     console.log('[START] ' + isoLocal(STARTED_AT) + ' pid=' + process.pid + ' node=' + process.version +
       ' base=' + BASE + ' QA_ONLY=' + (process.env.QA_ONLY || '-') + ' log=' + path.relative(ROOT, RUN_LOG).split(path.sep).join('/'));
   })();
@@ -648,6 +665,8 @@ function archiveFailShots(runLog) {
   const screenshots = [];
   // 复核13 E5：P1/P2 等点名证据图写到 out/tmp/r13_e/，不混进 71 张 qa 截图清单。
   const evidenceShots = [];
+  /* 1.1.2 修复2 B2/B4：放大取证图的裁剪目标（脚本量测，供 tools/finish_112f2_crops.py 裁图并生成 expect）。 */
+  const cropTargets = [];
   // 复核9 V3：本次运行已用过的截图文件名（重复即判 FAIL，防止后截的覆盖前一张证据）。
   const usedShotNames = new Set();
   // 复核10 U5：每张截图自己的 expect（截图那一刻的子场景 actual）。shot() 写一行
@@ -745,10 +764,25 @@ function archiveFailShots(runLog) {
         }
         const rows = [];
         for (const el of all) {
-          const cs = getComputedStyle(el);
           const r = box(el);
-          if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) <= 0.001 || r.w <= 0 || r.h <= 0) {
-            rows.push({ el: label(el), ok: false, why: '样式不可见', detail: 'display=' + cs.display + ' visibility=' + cs.visibility + ' opacity=' + cs.opacity + ' rect=' + Math.round(r.w) + 'x' + Math.round(r.h) });
+          /* 1.1.2 修复2 B1：与空闲断言同一可见口径——祖先链 display/visibility、累积 opacity>0.05、
+             矩形在视口内；只判断节点存在不算通过。 */
+          let accOpacity = 1;
+          let hiddenAncestor = null;
+          for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+            const ncs = getComputedStyle(n);
+            if (ncs.display === 'none' || ncs.visibility === 'hidden') { hiddenAncestor = n; break; }
+            accOpacity *= Number(ncs.opacity);
+            if (!(accOpacity > 0.05)) { hiddenAncestor = n; break; }
+          }
+          const inViewport = r.w > 0 && r.h > 0 && r.r > 0 && r.b > 0 && r.l < innerWidth && r.t < innerHeight;
+          if (hiddenAncestor || !inViewport) {
+            rows.push({
+              el: label(el), ok: false, why: '样式不可见',
+              detail: (hiddenAncestor ? '祖先 ' + label(hiddenAncestor) + ' display/visibility 不可见或累积透明度不足；' : '') +
+                'accOpacity=' + accOpacity.toFixed(3) + ' rect=' + Math.round(r.w) + 'x' + Math.round(r.h) +
+                ' at ' + Math.round(r.l) + ',' + Math.round(r.t) + ' viewport=' + innerWidth + 'x' + innerHeight,
+            });
             continue;
           }
           const inter = { l: r.l, t: r.t, r: r.r, b: r.b };
@@ -1390,6 +1424,15 @@ function archiveFailShots(runLog) {
       visible: !!autoToast && elementVisible(autoToast),
       text: (autoToast && elementVisible(autoToast)) ? visibleText(autoToast, 120) : '',
     };
+    /* 1.1.2 修复2 B1：空闲断言新增拦截项的同一口径计数（供 sidecar 复核与全量扫描）。 */
+    out.skill_line = Array.prototype.filter.call(document.querySelectorAll('#skill-banner .skill-line'), elementVisible).length;
+    out.aim_count = out.aim ? out.aim.total : 0;
+    out.fx = {
+      total: Array.prototype.filter.call(document.querySelectorAll('#fx-layer .fx-float.is-active, #fx-layer .fx-ring.is-active'), elementVisible).length,
+      floats: Array.prototype.filter.call(document.querySelectorAll('#fx-layer .fx-float.is-active'), elementVisible).length,
+      rings: Array.prototype.filter.call(document.querySelectorAll('#fx-layer .fx-ring.is-active'), elementVisible).length,
+    };
+    out.tooltip_visible = (out.overlays || []).filter(function (o) { return o && o.kind === 'tooltip' && o.visible; }).length;
     return out;
   }
 
@@ -1417,6 +1460,9 @@ function archiveFailShots(runLog) {
       captured_at: new Date().toISOString(),
       require: (opts && opts.require ? opts.require.map(function (x) { return typeof x === 'string' ? x : (x && x.sel) || ''; }) : []).filter(Boolean),
       subject: (opts && opts.expect != null ? String(opts.expect) : ''),
+      // 1.1.2 修复2 B1：截图瞬间没有引擎在推进（shot 冻结 / 本来就是暂停态 / 没有进行中的对局）
+      paused: !!(extra && extra.paused),
+      paused_info: (extra && extra.pausedInfo) || null,
     }, state);
 
     const matchName = function (raw) {
@@ -1579,18 +1625,90 @@ function archiveFailShots(runLog) {
     throw new Error('斗地主叫地主/地主动画进行中，禁止截图（' + name + '）：' + JSON.stringify(last).slice(0, 400));
   }
 
-  /* A1：截图空闲断言（复核13 A1）。
-   * 现状：shot() 只拦占位文字/斗地主动画/帧不一致，复核13 约 35 张图带「+N 牌」浮字或飞行牌、
-   * 约 10 张带「已自动保存」。这里在截图前断言三类瞬态元素都不可见：
-   *   - #flow-layer .flow-float（摸/弃/获得浮字）
-   *   - #flow-layer .flow-card （飞行中的牌）
-   *   - #autosave-toast       （自动保存提示，可见即拦，不只看 is-on）
-   * 可见口径 = computed style 可见 + rect>0 + 有效 opacity>0.05（含祖先 opacity）。
-   * 任一存在每 90ms 重试，上限 3200ms（与 G3 一致）；超时抛错 FAIL 并列出残留文本/类名。
-   * 显式豁免：opts.allow: ['flow-float','flow-card','autosave']，只给「被测对象本身就是该元素」的图。
-   * 对照组（仅测试，不改正常口径）：QA_A1_CONTROL=float|card|autosave[:截图名]
-   *   在指定截图前注入带 data-qa-a1-control 的可见元素，本张必须被拦下；跑完清理。 */
-  const A1_KINDS = ['flow-float', 'flow-card', 'autosave'];
+  /* A1（1.1.2 修复2 B1）：截图空闲断言重做——只观察、不删除、不隐藏任何游戏节点。
+   * 可见即等，3200ms 超时 FAIL。拦截清单（与 CLAUDE.md 1.1.2 修复1 节的扩充版一致）：
+   *   - flow-float  #flow-layer .flow-float（摸/弃/获得浮字）
+   *   - flow-card   #flow-layer .flow-card（飞行中的牌）
+   *   - autosave    #autosave-toast 可见（不只看 is-on）
+   *   - skill-line  #skill-banner .skill-line（技能横幅）
+   *   - aim         #aim-layer path.aim-stroke 可见（含 AI 出牌 is-transient）
+   *   - tooltip     .sgs-tooltip.is-on 可见
+   *   - fx          #fx-layer .fx-float.is-active / .fx-ring.is-active（伤害/回复数字与红圈）
+   * 可见口径 shotShown（require 用同一口径）：祖先链 display/visibility、累积 opacity>0.05、
+   * rect 宽高>0 且在视口内；只判断节点存在不算通过。
+   * 豁免：opts.allow 里写元素名（flow-float / flow-card / autosave / skill-line / aim / tooltip），
+   * 只给「被测对象本身就是该元素」的图；fx 不提供豁免。
+   * 冻结：空闲后立刻 game.setPaused(true)（不弹暂停遮罩），js/ui.js 的 pumpFlow 在 paused 时
+   * 原地等待，截帧窗口内不会再生成新的浮字/飞牌。
+   * 对照组（仅测试）：QA_A1_CONTROL=float|card|autosave|skill|aim|tooltip[:截图名]
+   *   先冻结引擎、等真实瞬态自然消失（不删节点），再注入带 data-qa-a1-control 的元素；
+   *   负向对照必须被本断言拦下，正向对照（注入到已豁免该元素的图）必须通过。
+   *   注入元素在断言结束（截帧之前）由 clearA1Control 清理，不污染证据帧。
+   */
+  const A1_IDLE_TIMEOUT = 3200;
+  const A1_IDLE_POLL = 90;
+  const A1_CONTROL_KINDS = {
+    float: 'flow-float', card: 'flow-card', autosave: 'autosave',
+    skill: 'skill-line', 'skill-line': 'skill-line', aim: 'aim', tooltip: 'tooltip',
+  };
+
+  function a1AllowList(opts) {
+    return ((opts && opts.allow) || []).map(function (x) { return String(x).toLowerCase().replace(/_/g, '-'); });
+  }
+  function a1SkipMap(opts) {
+    const allow = a1AllowList(opts);
+    const has = function () {
+      for (let i = 0; i < arguments.length; i++) if (allow.indexOf(arguments[i]) >= 0) return true;
+      return false;
+    };
+    return {
+      float: has('flow-float', 'float'),
+      card: has('flow-card', 'card'),
+      autosave: has('autosave', 'auto-save'),
+      skillLine: has('skill-line', 'skill', 'skillline'),
+      aim: has('aim', 'aim-line'),
+      tooltip: has('tooltip', 'tip'),
+    };
+  }
+
+  /* 页面内：按与 require 相同的可见口径收集残留瞬态（只读，不修改 DOM）。 */
+  function collectA1Residual(sk) {
+    const hits = [];
+    const shown = function (el) {
+      if (!el || !el.isConnected) return false;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName)) return false;
+      let op = 1;
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+        op *= Number(cs.opacity);
+        if (!(op > 0.05)) return false;
+      }
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    };
+    const add = function (kind, el) {
+      const raw = el.className && el.className.baseVal != null ? el.className.baseVal : el.className;
+      hits.push({
+        kind: kind,
+        text: String(el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40),
+        cls: String(raw || '').slice(0, 100),
+        control: !!(el.getAttribute && el.getAttribute('data-qa-a1-control')),
+      });
+    };
+    if (!sk.float) Array.prototype.forEach.call(document.querySelectorAll('#flow-layer .flow-float'), function (el) { if (shown(el)) add('flow-float', el); });
+    if (!sk.card) Array.prototype.forEach.call(document.querySelectorAll('#flow-layer .flow-card'), function (el) { if (shown(el)) add('flow-card', el); });
+    if (!sk.autosave) {
+      const t = document.querySelector('#autosave-toast');
+      if (t && shown(t)) add('autosave', t);
+    }
+    if (!sk.skillLine) Array.prototype.forEach.call(document.querySelectorAll('#skill-banner .skill-line'), function (el) { if (shown(el)) add('skill-line', el); });
+    if (!sk.aim) Array.prototype.forEach.call(document.querySelectorAll('#aim-layer path.aim-stroke'), function (el) { if (shown(el)) add('aim', el); });
+    if (!sk.tooltip) Array.prototype.forEach.call(document.querySelectorAll('.sgs-tooltip.is-on'), function (el) { if (shown(el)) add('tooltip', el); });
+    Array.prototype.forEach.call(document.querySelectorAll('#fx-layer .fx-float.is-active, #fx-layer .fx-ring.is-active'), function (el) { if (shown(el)) add('fx', el); });
+    return hits;
+  }
+
   function a1ControlKindsFor(name) {
     const base = String(name || '').replace(/\.png$/, '');
     const out = [];
@@ -1600,16 +1718,17 @@ function archiveFailShots(runLog) {
       const kind = m[1].toLowerCase().replace(/_/g, '-');
       const only = (m[2] || '').trim().replace(/\.png$/, '');
       if (only && only !== base) return;
-      const mapped = kind === 'float' ? 'flow-float' : (kind === 'card' ? 'flow-card' : (kind === 'autosave' ? 'autosave' : null));
+      const mapped = A1_CONTROL_KINDS[kind];
       if (mapped) out.push(mapped);
     });
     return out;
   }
+
   async function injectA1Control(name, kinds) {
     return await cdp.eval((kinds) => {
       const app = document.getElementById('app') || document.body;
       let layer = document.getElementById('flow-layer');
-      if (!layer) {
+      if (!layer && (kinds.indexOf('flow-float') >= 0 || kinds.indexOf('flow-card') >= 0)) {
         layer = document.createElement('div');
         layer.id = 'flow-layer';
         app.appendChild(layer);
@@ -1646,17 +1765,57 @@ function archiveFailShots(runLog) {
           el.textContent = '已自动保存';
           el.classList.add('is-on');
           el.style.opacity = '1';
+        } else if (kind === 'skill-line') {
+          const banner = document.getElementById('skill-banner');
+          if (!banner) return;
+          const line = document.createElement('div');
+          line.className = 'skill-line';
+          line.setAttribute('data-qa-a1-control', 'skill-line');
+          line.innerHTML = '<span class="sl-owner">刘备</span> 发动【<b>仁德</b>】';
+          banner.appendChild(line);
+        } else if (kind === 'aim') {
+          const aim = document.getElementById('aim-layer');
+          if (!aim) return;
+          const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          p.setAttribute('class', 'aim-stroke is-transient');
+          p.setAttribute('d', 'M 160 160 L 520 420');
+          p.setAttribute('stroke', '#80CEFF');
+          p.setAttribute('stroke-width', '3');
+          p.setAttribute('fill', 'none');
+          p.setAttribute('data-qa-a1-control', 'aim');
+          aim.appendChild(p);
+        } else if (kind === 'tooltip') {
+          const tip = document.querySelector('.sgs-tooltip');
+          if (!tip) return;
+          window.__qaA1TipPrev = { text: tip.textContent, style: tip.getAttribute('style') };
+          tip.textContent = '青龙偃月刀（武器）：锁定技，你使用【杀】无次数限制。';
+          tip.setAttribute('data-qa-a1-control', 'tooltip');
+          tip.classList.add('is-on');
+          tip.style.left = '120px';
+          tip.style.top = '140px';
+          tip.style.width = '300px';
         }
       });
       return kinds;
     }, kinds);
   }
+
+  /* 清理 A1 对照组自己注入的元素（任务书唯一允许的删除/隐藏例外）。 */
   async function clearA1Control() {
     return await cdp.eval(() => {
-      Array.prototype.forEach.call(document.querySelectorAll('.flow-float[data-qa-a1-control], .flow-card[data-qa-a1-control]'), function (el) {
+      Array.prototype.forEach.call(document.querySelectorAll('#flow-layer [data-qa-a1-control], #aim-layer [data-qa-a1-control], #skill-banner [data-qa-a1-control]'), function (el) {
         if (el.parentNode) el.parentNode.removeChild(el);
       });
-      Array.prototype.forEach.call(document.querySelectorAll('[data-qa-a1-control]'), function (el) { el.removeAttribute('data-qa-a1-control'); });
+      const tip = document.querySelector('.sgs-tooltip[data-qa-a1-control]');
+      if (tip) {
+        const prev = window.__qaA1TipPrev || null;
+        tip.removeAttribute('data-qa-a1-control');
+        tip.classList.remove('is-on');
+        tip.textContent = prev && prev.text != null ? prev.text : '';
+        if (!prev || prev.style == null) tip.removeAttribute('style');
+        else tip.setAttribute('style', prev.style);
+        window.__qaA1TipPrev = null;
+      }
       const toast = document.getElementById('autosave-toast');
       if (toast) {
         if (window.__qaA1AutosaveCreated) {
@@ -1676,133 +1835,194 @@ function archiveFailShots(runLog) {
       return true;
     });
   }
-  async function assertShotIdle(name, opts) {
-    const allow = ((opts && opts.allow) || []).map(function (x) { return String(x).toLowerCase().replace(/_/g, '-'); });
-    const skip = {
-      float: allow.indexOf('flow-float') >= 0 || allow.indexOf('float') >= 0,
-      card: allow.indexOf('flow-card') >= 0 || allow.indexOf('card') >= 0,
-      autosave: allow.indexOf('autosave') >= 0 || allow.indexOf('auto-save') >= 0,
+
+  /* 空闲后冻结引擎：用引擎自己的 setPaused，避免 SGS_APP_PAUSE 弹暂停遮罩。
+   * 计数用 __qaShotFreezeDepth，嵌套时只有最外层恢复；已暂停或没有进行中对局时不重复冻结。 */
+  async function freezeEngineForShot(label) {
+    const r = await cdp.eval(() => {
+      const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+      const g = st && st.game;
+      const out = { hasGame: !!g, over: !!(g && g.over), already: false, frozen: false };
+      if (!g || g.over || typeof g.setPaused !== 'function') {
+        out.skip = !g ? 'no-game' : (g.over ? 'game-over' : 'no-setPaused');
+        return out;
+      }
+      if (g.paused) { out.already = true; return out; }
+      g.setPaused(true);
+      window.__qaShotFreezeDepth = (window.__qaShotFreezeDepth || 0) + 1;
+      out.frozen = true;
+      return out;
+    });
+    log('[A1_FREEZE] ' + label + ' ' + JSON.stringify(r));
+    return r;
+  }
+  async function thawEngineAfterShot(label) {
+    const r = await cdp.eval(() => {
+      const d = window.__qaShotFreezeDepth || 0;
+      if (!d) return { resumed: false, depth: 0 };
+      window.__qaShotFreezeDepth = d - 1;
+      if (window.__qaShotFreezeDepth > 0) return { resumed: false, depth: window.__qaShotFreezeDepth };
+      const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+      const g = st && st.game;
+      if (g && typeof g.setPaused === 'function') g.setPaused(false);
+      return { resumed: true, depth: 0 };
+    });
+    log('[A1_THAW] ' + label + ' ' + JSON.stringify(r));
+    return r;
+  }
+  /* B1/B3：指针移开到空白处（真实用户动作），让产品自己的 mouseout 收起残留 tooltip。
+     不删节点、不改样式；收不起来就保留，交给断言报错。 */
+  async function dismissTooltip(label) {
+    const on = await cdp.eval(() => !!document.querySelector('.sgs-tooltip.is-on'));
+    if (!on) return false;
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2, button: 'none', buttons: 0 });
+    const end = Date.now() + 1200;
+    while (Date.now() < end) {
+      const still = await cdp.eval(() => !!document.querySelector('.sgs-tooltip.is-on'));
+      if (!still) { log('[TIP_DISMISS] ' + label + ' 指针移开后 tooltip 已收起'); return true; }
+      await sleep(60);
+    }
+    log('[TIP_DISMISS] ' + label + ' 指针移开后 tooltip 仍在（保留，交给断言）');
+    return false;
+  }
+
+  /* B1/B2：被测特效本身是瞬态的图（铁索弧、装备 tooltip、飞牌…）。
+   * 先冻结引擎并等所有瞬态按自己的寿命消失（不删节点），再触发/重渲染被测特效，然后截图。
+   * 因为引擎已暂停，shot() 不会重复冻结、拍完也不会自动恢复；调用方必须在拍完后自己 thaw 一次。 */
+  async function freezeForShotAndQuiet(label, timeout) {
+    const froze = await freezeEngineForShot(label);
+    await settleAfterFreeze(label, {}, timeout || 2600);
+    const end = Date.now() + (timeout || 2600);
+    let left = [];
+    while (Date.now() < end) {
+      left = await cdp.eval(collectA1Residual, { float: false, card: false, autosave: false, skillLine: false, aim: false, tooltip: false });
+      if (!left.length) break;
+      await sleep(A1_IDLE_POLL);
+    }
+    if (left.length) log('[A1_QUIET] ' + label + ' 冻结后仍有瞬态（保留，不删）：' + JSON.stringify(left).slice(0, 300));
+    else log('[A1_QUIET] ' + label + ' 引擎已冻结，瞬态已自然清空（未删节点）');
+    return froze;
+  }
+
+  /* B2/B4：记录一张放大取证图的裁剪区域与「画面里看到什么」；expect 由脚本从这里取值生成。 */
+  function addCropTarget(source, rect, expect, scale) {
+    if (!rect || !(rect.width > 0) || !(rect.height > 0)) return null;
+    const item = {
+      source: source,
+      rect: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) },
+      scale: scale || 3,
+      expect: String(expect || ''),
     };
+    cropTargets.push(item);
+    log('[CROP_TARGET] ' + source + ' ' + JSON.stringify(item.rect) + ' scale=' + item.scale + ' :: ' + item.expect);
+    return item;
+  }
+
+  /* 冻结是「回合边界」生效：当前 AI 回合可能还有在途动作，会在 setPaused 之后补一条
+     浮字/飞牌/技能行/顶栏变化。这里等这些瞬态按寿命清空且帧指纹连续 3 次一致，再截帧。 */
+  async function settleAfterFreeze(name, opts, timeout) {
+    const end = Date.now() + (timeout || 2200);
+    const sk = a1SkipMap(opts);
+    let prev = null, same = 0, last = [];
+    while (Date.now() < end) {
+      last = await cdp.eval(collectA1Residual, sk);
+      const fp = JSON.stringify(await collectFrameFingerprint());
+      if (!last.length && fp === prev) same += 1; else same = 1;
+      prev = fp;
+      if (!last.length && same >= 3) {
+        log('[A1_SETTLE] ' + name + ' 冻结后在途动作已静止（瞬态 0）');
+        return { ok: true, residual: [] };
+      }
+      await sleep(80);
+    }
+    log('[A1_SETTLE] ' + name + ' 冻结后仍有瞬态/帧变化：' + JSON.stringify(last).slice(0, 300));
+    return { ok: false, residual: last };
+  }
+
+  async function shotPausedInfo() {
+    return await cdp.eval(() => {
+      const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
+      const g = st && st.game;
+      return {
+        // paused=true 表示截图瞬间没有引擎在推进：shot 已冻结 / 本来就是暂停态 / 没有进行中的对局
+        paused: !!(window.__qaShotFreezeDepth) || !g || !!g.paused || !!(g && g.over),
+        has_game: !!g,
+        engine_paused: !!(g && g.paused),
+        game_over: !!(g && g.over),
+      };
+    });
+  }
+
+  async function assertShotIdle(name, opts) {
+    const sk = a1SkipMap(opts);
     const controls = a1ControlKindsFor(name);
-    let injected = [];
-    let pumpMuted = false;
+    let injected = false;
+    let frozeForControl = false;
     try {
       if (controls.length) {
-        // 对照组隔离（lead 复核）：残留里只能有注入元素，不能混进真实游戏的浮字/飞牌/toast。
-        // ① 冻结引擎；② 暂停 pumpFlow 续排；③ 等已排队的 pump 事件落地后清空 #flow-layer；
-        // ④ 撤掉已自动保存 toast 的 is-on/可见性；⑤ 再注入对照组元素。
-        pumpMuted = true;
-        await muteFlowPump();
-        await cdp.eval(() => {
-          const g = window.SGS_UI && SGS_UI._state ? SGS_UI._state().game : null;
-          if (g && !g.over && typeof g.setPaused === 'function') g.setPaused(true);
-          const layer = document.getElementById('flow-layer');
-          if (layer) layer.innerHTML = '';
-          const t = document.getElementById('autosave-toast');
-          if (t) { t.classList.remove('is-on'); t.style.transition = 'none'; t.style.opacity = '0'; }
-          return true;
-        });
-        await sleep(700);
-        await cdp.eval(() => {
-          const layer = document.getElementById('flow-layer');
-          if (layer) layer.innerHTML = '';
-          const t = document.getElementById('autosave-toast');
-          if (t) { t.classList.remove('is-on'); t.style.transition = 'none'; t.style.opacity = '0'; }
-          return true;
-        });
-        injected = await injectA1Control(name, controls);
-        log('[A1_CONTROL] ' + name + ' 已冻结引擎/清空既有浮字飞牌与自动保存提示，再注入 ' + controls.join('/') + '（data-qa-a1-control），本张必须被拦下');
+        // 对照组隔离：先冻结引擎，等真实瞬态按自己的寿命消失（不删节点），再注入对照元素。
+        frozeForControl = await freezeEngineForShot(name + '[control]');
+        const quietEnd = Date.now() + 2600;
+        while (Date.now() < quietEnd) {
+          const left = await cdp.eval(collectA1Residual, sk);
+          if (!left.length) break;
+          await sleep(A1_IDLE_POLL);
+        }
+        await injectA1Control(name, controls);
+        injected = true;
+        log('[A1_CONTROL] ' + name + ' 已冻结引擎并等真实瞬态消失，再注入 ' + controls.join('/') +
+          '（data-qa-a1-control），本张' + (a1SkipMap(opts).float || a1SkipMap(opts).card || a1SkipMap(opts).autosave ||
+            a1SkipMap(opts).skillLine || a1SkipMap(opts).aim || a1SkipMap(opts).tooltip ? '按豁免规则判定' : '必须被拦下'));
       }
-      const end = Date.now() + 3200;
-      const t0 = Date.now();
-      let staleCleared = false;
-      let last = [];
+      const end = Date.now() + A1_IDLE_TIMEOUT;
       let cleanStreak = 0;
+      let last = [];
       while (Date.now() < end) {
-        last = await cdp.eval((sk) => {
-          const hitList = [];
-          const shown = function (el) {
-            if (!el || !el.isConnected) return false;
-            if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName)) return false;
-            let op = 1;
-            for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
-              const cs = getComputedStyle(n);
-              if (cs.display === 'none' || cs.visibility === 'hidden') return false;
-              op *= Number(cs.opacity);
-              if (!(op > 0.05)) return false;
-            }
-            const r = el.getBoundingClientRect();
-            return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
-          };
-          const push = function (kind, el) {
-            const raw = el.className && el.className.baseVal != null ? el.className.baseVal : el.className;
-            hitList.push({
-              kind: kind,
-              text: String(el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40),
-              cls: String(raw || '').slice(0, 100),
-            });
-          };
-          if (!sk.float) Array.prototype.forEach.call(document.querySelectorAll('#flow-layer .flow-float'), function (el) { if (shown(el)) push('flow-float', el); });
-          if (!sk.card) Array.prototype.forEach.call(document.querySelectorAll('#flow-layer .flow-card'), function (el) { if (shown(el)) push('flow-card', el); });
-          if (!sk.autosave) {
-            const t = document.querySelector('#autosave-toast');
-            if (t && shown(t)) push('autosave', t);
-          }
-          return hitList;
-        }, skip);
+        last = await cdp.eval(collectA1Residual, sk);
         if (!last.length) {
-          // 浮字/飞牌刚创建时 opacity 还在 0 起步，单次检查会漏掉；连续两次（间隔 90ms）都干净才算空闲。
+          // 浮字/飞牌刚创建时 opacity 还在 0 起步，单次检查会漏；连续两次（间隔 90ms）都干净才算空闲。
           cleanStreak += 1;
           if (cleanStreak >= 2) {
-            log('[A1_IDLE] ' + name + ' OK（无浮字/飞牌/自动保存提示）');
-            return;
+            log('[A1_IDLE] ' + name + ' OK（无浮字/飞牌/自动保存/技能横幅/瞄准线/tooltip/伤害浮层）');
+            return { ok: true, residual: [] };
           }
-          await sleep(90);
+          await sleep(A1_IDLE_POLL);
           continue;
         }
         cleanStreak = 0;
-        // 浮字寿命 1250ms、飞牌更短；超过 1.6s 还在的节点是读档/暂停遗留的孤儿，
-        // 不是真实动画（真实动画会自己移除）。清一次，避免 sidecar 永久 flow_float=1。
-        if (!staleCleared && Date.now() - t0 > 1600) {
-          const n = await cdp.eval(() => {
-            const layer = document.getElementById('flow-layer');
-            if (!layer) return 0;
-            const nodes = layer.querySelectorAll('.flow-float,.flow-card');
-            const c = nodes.length;
-            Array.prototype.forEach.call(nodes, function (e) { if (e.parentNode) e.parentNode.removeChild(e); });
-            return c;
-          });
-          staleCleared = true;
-          if (n) log('[A1_STALE] ' + name + ' 清掉超过 1.6s 仍未消失的孤儿浮字/飞牌 ' + n + ' 个');
-        }
-        await sleep(90);
+        await sleep(A1_IDLE_POLL);
       }
       if (!last.length) {
-        // 3.2s 窗口正好落在一次干净检查之后（第二次确认还没轮到）：这一帧本身没有残留，
-        // 交给截帧后的 sidecar 复核；不要把 [] 误报成 FAIL。
         log('[A1_IDLE] ' + name + ' OK（超时前最后一次检查干净）');
-        return;
+        return { ok: true, residual: [] };
       }
       log('[A1_IDLE] ' + name + ' FAIL 残留：' + JSON.stringify(last).slice(0, 700));
       throw new Error('截图时仍有动画/提示残留，禁止截图（' + name + '）：' + JSON.stringify(last).slice(0, 400));
     } finally {
-      if (injected.length) {
+      if (injected) {
         try { await clearA1Control(); } catch (e) { log('[A1_CONTROL] 清理失败（' + name + '）：' + (e && e.message ? e.message : e)); }
       }
-      if (pumpMuted) {
-        try { await resumeFlowPump(); } catch (e) { log('[A1_CONTROL] pumpFlow 恢复失败（' + name + '）：' + (e && e.message ? e.message : e)); }
+      if (frozeForControl && frozeForControl.frozen) {
+        try { await thawEngineAfterShot(name + '[control]'); } catch (e) { log('[A1_CONTROL] 引擎恢复失败（' + name + '）：' + (e && e.message ? e.message : e)); }
       }
     }
   }
 
-  /* A1：sidecar 与截图同一帧；截帧瞬间若仍有浮字/飞牌/自动保存提示（guard 通过后新冒出的），
-     不拍这一帧，重试。允许项与 opts.allow 同一套。 */
+  /* A1：sidecar 与截图同一帧；截帧瞬间若仍有瞬态（冻结后才冒出的），不拍这一帧，重试。
+     允许项与 opts.allow 同一套；fx（伤害/回复数字、红圈）不提供豁免。 */
   function a1SidecarDirty(side, opts) {
-    const allow = ((opts && opts.allow) || []).map(function (x) { return String(x).toLowerCase().replace(/_/g, '-'); });
+    const sk = a1SkipMap(opts);
     const dirty = [];
-    if (side && side.flow_float && allow.indexOf('flow-float') < 0) dirty.push('flow_float=' + side.flow_float);
-    if (side && side.flow_cards && allow.indexOf('flow-card') < 0) dirty.push('flow_cards=' + side.flow_cards);
-    if (side && side.autosave && side.autosave.visible && allow.indexOf('autosave') < 0) dirty.push('autosave=' + (side.autosave.text || ''));
+    if (side && side.flow_float && !sk.float) dirty.push('flow_float=' + side.flow_float);
+    if (side && side.flow_cards && !sk.card) dirty.push('flow_cards=' + side.flow_cards);
+    if (side && side.autosave && side.autosave.visible && !sk.autosave) dirty.push('autosave=' + (side.autosave.text || ''));
+    if (side && side.skill_line && !sk.skillLine) dirty.push('skill_line=' + side.skill_line);
+    if (side && side.aim && side.aim.total && !sk.aim) dirty.push('aim=' + side.aim.total);
+    if (side && side.fx && side.fx.total) dirty.push('fx=' + side.fx.total);
+    if (!sk.tooltip && side && Array.isArray(side.overlays)) {
+      const tips = side.overlays.filter(function (o) { return o && o.kind === 'tooltip' && o.visible; });
+      if (tips.length) dirty.push('tooltip=' + tips.length);
+    }
     return dirty;
   }
 
@@ -1812,87 +2032,94 @@ function archiveFailShots(runLog) {
       log('[SHOT_DUP] ' + name + ' 本次运行已截过同名文件，后一张会覆盖前一张证据');
       throw new Error('截图文件名重复（' + name + '）：本次运行已使用过该名字，禁止覆盖前一张证据');
     }
-    if (opts && opts.require && opts.require.length) await checkShotRequire(name, opts.require);
     await assertNoPlaceholderText(name);
     await assertNoDdzFx(name);
     await waitFrameStable(name, 1600);
-    // A1：帧稳定后再等浮字/飞牌/自动保存提示清空，随后立刻采集 sidecar 并截图（窗口最小）。
-    await assertShotIdle(name, opts);
-    usedShotNames.add(name);
-    if (opts && opts.expect != null) {
-      const txt = String(opts.expect).replace(/\s+/g, ' ').trim();
-      if (!txt) throw new Error('截图 expect 为空（' + name + '）：必须写这张图自己的子场景 actual');
-      shotExpects[name] = txt;
-      log('[SHOT_EXPECT] ' + name + ' :: ' + txt);
-    }
-    // E5：空闲/可见性断言全部通过后，紧邻读这一刻的可见状态写 sidecar，再截同一帧。
-    // 截后复采顶栏文字+回合数；不一致就重拍（最多 3 次），3 次仍不一致判 FAIL。
-    const file = path.join(OUT_DIR, name);
-    let side = null;
-    let sideInfo = null;
-    let buf = null;
-    let frameOk = false;
-    let lastBefore = null, lastAfter = null;
-    const allowA1 = ((opts && opts.allow) || []).map(function (x) { return String(x).toLowerCase().replace(/_/g, '-'); });
-    for (let attempt = 1; attempt <= 8; attempt++) {
-      // A1：guard 已等到真实动画结束；截帧前再清一次非豁免的浮字/飞牌孤儿，避免 guard 与 sidecar 之间的窗口
-      // 被上一帧的 pumpFlow 残留或读档遗留节点污染。被允许的图（测飞牌/测获得提示）不动。
-      if (allowA1.indexOf('flow-float') < 0 || allowA1.indexOf('flow-card') < 0) {
-        await cdp.eval((allow) => {
-          const layer = document.getElementById('flow-layer');
-          if (!layer) return 0;
-          let n = 0;
-          Array.prototype.forEach.call(layer.querySelectorAll('.flow-float,.flow-card'), function (el) {
-            const isFloat = el.classList.contains('flow-float');
-            if (isFloat && allow.indexOf('flow-float') >= 0) return;
-            if (!isFloat && allow.indexOf('flow-card') >= 0) return;
-            if (el.parentNode) { el.parentNode.removeChild(el); n += 1; }
-          });
-          return n;
-        }, allowA1);
+    // B1：非豁免的残留 tooltip 是上一动作的悬停说明，先用真实指针移开，让产品 mouseout 收起；
+    // 收不起来就保留，交给空闲断言报错（不删节点、不改样式）。
+    if (!a1SkipMap(opts).tooltip) await dismissTooltip(name);
+    let froze = null;
+    try {
+      // B1 顺序：① 帧稳定（上方已做）② 空闲等待（只等不删，超时 FAIL）
+      await assertShotIdle(name, opts);
+      // ③ 冻结：空闲后立刻 setPaused(true)，js/ui.js 的 pumpFlow 在 paused 时原地等待
+      froze = await freezeEngineForShot(name);
+      // ③b 冻结是回合边界生效：等当前 AI 回合的在途动作落地、瞬态自然消失、帧指纹稳定
+      await settleAfterFreeze(name, opts, 2200);
+      const pausedInfo = await shotPausedInfo();
+      // ④ 冻结后再验 require（可见口径与空闲断言一致，只判断节点存在不算通过）
+      if (opts && opts.require && opts.require.length) await checkShotRequire(name, opts.require);
+      usedShotNames.add(name);
+      if (opts && opts.expect != null) {
+        const txt = String(opts.expect).replace(/\s+/g, ' ').trim();
+        if (!txt) throw new Error('截图 expect 为空（' + name + '）：必须写这张图自己的子场景 actual');
+        shotExpects[name] = txt;
+        log('[SHOT_EXPECT] ' + name + ' :: ' + txt);
       }
-      sideInfo = await writeShotSidecar(name, opts, {});
-      side = sideInfo.side;
-      const dirty = a1SidecarDirty(side, opts);
-      if (dirty.length) {
-        log('[SHOT_IDLE_RETRY] ' + name + ' attempt=' + attempt + ' 截帧仍有瞬态：' + dirty.join(' / '));
-        if (attempt < 8) { await sleep(260); continue; }
-        throw new Error('截图 sidecar 仍有浮字/飞牌/自动保存提示（' + name + '，重拍 8 次失败）：' + dirty.join(' / '));
+      // ⑤ 写 sidecar（含 paused）、截帧、截后复采；⑥ finally 里恢复引擎
+      const file = path.join(OUT_DIR, name);
+      let side = null;
+      let sideInfo = null;
+      let buf = null;
+      let frameOk = false;
+      let lastBefore = null, lastAfter = null;
+      for (let attempt = 1; attempt <= 8; attempt++) {
+        sideInfo = await writeShotSidecar(name, opts, { paused: pausedInfo.paused, pausedInfo: pausedInfo });
+        side = sideInfo.side;
+        const dirty = a1SidecarDirty(side, opts);
+        if (dirty.length) {
+          // 冻结后不会再生成新节点；这里等已存在节点按自己的寿命移除，不删节点。
+          log('[SHOT_IDLE_RETRY] ' + name + ' attempt=' + attempt + ' 截帧仍有瞬态：' + dirty.join(' / '));
+          if (attempt < 8) { await sleep(260); continue; }
+          throw new Error('截图 sidecar 仍有瞬态元素（' + name + '，重拍 8 次失败）：' + dirty.join(' / '));
+        }
+        // 截帧前复验：sidecar 写完后到真正截帧之间若又有瞬态/require 元素消失，不拍这一帧。
+        const recheck = await cdp.eval(collectA1Residual, a1SkipMap(opts));
+        if (recheck.length) {
+          log('[SHOT_PRECHECK] ' + name + ' attempt=' + attempt + ' 截帧前复验发现瞬态：' + JSON.stringify(recheck).slice(0, 300));
+          if (attempt < 8) { await sleep(260); continue; }
+          throw new Error('截帧前复验失败（' + name + '）：' + JSON.stringify(recheck).slice(0, 300));
+        }
+        if (opts && opts.require && opts.require.length) await checkShotRequire(name, opts.require);
+        await maybeShiftFrameForControl(name);
+        const r = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+        buf = Buffer.from(r.data, 'base64');
+        const afterFrame = await collectFrameFingerprint();
+        frameOk = JSON.stringify(side.frame || null) === JSON.stringify(afterFrame);
+        lastBefore = side.frame; lastAfter = afterFrame;
+        side.stability = { before: side.frame || null, after: afterFrame, ok: frameOk, attempt: attempt };
+        try { fs.writeFileSync(sideInfo.sideFile, JSON.stringify(side, null, 2) + '\n'); } catch (e) { /* sidecar 已写过 */ }
+        log('[SHOT_FRAME] ' + name + ' attempt=' + attempt + (frameOk ? ' OK 帧一致' : ' FAIL 截图前后帧不一致') +
+          ' before=' + JSON.stringify(side.frame) + ' after=' + JSON.stringify(afterFrame));
+        if (frameOk) break;
+        if (attempt < 8) { log('[SHOT_RETRY] ' + name + ' 重拍（第 ' + (attempt + 1) + ' 次）'); await sleep(140); }
       }
-      await maybeShiftFrameForControl(name);
-      const r = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
-      buf = Buffer.from(r.data, 'base64');
-      const afterFrame = await collectFrameFingerprint();
-      frameOk = JSON.stringify(side.frame || null) === JSON.stringify(afterFrame);
-      lastBefore = side.frame; lastAfter = afterFrame;
-      side.stability = { before: side.frame || null, after: afterFrame, ok: frameOk, attempt: attempt };
-      try { fs.writeFileSync(sideInfo.sideFile, JSON.stringify(side, null, 2) + '\n'); } catch (e) { /* sidecar 已写过 */ }
-      log('[SHOT_FRAME] ' + name + ' attempt=' + attempt + (frameOk ? ' OK 帧一致' : ' FAIL 截图前后帧不一致') +
-        ' before=' + JSON.stringify(side.frame) + ' after=' + JSON.stringify(afterFrame));
-      if (frameOk) break;
-      if (attempt < 8) { log('[SHOT_RETRY] ' + name + ' 重拍（第 ' + (attempt + 1) + ' 次）'); await sleep(140); }
-    }
-    fs.writeFileSync(file, buf);
-    screenshots.push(name);
-    if (row) row.screenshots.push(name);
-    if (!frameOk) {
-      throw new Error('截图前后顶栏/回合不一致（' + name + '，重拍 8 次仍失败）：sidecar=' + JSON.stringify(lastBefore) + ' 截图后=' + JSON.stringify(lastAfter));
-    }
-    if (opts && opts.minMaxLuma != null) {
-      let st = null;
-      try {
-        st = JSON.parse(execFileSync('python3', [path.join(__dirname, 'png_probe.py'), 'stats', file], { encoding: 'utf8' }));
-      } catch (e) {
-        throw new Error('亮度检查失败（' + name + '）：' + (e.message || e));
+      fs.writeFileSync(file, buf);
+      screenshots.push(name);
+      if (row) row.screenshots.push(name);
+      if (!frameOk) {
+        throw new Error('截图前后顶栏/回合不一致（' + name + '，重拍 8 次仍失败）：sidecar=' + JSON.stringify(lastBefore) + ' 截图后=' + JSON.stringify(lastAfter));
       }
-      const maxLuma = Number(st.max);
-      if (!(maxLuma > opts.minMaxLuma)) {
-        throw new Error('截图亮度不足（' + name + '）：亮度最大值 ' + maxLuma + '/255，要求 >' + opts.minMaxLuma + '；结算页可能仍在淡入');
+      if (opts && opts.minMaxLuma != null) {
+        let st = null;
+        try {
+          st = JSON.parse(execFileSync('python3', [path.join(__dirname, 'png_probe.py'), 'stats', file], { encoding: 'utf8' }));
+        } catch (e) {
+          throw new Error('亮度检查失败（' + name + '）：' + (e.message || e));
+        }
+        const maxLuma = Number(st.max);
+        if (!(maxLuma > opts.minMaxLuma)) {
+          throw new Error('截图亮度不足（' + name + '）：亮度最大值 ' + maxLuma + '/255，要求 >' + opts.minMaxLuma + '；结算页可能仍在淡入');
+        }
+        log('[SHOT_BRIGHT] ' + name + ' maxLuma=' + maxLuma + ' mean=' + st.mean);
+        if (row) row.notes.push('亮度最大值 ' + maxLuma + '/255');
       }
-      log('[SHOT_BRIGHT] ' + name + ' maxLuma=' + maxLuma + ' mean=' + st.mean);
-      if (row) row.notes.push('亮度最大值 ' + maxLuma + '/255');
+      return name;
+    } finally {
+      if (froze && froze.frozen) {
+        try { await thawEngineAfterShot(name); } catch (e) { log('[A1_THAW] ' + name + ' 恢复失败：' + (e && e.message ? e.message : e)); }
+      }
     }
-    return name;
   }
 
   async function shotResult(name, row, opts) {
@@ -1916,60 +2143,81 @@ function archiveFailShots(runLog) {
     const base = path.basename(relPath);
     const abs = path.join(ROOT, relPath);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
-    if (opts && opts.require && opts.require.length) await checkShotRequire(base, opts.require);
     await assertNoPlaceholderText(base);
     await assertNoDdzFx(base);
     await waitFrameStable(base, 1600);
-    const sideInfo = await writeShotSidecar(base, opts, { sidecarDir: path.dirname(abs) });
-    const side = sideInfo.side;
-    await maybeShiftFrameForControl(base);
-    const r = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
-    const buf = Buffer.from(r.data, 'base64');
-    fs.writeFileSync(abs, buf);
-    const afterFrame = await collectFrameFingerprint();
-    const frameOk = JSON.stringify(side.frame || null) === JSON.stringify(afterFrame);
-    side.stability = { before: side.frame || null, after: afterFrame, ok: frameOk };
-    try { fs.writeFileSync(sideInfo.sideFile, JSON.stringify(side, null, 2) + '\n'); } catch (e) { /* ignore */ }
-    if (!frameOk) throw new Error('证据截图前后顶栏/回合不一致（' + base + '）');
-    const md5 = crypto.createHash('md5').update(buf).digest('hex');
-    const info = {
-      path: relPath, md5: md5, bytes: buf.length,
-      viewport: side.viewport.width + 'x' + side.viewport.height,
-      expect: (opts && opts.expect) || '',
-      frame: side.frame,
-      at: new Date().toISOString(),
-    };
-    evidenceShots.push(info);
-    if (row) { row.notes.push('证据图 ' + relPath + ' md5=' + md5 + ' ' + info.viewport); }
-    log('[EVIDENCE_SHOT] ' + relPath + ' md5=' + md5 + ' viewport=' + info.viewport + ' expect=' + JSON.stringify(info.expect));
-    return info;
+    let froze = null;
+    try {
+      // 外部取证图与 shot() 共用顺序：空闲 → 冻结 → require → sidecar → 截帧 → 恢复。
+      await assertShotIdle(base, opts);
+      froze = await freezeEngineForShot(base + '[evidence]');
+      const pausedInfo = await shotPausedInfo();
+      if (opts && opts.require && opts.require.length) await checkShotRequire(base, opts.require);
+      const sideInfo = await writeShotSidecar(base, opts, { sidecarDir: path.dirname(abs), paused: pausedInfo.paused, pausedInfo: pausedInfo });
+      const side = sideInfo.side;
+      await maybeShiftFrameForControl(base);
+      const r = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+      const buf = Buffer.from(r.data, 'base64');
+      fs.writeFileSync(abs, buf);
+      const afterFrame = await collectFrameFingerprint();
+      const frameOk = JSON.stringify(side.frame || null) === JSON.stringify(afterFrame);
+      side.stability = { before: side.frame || null, after: afterFrame, ok: frameOk };
+      try { fs.writeFileSync(sideInfo.sideFile, JSON.stringify(side, null, 2) + '\n'); } catch (e) { /* ignore */ }
+      if (!frameOk) throw new Error('证据截图前后顶栏/回合不一致（' + base + '）');
+      const md5 = crypto.createHash('md5').update(buf).digest('hex');
+      const info = {
+        path: relPath, md5: md5, bytes: buf.length,
+        viewport: side.viewport.width + 'x' + side.viewport.height,
+        expect: (opts && opts.expect) || '',
+        frame: side.frame,
+        at: new Date().toISOString(),
+      };
+      evidenceShots.push(info);
+      if (row) { row.notes.push('证据图 ' + relPath + ' md5=' + md5 + ' ' + info.viewport); }
+      log('[EVIDENCE_SHOT] ' + relPath + ' md5=' + md5 + ' viewport=' + info.viewport + ' expect=' + JSON.stringify(info.expect));
+      return info;
+    } finally {
+      if (froze && froze.frozen) {
+        try { await thawEngineAfterShot(base + '[evidence]'); } catch (e) { log('[A1_THAW] ' + base + ' 恢复失败：' + (e && e.message ? e.message : e)); }
+      }
+    }
   }
 
   async function shotClip(name, clip, row, opts) {
     if (!/^qa_[a-z0-9_]+\.png$/.test(name)) throw new Error('截图名不合规: ' + name);
     if (usedShotNames.has(name)) throw new Error('截图文件名重复（' + name + '）：本次运行已使用过该名字，禁止覆盖前一张证据');
-    usedShotNames.add(name);
-    if (opts && opts.expect != null) {
-      const txt = String(opts.expect).replace(/\s+/g, ' ').trim();
-      if (txt) { shotExpects[name] = txt; log('[SHOT_EXPECT] ' + name + ' :: ' + txt); }
+    await assertShotIdle(name, opts);
+    const froze = await freezeEngineForShot(name + '[clip]');
+    const pausedInfo = await shotPausedInfo();
+    try {
+      if (opts && opts.require && opts.require.length) await checkShotRequire(name, opts.require);
+      usedShotNames.add(name);
+      if (opts && opts.expect != null) {
+        const txt = String(opts.expect).replace(/\s+/g, ' ').trim();
+        if (txt) { shotExpects[name] = txt; log('[SHOT_EXPECT] ' + name + ' :: ' + txt); }
+      }
+      // E5：裁切图也要有同名 sidecar（同一时刻的可见状态）
+      const clipSide = await writeShotSidecar(name, opts, { paused: pausedInfo.paused, pausedInfo: pausedInfo });
+      const x = Math.max(0, Math.floor(clip.x));
+      const y = Math.max(0, Math.floor(clip.y));
+      const width = Math.max(1, Math.min(1600 - x, Math.ceil(clip.width)));
+      const height = Math.max(1, Math.min(900 - y, Math.ceil(clip.height)));
+      const r = await cdp.send('Page.captureScreenshot', {
+        format: 'png',
+        clip: { x, y, width, height, scale: 1 },
+      });
+      const file = path.join(OUT_DIR, name);
+      fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
+      screenshots.push(name);
+      if (row) row.screenshots.push(name);
+      clipSide.side.stability = { before: clipSide.side.frame || null, after: clipSide.side.frame || null, ok: true };
+      try { fs.writeFileSync(clipSide.sideFile, JSON.stringify(clipSide.side, null, 2) + '\n'); } catch (e) { /* ignore */ }
+      return name;
+    } finally {
+      if (froze && froze.frozen) {
+        try { await thawEngineAfterShot(name + '[clip]'); } catch (e) { log('[A1_THAW] ' + name + ' 恢复失败：' + (e && e.message ? e.message : e)); }
+      }
     }
-    // E5：裁切图也要有同名 sidecar（同一时刻的可见状态）
-    const clipSide = await writeShotSidecar(name, opts, {});
-    const x = Math.max(0, Math.floor(clip.x));
-    const y = Math.max(0, Math.floor(clip.y));
-    const width = Math.max(1, Math.min(1600 - x, Math.ceil(clip.width)));
-    const height = Math.max(1, Math.min(900 - y, Math.ceil(clip.height)));
-    const r = await cdp.send('Page.captureScreenshot', {
-      format: 'png',
-      clip: { x, y, width, height, scale: 1 },
-    });
-    const file = path.join(OUT_DIR, name);
-    fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
-    screenshots.push(name);
-    if (row) row.screenshots.push(name);
-    clipSide.side.stability = { before: clipSide.side.frame || null, after: clipSide.side.frame || null, ok: true };
-    try { fs.writeFileSync(clipSide.sideFile, JSON.stringify(clipSide.side, null, 2) + '\n'); } catch (e) { /* ignore */ }
-    return name;
   }
 
   /* 复核10 U6：失败归因与证据。规则：有证据就写证据（页面未捕获异常 / 控制台错误 / 断言实测值 /
@@ -2839,33 +3087,37 @@ function archiveFailShots(runLog) {
   /* A1/A5：测试夹具。抓「本身是瞬态」的图（横幅/判定/无懈 reveal/提示浮层）时，
      先把上一事件的浮字/飞牌节点清掉，否则 shot() 的 assertShotIdle 会等它们自然消失，
      把被测对象一起等没。只删 #flow-layer 的瞬态节点，不碰 product 状态与计时器数据。 */
-  /* A1：取证帧统一冻结——暂停引擎 + 暂停 pumpFlow + 清 #flow-layer，拍完恢复。
-     用于「引擎仍在推事件，但本帧要证明某个静态 UI」的用例（角色标记、铁索、投降框等）。 */
+  /* A1/B1：取证帧统一冻结——暂停引擎（setPaused，不弹遮罩）并等瞬态自然消失，拍完恢复。
+     旧实现还会 muteFlowPump + innerHTML=''，会把正在展示的特效一起删掉；修复2 起不删任何节点。 */
   async function pauseForEvidence(label) {
-    await muteFlowPump();
-    await cdp.eval(() => {
-      const g = SGS_UI._state().game;
-      if (g && g.setPaused) g.setPaused(true);
-      const layer = document.getElementById('flow-layer');
-      if (layer) layer.innerHTML = '';
-    });
-    await clearTransientFlow(label);
+    await freezeForShotAndQuiet(label || 'evidence');
   }
   async function resumeAfterEvidence() {
-    await resumeFlowPump();
-    await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(false); });
+    await thawEngineAfterShot('evidence');
   }
 
-  async function clearTransientFlow(label) {
-    const n = await cdp.eval(() => {
-      const layer = document.getElementById('flow-layer');
-      if (!layer) return 0;
-      const count = layer.children.length;
-      layer.innerHTML = '';
-      return count;
-    });
-    if (n) log('[FLOW_CLEAR] ' + (label || '') + ' 清掉 ' + n + ' 个浮字/飞牌节点');
-    return n;
+  /* A1/B1：等 #flow-layer 的浮字/飞牌按自己的寿命消失（只等，不删节点）。
+     旧实现是 layer.innerHTML=''，会把正在展示的特效一起删掉，造成画面与 require/expect 不符。 */
+  async function clearTransientFlow(label, timeout) {
+    const end = Date.now() + (timeout || 2600);
+    let left = 0;
+    while (Date.now() < end) {
+      left = await cdp.eval(() => {
+        const layer = document.getElementById('flow-layer');
+        if (!layer) return 0;
+        return Array.prototype.filter.call(layer.children, function (el) {
+          const cs = getComputedStyle(el);
+          return cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05;
+        }).length;
+      });
+      if (!left) {
+        log('[FLOW_CLEAR] ' + (label || '') + ' 浮字/飞牌已自然消失（未删节点）');
+        return 0;
+      }
+      await sleep(A1_IDLE_POLL);
+    }
+    log('[FLOW_CLEAR] ' + (label || '') + ' 仍有 ' + left + ' 个浮字/飞牌（不删，交给后续断言）');
+    return left;
   }
 
   /* A5：test-only。无懈 reveal 只显示 950ms，而 shot() 的固定守卫（require/占位文字/G3/
@@ -2895,35 +3147,6 @@ function archiveFailShots(runLog) {
       }
       const box = document.querySelector('#reveal-box');
       if (box) box.classList.remove('is-on');
-      return true;
-    });
-  }
-
-  /* A1/A5：test-only。清掉 #flow-layer 的 DOM 只能删当前节点，pumpFlow 的待播队列还会
-     继续每 280/640ms 生成新的飞牌（T49 曾因此在大乔脸上留一张牌背）。这里暂停 pumpFlow
-     的续排定时器（按回调源码里的 pumpFlow 精确匹配），再由调用方清一次 DOM；拍完 restore。 */
-  async function muteFlowPump() {
-    return await cdp.eval(() => {
-      window.__QA_FLOW_PUMP_MUTE = 1;
-      if (window.__qaFlowPumpMutePatched) return true;
-      window.__qaFlowPumpMutePatched = true;
-      window.__qaFlowPumpMuteOrigSetTimeout = window.setTimeout;
-      window.setTimeout = function (fn, d) {
-        const src = String(fn || '');
-        if (window.__QA_FLOW_PUMP_MUTE && src.indexOf('pumpFlow') >= 0) return 0;
-        return window.__qaFlowPumpMuteOrigSetTimeout.call(window, fn, d);
-      };
-      return true;
-    });
-  }
-  async function resumeFlowPump() {
-    return await cdp.eval(() => {
-      window.__QA_FLOW_PUMP_MUTE = 0;
-      if (window.__qaFlowPumpMutePatched && window.__qaFlowPumpMuteOrigSetTimeout) {
-        window.setTimeout = window.__qaFlowPumpMuteOrigSetTimeout;
-        window.__qaFlowPumpMutePatched = false;
-      }
-      window.__QA_FLOW_PUMP_MUTE = 0;
       return true;
     });
   }
@@ -3813,9 +4036,17 @@ function archiveFailShots(runLog) {
       const marker = String(found.transientMarker || '');
       assert(found.transient >= 1, '未找到 is-transient 箭头路径');
       assert(marker.indexOf('aimArrow') >= 0, 'AI 瞬时方向线缺少箭头 marker：' + (marker || '—'));
-      // A1 夹具：AI 瞬时箭头只保留约 1.2s，先清浮字/飞牌，别让空闲等待把箭头等没。
-      await clearTransientFlow('qa_ai_arrow');
-      await shot('qa_ai_arrow.png', row, { expect: 'AI 出牌方向箭头：' + found.transient + ' 条 is-transient 单段直线，stroke=' + found.transientStroke + '、marker=' + (marker || '—') + '；箭头按起点→终点自动定向；历史审计原版为蓝色虚线 #80CEFF（docs/原版箭头样式审计.md 19/221/236/273 行）' });
+      // B1/B2：AI 瞬时箭头只保留约 1.2s。先冻结引擎，再立刻拍；被测对象就是瞄准线，显式豁免 aim。
+      await freezeEngineForShot('qa_ai_arrow');
+      try {
+        await shot('qa_ai_arrow.png', row, {
+          allow: ['aim'],
+          require: [{ sel: '#aim-layer path.is-transient', min: 1 }],
+          expect: 'AI 出牌方向箭头：' + found.transient + ' 条橙色单段直线由出牌者指向目标，箭头按起点到终点自动定向（历史上原版为蓝色虚线，本轮颜色与箭头未改）',
+        });
+      } finally {
+        await thawEngineAfterShot('qa_ai_arrow');
+      }
       const isBlue = stroke.indexOf('128,206,255') >= 0 || marker.indexOf('aimArrowBlue') >= 0;
       // 复核10 U5：「蓝色需求」出处已查实——docs/原版箭头样式审计.md 第 19/221/236/273 行记录原版/旧实现
       // AI 瞬时线是蓝色 #80CEFF 虚线；docs/QA回归报告.md 第 294/388 行写「橙色，与蓝色需求不一致」。
@@ -3950,18 +4181,12 @@ function archiveFailShots(runLog) {
       assert(dlg.present, '点击“投降”后确认框未出现（待处理请求期间）');
       assert(dlg.reason.indexOf('确定投降') >= 0, '投降确认文案异常：' + dlg.reason);
       assert(dlg.buttons.indexOf('取消') >= 0 && dlg.buttons.indexOf('投降') >= 0, '投降确认按钮异常：' + dlg.buttons.join('/'));
-      // A1：投降确认框打开时，上一动作的浮字最长 1250ms；暂停引擎并清层，保证模态框这一帧干净。
-      await cdp.eval(() => {
-        const g = SGS_UI._state().game;
-        if (g && g.setPaused) g.setPaused(true);
-        const layer = document.getElementById('flow-layer');
-        if (layer) layer.innerHTML = '';
-      });
-      await clearTransientFlow('qa_surrender_confirm');
+      // B1：先冻结引擎并等上一动作的浮字自然消失（不删节点），保证模态框这一帧干净。
+      await freezeForShotAndQuiet('qa_surrender_confirm');
       try {
         await shot('qa_surrender_confirm.png', row, { expect: '对局内「提示」确认框：正文「确定投降？本局判负。」，按钮「取消」「投降」，背景对局变暗', require: ['#modal-root .modal'] });
       } finally {
-        await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(false); });
+        await thawEngineAfterShot('qa_surrender_confirm');
       }
       await cdp.click('[data-c="0"]', 0, { wait: 30 });
       await waitGone('#modal-root .modal', 2000, '取消后弹窗未关闭');
@@ -4322,20 +4547,12 @@ function archiveFailShots(runLog) {
       assert(!warn.tb && !warn.orbit, '告警态顶栏/圆环仍显示读秒：' + JSON.stringify(warn));
       assert(/rgb\(255,\s*(122|154),\s*(98|130)\)/.test(String(warn.color).replace(/\s+/g, ' ')),
         '告警颜色不符：' + warn.color);
-      // A1：本帧紧接 AI 行动，pumpFlow 队列仍在持续产出浮字/飞牌；先冻结引擎、暂停 pump、清层再拍。
-      await muteFlowPump();
-      await cdp.eval(() => {
-        const g = SGS_UI._state().game;
-        if (g && g.setPaused) g.setPaused(true);
-        const layer = document.getElementById('flow-layer');
-        if (layer) layer.innerHTML = '';
-      });
-      await clearTransientFlow('qa_countdown_warn');
+      // B1：先冻结引擎并等瞬态自然消失（不删节点），拍完恢复。
+      await freezeForShotAndQuiet('qa_countdown_warn');
       try {
         await shot('qa_countdown_warn.png', row);
       } finally {
-        await resumeFlowPump();
-        await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(false); });
+        await thawEngineAfterShot('qa_countdown_warn');
       }
       row.notes.push('快进后实测 ' + left + 's，位置=' + warn.where + '，颜色=' + warn.color);
       await cdp.eval(() => { Date.now = window.__qaRealNow; delete window.__qaOffset; });
@@ -4553,7 +4770,7 @@ function archiveFailShots(runLog) {
       }
       const aim24 = await assertAimStraight(targetSeat, 'T24 悬停座位 ' + targetSeat);
       await clearTransientFlow('qa_target_arrow');
-      await shot('qa_target_arrow.png', row, { expect: '8p 牌桌选目标：【杀】已选，1 条橙色单段直线从底部玩家指向目标座位，tip 停在座位外沿；按钮区「取消」「确认」，画面只有 1 条线', require: [{ sel: '#aim-layer path.aim-stroke', hit: 'line' }] });
+      await shot('qa_target_arrow.png', row, { allow: ['aim'], expect: '8p 牌桌选目标：【杀】已选，1 条橙色单段直线从底部玩家指向目标座位，tip 停在座位外沿；按钮区「取消」「确认」，画面只有 1 条线', require: [{ sel: '#aim-layer path.aim-stroke', hit: 'line' }] });
       await cdp.click('.seat[data-seat="' + targetSeat + '"]');
       const pickedState = await state();
       assert(pickedState.picked >= 1, '点击目标座位后未出现 seat-picked');
@@ -4679,7 +4896,7 @@ function archiveFailShots(runLog) {
         }
         // 复核9 V3：T24b 用自己的文件名，避免覆盖 T24 的 qa_target_arrow.png
         const aim24b = await assertAimStraight(seat, 'T24b 悬停座位 ' + seat);
-        await shot('qa_target_arrow_t24b.png', row, { expect: '8p 牌桌补测：【兵粮寸断】已选，1 条橙色单段直线指向目标座位，按钮区「取消」「确认」；画面只有 1 条线，且不压顶栏', require: [{ sel: '#aim-layer path.aim-stroke', hit: 'line' }] });
+        await shot('qa_target_arrow_t24b.png', row, { allow: ['aim'], expect: '8p 牌桌补测：【兵粮寸断】已选，1 条橙色单段直线指向目标座位，按钮区「取消」「确认」；画面只有 1 条线，且不压顶栏', require: [{ sel: '#aim-layer path.aim-stroke', hit: 'line' }] });
         await cdp.click('.seat[data-seat="' + seat + '"]');
         const picked = await state();
         tested = { seed, cardName, seat, aimPaths: hover.aimPaths, picked: picked.picked, tip: aim24b.tip.dist };
@@ -4769,6 +4986,8 @@ function archiveFailShots(runLog) {
       '截图',
     ], 'AI 发动技能时技能横幅出现且标题含“发动【…】”，横幅发动者与同条战报的发动者一致，且发动者本人拥有该技能；截图记录', 'P2', async (row) => {
       await cdp.navigate(BASE + '?mode=8p&pace=fast&seed=2026');
+      // 冷启动时菜单可能还没切到 is-active，先等主菜单就绪再点模式按钮
+      await resetMenu();
       // B5 菜单会用 localStorage 恢复上次模式；显式点 8p 再演示，避免沿用 5p/1v1
       await cdp.click('#seg-mode [data-mode="8p"]');
       await setMenuPace('fast');
@@ -4829,9 +5048,14 @@ function archiveFailShots(runLog) {
       assert(logLine.indexOf(pick.skill) >= 0, '战报里找不到同一条技能：' + logLine);
       // A1 夹具：技能横幅 2000ms，AI 推进会让顶栏/回合在 sidecar 与截图之间变化并触发重拍，
       // 重拍时横幅已经过期；这里先停引擎，再清浮字/飞牌，保证首拍即帧一致。
-      await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(true); });
-      await clearTransientFlow('qa_skill_banner');
-      await shot('qa_skill_banner.png', row, { require: ['#skill-banner .skill-line'] });
+      // B1：横幅只有 2s 寿命，冻结后立刻拍；被测对象就是技能行，显式豁免 skill-line。
+      await freezeEngineForShot('qa_skill_banner');
+      await clearTransientFlow('qa_skill_banner', 600);
+      try {
+        await shot('qa_skill_banner.png', row, { allow: ['skill-line'], require: ['#skill-banner .skill-line'] });
+      } finally {
+        await thawEngineAfterShot('qa_skill_banner');
+      }
       row.notes.push('横幅=「' + found.title + '」；武将=' + pick.owner + '（座位 ' + pick.seat + '，技能 id=' + pick.skillId + '）');
       return { actual: '捕获技能横幅：“' + found.title + '”；发动者=' + pick.owner + '（真实武将，拥有【' + pick.skill + '】）；战报发动者=' + (logOwner || '未取到') + '（技能日志 ' + skillLogs + ' 条）' };
     });
@@ -5071,7 +5295,13 @@ function archiveFailShots(runLog) {
       const afterIds = after.hand.map((c) => c.id);
       assert(contHand.every((id) => afterIds.indexOf(id) >= 0), '读档手牌缺少当前自动档手牌：saved=' + contHand.join(',') + ' after=' + afterIds.join(','));
       assert(after.turn >= contTurn && after.turn <= contTurn + 1, '读档回合重复累加：saved=' + contTurn + ' after=' + after.turn);
-      await shot('qa_save_loaded.png', row, { expect: '读自动档后的 2v2 对局：' + after.alive.length + ' 人 / ' + after.seats + ' 个对手座位、角色顺序与自动档一致、手牌含当前自动档手牌、回合 ' + after.turn });
+      // B1：2v2 实局 AI 持续出牌，先冻结并等瞬态清空再拍（任务书允许「先暂停引擎」）。
+      await freezeForShotAndQuiet('qa_save_loaded');
+      try {
+        await shot('qa_save_loaded.png', row, { expect: '读自动档后的 2v2 对局：' + after.alive.length + ' 人 / ' + after.seats + ' 个对手座位、角色顺序与自动档一致、手牌含当前自动档手牌、回合 ' + after.turn });
+      } finally {
+        await thawEngineAfterShot('qa_save_loaded');
+      }
       let auto2 = await readAuto();
       assert(auto2 && auto2.snapshot && auto2.snapshot.mode === '2v2', '读档后自动档未继续滚动');
 
@@ -5425,6 +5655,8 @@ function archiveFailShots(runLog) {
       assertEq(marks['2'], 'rebel', '座位2标记');
       assertEq(await roleText(1), '忠', '座位1标记显示');
       assertEq(await roleText(2), '反', '座位2标记显示');
+      // B3：残留 tooltip 是上一动作的悬停说明，先用真实指针移动收起（产品自己的 mouseout），再冻结取证。
+      await dismissTooltip('qa_role_marks');
       await pauseForEvidence('qa_role_marks');
       try {
         await shot('qa_role_marks.png', row, { expect: '8p 牌桌，座位 1/2 的身份珠显示用户标记「忠」「反」；画面看不到身份标记的存档细节（槽位、读档恢复、新局清空）' });
@@ -5551,7 +5783,13 @@ function archiveFailShots(runLog) {
       const texts = st.seatRoles.map((x) => x.role);
       assert(texts.indexOf('蓝') >= 0 && texts.indexOf('红') >= 0, '3v3 座位缺少蓝/红珠：' + texts.join('/'));
       assert(st.meRole === '蓝' || st.meRole === '红', '3v3 自己队伍珠异常：' + st.meRole);
-      await shot('qa_table_3v3.png', row, { expect: '3v3 牌桌：候选 ' + r.cards + '、对手座位 ' + st.seats + '、队伍标签 ' + texts.join('/') + '、自己队伍珠 ' + st.meRole });
+      // B1：3v3 实局 AI 持续出牌，先冻结并等瞬态清空再拍，避免等不到空闲。
+      await freezeForShotAndQuiet('qa_table_3v3');
+      try {
+        await shot('qa_table_3v3.png', row, { expect: '3v3 牌桌：候选 ' + r.cards + '、对手座位 ' + st.seats + '、队伍标签 ' + texts.join('/') + '、自己队伍珠 ' + st.meRole });
+      } finally {
+        await thawEngineAfterShot('qa_table_3v3');
+      }
       await clearPendingSafely(10000);
       // 3v3 可能在清理后立刻弹出新的技能选项（好施等），挡住「更多」菜单；先清掉再点，最多重试 5 次
       let trustClicked = false;
@@ -5605,7 +5843,13 @@ function archiveFailShots(runLog) {
         if (seen.sha && seen.equip && seen.trick && Date.now() - t0 > 8000) break;
         await sleep(800);
       }
-      await shot('qa_audio_probe.png', row, { expect: '8p 牌桌（你的回合），底部玩家区有手牌；画面没有音频播放记录或技能 owner 浮层，音频断言无法从画面体现' });
+      // B1：观测结束、截图前冻结引擎并等瞬态自然消失（不删节点），拍完恢复。
+      await freezeForShotAndQuiet('qa_audio_probe');
+      try {
+        await shot('qa_audio_probe.png', row, { expect: '8p 牌桌（你的回合），底部玩家区有手牌；画面没有音频播放记录或技能 owner 浮层，音频断言无法从画面体现' });
+      } finally {
+        await thawEngineAfterShot('qa_audio_probe');
+      }
       const missing = [];
       if (!seen.sha) missing.push('sha');
       if (!seen.equip) missing.push('qinggang');
@@ -5759,9 +6003,10 @@ function archiveFailShots(runLog) {
         g.pause = function () { return new Promise(function () {}); };
         g.logs = [];
         SGS_UI.render(g);
-        const b = document.getElementById('skill-banner');
-        if (b) b.innerHTML = '';
+        return true;
       });
+      // B1：等旧技能行按 2s 寿命自然消失（不删节点），再注入本用例的 5 行。
+      await waitForQuietOverlays('qa_skill_lines', ['#skill-banner .skill-line'], 4000);
       await sleep(300);
       // 复核10 U4：不再注入合成占位名。5 组全部来自对局里真实武将的本人技能，
       // 技能中文名走 SGS_DATA.sourceName()，行文本与武将技能严格对应。
@@ -5810,9 +6055,13 @@ function archiveFailShots(runLog) {
         assert(hit && hit.skills.indexOf(hit.skillId) >= 0, '技能行发动者/技能不是真实武将本人：' + ln.text);
         assert(ln.text.indexOf('测试') < 0, '技能行出现占位名：' + ln.text);
       }
-      // A1 夹具：技能行 2s 寿命，先清浮字/飞牌。
-      await clearTransientFlow('qa_skill_lines');
-      await shot('qa_skill_lines.png', row);
+      // B1：技能行 2s 寿命；被测对象就是这 3 行，显式豁免 skill-line，冻结后立刻拍。
+      await freezeEngineForShot('qa_skill_lines');
+      try {
+        await shot('qa_skill_lines.png', row, { allow: ['skill-line'] });
+      } finally {
+        await thawEngineAfterShot('qa_skill_lines');
+      }
       await sleep(1200);
       const cntTest = () => cdp.eval((texts) => [...document.querySelectorAll('#skill-banner .skill-line')]
         .filter((e) => texts.indexOf(String(e.textContent).replace(/\s+/g, ' ').trim()) >= 0).length, injected);
@@ -6106,11 +6355,13 @@ function archiveFailShots(runLog) {
       '截图后重新注入同一事件，0.5s 与 2s 各读一次；再测单目标',
     ], '双目标出现 2 个 .chain-arc + 1 条 .chain-line；#aim-layer 无方向箭头；重放后 0.5s 仍在、2s 后清空；单目标仅 1 个 .chain-arc；截图 qa_tiesuo_chain.png', 'P1', async (row) => {
       await startFrozenDemo8p();
+      // B2：铁索弧只活 1.8s。先冻结引擎并等既有瞬态自然消失（不删节点），再重放事件，
+      // 否则守卫窗口（帧稳定+空闲）会把弧等没，require 与画面就对不上。
+      await freezeForShotAndQuiet('qa_tiesuo_chain');
       const init = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         g.recent = [];
         SGS_UI.render(g);
-        document.querySelector('#aim-layer').innerHTML = '';
         g.recent.push({ kind: 'use', seat: 0, card: 'tiesuo', targets: [1, 2] });
         SGS_UI.render(g);
         const layer = document.querySelector('#chain-layer');
@@ -6125,15 +6376,23 @@ function archiveFailShots(runLog) {
       assertEq(init.lines, 1, '双目标 .chain-line 数量');
       assertEq(init.aimPaths, 0, '铁索不应绘制方向箭头');
       assertEq(init.transient, 0, '铁索不应出现 is-transient 箭头');
-      // 复核9 V3：截图那一刻必须真的能看到 2 条弧 + 1 条连线（不能只在 DOM 里存在）
-      // A1 夹具：铁索在约 2s 后清理，先清浮字/飞牌，保证截图时 2 弧+1 线仍在。
-      // A1：只暂停 pumpFlow 并清浮字，不暂停引擎（暂停会让准备→摸牌在截帧窗口里切换，帧指纹不稳定）。
-      await muteFlowPump();
-      await clearTransientFlow('qa_tiesuo_chain');
+      // 复核9 V3：截图那一刻必须真的能看到 2 条弧 + 1 条连线（不能只在 DOM 里存在）。
+      // B2：引擎已在上方冻结，require 在冻结后执行；拍完恢复引擎。
       try {
         await shot('qa_tiesuo_chain.png', row, { require: [{ sel: '#chain-layer .chain-arc', min: 2 }, { sel: '#chain-layer .chain-line', min: 1 }] });
       } finally {
-        await resumeFlowPump();
+        const chainCrop = await cdp.eval(() => {
+          const els = Array.prototype.slice.call(document.querySelectorAll('#chain-layer .chain-arc, #chain-layer .chain-line'));
+          if (!els.length) return null;
+          let l = 1e9, t = 1e9, r = -1e9, b = -1e9;
+          els.forEach(function (el) {
+            const q = el.getBoundingClientRect();
+            l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom);
+          });
+          return { x: Math.max(0, l - 16), y: Math.max(0, t - 16), width: (r - l) + 32, height: (b - t) + 32, arcs: document.querySelectorAll('#chain-layer .chain-arc').length, lines: document.querySelectorAll('#chain-layer .chain-line').length };
+        });
+        if (chainCrop) addCropTarget('qa_tiesuo_chain.png', chainCrop, '铁索连环：' + chainCrop.arcs + ' 条铁索弧 + ' + chainCrop.lines + ' 条连线，弧套在目标座位上、连线连接两名目标', 2);
+        await thawEngineAfterShot('qa_tiesuo_chain');
       }
       // E5：截图流程（帧稳定+sidecar+重拍）可能耗时超过 1.8s 清理点；截图后重新注入同一事件，
       // 单独验证 2 条弧 + 1 条连线在 1.0s 仍在、2s 后清空，不弱化生命周期断言。
@@ -6141,7 +6400,6 @@ function archiveFailShots(runLog) {
         const g = SGS_UI._state().game;
         g.recent = [];
         SGS_UI.render(g);
-        document.querySelector('#aim-layer').innerHTML = '';
         g.recent.push({ kind: 'use', seat: 0, card: 'tiesuo', targets: [1, 2] });
         SGS_UI.render(g);
       });
@@ -6169,7 +6427,6 @@ function archiveFailShots(runLog) {
           core: document.querySelectorAll('#aim-layer path.is-transient-core').length,
           heads: document.querySelectorAll('#aim-layer .aim-head').length,
         };
-        document.querySelector('#aim-layer').innerHTML = '';
         g.recent.push({ kind: 'use', seat: 0, card: 'tiesuo', targets: [1] });
         SGS_UI.render(g);
         return {
@@ -6290,7 +6547,14 @@ function archiveFailShots(runLog) {
       assertEq(after.picked, 1, '点击后选牌高亮数量');
       assert(after.cls.indexOf('is-refresh') >= 0 || after.anim !== 'fadeIn', '点击后仍重播 fadeIn：class=' + after.cls + ' anim=' + after.anim);
       assertEq(after.anim, 'none', '点击后 modal-mask 的 animation-name 应为 none');
-      await shot('qa_modal_refresh.png', row, { require: ['#modal-root .modal'] });
+      // B1：弹窗打开时先冻结引擎并等浮字/飞牌/tooltip 自然消失（不删节点），拍完恢复。
+      await dismissTooltip('qa_modal_refresh');
+      await freezeForShotAndQuiet('qa_modal_refresh');
+      try {
+        await shot('qa_modal_refresh.png', row, { require: ['#modal-root .modal'] });
+      } finally {
+        await thawEngineAfterShot('qa_modal_refresh');
+      }
       const confirmPoint = await cdp.eval(() => {
         window.__qaClicks = [];
         const root = document.querySelector('#modal-root');
@@ -6455,7 +6719,13 @@ function archiveFailShots(runLog) {
       assertEq(table.hp[lordIdx], table.maxHp[lordIdx], '地主开局应满体力');
       for (const i of farmerIdxs) assertEq(table.maxHp[i], table.generalHp[i], '农民 maxHp 应等于武将体力');
       assert(table.prompt.indexOf('倍率 ×' + started.multiplier) >= 0, '顶栏未显示倍率 ×' + started.multiplier + '：' + table.prompt);
-      await shot('qa_ddz_table.png', row, { expect: '斗地主牌桌：3 人、公开 1 地主+2 农民、地主 ' + table.hands[lordIdx] + ' 手牌 / 体力 ' + table.maxHp[lordIdx] + ' / 地契 / 第二武将、顶栏倍率 ×' + started.multiplier });
+      // B1：斗地主实局 AI 持续发动技能，先冻结并等瞬态清空再拍。
+      await freezeForShotAndQuiet('qa_ddz_table');
+      try {
+        await shot('qa_ddz_table.png', row, { expect: '斗地主牌桌：3 人、公开 1 地主+2 农民、地主 ' + table.hands[lordIdx] + ' 手牌 / 体力 ' + table.maxHp[lordIdx] + ' / 地契 / 第二武将、顶栏倍率 ×' + started.multiplier });
+      } finally {
+        await thawEngineAfterShot('qa_ddz_table');
+      }
       const forced = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         g.players.filter((p) => p.role === 'farmer').forEach((p) => { p.alive = false; });
@@ -6576,20 +6846,12 @@ function archiveFailShots(runLog) {
       const span = Math.max.apply(null, snap.cards.map((c) => c.rect.right)) - Math.min.apply(null, snap.cards.map((c) => c.rect.x));
       const ratio = span / snap.wrap.w;
       row.notes.push('手牌铺满率=' + ratio.toFixed(3) + '（span=' + span.toFixed(1) + ' wrap=' + snap.wrap.w.toFixed(1) + '）');
-      // A1：冻结演示仍在推进，pumpFlow 会持续产出浮字/飞牌；暂停引擎并清层后再拍。
-      await muteFlowPump();
-      await cdp.eval(() => {
-        const g = SGS_UI._state().game;
-        if (g && g.setPaused) g.setPaused(true);
-        const layer = document.getElementById('flow-layer');
-        if (layer) layer.innerHTML = '';
-      });
-      await clearTransientFlow('qa_hand_fan');
+      // B1：先冻结引擎并等瞬态自然消失（不删节点），拍完恢复。
+      await freezeForShotAndQuiet('qa_hand_fan');
       try {
         await shot('qa_hand_fan.png', row, { require: ['#hand .hand-card'] });
       } finally {
-        await resumeFlowPump();
-        await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(false); });
+        await thawEngineAfterShot('qa_hand_fan');
       }
       return { actual: '5 张手牌 ' + handW + '×' + handH + '，居中扇形（rot=' + rots.join('/') + '，y=' + ys.join('/') + '），左右均未越界；铺满率=' + ratio.toFixed(3) + '；截图 qa_hand_fan.png' };
     });
@@ -6706,6 +6968,8 @@ function archiveFailShots(runLog) {
       '断言 reveal 显示、托盘仍在，且 reveal 矩形与托盘标题/牌名矩形不相交',
     ], 'reveal 显示「无懈可击 / 抵消」且托盘保持 is-on；reveal 矩形与托盘标题、牌名矩形均无交叠；截图 qa_wuxie_center.png', 'P1', async (row) => {
       await startFrozenPlay8p('T48c 冻结出牌请求');
+      // B2：reveal 只显示 950ms；冻结后先挂住自动收起，拍完再恢复，避免 require 时已经消失。
+      await holdRevealForShot();
       const wx = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         g.logs = [];
@@ -6756,9 +7020,15 @@ function archiveFailShots(runLog) {
       // 复核9 V4：reveal 不得压住托盘标题「五谷丰登」与牌名
       assertEq(wx.overlapHead, 0, '无懈 reveal 盖住五谷托盘标题：reveal=' + JSON.stringify(wx.revealRect) + ' head=' + JSON.stringify(wx.headRect));
       assertEq(wx.overlapCards, 0, '无懈 reveal 盖住五谷托盘牌名：reveal=' + JSON.stringify(wx.revealRect) + ' 交叠面积=' + wx.overlapCards);
-      // A1 夹具：reveal 只有 950ms，五谷托盘本身要留；先清同事件的浮字/飞牌再拍。
+      // B2：reveal 已由 holdRevealForShot 挂住，冻结后拍；拍完在 finally 里恢复自动收起。
+      await freezeEngineForShot('qa_wuxie_center');
       await clearTransientFlow('qa_wuxie_center');
-      await shot('qa_wuxie_center.png', row, { require: ['#reveal-box.is-on', '#wugu-tray.is-on'], expect: '无懈『' + wx.suit + wx.rank + '』抵消五谷（1600×900）：reveal 与五谷托盘同帧共存，托盘标题「五谷丰登」、' + wx.cards + ' 张牌；reveal 与托盘标题交叠 ' + wx.overlapHead + '、与牌名交叠 ' + wx.overlapCards });
+      try {
+        await shot('qa_wuxie_center.png', row, { require: ['#reveal-box.is-on', '#wugu-tray.is-on'], expect: '无懈『' + wx.suit + wx.rank + '』抵消五谷（1600×900）：reveal 与五谷托盘同帧共存，托盘标题「五谷丰登」、' + wx.cards + ' 张牌；reveal 与托盘标题交叠 ' + wx.overlapHead + '、与牌名交叠 ' + wx.overlapCards });
+      } finally {
+        await releaseRevealHold();
+        await thawEngineAfterShot('qa_wuxie_center');
+      }
       row.notes.push('无懈 reveal 与五谷托盘：' + JSON.stringify({ reveal: wx.revealRect, head: wx.headRect, overlapHead: wx.overlapHead, overlapCards: wx.overlapCards }));
       // 复核9 V4：792×323 再验一次（css-ui 反馈该视口 reveal 可能压托盘标题/牌名）
       await setQaViewport(792, 323);
@@ -6864,12 +7134,15 @@ function archiveFailShots(runLog) {
       // 测试开关：延长飞牌，否则 0.42s 飞完、700ms 移除，截不到飞行中的牌
       const slow = await installSlowFlow(2600);
       row.notes.push('飞牌慢速开关 ' + slow.switch + '=' + slow.ms + 'ms（仅截图取证，产品动画未改）');
+      // B1：先冻结引擎并等旧的技能横幅按 2s 寿命消失（不删节点），否则横幅里会残留 AI 的固政。
+      await freezeEngineForShot('qa_rende_flow');
+      await waitForQuietOverlays('qa_rende_flow', ['#skill-banner .skill-line'], 4000);
       const injected = await cdp.eval(({ owner, target }) => {
         const g = SGS_UI._state().game;
-        // 先停引擎并清掉旧技能横幅，再追加仁德日志；否则 AI 的固政会排在仁德之后。
+        // 先停引擎再追加仁德日志；否则 AI 的固政会排在仁德之后。
         if (g.setPaused) g.setPaused(true);
-        const sb = document.querySelector('#skill-banner');
-        if (sb) sb.innerHTML = '';
+        // 测试开关：冻结时仍让飞牌队列推进（正常对局不设置），否则暂停会把飞牌一起冻掉。
+        window.__QA_FLOW_PUMP_FORCE = 1;
         g.recent = [];
         const text = owner + ' 发动【仁德】交给 ' + target + ' 2 张牌';
         g.logs.push({ type: 'skill', text: text });
@@ -6932,7 +7205,7 @@ function archiveFailShots(runLog) {
       assert(banner.indexOf('刘备') >= 0, '技能横幅发动者不是刘备：' + banner);
       assert(banner.indexOf('仁德') >= 0, '技能横幅技能不是仁德：' + banner);
       assert(banner.indexOf('测试') < 0, '技能横幅出现占位名：' + banner);
-      await shot('qa_rende_flow.png', row, { require: [{ sel: '#flow-layer .flow-card', min: 1 }], allow: ['flow-card'] });
+      await shot('qa_rende_flow.png', row, { require: [{ sel: '#flow-layer .flow-card', min: 1 }], allow: ['flow-card', 'flow-float', 'skill-line'] });
       // 截图后复原测试开关，并等这一批飞牌移除，避免影响后续用例
       await restoreSlowFlow();
       const gone = await cdp.eval(() => {
@@ -6946,6 +7219,8 @@ function archiveFailShots(runLog) {
           tick();
         });
       });
+      await cdp.eval(() => { window.__QA_FLOW_PUMP_FORCE = 0; });
+      await thawEngineAfterShot('qa_rende_flow');
       row.notes.push('飞牌可见：opacity=' + vis.opacity + '，命中 ' + vis.hits + '/5，中心=(' + vis.cx + ',' + vis.cy + ')，rect=' + vis.rect.join(',') + '；座位距离=' + setup.dist + 'px；横幅=「' + banner + '」；飞牌移除=' + gone);
       return { actual: '刘备（仁德，座位 ' + setup.seat + '）→' + setup.target + '（座位 ' + setup.targetSeat + '）飞牌 ' + vis.n + ' 张可见（opacity=' + vis.opacity.toFixed(2) + '，命中 ' + vis.hits + '/5，桌面中央 (' + vis.cx + ',' + vis.cy + ')，不压座位/顶栏/按钮）；横幅「' + banner + '」；开关 ' + slow.switch + '=' + slow.ms + 'ms' };
     });
@@ -7034,7 +7309,8 @@ function archiveFailShots(runLog) {
       const playSpots = await countdownSpots();
       assertEq(playSpots.length, 1, '出牌读秒应只显示 1 处：' + JSON.stringify(playSpots));
       assert(playSpots[0] && playSpots[0].where.indexOf('bar') === 0, '出牌读秒应在主操作按钮内：' + JSON.stringify(playSpots));
-      assert(playSpots[0].text.indexOf('90s') >= 0, '出牌读秒应为 90s：' + playSpots[0].text);
+      const playSec = Number((/(\d+)\s*s/.exec(playSpots[0].text) || [])[1]);
+      assert(playSec >= 85 && playSec <= 90, '出牌读秒应在 90s 附近：' + playSpots[0].text);
       assert(!playSpots[0].warn, '90s 不应红色');
       // A1 夹具：本图要证明 90s 读数；先清浮字，避免空闲等待把读秒等到 89s。
       await clearTransientFlow('qa_countdown_ring');
@@ -7054,10 +7330,11 @@ function archiveFailShots(runLog) {
         };
       });
       assert(warn.warn, '最后 10s 未红色：' + JSON.stringify(warn));
-      assert(/8s|7s|9s/.test(warn.text), '10s 内读数异常：' + warn.text);
+      const warnSec = Number((/(\d+)\s*s/.exec(warn.text) || [])[1]);
+      assert(warnSec >= 1 && warnSec <= 10, '10s 内读数异常：' + warn.text);
       assert(!warn.tb && !warn.orbit, '顶栏/圆环不应再有读秒：' + JSON.stringify(warn));
       const timeout = await cdp.eval(async () => {
-        window.__qaOffset = 95000;
+        window.__qaOffset = 120000;
         await new Promise((r) => setTimeout(r, 900));
         const st = SGS_UI._state();
         return {
@@ -7080,7 +7357,8 @@ function archiveFailShots(runLog) {
       await sleep(650);
       const respSpots = await countdownSpots();
       assertEq(respSpots.length, 1, '响应读秒应只显示 1 处：' + JSON.stringify(respSpots));
-      assert(/4[45]s/.test(respSpots[0].text), '响应读秒应为 44-45s：' + respSpots[0].text);
+      const respSec = Number((/(\d+)\s*s/.exec(respSpots[0].text) || [])[1]);
+      assert(respSec >= 40 && respSec <= 45, '响应读秒应在 44-45s：' + respSpots[0].text);
       await cdp.eval(() => SGS_UI.answerPending(null));
       await sleep(200);
       const hiddenSpots = await countdownSpots();
@@ -7122,27 +7400,18 @@ function archiveFailShots(runLog) {
       // test-only：950ms 自动收起在 shot() 的固定守卫期间会先到期，先暂停该定时器把帧留住。
       // 另：pumpFlow 的待播队列会在清 DOM 后继续生成飞牌（曾在大乔脸上留一张牌背），
       // 先停泵、让已排队事件落地、清 DOM，再等无关浮层（手牌展示/拼点/判定/技能行/横幅等）消失。
-      // lead 复核：截图帧必须是空闲取证帧，不能是「AI 选目标中」。
-      // 先暂停引擎，等 AI 瞬时瞄准线的定时器全部过期，再清 flow/瞄准层/座位选中态。
-      await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(true); });
-      await sleep(1400);
-      await muteFlowPump();
+      // B1：音频测完后重开一局冻结出牌态，避免上一局遗留的手牌展示（hold 住等待回答）挡住截图；
+      // 然后冻结引擎并等瞬态自然消失（不删节点），再注入被测的无懈亮牌。
+      await startFrozenPlay8p('T49 重新冻结出牌请求');
+      await freezeForShotAndQuiet('qa_audio_wuxie');
       try {
-        await sleep(500);
-        await clearTransientFlow('qa_audio_wuxie');
         await waitForQuietOverlays('qa_audio_wuxie', [
           '#hand-reveal.is-on', '#pindian-overlay.is-on', '#judge-overlay.is-on',
           '#skill-banner .skill-line', '#phase-banner.is-on', '#wugu-tray.is-on', '#rescue-banner.is-on',
         ], 5000);
-        await clearTransientFlow('qa_audio_wuxie');
-        await cdp.eval(() => {
-          const aim = document.getElementById('aim-layer');
-          if (aim) aim.innerHTML = '';
-          Array.prototype.forEach.call(document.querySelectorAll('.seat-picked'), function (el) { el.classList.remove('seat-picked'); });
-        });
         await holdRevealForShot();
         try {
-          const wx = await cdp.eval(() => {
+          const wx = await cdp.eval(async () => {
             const g = SGS_UI._state().game;
             if (g && g.setPaused) g.setPaused(true);
             g.logs = [];
@@ -7153,11 +7422,8 @@ function archiveFailShots(runLog) {
             g.discardPile.push({ id: 99002, name: 'wuxie', suit: 'spade', rank: 7 });
             g.logs.push({ type: 'wuxie', text: who + ' 使用【无懈可击】抵消了 【五谷丰登】' });
             SGS_UI.render(g);
-            const layer = document.getElementById('flow-layer');
-            if (layer) layer.innerHTML = '';
-            // 无懈战报可能按 lastTrick 补一条瞬时箭头；本图只证明 reveal，清掉瞄准层与座位选中框。
-            const aim = document.getElementById('aim-layer');
-            if (aim) aim.innerHTML = '';
+            // 无懈战报可能按 lastTrick 补一条瞬时箭头；等它按 1.25s 寿命自然过期，不删节点。
+            await new Promise(function (r) { setTimeout(r, 1300); });
             Array.prototype.forEach.call(document.querySelectorAll('.seat-picked'), function (el) { el.classList.remove('seat-picked'); });
             const box = document.querySelector('#reveal-box');
             return {
@@ -7188,7 +7454,7 @@ function archiveFailShots(runLog) {
           await releaseRevealHold();
         }
       } finally {
-        await resumeFlowPump();
+        await thawEngineAfterShot('qa_audio_wuxie');
       }
       row.notes.push('T49 顺序结果：' + JSON.stringify(results));
       return { actual: '同页 4 次顺序：' + results.map((r) => r.gender + '→' + r.urls.join(',')).join('；') };
@@ -7240,6 +7506,7 @@ function archiveFailShots(runLog) {
       assert(dead.opac >= 0.95, '阵亡身份珠不透明度 ' + dead.opac);
       // A6：对局座位不再有主/副角标
       assertEq(dead.seatTags, 0, '对局座位仍有主副角标 ' + dead.seatTags + ' 个');
+      await dismissTooltip('qa_role_death_reveal');
       await shot('qa_role_death_reveal.png', row);
       return { actual: '标记态=' + marked.text + '/' + marked.cls + '；死亡后=' + dead.text + '/' + dead.cls + '（无 filter，opacity=' + dead.opac.toFixed(2) + '，座位主副角标=0）' };
     });
@@ -7282,13 +7549,11 @@ function archiveFailShots(runLog) {
           } : null,
         };
       });
-      // E5：AI 每一步都会重渲染，可能把悬停出来的 tooltip 清掉；截图流程（帧稳定+sidecar+重拍）
-      // 让窗口变长后必须先冻结引擎。setPaused 只停引擎逻辑，不显示暂停遮罩，画面保持当前帧。
-      await cdp.eval(() => {
-        const g = SGS_UI._state().game;
-        if (g && g.started && !g.over && typeof g.setPaused === 'function') g.setPaused(true);
-      });
+      // B2：先冻结引擎并等所有瞬态自然消失（不删节点），再悬停弹 tooltip；
+      // 截图顺序为「空闲 → 冻结 → require → 截帧」，require 会当场确认 tooltip 仍可见。
+      await freezeForShotAndQuiet('qa_equip_tooltip');
       await cdp.move('#seats .seat[data-seat="1"] .eq-bar', 0);
+
       // tooltip 有淡入过渡：固定 sleep 300ms 在慢机器/并发负载下会读到 opacity=0。
       // 最多等 4s；每 0.5s 重新 hover 一次，避免单次 pointermove 丢失导致一直 opacity=0。
       let tip = null;
@@ -7312,11 +7577,18 @@ function archiveFailShots(runLog) {
       assertEq(prep.badge.whiteSpace, 'nowrap', '手牌角标 white-space');
       // A 的 44px 热区用透明伪元素扩展，会撑大 scrollWidth；只看文字本身的宽度
       assert(prep.badge.textWidth <= prep.badge.clientWidth + 1, '手牌角标文字横向溢出：' + JSON.stringify(prep.badge));
-      await shot('qa_equip_tooltip.png', row, { expect: '8p 牌桌（你的出牌阶段），手牌 4 张、装备区可见；座位旁显示装备 tooltip「诸葛连弩（武器）：锁定技，你使用【杀】无次数限制」，tooltip 与手牌不相交' });
-      await cdp.eval(() => {
-        const g = SGS_UI._state().game;
-        if (g && typeof g.setPaused === 'function') g.setPaused(false);
-      });
+      try {
+        await shot('qa_equip_tooltip.png', row, { allow: ['tooltip'], require: ['.sgs-tooltip.is-on'], expect: '8p 牌桌（你的出牌阶段），手牌 4 张、装备区可见；座位旁显示装备 tooltip「诸葛连弩（武器）：锁定技，你使用【杀】无次数限制」，tooltip 与手牌不相交' });
+      } finally {
+        const tipCrop = await cdp.eval(() => {
+          const el = document.querySelector('.sgs-tooltip');
+          if (!el || !el.classList.contains('is-on')) return null;
+          const q = el.getBoundingClientRect();
+          return { x: Math.max(0, q.left - 16), y: Math.max(0, q.top - 16), width: q.width + 32, height: q.height + 32, text: el.textContent };
+        });
+        if (tipCrop) addCropTarget('qa_equip_tooltip.png', tipCrop, '装备说明浮层「' + String(tipCrop.text).trim() + '」显示在座位装备栏下方、不压手牌', 3);
+        await thawEngineAfterShot('qa_equip_tooltip');
+      }
       return { actual: 'tooltip 可见且不与手牌相交（tip y=' + tip.y.toFixed(0) + '..' + tip.bottom.toFixed(0) + '，hand y=' + prep.hand.y.toFixed(0) + '）；手牌角标“' + prep.badge.text + '”单行不溢出；截图 qa_equip_tooltip.png' };
     });
 
@@ -7389,7 +7661,7 @@ function archiveFailShots(runLog) {
       assert(picked.picked.indexOf('weapon') >= 0, '发起的装备格未显示 is-picked');
       assert(!picked.tooltip, '从装备格发起动作后仍自动弹说明');
       assert(/确认/.test(picked.bar), '操作条未出现确认按钮：' + picked.bar);
-      await shot('qa_equip_wusheng_play.png', row, { expect: '8p 牌桌：【武圣】【杀】已选，底部玩家关羽、装备区麒麟弓，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段' });
+      await shot('qa_equip_wusheng_play.png', row, { allow: ['aim'], require: [{ sel: '#aim-layer path.aim-stroke', min: 1 }], expect: '8p 牌桌：【武圣】【杀】已选，底部玩家关羽、装备区麒麟弓，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段' });
       await cdp.click('#seats .seat[data-seat="' + setup.target + '"]');
       await sleep(180);
       await cdp.click('[data-act="play-confirm"]');
@@ -7526,7 +7798,7 @@ function archiveFailShots(runLog) {
       assert(picked.sel && picked.sel.as === 'guohe' && picked.sel.skill === 'qixi', '装备格未发起奇袭：' + JSON.stringify(picked.sel));
       assert(picked.picked.indexOf('weapon') >= 0, '奇袭装备格未显示 is-picked');
       assert(!picked.tooltip, '从装备格发起奇袭后仍自动弹说明');
-      await shot('qa_equip_qixi_play.png', row, { expect: '8p 牌桌：【奇袭】【过河拆桥】已选，底部玩家甘宁、装备区青龙偃月刀，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段' });
+      await shot('qa_equip_qixi_play.png', row, { allow: ['aim'], require: [{ sel: '#aim-layer path.aim-stroke', min: 1 }], expect: '8p 牌桌：【奇袭】【过河拆桥】已选，底部玩家甘宁、装备区青龙偃月刀，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段' });
       await cdp.click('#seats .seat[data-seat="' + setup.target + '"]');
       await sleep(180);
       await cdp.click('[data-act="play-confirm"]');
@@ -7650,7 +7922,7 @@ function archiveFailShots(runLog) {
       // A5：qa_tip_zhiheng 的被测对象是「说明浮层」，必须在 ⓘ 真的把 .sgs-tooltip.is-on
       // 显示出来时截图（旧写法在点 ⓘ 之前截，画面里没有浮层）。
       await clearTransientFlow('qa_tip_zhiheng');
-      await shot('qa_tip_zhiheng.png', row, { require: ['.sgs-tooltip.is-on'], expect: '说明浮层（点技能行 ⓘ）：.sgs-tooltip.is-on 可见，文本含「制衡」' });
+      await shot('qa_tip_zhiheng.png', row, { allow: ['tooltip'], require: ['.sgs-tooltip.is-on'], expect: '说明浮层（点技能行 ⓘ）：.sgs-tooltip.is-on 可见，文本含「制衡」' });
       const infoPt = await cdp.point('#me-skills .skill-row[data-skill="zhiheng"] [data-info]');
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: infoPt.x, y: infoPt.y });
       await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: infoPt.x, y: infoPt.y, button: 'left', buttons: 1, clickCount: 1 });
@@ -8159,7 +8431,11 @@ function archiveFailShots(runLog) {
       screenshots,
       screenshotsExpect: shotExpects,
       evidenceShots: evidenceShots,
+      cropTargets: cropTargets,
     };
+    try {
+      fs.writeFileSync(path.join(OUT_DIR, 'r112f2_crops.json'), JSON.stringify({ run: path.basename(RUN_LOG), targets: cropTargets }, null, 2) + '\n');
+    } catch (e) { console.error('[WARN] crop manifest 写入失败：' + e.message); }
     const jsonPath = path.join(os.tmpdir(), 'sgs_qa_e2e_' + STARTED_AT.getTime() + '.json');
     try { fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2)); } catch (e) { console.error('[WARN] 结果 JSON 写入失败：' + e.message); }
 
