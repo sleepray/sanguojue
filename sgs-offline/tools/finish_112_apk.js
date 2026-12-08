@@ -273,9 +273,21 @@ async function bootApp() {
     const dfBefore = runCmd(apk.ADB, ['shell', 'df', '-h', '/data']);
     result.commands.dfBeforeInstall = { cmd: dfBefore.cmd, lines: (dfBefore.out || '').split('\n').slice(-2) };
     console.log('APK112_DF_BEFORE_INSTALL', JSON.stringify(result.commands.dfBeforeInstall.lines));
-    const inst = runCmd(apk.ADB, ['install', '-r', APK_FILE]);
+    // 1.1.2 修复2：headless 模拟器在系统 ANR/磁盘紧张时 install 会只输出 Performing Streamed Install 就退出。
+    // 先清缓存，再最多重试 3 次；每次失败后 wait-for-device 并确认 boot_completed。
+    try { adb('shell', 'pm', 'trim-caches', '2048M'); } catch (e) { /* ignore */ }
+    try { adb('shell', 'rm', '-rf', '/data/local/tmp/*'); } catch (e) { /* ignore */ }
+    let inst = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      inst = runCmd(apk.ADB, ['install', '-r', APK_FILE]);
+      if (inst.code === 0 && /Success/i.test(inst.out)) break;
+      console.log('APK112_INSTALL_RETRY', String(attempt), JSON.stringify({ code: inst.code, out: (inst.out || '').slice(-200), err: (inst.err || '').slice(-200) }));
+      try { adb('wait-for-device'); } catch (e) { /* ignore */ }
+      try { adb('shell', 'getprop', 'sys.boot_completed'); } catch (e) { /* ignore */ }
+      await sleep(4000);
+    }
     result.commands.install = inst;
-    if (inst.code !== 0 || !/Success/i.test(inst.out)) throw new Error('adb install -r 失败：' + (inst.out + inst.err).slice(0, 400));
+    if (!inst || inst.code !== 0 || !/Success/i.test(inst.out)) throw new Error('adb install -r 失败（重试 3 次）：' + ((inst && (inst.out + inst.err)) || '').slice(0, 500));
     console.log('APK112_INSTALL_OK', (inst.out || '').trim().split('\n').pop());
   }
   const clr = runCmd(apk.ADB, ['shell', 'pm', 'clear', PKG]);
@@ -329,6 +341,23 @@ async function bootApp() {
     return { ok: ok, current: cur, focusedApp: app, dialog: dialog };
   };
   const dismissDialogs = () => {
+    // 1.1.2 修复2：headless 模拟器偶发 com.android.systemui ANR，弹窗抢焦点且 BACK 关不掉；
+    // 先用 uiautomator 找到「等待 / Wait / 关闭应用」按钮点掉，再走广播/BACK 兜底。
+    try {
+      adb('shell', 'uiautomator', 'dump', '/sdcard/window_dump.xml');
+      const xml = adb('shell', 'cat', '/sdcard/window_dump.xml');
+      const nodes = [];
+      const re = /<node[^>]*text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g;
+      let m;
+      while ((m = re.exec(xml))) {
+        nodes.push({ text: m[1], x: (Number(m[2]) + Number(m[4])) / 2, y: (Number(m[3]) + Number(m[5])) / 2 });
+      }
+      const pick = nodes.find((o) => /等待|Wait|关闭应用|Close app/i.test(o.text));
+      if (pick) {
+        adb('shell', 'input', 'tap', String(Math.round(pick.x)), String(Math.round(pick.y)));
+        console.log('APK112_DISMISS_ANR ' + JSON.stringify({ text: pick.text, x: Math.round(pick.x), y: Math.round(pick.y) }));
+      }
+    } catch (e) { /* uiautomator 不可用时走下面的兜底 */ }
     try { adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.CLOSE_SYSTEM_DIALOGS'); } catch (e) { /* ignore */ }
     try { adb('shell', 'input', 'keyevent', '4'); } catch (e) { /* ignore */ }
     try { adb('shell', 'input', 'keyevent', '4'); } catch (e) { /* ignore */ }
@@ -348,7 +377,8 @@ async function bootApp() {
   };
   const shot = async (base, rects, check, label, tries) => {
     const file = path.join(OUT, PREFIX + base + '.png');
-    const rectsFile = file.replace(/\.png$/, '_rects.png');
+    // 1.1.2 修复2：叠框图是派生证据，写到 out/tmp，避免污染 out/ui 的两张实机截图清单。
+    const rectsFile = path.join(TMP, path.basename(file).replace(/\.png$/, '_rects.png'));
     let last = null;
     for (let attempt = 1; attempt <= (tries || 5); attempt++) {
       if (!focusOK()) throw new Error('截图前焦点不在游戏：' + base);
@@ -498,7 +528,8 @@ async function sceneWuguWuxie(ctx) {
     document.querySelectorAll('#played-cards .played-card').forEach(function(el){
       central.cards++;
       const r=el.getBoundingClientRect(), c=getComputedStyle(el);
-      const visible=r.width>1&&r.height>1&&c.display!=='none'&&c.visibility!=='hidden'&&Number(c.opacity)>0.01;
+      let op=1; for(let n=el;n&&n.nodeType===1;n=n.parentElement){op*=Number(getComputedStyle(n).opacity); if(!(op>0.01)) break;}
+      const visible=r.width>1&&r.height>1&&c.display!=='none'&&c.visibility!=='hidden'&&Number(c.opacity)>0.01&&op>0.01;
       if(visible) central.visible++;
       const txt=String(el.textContent||'').trim();
       if(txt) central.names.push(txt.slice(0,40));
@@ -545,6 +576,10 @@ async function sceneWuguWuxie(ctx) {
   if (Number(tr.opacity) < 0.99 || tr.visibility !== 'visible') throw new Error('托盘未真正可见：' + JSON.stringify({ opacity: tr.opacity, visibility: tr.visibility }));
   const trayOpaque = bgAlpha >= A2_MIN;
   const centralWuguVisible = g2.central ? g2.central.wuguVisible : 0;
+  // B4：五谷托盘打开时必须让中央展示牌整体让位，否则牌图/印字会从托盘上沿露出（实机复现过）。
+  if (g2.central && g2.central.visible > 0) {
+    throw new Error('B4 未满足：托盘打开时中央展示牌仍可见（会从托盘上沿露出字形）：' + JSON.stringify({ central: g2.central, tray: tr }));
+  }
   const revealPainted = !!g2.reveal.visible;
   const hiddenRevealRoute = !trayOpaque && (centralWuguVisible === 0 && !revealPainted);
   if (!trayOpaque && !hiddenRevealRoute) {
@@ -746,6 +781,13 @@ async function sceneTableIdle(ctx) {
       versionName: (/versionName=([^\s]+)/.exec(adb('shell', 'dumpsys', 'package', PKG).replace(/\s+/g, ' ')) || [])[1] || null,
     };
     console.log('APK112_DEVICE', JSON.stringify(result.device));
+    // 1.1.2 修复2：无窗口模拟器上 com.android.systemui 偶发 ANR，系统弹窗会抢焦点导致 CDP 焦点校验失败。
+    // 在启动应用前关掉系统错误弹窗（只影响本脚本启动的测试用模拟器）。
+    try {
+      adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1');
+      adb('shell', 'settings', 'put', 'secure', 'anr_show_background', '0');
+      console.log('APK112_QUIET_DIALOGS 1');
+    } catch (e) { console.log('APK112_QUIET_DIALOGS_FAIL ' + String(e && e.message || e)); }
     const ctx = await bootApp();
     result.device.viewport = ctx.viewport;
     console.log('APK112_VIEW', JSON.stringify(ctx.viewport));
@@ -767,6 +809,40 @@ async function sceneTableIdle(ctx) {
     fs.writeFileSync(path.join(TMP, 'index.json'), JSON.stringify(result, null, 1));
     console.log('APK112_INDEX', path.relative(ROOT, path.join(TMP, 'index.json')));
   }
+  // 1.1.2 修复2：expect 由脚本从实测值生成（gen_expect --extra-log 读取），不再手写。
+  try {
+    const vp = result.scenes && result.scenes.wugu_wuxie ? result.scenes.wugu_wuxie.viewport : (result.device && result.device.viewport ? result.device.viewport.w + 'x' + result.device.viewport.h : '');
+    const lines = [];
+    if (result.scenes.wugu_wuxie) {
+      const w = result.scenes.wugu_wuxie;
+      lines.push('[SHOT_EXPECT] 112_apk_wugu_wuxie.png :: 实机 8 人身份局（' + vp + '）：人类真实使用【五谷丰登】后引擎逐目标询问无懈可击，托盘标题「' + w.tray.title + '」、亮出 ' + w.tray.cards + ' 张待选；托盘上沿外没有露出任何字形，中央展示牌已让位。');
+    }
+    if (result.scenes.table_idle) {
+      const t = result.scenes.table_idle;
+      lines.push('[SHOT_EXPECT] 112_apk_table_idle.png :: 实机牌桌空闲帧（' + t.viewport + '）：没有浮字、飞行牌、自动保存提示、技能横幅、瞄准线和说明浮层；手牌与座位完整可见。');
+    }
+    if (lines.length) {
+      fs.writeFileSync(path.join(TMP, 'expect.log'), lines.join('\n') + '\n');
+      lines.forEach(function (ln) { console.log(ln); });
+    }
+    // B4 裁剪目标：托盘上沿 4 倍放大（设备像素），追加到 qa_e2e 写出的裁剪清单。
+    if (result.scenes.wugu_wuxie && result.scenes.wugu_wuxie.tray && result.scenes.wugu_wuxie.dpr) {
+      const w = result.scenes.wugu_wuxie, d = w.dpr, r = w.tray.rect;
+      const manPath = path.join(ROOT, 'out', 'r112f2_crops.json');
+      let man = { targets: [] };
+      try { man = JSON.parse(fs.readFileSync(manPath, 'utf8')); } catch (e) { /* 首次写入 */ }
+      man.targets = (man.targets || []).filter(function (t) { return t.source !== '112_apk_wugu_wuxie.png'; });
+      man.targets.push({
+        source: '112_apk_wugu_wuxie.png',
+        rect: { x: Math.max(0, Math.round((r.l - 6) * d)), y: Math.max(0, Math.round((r.t - 26) * d)), width: Math.round((r.r - r.l + 12) * d), height: Math.round(38 * d) },
+        scale: 4,
+        expect: '托盘上沿 4 倍放大（实机）：上沿外只有牌桌背景，没有任何字形或卡面边缘露出',
+      });
+      fs.writeFileSync(manPath, JSON.stringify(man, null, 2) + '\n');
+      console.log('APK112_CROP_TARGET ' + manPath);
+    }
+  } catch (e) { console.error('APK112_EXPECT_FAIL ' + String(e && e.message || e)); }
+
   if (failure) process.exitCode = 1;
   else console.log('APK112_OK');
 })();
