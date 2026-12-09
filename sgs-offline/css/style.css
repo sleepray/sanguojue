@@ -3584,7 +3584,10 @@ body > .sgs-tooltip {
 /* 平板/桌面 8p：中央出牌/五谷/判定层避开顶排武将 */
 @media (min-width: 1101px) {
   #screen-game .played-cards { top: 64%; }
-  #screen-game .reveal-box { top: 63%; }
+  /* 1.1.2 修复2 B3：63% 时说明框下沿（1600×900 实测 661）会压操作条上沿（622）。
+     58% 与基础档一致，下沿 615.5，留 6.5px；托盘打开时仍由 placeRevealForWugu() 的
+     --reveal-top（!important）接管，不受本条影响。 */
+  #screen-game .reveal-box { top: 58%; }
 }
 
 /* ===== 1.0.7 A: 短方屏手牌裁切 / 顶栏换行 / 选目标条遮挡 ===== */
