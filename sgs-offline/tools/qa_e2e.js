@@ -3833,7 +3833,13 @@ function archiveFailShots(runLog) {
         phase: document.querySelector('#tb-phase').textContent,
       }));
       assert(Number(top.deck) > 0, '顶栏牌堆为空');
-      await shot('qa_table_8p.png', row);
+      // B1：开局 AI 连续动作时先冻结再拍（任务书允许「先暂停引擎」）。
+      await freezeForShotAndQuiet('qa_table_8p');
+      try {
+        await shot('qa_table_8p.png', row);
+      } finally {
+        await thawEngineAfterShot('qa_table_8p');
+      }
       return { actual: '座位=7（坐标唯一），手牌=' + st2.handDom + '，牌堆=' + top.deck + '，回合=' + top.turn };
     });
 
@@ -4280,7 +4286,13 @@ function archiveFailShots(runLog) {
       assertEq(st.seats, 4, '5p 对手座位数');
       assert(st.handDom >= 4, '5p 手牌未渲染');
       await sleep(800);
-      await shot('qa_table_5p.png', row);
+      // B1：开局 AI 连续动作时先冻结再拍。
+      await freezeForShotAndQuiet('qa_table_5p');
+      try {
+        await shot('qa_table_5p.png', row);
+      } finally {
+        await thawEngineAfterShot('qa_table_5p');
+      }
       return { actual: '候选=5，座位=4，手牌=' + st.handDom };
     });
 
@@ -4423,7 +4435,13 @@ function archiveFailShots(runLog) {
       assert(posY >= 15 && posY <= 30, '1v1 座位纵向位置异常：' + JSON.stringify(pos));
       // 1v1 初始发牌 4+5=9，牌堆 99；若已进入 1 号位首轮，会先摸 1 张（首轮少摸一张）→98
       assert(st2.deck === 98 || st2.deck === 99, '1v1 开局牌堆异常：' + st2.deck + '（期望 98/99）');
-      await shot('qa_table_1v1.png', row);
+      // B1：开局 AI 连续动作时先冻结再拍。
+      await freezeForShotAndQuiet('qa_table_1v1');
+      try {
+        await shot('qa_table_1v1.png', row);
+      } finally {
+        await thawEngineAfterShot('qa_table_1v1');
+      }
       return { actual: (mm.present ? '手气卡 1 次' : '手气卡已临时关闭（mulliganPhase return）') + '；座位=1（50%,' + pos.y + '）；mode-1v1；牌堆=' + st2.deck };
     });
 
@@ -5077,7 +5095,13 @@ function archiveFailShots(runLog) {
       assert(st.seatRoles.some((x) => /is-team0/.test(x.cls)) && st.seatRoles.some((x) => /is-team1/.test(x.cls)),
         '2v2 座位缺少 is-team0/is-team1 class');
       assert(st.meRole === '蓝' || st.meRole === '红', '2v2 自己队伍珠异常：' + st.meRole);
-      await shot('qa_table_2v2.png', row);
+      // B1：2v2 开局 AI 连续动作，等不到空闲时先冻结再拍（任务书允许「先暂停引擎」）。
+      await freezeForShotAndQuiet('qa_table_2v2');
+      try {
+        await shot('qa_table_2v2.png', row);
+      } finally {
+        await thawEngineAfterShot('qa_table_2v2');
+      }
       return { actual: '候选=3；座位=3；座位标签=' + texts.join('/') + '；自己=' + st.meRole };
     });
 
