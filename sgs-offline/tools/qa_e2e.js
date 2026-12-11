@@ -6464,7 +6464,13 @@ function archiveFailShots(runLog) {
       assertEq(picked.order, '1', '点选后座位目标序号');
       assert(picked.barText.indexOf('1 / 1') >= 0, '点选后计数不是 1/1：' + picked.barText);
       assert(!picked.okDisabled, '点选后确认按钮仍禁用');
-      await shot('qa_liuli_table_pick.png', row, { require: ['#pick-bar .pick-bar-inner'] });
+      // B1：实局 AI 回合会连续出浮字/飞牌/技能行，先冻结并等瞬态自然清空再拍（不删节点）。
+      await freezeForShotAndQuiet('qa_liuli_table_pick');
+      try {
+        await shot('qa_liuli_table_pick.png', row, { require: ['#pick-bar .pick-bar-inner'] });
+      } finally {
+        await thawEngineAfterShot('qa_liuli_table_pick');
+      }
       await cdp.eval(() => { const b = document.querySelector('#pick-bar [data-pick="ok"]'); if (b) b.click(); });
       await sleep(160);
       let retryAns = await cdp.eval(() => window.__qaPickAns);
