@@ -101,6 +101,7 @@ SCREENSHOTS = [
     ('qa_judge_card.png', 'T48a', '判定牌独立帧（判定标签不压牌名）'),
     ('qa_wugu_tray.png', 'T48b', '五谷托盘独立帧（选牌前，3 张待选）'),
     ('qa_wugu_tray_after.png', 'T48b', '五谷托盘独立帧（获得后，剩余张数 + 获得提示）'),
+    ('qa_wugu_tray_1280.png', 'T48b', '1280×800 五谷托盘独立帧（选牌前，3 张待选）'),
     ('qa_wuxie_center.png', 'T48c', '无懈中央牌与五谷托盘共存帧（reveal 不盖托盘标题/牌名）'),
     ('qa_rende_flow.png', 'T48d', '仁德飞牌独立帧（刘备至目标，飞牌可见）'),
     ('qa_center_card.png', 'T48e', '中央牌独立帧（无 reveal/五谷/判定）'),
@@ -510,6 +511,17 @@ def compose_expect(side, scene=''):
         # 浮层：只写场景/require 点名的那类（其余即使可见也不是这张图的被测对象）。
         wanted = set(k for k, words in OVERLAY_WORDS.items() if has(*words))
         wanted.update(k for k, sels in OVERLAY_SELECTORS.items() if req_has(*sels))
+        # C2：opts.allow 豁免的元素必须写进 expect（如 qa_rende_flow 的技能横幅、qa_judge_card 的判定浮层）。
+        ALLOW_KIND = {
+            'toast': 'toast', 'phase-banner': 'phase_banner', 'judge': 'judge',
+            'pindian': 'pindian', 'rescue': 'rescue', 'hand-reveal': 'hand_reveal',
+            'reveal': 'reveal', 'wugu': 'wugu', 'skill-line': 'skill_line',
+            'flow-float': 'float', 'flow-card': 'card', 'autosave': 'autosave', 'tooltip': 'tooltip',
+        }
+        for a in (side.get('allow') or []):
+            k = ALLOW_KIND.get(str(a))
+            if k:
+                wanted.add(k)
         for ov in side.get('overlays') or []:
             kind = ov.get('kind')
             if kind not in wanted:
