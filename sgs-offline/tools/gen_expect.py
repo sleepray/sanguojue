@@ -142,6 +142,7 @@ EXTERNAL_SCREENSHOTS = {
     'r112f2_apk_tray_4x.png': 'APK 五谷托盘上沿 4 倍放大（实机取证）',
     # 1.1.2 修复2：B1 外部取证截图（evidenceShot）；expect 由 sidecar 经
     # tools/finish_112f2_evidence_expects.py 生成。
+    'r112f3_countdown_warn_btn_3x.png': 'C1 倒计时告警帧主操作按钮 3 倍放大',
     'f2_997_more.png': 'B1 外部取证：997 选将页未滚动',
     'f2_997_all.png': 'B1 外部取证：997 选将页滚到底',
     'mode05_before.png': 'B1 外部取证：刷新前菜单',

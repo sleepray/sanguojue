@@ -2,7 +2,7 @@
 """1.1.2 修复3 C1：倒计时告警帧的主操作按钮 3 倍放大图。
 
 源图 out/qa_countdown_warn.png；按钮矩形从该图 sidecar 的 action_bar 推得（按钮在操作条最右侧），
-输出 out/tmp/r112f3/qa_countdown_warn_btn_3x.png，并写 [SHOT_EXPECT] 到 out/r112f3_expect.log。
+输出 out/tmp/r112f3/r112f3_countdown_warn_btn_3x.png，并写 [SHOT_EXPECT] 到 out/r112f3_expect.log。
 """
 import json
 import os
@@ -24,10 +24,10 @@ im = Image.open(os.path.join(OUT, 'qa_countdown_warn.png'))
 crop = im.crop((x, y, x + w, y + h))
 crop = crop.resize((w * 3, h * 3), Image.LANCZOS)
 os.makedirs(DST, exist_ok=True)
-dst = os.path.join(DST, 'qa_countdown_warn_btn_3x.png')
+dst = os.path.join(DST, 'r112f3_countdown_warn_btn_3x.png')
 crop.save(dst)
-line = ('[SHOT_EXPECT] qa_countdown_warn_btn_3x.png :: 倒计时告警帧的主操作按钮 3 倍放大：按钮内「' +
+line = ('[SHOT_EXPECT] r112f3_countdown_warn_btn_3x.png :: 倒计时告警帧的主操作按钮 3 倍放大：按钮内「' +
         btn_text + '」为告警红色，读秒只剩 1 处，顶栏没有第二处读秒')
 open(os.path.join(OUT, 'r112f3_expect.log'), 'w', encoding='utf-8').write(line + '\n')
-print('[CROP] qa_countdown_warn_btn_3x.png ->', os.path.relpath(dst, ROOT))
+print('[CROP] r112f3_countdown_warn_btn_3x.png ->', os.path.relpath(dst, ROOT))
 print(line)
