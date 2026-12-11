@@ -1426,6 +1426,19 @@ function archiveFailShots(runLog) {
     };
     /* 1.1.2 修复2 B1：空闲断言新增拦截项的同一口径计数（供 sidecar 复核与全量扫描）。 */
     out.skill_line = Array.prototype.filter.call(document.querySelectorAll('#skill-banner .skill-line'), elementVisible).length;
+    /* C2：8 类新增拦截项的计数，供 sidecar 扫描与 a1SidecarDirty 使用（可见口径与空闲断言一致）。 */
+    out.toast = Array.prototype.filter.call(document.querySelectorAll('#toast-root .toast'), elementVisible).length;
+    const onCount = function (sel) {
+      const el = document.querySelector(sel);
+      return (el && el.classList.contains('is-on') && elementVisible(el)) ? 1 : 0;
+    };
+    out.phase_banner = onCount('#phase-banner');
+    out.judge_overlay = onCount('#judge-overlay');
+    out.pindian_overlay = onCount('#pindian-overlay');
+    out.rescue_banner = onCount('#rescue-banner');
+    out.hand_reveal = onCount('#hand-reveal');
+    out.reveal_box = onCount('#reveal-box');
+    out.wugu_tray = onCount('#wugu-tray');
     out.aim_count = out.aim ? out.aim.total : 0;
     out.fx = {
       total: Array.prototype.filter.call(document.querySelectorAll('#fx-layer .fx-float.is-active, #fx-layer .fx-ring.is-active'), elementVisible).length,
@@ -1460,6 +1473,8 @@ function archiveFailShots(runLog) {
       captured_at: new Date().toISOString(),
       require: (opts && opts.require ? opts.require.map(function (x) { return typeof x === 'string' ? x : (x && x.sel) || ''; }) : []).filter(Boolean),
       subject: (opts && opts.expect != null ? String(opts.expect) : ''),
+      // C2：记录本图允许的瞬态，gen_expect 据此把被豁免的元素写进 expect。
+      allow: ((opts && opts.allow) || []).map(function (x) { return String(x).toLowerCase().replace(/_/g, '-'); }),
       // 1.1.2 修复2 B1：截图瞬间没有引擎在推进（shot 冻结 / 本来就是暂停态 / 没有进行中的对局）
       paused: !!(extra && extra.paused),
       paused_info: (extra && extra.pausedInfo) || null,
@@ -1650,6 +1665,9 @@ function archiveFailShots(runLog) {
   const A1_CONTROL_KINDS = {
     float: 'flow-float', card: 'flow-card', autosave: 'autosave',
     skill: 'skill-line', 'skill-line': 'skill-line', aim: 'aim', tooltip: 'tooltip',
+    toast: 'toast', 'phase-banner': 'phase-banner', phase_banner: 'phase-banner',
+    judge: 'judge', pindian: 'pindian', rescue: 'rescue',
+    'hand-reveal': 'hand-reveal', hand_reveal: 'hand-reveal', reveal: 'reveal', wugu: 'wugu',
   };
 
   function a1AllowList(opts) {
@@ -1668,6 +1686,14 @@ function archiveFailShots(runLog) {
       skillLine: has('skill-line', 'skill', 'skillline'),
       aim: has('aim', 'aim-line'),
       tooltip: has('tooltip', 'tip'),
+      toast: has('toast'),
+      phaseBanner: has('phase-banner', 'phase_banner'),
+      judge: has('judge'),
+      pindian: has('pindian'),
+      rescue: has('rescue'),
+      handReveal: has('hand-reveal', 'hand_reveal'),
+      reveal: has('reveal'),
+      wugu: has('wugu'),
     };
   }
 
@@ -1705,6 +1731,16 @@ function archiveFailShots(runLog) {
     if (!sk.skillLine) Array.prototype.forEach.call(document.querySelectorAll('#skill-banner .skill-line'), function (el) { if (shown(el)) add('skill-line', el); });
     if (!sk.aim) Array.prototype.forEach.call(document.querySelectorAll('#aim-layer path.aim-stroke'), function (el) { if (shown(el)) add('aim', el); });
     if (!sk.tooltip) Array.prototype.forEach.call(document.querySelectorAll('.sgs-tooltip.is-on'), function (el) { if (shown(el)) add('tooltip', el); });
+    /* C2：按 CLAUDE.md 第 124 行的空闲标准补齐 8 类可见浮层（只在可见时拦，超时 FAIL）。 */
+    if (!sk.toast) Array.prototype.forEach.call(document.querySelectorAll('#toast-root .toast'), function (el) { if (shown(el)) add('toast', el); });
+    const onEl = function (sel) { const el = document.querySelector(sel); return (el && el.classList.contains('is-on') && shown(el)) ? el : null; };
+    if (!sk.phaseBanner) { const el = onEl('#phase-banner'); if (el) add('phase-banner', el); }
+    if (!sk.judge) { const el = onEl('#judge-overlay'); if (el) add('judge', el); }
+    if (!sk.pindian) { const el = onEl('#pindian-overlay'); if (el) add('pindian', el); }
+    if (!sk.rescue) { const el = onEl('#rescue-banner'); if (el) add('rescue', el); }
+    if (!sk.handReveal) { const el = onEl('#hand-reveal'); if (el) add('hand-reveal', el); }
+    if (!sk.reveal) { const el = onEl('#reveal-box'); if (el) add('reveal', el); }
+    if (!sk.wugu) { const el = onEl('#wugu-tray'); if (el) add('wugu', el); }
     Array.prototype.forEach.call(document.querySelectorAll('#fx-layer .fx-float.is-active, #fx-layer .fx-ring.is-active'), function (el) { if (shown(el)) add('fx', el); });
     return hits;
   }
@@ -1794,6 +1830,50 @@ function archiveFailShots(runLog) {
           tip.style.left = '120px';
           tip.style.top = '140px';
           tip.style.width = '300px';
+        } else if (kind === 'toast') {
+          const root = document.getElementById('toast-root');
+          if (!root) return;
+          const el = document.createElement('div');
+          el.className = 'toast';
+          el.setAttribute('data-qa-a1-control', 'toast');
+          el.textContent = '已自动保存';
+          el.style.opacity = '1';
+          root.appendChild(el);
+          window.__qaA1ToastCreated = true;
+        } else if (kind === 'phase-banner') {
+          const el = document.getElementById('phase-banner');
+          if (!el) return;
+          window.__qaA1PhasePrev = {
+            cls: el.className,
+            style: el.getAttribute('style'),
+            title: (document.getElementById('phase-banner-title') || {}).textContent || '',
+            sub: (document.getElementById('phase-banner-sub') || {}).textContent || '',
+          };
+          const t = document.getElementById('phase-banner-title');
+          if (t) t.textContent = '判定阶段';
+          // 取证页带 nofx=1 → body.no-anim 会把 .phase-banner display:none；对照组临时恢复可见
+          // （只作用于对照组注入，断言结束/截帧前由 clearA1Control 原样还原）。
+          el.style.display = 'flex';
+          el.style.opacity = '1';
+          el.style.visibility = 'visible';
+          el.style.animation = 'none';
+          el.setAttribute('data-qa-a1-control', 'phase-banner');
+          el.classList.add('is-on');
+        } else if (kind === 'judge') {
+          const el = document.getElementById('judge-overlay');
+          if (!el) return;
+          window.__qaA1JudgePrev = {
+            cls: el.className,
+            reason: (document.getElementById('judge-reason') || {}).textContent || '',
+            who: (document.getElementById('judge-who') || {}).textContent || '',
+            result: (document.getElementById('judge-result') || {}).textContent || '',
+          };
+          const set = function (id, txt) { const n = document.getElementById(id); if (n) n.textContent = txt; };
+          set('judge-reason', '八阵');
+          set('judge-who', '卧龙诸葛亮');
+          set('judge-result', '红色判定 → 生效');
+          el.setAttribute('data-qa-a1-control', 'judge');
+          el.classList.add('is-on');
         }
       });
       return kinds;
@@ -1827,6 +1907,32 @@ function archiveFailShots(runLog) {
           if (prev.style == null) toast.removeAttribute('style'); else toast.setAttribute('style', prev.style);
         }
       }
+      Array.prototype.forEach.call(document.querySelectorAll('#toast-root [data-qa-a1-control="toast"]'), function (el) {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      });
+      window.__qaA1ToastCreated = false;
+      const phase = document.getElementById('phase-banner');
+      if (phase && window.__qaA1PhasePrev) {
+        phase.className = window.__qaA1PhasePrev.cls;
+        if (window.__qaA1PhasePrev.style == null) phase.removeAttribute('style');
+        else phase.setAttribute('style', window.__qaA1PhasePrev.style);
+        phase.removeAttribute('data-qa-a1-control');
+        const t = document.getElementById('phase-banner-title');
+        if (t) t.textContent = window.__qaA1PhasePrev.title;
+        const sub = document.getElementById('phase-banner-sub');
+        if (sub) sub.textContent = window.__qaA1PhasePrev.sub;
+        window.__qaA1PhasePrev = null;
+      }
+      const judgeOv = document.getElementById('judge-overlay');
+      if (judgeOv && window.__qaA1JudgePrev) {
+        judgeOv.className = window.__qaA1JudgePrev.cls;
+        judgeOv.removeAttribute('data-qa-a1-control');
+        const set = function (id, txt) { const n = document.getElementById(id); if (n) n.textContent = txt; };
+        set('judge-reason', window.__qaA1JudgePrev.reason);
+        set('judge-who', window.__qaA1JudgePrev.who);
+        set('judge-result', window.__qaA1JudgePrev.result);
+        window.__qaA1JudgePrev = null;
+      }
       const layer = document.getElementById('flow-layer');
       if (window.__qaA1LayerCreated && layer && !layer.children.length && layer.parentNode) layer.parentNode.removeChild(layer);
       window.__qaA1LayerCreated = false;
@@ -1850,6 +1956,11 @@ function archiveFailShots(runLog) {
       if (g.paused) { out.already = true; return out; }
       g.setPaused(true);
       window.__qaShotFreezeDepth = (window.__qaShotFreezeDepth || 0) + 1;
+      // C1：setPaused 只停引擎，不停 UI 读秒（tickCountdown 仍会走到 0 并 toast）。
+      // 与引擎冻结共用同一个嵌套计数：只有最外层冻结时暂停读秒，最外层恢复时继续。
+      try {
+        if (window.SGS_UI && typeof SGS_UI.pauseCountdown === 'function') { SGS_UI.pauseCountdown(); out.countdown = true; }
+      } catch (e) { out.countdownErr = String(e && e.message || e); }
       out.frozen = true;
       return out;
     });
@@ -1865,7 +1976,12 @@ function archiveFailShots(runLog) {
       const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
       const g = st && st.game;
       if (g && typeof g.setPaused === 'function') g.setPaused(false);
-      return { resumed: true, depth: 0 };
+      // C1：最外层恢复时继续 UI 读秒（冻结时已按剩余毫秒存好，续算不跳秒）。
+      let countdown = false;
+      try {
+        if (window.SGS_UI && typeof SGS_UI.resumeCountdown === 'function') { SGS_UI.resumeCountdown(); countdown = true; }
+      } catch (e) { /* ignore */ }
+      return { resumed: true, depth: 0, countdown: countdown };
     });
     log('[A1_THAW] ' + label + ' ' + JSON.stringify(r));
     return r;
@@ -1983,7 +2099,7 @@ function archiveFailShots(runLog) {
           // 浮字/飞牌刚创建时 opacity 还在 0 起步，单次检查会漏；连续两次（间隔 90ms）都干净才算空闲。
           cleanStreak += 1;
           if (cleanStreak >= 2) {
-            log('[A1_IDLE] ' + name + ' OK（无浮字/飞牌/自动保存/技能横幅/瞄准线/tooltip/伤害浮层）');
+            log('[A1_IDLE] ' + name + ' OK（15 类瞬态全 0：浮字/飞牌/自动保存/技能横幅/瞄准线/tooltip/伤害浮层/toast/阶段大字/判定/拼点/濒死/手牌展示/亮牌/五谷）');
             return { ok: true, residual: [] };
           }
           await sleep(A1_IDLE_POLL);
@@ -2019,6 +2135,15 @@ function archiveFailShots(runLog) {
     if (side && side.skill_line && !sk.skillLine) dirty.push('skill_line=' + side.skill_line);
     if (side && side.aim && side.aim.total && !sk.aim) dirty.push('aim=' + side.aim.total);
     if (side && side.fx && side.fx.total) dirty.push('fx=' + side.fx.total);
+    const extra = [
+      ['toast', 'toast', 'toast'], ['phase_banner', 'phaseBanner', 'phase_banner'],
+      ['judge_overlay', 'judge', 'judge'], ['pindian_overlay', 'pindian', 'pindian'],
+      ['rescue_banner', 'rescue', 'rescue'], ['hand_reveal', 'handReveal', 'hand_reveal'],
+      ['reveal_box', 'reveal', 'reveal'], ['wugu_tray', 'wugu', 'wugu'],
+    ];
+    extra.forEach(function (x) {
+      if (!sk[x[1]] && side && side[x[0]]) dirty.push(x[2] + '=' + side[x[0]]);
+    });
     if (!sk.tooltip && side && Array.isArray(side.overlays)) {
       const tips = side.overlays.filter(function (o) { return o && o.kind === 'tooltip' && o.visible; });
       if (tips.length) dirty.push('tooltip=' + tips.length);
@@ -4566,14 +4691,18 @@ function archiveFailShots(runLog) {
       assert(/rgb\(255,\s*(122|154),\s*(98|130)\)/.test(String(warn.color).replace(/\s+/g, ' ')),
         '告警颜色不符：' + warn.color);
       // B1：先冻结引擎并等瞬态自然消失（不删节点），拍完恢复。
+      // C1：先快进并让 UI 读秒真实刷新到 ≤10s，再冻结；冻结会同时暂停 UI 读秒，
+      // 这样 shot 的等待不会再让读秒走到 0（修复2 的 toast 就是因此出现）。
+      // 先冻结再快进会把读秒冻结在旧值（pauseCountdown 只在恢复时重算），拍不到 8s 帧。
       await freezeForShotAndQuiet('qa_countdown_warn');
       try {
-        await shot('qa_countdown_warn.png', row);
+        await countdownSpots();
+        await shot('qa_countdown_warn.png', row, { require: ['[data-qa-timer].is-warn'] });
       } finally {
+        await cdp.eval(() => { Date.now = window.__qaRealNow; delete window.__qaOffset; });
         await thawEngineAfterShot('qa_countdown_warn');
       }
       row.notes.push('快进后实测 ' + left + 's，位置=' + warn.where + '，颜色=' + warn.color);
-      await cdp.eval(() => { Date.now = window.__qaRealNow; delete window.__qaOffset; });
       await cdp.click('[data-act="play-end"]').catch(() => {});
       return { actual: left + 's 时 is-warn=true，color=' + warn.color };
     });
@@ -4991,7 +5120,7 @@ function archiveFailShots(runLog) {
       // A1 夹具：阶段横幅只有 780ms，先停引擎并清浮字/飞牌，保证本帧仍是横幅可见的帧。
       await cdp.eval(() => { const g = SGS_UI._state().game; if (g && g.setPaused) g.setPaused(true); });
       await clearTransientFlow('qa_phase_banner');
-      await shot('qa_phase_banner.png', row, { require: ['#phase-banner.is-on'] });
+      await shot('qa_phase_banner.png', row, { allow: ['phase-banner'], require: ['#phase-banner.is-on'] });
       return { actual: '捕获阶段横幅：“' + found.title + '”' };
     });
 
@@ -6573,6 +6702,15 @@ function archiveFailShots(runLog) {
       assertEq(after.anim, 'none', '点击后 modal-mask 的 animation-name 应为 none');
       // B1：弹窗打开时先冻结引擎并等浮字/飞牌/tooltip 自然消失（不删节点），拍完恢复。
       await dismissTooltip('qa_modal_refresh');
+      // C3：卡片 hover 的说明浮层在点击后可能粘住（节点重绘后没有 mouseout）。用真实点击弹窗标题
+      // （空白处）触发产品自己的 hideTip，不再直接改 .sgs-tooltip 的 class。
+      const titlePt = await cdp.eval(() => {
+        const t = document.querySelector('#modal-root .modal-title');
+        if (!t) return null;
+        const r = t.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+      if (titlePt) { await cdp.clickPoint(titlePt.x, titlePt.y, 90); await sleep(250); }
       await freezeForShotAndQuiet('qa_modal_refresh');
       try {
         await shot('qa_modal_refresh.png', row, { require: ['#modal-root .modal'] });
@@ -6912,7 +7050,7 @@ function archiveFailShots(runLog) {
       assert(!judge.wugu && !judge.reveal, 'T48a 判定帧不应叠五谷/无懈：' + JSON.stringify({ wugu: judge.wugu, reveal: judge.reveal }));
       // A1 夹具：判定浮层 1500ms，先清浮字/飞牌，保证截图时判定牌还在。
       await clearTransientFlow('qa_judge_card');
-      await shot('qa_judge_card.png', row, { require: ['#judge-overlay.is-on', '#judge-name', '#judge-result'] });
+      await shot('qa_judge_card.png', row, { allow: ['judge'], require: ['#judge-overlay.is-on', '#judge-name', '#judge-result'] });
       return { actual: '判定 ' + judge.suit + judge.rank + '，' + judge.result + '，牌名=' + judge.name + '（独立帧，无五谷/无懈叠层）' };
     });
 
@@ -6945,7 +7083,35 @@ function archiveFailShots(runLog) {
       assertEq(wugu.count, 3, '五谷亮牌数量');
       assert(wugu.head.indexOf('五谷丰登') >= 0, '五谷托盘标题缺失：' + wugu.head);
       assert(wugu.text.indexOf('3 张待选') >= 0, '五谷计数：' + wugu.text);
-      await shot('qa_wugu_tray.png', row, { require: ['#wugu-tray.is-on', '#wugu-cards .wugu-card'], expect: '五谷选牌前：托盘标题「五谷丰登」、亮出 ' + wugu.count + ' 张、计数「' + wugu.text + '」' });
+      await shot('qa_wugu_tray.png', row, { allow: ['wugu'], require: ['#wugu-tray.is-on', '#wugu-cards .wugu-card'], expect: '五谷选牌前：托盘标题「五谷丰登」、亮出 ' + wugu.count + ' 张、计数「' + wugu.text + '」' });
+      // C4：补 1280×800 五谷托盘帧（任务书要求）。切视口后重渲染，托盘由 placeWuguTray() 重新定位；
+      // 拍完立刻切回 1600×900，后续「获得后」断言仍在原视口。
+      await setQaViewport(1280, 800);
+      try {
+        await cdp.eval(() => { SGS_UI.render(SGS_UI._state().game); });
+        await sleep(450);
+        const tray1280 = await cdp.eval(() => {
+          const t = document.querySelector('#wugu-tray');
+          const r = t ? t.getBoundingClientRect() : null;
+          return {
+            on: !!(t && t.classList.contains('is-on')),
+            count: document.querySelectorAll('#wugu-cards .wugu-card').length,
+            text: (document.querySelector('#wugu-count') || {}).textContent || '',
+            rect: r ? { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) } : null,
+          };
+        });
+        assert(tray1280.on, '1280×800 五谷托盘未显示：' + JSON.stringify(tray1280));
+        assertEq(tray1280.count, 3, '1280×800 五谷亮牌数量');
+        await shot('qa_wugu_tray_1280.png', row, {
+          allow: ['wugu'],
+          require: ['#wugu-tray.is-on', '#wugu-cards .wugu-card'],
+          expect: '1280×800 五谷选牌前：托盘标题「五谷丰登」、亮出 ' + tray1280.count + ' 张、计数「' + tray1280.text + '」',
+        });
+      } finally {
+        await setQaViewport(1600, 900);
+        await cdp.eval(() => { SGS_UI.render(SGS_UI._state().game); });
+        await sleep(350);
+      }
       const wuguGain = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         const p = g.players[1];
@@ -6981,7 +7147,7 @@ function archiveFailShots(runLog) {
       assert(wuguLast.indexOf('获得') >= 0,
         '五谷拿牌提示：' + wuguLast + '（before=' + wuguGain.last + '，after=' + wuguAfter.last + '）');
       // 复核10 U5：获得前/后各一张，两张各写各的 expect（前=3 张待选，后=G 张 + 获得提示）
-      await shot('qa_wugu_tray_after.png', row, { require: ['#wugu-tray.is-on', '#wugu-cards .wugu-card', '#wugu-last'], allow: ['flow-float'], expect: '五谷获得后：托盘剩 ' + wuguAfter.count + ' 张，获得提示「' + wuguLast + '」' });
+      await shot('qa_wugu_tray_after.png', row, { require: ['#wugu-tray.is-on', '#wugu-cards .wugu-card', '#wugu-last'], allow: ['flow-float', 'wugu'], expect: '五谷获得后：托盘剩 ' + wuguAfter.count + ' 张，获得提示「' + wuguLast + '」' });
       return { actual: '五谷亮出 3 张 → 获得后 ' + wuguAfter.count + ' 张，提示="' + wuguLast + '"' };
     });
 
@@ -7048,7 +7214,7 @@ function archiveFailShots(runLog) {
       await freezeEngineForShot('qa_wuxie_center');
       await clearTransientFlow('qa_wuxie_center');
       try {
-        await shot('qa_wuxie_center.png', row, { require: ['#reveal-box.is-on', '#wugu-tray.is-on'], expect: '无懈『' + wx.suit + wx.rank + '』抵消五谷（1600×900）：reveal 与五谷托盘同帧共存，托盘标题「五谷丰登」、' + wx.cards + ' 张牌；reveal 与托盘标题交叠 ' + wx.overlapHead + '、与牌名交叠 ' + wx.overlapCards });
+        await shot('qa_wuxie_center.png', row, { allow: ['wugu', 'reveal'], require: ['#reveal-box.is-on', '#wugu-tray.is-on'], expect: '无懈『' + wx.suit + wx.rank + '』抵消五谷（1600×900）：reveal 与五谷托盘同帧共存，托盘标题「五谷丰登」、' + wx.cards + ' 张牌；reveal 与托盘标题交叠 ' + wx.overlapHead + '、与牌名交叠 ' + wx.overlapCards });
       } finally {
         await releaseRevealHold();
         await thawEngineAfterShot('qa_wuxie_center');
@@ -7341,7 +7507,12 @@ function archiveFailShots(runLog) {
       await shot('qa_countdown_ring.png', row, { require: ['[data-qa-timer]'], expect: '出牌读秒帧：可见读秒只有 1 处，位于主操作按钮内「' + playSpots[0].text + '」，90s 未告警' });
       const warn = await cdp.eval(async () => {
         window.__qaRealNow = Date.now;
-        window.__qaOffset = 82000;
+        // C1：shot() 冻结期间读秒会暂停，恢复后 countdownEnd 已按剩余毫秒重算；固定 82000 会过冲。
+        // 按当前按钮上的剩余秒数动态快进到 8s。
+        const bar0 = document.querySelector('#action-bar .bar-btn.is-primary') || document.querySelector('#action-bar .bar-btn.is-danger');
+        const m0 = /(\d+)\s*s/.exec(bar0 ? bar0.textContent : '');
+        const cur = m0 ? Number(m0[1]) : 90;
+        window.__qaOffset = (window.__qaOffset || 0) + (cur - 8) * 1000;
         Date.now = function () { return window.__qaRealNow() + window.__qaOffset; };
         await new Promise((r) => setTimeout(r, 650));
         const bar = document.querySelector('#action-bar .bar-btn.is-primary') || document.querySelector('#action-bar .bar-btn.is-danger');
@@ -7358,7 +7529,8 @@ function archiveFailShots(runLog) {
       assert(warnSec >= 1 && warnSec <= 10, '10s 内读数异常：' + warn.text);
       assert(!warn.tb && !warn.orbit, '顶栏/圆环不应再有读秒：' + JSON.stringify(warn));
       const timeout = await cdp.eval(async () => {
-        window.__qaOffset = 120000;
+        // C1：再推 5 分钟，确保越过重算后的 countdownEnd。
+        window.__qaOffset = (window.__qaOffset || 0) + 300000;
         await new Promise((r) => setTimeout(r, 900));
         const st = SGS_UI._state();
         return {
@@ -7441,6 +7613,9 @@ function archiveFailShots(runLog) {
             g.logs = [];
             // 冻结局里残留的 recent 出牌事件会在 render 时重放 AI 瞬时瞄准线，先清掉。
             g.recent = [];
+            // C3：无懈战报会按 lastTrick 重放目标高亮（.seat-picked）；清掉这条战场快照即可，
+            // 不再直接改座位节点的 class。recent/lastTrick 都是本用例自己注入的测试状态。
+            g.lastTrick = null;
             const human = g.players[g.humanSeat];
             const who = (human && human.general) ? human.general.name : '孙权';
             g.discardPile.push({ id: 99002, name: 'wuxie', suit: 'spade', rank: 7 });
@@ -7448,7 +7623,6 @@ function archiveFailShots(runLog) {
             SGS_UI.render(g);
             // 无懈战报可能按 lastTrick 补一条瞬时箭头；等它按 1.25s 寿命自然过期，不删节点。
             await new Promise(function (r) { setTimeout(r, 1300); });
-            Array.prototype.forEach.call(document.querySelectorAll('.seat-picked'), function (el) { el.classList.remove('seat-picked'); });
             const box = document.querySelector('#reveal-box');
             return {
               on: !!box && box.classList.contains('is-on'),
@@ -7472,7 +7646,7 @@ function archiveFailShots(runLog) {
           assert(!clean.hand && !clean.pindian && !clean.judge, 'T49 截图前仍有无关浮层：' + JSON.stringify(clean));
           assertEq(clean.aimPaths, 0, 'T49 截图前 .aim-layer path 必须为 0：' + JSON.stringify(clean));
           assertEq(clean.picked, 0, 'T49 截图前 .seat-picked 必须为 0：' + JSON.stringify(clean));
-          await shot('qa_audio_wuxie.png', row, { require: ['#reveal-box.is-on'], expect: '无懈可击亮牌帧（' + wx.suit + wx.rank + '）：标题/牌名均为「无懈可击」；男女声 4 次顺序结果见 actual' });
+          await shot('qa_audio_wuxie.png', row, { allow: ['reveal'], require: ['#reveal-box.is-on'], expect: '无懈可击亮牌帧（' + wx.suit + wx.rank + '）：标题/牌名均为「无懈可击」；男女声 4 次顺序结果见 actual' });
           row.notes.push('T49 亮牌：' + JSON.stringify(wx));
         } finally {
           await releaseRevealHold();
@@ -8121,12 +8295,11 @@ function archiveFailShots(runLog) {
           // 复核12：对局没有冻结，迭代座位期间可能弹出人类选择框（实测「是否继续发动【洛神】？」），
           // 全屏 modal 会盖住座位导致 cdp.point 取不到命中。这里只做取证前的清理：
           // 关掉 tooltip；把非「武将详情」的挂起请求按放弃回答，避免下一次 point 被挡。
+          await dismissTooltip('武将详情取证');
           await cdp.eval(() => {
             try {
               const g = SGS_UI._state().game;
               if (g && typeof g.setPaused === 'function') g.setPaused(true);
-              const t = document.querySelector('.sgs-tooltip');
-              if (t) t.classList.remove('is-on');
               const mask = document.querySelector('#modal-root .modal-mask');
               if (mask) {
                 if (global.SGS_UI && typeof SGS_UI.answerPending === 'function') SGS_UI.answerPending(null);
