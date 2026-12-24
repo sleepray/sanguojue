@@ -2,8 +2,9 @@
 """生成 Service Worker 缓存清单（离线可玩）。"""
 import os, json, hashlib
 ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-files=['index.html','manifest.webmanifest','css/style.css']
-for d in ['js','assets/icons','assets/cards','assets/seat','assets/big','assets/audio','assets/dragon']:
+# css 整目录收录：index.html 引用了 6 个样式文件，只写 style.css 会导致断网后布局散架
+files=['index.html','manifest.webmanifest']+[f for f in ('assets/audio_index.js','assets/audio_index.json') if os.path.exists(os.path.join(ROOT,f))]
+for d in ['js','css','assets/icons','assets/cards','assets/seat','assets/big','assets/audio','assets/dragon']:
     base=os.path.join(ROOT,d)
     for dirpath,_,names in os.walk(base):
         for n in names:
@@ -47,10 +48,10 @@ self.addEventListener('fetch',e=>{{
     return;
   }}
   if(dynamic){{
-    e.respondWith(fetch(req).then(r=>{{if(r.ok){{const cp=r.clone();caches.open(CACHE).then(c=>c.put(req,cp));}}return r;}}).catch(()=>caches.match(req)));
+    e.respondWith(fetch(req).then(r=>{{if(r.ok){{const cp=r.clone();caches.open(CACHE).then(c=>c.put(req,cp));}}return r;}}).catch(()=>caches.match(req,{{ignoreSearch:true}})));
     return;
   }}
-  e.respondWith(caches.match(req).then(hit=>hit||fetch(req).then(r=>{{if(r.ok){{const cp=r.clone();caches.open(CACHE).then(c=>c.put(req,cp));}}return r;}})));
+  e.respondWith(caches.match(req).then(hit=>hit||fetch(req).then(r=>{{if(r.ok){{const cp=r.clone();caches.open(CACHE).then(c=>c.put(req,cp));}}return r;}}).catch(()=>caches.match(req,{{ignoreSearch:true}}))));
 }});
 '''
 open(os.path.join(ROOT,'sw.js'),'w',encoding='utf-8').write(js)

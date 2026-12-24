@@ -161,5 +161,15 @@ ok(badUnref.length === 0 && missingAudio.length === 0,
   `武将音频索引一致（文件 ${audioFiles.length}，索引引用 ${audioRefs.size}，历史兜底/皮肤 ${unrefAudio.length - badUnref.length}）` +
   (badUnref.length ? '；未被索引引用：' + badUnref.slice(0, 8).join('、') : '') +
   (missingAudio.length ? '；索引缺失文件：' + missingAudio.slice(0, 8).join('、') : ''));
+// 离线清单必须覆盖 index.html 引用的全部本地样式/脚本，否则首次打开后断网会散架
+{
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+  const core = new Set(JSON.parse(/const CORE=(\[[^\]]*\]);/.exec(sw)[1]));
+  const refs = [...html.matchAll(/(?:<link rel="stylesheet" href|<script src)="([^"]+)"/g)].map((m) => m[1].split('?')[0]);
+  const miss = refs.filter((f) => !core.has(f));
+  ok(refs.length > 10 && miss.length === 0, `离线缓存清单覆盖页面引用（${refs.length} 个）` + (miss.length ? '；缺：' + miss.join('、') : ''));
+}
 console.log(fail ? ('\nFAILED ' + fail) : '\nALL PASS');
 process.exit(fail ? 1 : 0);
