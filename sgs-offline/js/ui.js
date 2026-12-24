@@ -179,7 +179,8 @@
       (topOnly ? '' : '<span class="card-corner cc-br" style="color:' + color + '">' + s.cn + '<b>' + esc(rank) + '</b></span>');
   }
   function seatImg(id) { return 'assets/seat/' + String(id).padStart(3, '0') + '.png'; }
-  function bigImg(id) { return 'assets/big/' + String(id).padStart(3, '0') + '.png'; }
+  // 新 1V1 晋将（7000 段）安装包里没有大立绘，直接用座位图，避免每次都请求不存在的文件
+  function bigImg(id) { if (Number(id) >= 7000) return seatImg(id); return 'assets/big/' + String(id).padStart(3, '0') + '.png'; }
   // 分屏立绘横向焦点（0～100，默认 50）：保证左/右半张都能看到脸
   function artFocus(gen) {
     const v = gen && D.FOCUS ? D.FOCUS[gen.id] : null;
@@ -1305,6 +1306,12 @@
     countdownRemainMs = secs * 1000;
     countdownTotalSecs = secs;
     countdownEnd = Date.now() + countdownRemainMs;
+    // 暂停期间才到达的请求：只显示满额读秒，等 resumeCountdown() 再开始走
+    if (game && game.paused) {
+      countdownPaused = true;
+      setCountdownDisplay(secs);
+      return;
+    }
     runCountdown(req);
   }
 
@@ -1369,7 +1376,7 @@
     });
     // 玩家区/对局头像用的是大立绘：提前解码，避免进入对局时空白一瞬
     const me = g.players[g.humanSeat];
-    if (me && me.general && me.general.id != null) urls.push('assets/big/' + String(me.general.id).padStart(3, '0') + '.png');
+    if (me && me.general && me.general.id != null) urls.push(bigImg(me.general.id));
     (g.players || []).forEach(function (p) {
       (p.hand || []).slice(0, 12).forEach(function (c) {
         const def = cardDef(c.name);
@@ -3149,6 +3156,33 @@
     return { text: '无法指定该角色为目标' };
   }
 
+  // 单将名字完整显示：先从当前字号向下微调到 9px；仍放不下（如卧龙诸葛亮）就让名字条
+  // 独占底栏、手牌数角标上移（与双将座位同一套摆法），再按需微调到 7px。
+  function fitSingleName(root, ref, name) {
+    const el = ref.name;
+    const fonts = global.document && global.document.fonts ? global.document.fonts.status : '';
+    const key = [name, global.innerWidth, global.innerHeight, fonts].join('|');
+    if (ref.nameFitKey === key) return;
+    root.classList.remove('is-long-name');
+    el.style.removeProperty('font-size');
+    if (!el.clientWidth) return; // 座位还没显示，下次重绘再量
+    const shrink = function (min) {
+      let fs = parseFloat(global.getComputedStyle(el).fontSize) || 12;
+      let guard = 0;
+      while (el.scrollWidth > el.clientWidth && fs > min && guard++ < 20) {
+        fs = Math.max(min, Math.round((fs - 0.5) * 10) / 10);
+        el.style.setProperty('font-size', fs + 'px', 'important');
+      }
+      return el.scrollWidth <= el.clientWidth;
+    };
+    if (!shrink(9)) {
+      root.classList.add('is-long-name');
+      el.style.removeProperty('font-size');
+      shrink(7);
+    }
+    ref.nameFitKey = key;
+  }
+
   // v6：外挂装备栏按“放不放得下”逐列降级，完整牌名 → 两字简称 → 仅类型色块
   function fitSeatRails() {
     if (!els.seats) return;
@@ -3499,8 +3533,10 @@
           fs = Math.round((fs - 0.5) * 10) / 10;
           ref.name.style.setProperty('font-size', fs + 'px', 'important');
         }
+        root.classList.remove('is-long-name');
+        ref.nameFitKey = '';
       } else {
-        ref.name.style.removeProperty('font-size');
+        fitSingleName(root, ref, mainName);
       }
       root.classList.toggle('is-hp-num', seatHpNum);
       const kdName = p.kingdom || (gen && gen.kingdom) || '';
@@ -3601,7 +3637,7 @@
   /* ---------- 自己 ---------- */
   // 技能列：技能不区分主将 / 副将（用户决定），按主将在前、副将在后的顺序平铺；
   // 只有「副将主公技不生效」保留灰字删除线标注。默认按可用高度尽量展开，
-  // 放不下才折叠为「更多技能」。
+  // 平板放不下才折叠为「更多技能」；手机横屏全部列出，直接上下滑动。
   function skillItemsOf(me) {
     const gen = me.general;
     const active = (me.skills && me.skills.length ? me.skills : (gen && gen.skills) || []).slice();
@@ -3620,6 +3656,48 @@
       list.push(x);
     });
     return { ids: ids, inactive: list };
+  }
+
+  // 手机技能列滚动提示：上/下还有技能时在对应边缘显示渐隐小箭头
+  function updateSkillScrollHint() {
+    const block = els.meSkills && els.meSkills.closest ? els.meSkills.closest('.me-skills-block') : null;
+    if (!block) return;
+    const on = isPhoneLandscape();
+    const max = block.scrollHeight - block.clientHeight;
+    block.classList.toggle('has-skill-above', on && max > 2 && block.scrollTop > 4);
+    block.classList.toggle('has-skill-below', on && max > 2 && block.scrollTop < max - 4);
+  }
+
+  // 手机横屏：全部技能直接列出，技能块自身滚动。重绘保留滚动位置；换了技能则回到顶部；
+  // 可发动技能变化、且一个都不在可视区时，自动滚到第一个可发动技能。
+  function layoutPhoneSkills(block, ids, top) {
+    if (!block) return;
+    const idKey = ids.join(',');
+    block.scrollTop = idKey === last.skillIdKey ? top : 0;
+    last.skillIdKey = idKey;
+    const ready = Array.prototype.slice.call(els.meSkills.querySelectorAll('.skill-row.is-ready'));
+    const readyKey = ready.map(function (r) { return r.dataset.skill; }).join(',');
+    if (readyKey !== last.skillReadyKey) {
+      last.skillReadyKey = readyKey;
+      const b = block.getBoundingClientRect();
+      const seen = ready.some(function (r) {
+        const x = r.getBoundingClientRect();
+        return x.top >= b.top - 1 && x.bottom <= b.bottom + 1;
+      });
+      if (ready.length && !seen) {
+        const r = ready[0].getBoundingClientRect();
+        block.scrollTop += r.top < b.top ? r.top - b.top : r.bottom - b.bottom;
+      }
+    }
+    if (!block.dataset.scrollHint) {
+      block.dataset.scrollHint = '1';
+      block.addEventListener('scroll', function () { cancelSkillPress(); hideTip(); updateSkillScrollHint(); }, { passive: true });
+    }
+    updateSkillScrollHint();
+  }
+
+  function isPhoneLandscape() {
+    return global.innerWidth <= 1400 && global.innerHeight <= 640 && global.innerWidth > global.innerHeight;
   }
 
   function renderSkillList(me, playTmpl) {
@@ -3676,16 +3754,24 @@
       }
       return true;
     };
-    const paint = function (list, hidden) {
+    const paint = function (list, hidden, phone) {
       let html = list.map(function (item) {
         if (item.kind === 'inactive') return skillHTML(item.info.id, item.info);
         return skillHTML(item.id, null);
       }).join('');
       if (hidden > 0) html += '<div class="skill-more" data-more-skills="1">更多技能（' + hidden + '）</div>';
-      else if (skillsExpanded && totalSkills > 4) html += '<div class="skill-more" data-more-skills="1">收起技能</div>';
+      else if (!phone && skillsExpanded && totalSkills > 4) html += '<div class="skill-more" data-more-skills="1">收起技能</div>';
       els.meSkills.innerHTML = html;
     };
     if (block) block.classList.remove('is-skill-min1');
+    if (isPhoneLandscape()) {
+      const top = block ? block.scrollTop : 0;
+      if (panel) panel.classList.remove('is-skill-compact');
+      paint(items, 0, true);
+      layoutPhoneSkills(block, flat.ids, top);
+      return;
+    }
+    if (block) block.classList.remove('has-skill-above', 'has-skill-below');
     if (skillsExpanded) { if (panel) panel.classList.remove('is-skill-compact'); paint(items, 0); return; }
     // 从完整列表往下裁，但至少保留首行（和手机档一致）；
     // 放不下时先压缩装备区 / 空判定区，绝不压缩技能按钮高度。

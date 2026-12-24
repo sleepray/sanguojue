@@ -323,6 +323,21 @@ async function injectPeachRequest(page) {
 
     await injectPeachRequest(page);
     await runTiming(page, '求桃询问', 45);
+
+    // 1.1.3：暂停期间才到达的请求不得开始读秒，恢复后从满额开始走
+    await pause(page, { keepAudio: true });
+    await page.evaluate(() => {
+      const g = SGS_UI._state().game, me = g.players[0];
+      SGS_UI.request({ type: 'response', player: me, need: 'shan', options: [], reason: '暂停期间到达的询问' }, function () {});
+    });
+    const late1 = await countdown(page);
+    await sleep(2600);
+    const late2 = await countdown(page);
+    check('暂停期间到达的请求不走读秒', late1 === 45 && late2 === 45, late1 + 's -> ' + late2 + 's');
+    await resume(page);
+    await sleep(2300);
+    const late3 = await countdown(page);
+    check('恢复后读秒开始走', late3 != null && late3 < 45 && late3 >= 41, '恢复 2.3s 后=' + late3 + 's');
   } catch (e) {
     console.error('HARNESS ERROR', e && e.stack || e);
     results.push({ name: 'pause_check 执行', pass: false, detail: String(e && e.message || e) });

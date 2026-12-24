@@ -4275,8 +4275,10 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 @media (max-height: 640px) {
   /* 短横屏座位只有 58～72px 宽：手牌数角标上移到体力上方，名字条独占底栏；
      名字字号由 JS 按实际宽度从 12px 起向下微调（不低于 7px），完整显示主将/副将名。 */
-  #screen-game .seat.seat-dual .seat-hand { top: auto !important; bottom: 22px !important; }
-  #screen-game .seat.seat-dual .seat-name { left: 0 !important; right: 0 !important; letter-spacing: 0 !important; }
+  #screen-game .seat.seat-dual .seat-hand,
+  #screen-game .seat.is-long-name .seat-hand { top: auto !important; bottom: 22px !important; }
+  #screen-game .seat.seat-dual .seat-name,
+  #screen-game .seat.is-long-name .seat-name { left: 0 !important; right: 0 !important; letter-spacing: 0 !important; }
 }
 /* 玩家区头像：左主将、右副将，中间细金线；单将仍走原来的整张 contain 立绘 */
 .pf-half { position: absolute; top: 0; bottom: 0; width: 50%; overflow: hidden; }

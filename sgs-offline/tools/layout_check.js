@@ -3249,6 +3249,8 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
  * 旧规则 overflow:visible 会让后面的行和「收起技能」直接伸出屏幕下沿。
  * 这里真实点击展开，逐行设置 scrollTop，要求每一行与收起按钮都能完整进入
  * 技能块可视区；不靠「元素存在」冒充「用户看得到」。
+ * 1.1.3 起手机横屏不再折叠：不得出现「更多技能」，全部技能直接列出、上下滑动可达，
+ * 且放不下时必须有「下面还有」的提示（has-skill-below）。
  */
 function auditExpandedSkillMore() {
   const R = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
@@ -3257,11 +3259,14 @@ function auditExpandedSkillMore() {
   const add = (type, measure) => out.issues.push({ level: 'P1', type, selector: '#me-skills', measure });
   const block = document.querySelector('.me-skills-block');
   const more0 = document.querySelector('#me-skills .skill-more');
-  if (!block || !more0 || !vis(more0)) return out;
+  const phone = innerWidth <= 1400 && innerHeight <= 640 && innerWidth > innerHeight;
+  if (!block) return out;
+  if (phone && more0) add('手机技能列仍有折叠按钮', String(more0.textContent || '').trim());
+  if (!more0 || !vis(more0)) { if (!phone) return out; }
   const st = (window.SGS_UI && SGS_UI._state) ? SGS_UI._state() : null;
   const g = st && st.game, me = g && g.players[g.humanSeat];
   const want = me ? ((me.skills || []).length + (me.dualInactiveSkills || []).length) : 0;
-  const wasExpanded = /收起/.test(String(more0.textContent || ''));
+  const wasExpanded = !more0 || /收起/.test(String(more0.textContent || ''));
   if (!wasExpanded) more0.click();
   const rows = Array.from(document.querySelectorAll('#me-skills .skill-row')).filter(vis);
   const more = document.querySelector('#me-skills .skill-more');
@@ -3272,6 +3277,7 @@ function auditExpandedSkillMore() {
   const metrics = { expanded: true, want: want, rows: rows.length, hasMore: !!more, clipped: clipped, overflowY: cs.overflowY, scrollHeight: block.scrollHeight, clientHeight: block.clientHeight };
   if (want && rows.length !== want) add('展开后技能行数与武将技能数不符', `rows=${rows.length} want=${want} more=${more ? String(more.textContent || '').trim() : 'none'}`);
   if (clipped && !/^(auto|scroll)$/.test(cs.overflowY)) add('展开后技能列被裁切且不可滚动', `overflowY=${cs.overflowY} scroll=${block.scrollHeight} client=${block.clientHeight}`);
+  if (phone && clipped && block.scrollTop < maxScroll - 4 && !block.classList.contains('has-skill-below')) add('技能列可滑动但没有「下面还有」提示', block.className);
   const reach = (el, label) => {
     if (!el) return;
     const cur = block.scrollTop;
@@ -4152,8 +4158,12 @@ function auditPage(opts) {
     const hr = humanEl ? rect(humanEl) : null;
     if (opts.mobileLandscape && vw <= 1400) {
       const rows = Array.from(document.querySelectorAll('#me-skills .skill-row')).filter(visible);
+      // 1.1.3：技能列直接滑动，未滚到的行由 auditExpandedSkillMore 逐行验证可达；这里只查当前完整可见的行
+      const sb = document.querySelector('.me-skills-block');
+      const sbr = sb && /^(auto|scroll)$/.test(getComputedStyle(sb).overflowY) && sb.scrollHeight > sb.clientHeight + 2 ? rect(sb) : null;
       rows.forEach(n => {
         const r = rect(n);
+        if (sbr && (r.top < sbr.top - 1 || r.bottom > sbr.bottom + 1)) return;
         if (hr && (r.top < hr.top - 1 || r.bottom > hr.bottom + 1 || r.left < hr.left - 1 || r.right > hr.right + 1)) {
           add('P1', '技能按钮被裁切', pathOf(n), `row=${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.right)},${Math.round(r.bottom)} human=${Math.round(hr.left)},${Math.round(hr.top)},${Math.round(hr.right)},${Math.round(hr.bottom)}`);
         }
@@ -4708,15 +4718,17 @@ function auditPage(opts) {
         'fixture=' + fx2.label + ' total=' + fx2.total + ' more=' + (more2 ? String(more2.textContent || '').trim() : 'none'));
     }
     const tablet2 = innerWidth >= 1101 && innerHeight > 640;
+    const scroll2 = innerWidth <= 1400 && innerHeight <= 640 && !!block2 && /^(auto|scroll)$/.test(getComputedStyle(block2).overflowY);
     rows2.forEach((n) => {
       const r = rect(n);
       if (tablet2 && r.height + 0.5 < 44) add('P1', '平板技能按钮高度<44', pathOf(n), r.height.toFixed(1) + 'px fixture=' + fx2.label);
       if (!tablet2 && r.height + 0.5 < 29) add('P1', '手机技能按钮高度<30', pathOf(n), r.height.toFixed(1) + 'px fixture=' + fx2.label);
-      if (pr2 && (r.top < pr2.top - 1 || r.bottom > pr2.bottom + 1 || r.left < pr2.left - 1 || r.right > pr2.right + 1)) {
+      const scrolledOut = scroll2 && block2 && (r.top < rect(block2).top - 1 || r.bottom > rect(block2).bottom + 1);
+      if (!scrolledOut && pr2 && (r.top < pr2.top - 1 || r.bottom > pr2.bottom + 1 || r.left < pr2.left - 1 || r.right > pr2.right + 1)) {
         add('P1', '技能按钮超出玩家区', pathOf(n), 'row=' + JSON.stringify(r) + ' panel=' + JSON.stringify(pr2) + ' fixture=' + fx2.label);
       }
     });
-    if (block2 && block2.scrollHeight > block2.clientHeight + 2) add('P1', '技能列被裁切（需要滚动）', pathOf(block2), 'scroll=' + block2.scrollHeight + ' client=' + block2.clientHeight + ' fixture=' + fx2.label);
+    if (!scroll2 && block2 && block2.scrollHeight > block2.clientHeight + 2) add('P1', '技能列被裁切（需要滚动）', pathOf(block2), 'scroll=' + block2.scrollHeight + ' client=' + block2.clientHeight + ' fixture=' + fx2.label);
   }
 
   // V9（复核3 回归）：技能列/技能行横向不得溢出玩家区（997×448 8p 非主公 realtarget 曾 right=1001 > 997）。

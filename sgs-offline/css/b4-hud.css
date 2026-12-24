@@ -1047,3 +1047,26 @@
     top: 4px !important;
   }
 }
+
+/* ===== 1.1.3：手机技能列直接上下滑动（不再有「更多技能」）=====
+ * 上/下还有技能时，js/ui.js updateSkillScrollHint() 加 has-skill-above / has-skill-below，
+ * 用 sticky 伪元素在对应边缘画渐隐 + 小箭头；不占布局高度，不接收点击。
+ */
+@media (orientation: landscape) and (max-height: 640px) and (max-width: 1400px) {
+  #screen-game .human-right .me-skills-block {
+    overflow-y: auto !important; overscroll-behavior: contain; touch-action: pan-y;
+  }
+  #screen-game .me-skills-block.has-skill-above::before,
+  #screen-game .me-skills-block.has-skill-below::after {
+    content: "⌄"; position: sticky; z-index: 2; display: block; flex: 0 0 12px;
+    height: 12px; line-height: 9px; font-size: 12px; text-align: center;
+    color: var(--gold-2); pointer-events: none;
+  }
+  #screen-game .me-skills-block.has-skill-below::after {
+    bottom: 0; margin-top: -14px; background: linear-gradient(180deg, rgba(8,12,15,0), rgba(8,12,15,.95) 70%);
+  }
+  #screen-game .me-skills-block.has-skill-above::before {
+    top: 0; margin-bottom: -14px; transform: scaleY(-1);
+    background: linear-gradient(180deg, rgba(8,12,15,0), rgba(8,12,15,.95) 70%);
+  }
+}

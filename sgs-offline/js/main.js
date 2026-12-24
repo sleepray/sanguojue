@@ -296,6 +296,9 @@
   }
 
   function showAutoSaveToast(text, isError) {
+    // 选将页左上角就是第一张候选卡，成功提示会盖住势力标；失败提示仍要显示
+    const st = UI._state && UI._state();
+    if (!isError && st && st.screen === 'select') return;
     let el = q('autosave-toast');
     if (!el) {
       el = document.createElement('div');
@@ -1241,7 +1244,11 @@
           // 选择/确认弹窗不能用返回键退出，避免误放弃强制选择
           return true;
         }
-        if (st.screen === 'result') { UI.showScreen('menu'); return true; }
+        if (st.screen === 'result') {
+          // 与「返回主菜单」按钮走同一条路：清自动档、结束会话、切回菜单音乐
+          const bh = d.getElementById('btn-home'); if (bh) bh.click();
+          return true;
+        }
         if (st.screen === 'select') {
           const sb = d.getElementById('btn-select-back'); if (sb) sb.click();
           return true;
