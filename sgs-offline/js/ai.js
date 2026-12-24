@@ -157,10 +157,15 @@
     get alive() { return this.game.alivePlayers; }
     rnd() { return this.game.rng(); }
     chance(rate) { return this.rnd() < rate; }
-    async delay(mult) { if (this.speed) await SGS.sleep(Math.round(this.speed * (mult == null ? 1 : mult) + Math.random() * 40)); }
+    async delay(mult) {
+      if (!this.speed) return;
+      await SGS.sleep(Math.round(this.speed * (mult == null ? 1 : mult) + Math.random() * 40));
+      // 思考途中被暂停/切后台：停在这里，恢复后再行动
+      if (this.game && this.game.waitIfPaused) await this.game.waitIfPaused();
+    }
 
     async decide(req) {
-      await this.delay(req.type === 'play' ? 1 : 0.55);
+      if (!req.noDelay) await this.delay(req.type === 'play' ? 1 : 0.55);
       this.ensureStyle();
       this.scanPublicEvents();
       switch (req.type) {

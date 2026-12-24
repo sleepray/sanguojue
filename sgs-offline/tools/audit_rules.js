@@ -6391,6 +6391,39 @@ function lastRescueSave(g) {
       '非主公选择=' + JSON.stringify(counts) + '，最高占比=' + (max / total).toFixed(3));
   }
 
+  // T331 无懈询问每个目标只统一停顿一次：逐人停顿时 8p 一张桃园要等四十多秒
+  {
+    const g = new SGS.Game({ mode: '8p', seed: 1003, humanSeat: -1, onUpdate() {} });
+    g.setup();
+    g.agents = Array.from({ length: 8 }, (_, i) => new SGS.AI(g, i, { speed: 0 }));
+    await g.draft();
+    let delays = 0, asked = 0;
+    g.players.forEach((p) => { p.hand = []; });
+    g.agents.forEach((a) => {
+      a.delay = async () => { delays++; };
+      const o = a.decide.bind(a);
+      a.decide = (req) => { asked++; return o(req); };
+    });
+    const src = g.players[0];
+    const list = g.alivePlayers.slice();
+    for (const q of list) await g.isNullified(g.makeCard('taoyuan', 'heart', 1), q, src);
+    t('T331', '无懈询问每目标只停顿一次且仍逐人询问', delays === list.length && asked > list.length * 5,
+      '目标=' + list.length + ' 停顿=' + delays + ' 询问=' + asked);
+  }
+
+  // T332 AI 思考途中暂停：停顿结束后不得行动，恢复后才继续
+  {
+    const g = new SGS.Game({ mode: '1v1', seed: 5, humanSeat: -1, onUpdate() {} });
+    const a = new SGS.AI(g, 0, { speed: 20 });
+    let done = false;
+    const pr = a.delay(1).then(() => { done = true; });
+    g.setPaused(true);
+    await SGS.sleep(150);
+    const held = !done;
+    g.setPaused(false);
+    await pr;
+    t('T332', 'AI 思考途中暂停会停住，恢复后继续', held && done, '暂停中已行动=' + !held + ' 恢复后完成=' + done);
+  }
 
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);

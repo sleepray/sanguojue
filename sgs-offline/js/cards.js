@@ -583,10 +583,15 @@
       const multiTarget = ['nanman', 'wanjian', 'taoyuan', 'wugu', 'tiesuo'].includes(card.name);
       while (depth++ < 10) {
         let played = null;
-        for (const q of this.alivePlayers) {
+        const asked = this.alivePlayers.filter((q) => !(source && q === source && !negated && !(multiTarget && target && target.seat !== source.seat)));
+        // 每轮询问只统一停顿一次：逐人停顿时 8 人局一张桃园要干等四十多秒。
+        // 停顿与谁手里有无懈无关，不泄露手牌；多目标锦囊逐目标结算，单次停顿取更短。
+        const pacer = asked.map((q) => (q.isHuman ? null : this.agentOf(q))).find((a) => a && typeof a.delay === 'function');
+        if (pacer) await pacer.delay(multiTarget ? 0.3 : 0.55);
+        for (const q of asked) {
+          if (!q.alive) continue;
           // 单目标锦囊不询问出牌人本人；多目标锦囊在结算「出牌人以外的目标」时照常询问。
           // 反无懈阶段仍询问自己（别人无懈你的牌，你可以再反无懈）。
-          if (source && q === source && !negated && !(multiTarget && target && target.seat !== source.seat)) continue;
           // 不按“手上是否有无懈”预先跳过：所有 AI 都走同一询问流程，
           // 避免通过“谁没有立刻被问/思考停顿”推断手牌。人类只在有可选项时弹窗。
           const r = await this.askWuxie(q, card, target, negated);
@@ -639,6 +644,7 @@
         type: 'response', player: q, need: 'wuxie', options: opts,
         reason: `${this.cardText(card)} 对 ${this.nameOf(target)} ${negated ? '已被抵消' : '即将生效'}，是否使用【无懈可击】？`,
         card, targetSeat: target.seat, negated,
+        noDelay: !q.isHuman, // 停顿已由 isNullified 统一做过
       });
       if (!res || res.cardId == null) return null;
       return { cards: [res.cardId], as: 'wuxie', skill: res.skill };

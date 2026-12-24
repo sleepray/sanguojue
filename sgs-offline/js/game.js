@@ -1130,7 +1130,8 @@
       if (!p || !p.alive) return null;
       req.player = p;
       this.pendingRequest = req;
-      this.emit();
+      // noDelay 的 AI 询问瞬间完成，不必为它重绘两次界面
+      if (!req.noDelay) this.emit();
       const agent = this.agentOf(p);
       let res;
       try {
@@ -1146,7 +1147,7 @@
           return pool.find((c) => c.id === x) || (p2 ? this.allCardsOf(p2).find((c) => c.id === x) : null) || null;
         }).filter(Boolean);
       }
-      this.emit();
+      if (!req.noDelay) this.emit();
       return res;
     }
 
