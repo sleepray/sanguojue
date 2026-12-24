@@ -3156,8 +3156,8 @@
     return { text: '无法指定该角色为目标' };
   }
 
-  // 单将名字完整显示：先从当前字号向下微调到 9px；仍放不下（如卧龙诸葛亮）就让名字条
-  // 独占底栏、手牌数角标上移（与双将座位同一套摆法），再按需微调到 7px。
+  // 单将名字完整显示且不小于 12px：放不下就让名字条独占底栏、手牌数角标上移
+  // （与双将座位同一套摆法）；整行仍放不下（窄屏五字名）才按需微调字号，最低 7px。
   function fitSingleName(root, ref, name) {
     const el = ref.name;
     const fonts = global.document && global.document.fonts ? global.document.fonts.status : '';
@@ -3175,9 +3175,9 @@
       }
       return el.scrollWidth <= el.clientWidth;
     };
-    if (!shrink(9)) {
+    // 先保住 12px：放不下就让名字独占底栏（手牌数上移），整行仍放不下才缩字号
+    if (el.scrollWidth > el.clientWidth) {
       root.classList.add('is-long-name');
-      el.style.removeProperty('font-size');
       shrink(7);
     }
     ref.nameFitKey = key;
