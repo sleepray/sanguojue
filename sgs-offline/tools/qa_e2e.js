@@ -749,6 +749,12 @@ function archiveFailShots(runLog) {
         return (el.id ? '#' + el.id : el.tagName.toLowerCase()) + (cls ? '.' + cls : '');
       };
       const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+      // SVG 线条的外框不含线宽：完全水平/垂直的瞄准线高或宽为 0，判断「在视口内」时按实际线宽外扩（只用于这一步，不影响取点）
+      const strokePad = (el, r) => {
+        if (typeof SVGGeometryElement === 'undefined' || !(el instanceof SVGGeometryElement) || !(r.w > 0 || r.h > 0)) return 0;
+        const cs = getComputedStyle(el);
+        return cs.stroke === 'none' ? 0 : (parseFloat(cs.strokeWidth) || 0) / 2;
+      };
       const out = [];
       for (const it of items) {
         const all = Array.from(document.querySelectorAll(it.sel));
@@ -775,7 +781,8 @@ function archiveFailShots(runLog) {
             accOpacity *= Number(ncs.opacity);
             if (!(accOpacity > 0.05)) { hiddenAncestor = n; break; }
           }
-          const inViewport = r.w > 0 && r.h > 0 && r.r > 0 && r.b > 0 && r.l < innerWidth && r.t < innerHeight;
+          const sp = strokePad(el, r);
+          const inViewport = r.w + sp > 0 && r.h + sp > 0 && r.r + sp > 0 && r.b + sp > 0 && r.l - sp < innerWidth && r.t - sp < innerHeight;
           if (hiddenAncestor || !inViewport) {
             rows.push({
               el: label(el), ok: false, why: '样式不可见',
@@ -4162,12 +4169,25 @@ function archiveFailShots(runLog) {
         await clickMenu('#btn-trust');
         await sleep(500);
       }
+      // 箭头平时只留约 1.2s，截图前的稳定等待就可能超过它；用产品自带的时长开关让真实箭头多停几秒，拍完恢复
+      await cdp.eval(() => { window.__AIM_TRANSIENT_MS = 6000; return true; });
+      await dismissTooltip('qa_ai_arrow'); // 鼠标停在武将卡上会一直挂着说明浮层，先真实移开指针
+      // 开关打开前就画出的箭头仍是 1.2s 寿命，先等它消失，只抓之后新画的
+      for (let i = 0; i < 25; i++) { await sleep(100); if (i >= 14 && !(await state()).transient) break; }
       let found = null;
       const t0 = Date.now();
       while (Date.now() - t0 < 90000) {
         const st = await state();
         if (st.screenActive.result || st.over) break;
-        if (st.transient > 0) { found = st; break; }
+        // 相邻座位的线可能只剩箭头（设计如此），不适合取证；只拍线身 ≥40px 的箭头
+        const longArrow = () => cdp.eval(() => Array.from(document.querySelectorAll('#aim-layer path.is-transient')).some((el) => el.getTotalLength && el.getTotalLength() >= 40));
+        if (st.transient > 0 && await longArrow()) {
+          // 先冻结；若箭头正好叠着别的浮层（判定/求桃等）或已消失，解冻后等下一支（与 freezeLiveForShot 同理，只等不删）
+          await freezeEngineForShot('qa_ai_arrow');
+          const settled = await settleAfterFreeze('qa_ai_arrow', { allow: ['aim'] }, 2200);
+          if (settled.ok && await longArrow()) { found = await state(); break; }
+          await thawEngineAfterShot('qa_ai_arrow');
+        }
         if (st.pending) {
           if (st.pending.type === 'play') {
             await cdp.click('[data-act="play-end"]').catch(() => {});
@@ -4177,21 +4197,24 @@ function archiveFailShots(runLog) {
         }
         await sleep(50);
       }
+      if (!found) await cdp.eval(() => { delete window.__AIM_TRANSIENT_MS; return true; });
       assert(found, '90s 内未捕获 AI 出牌方向箭头（可能本局 AI 未使用带目标牌）');
       const stroke = String(found.transientStroke).replace(/\s+/g, '');
       const marker = String(found.transientMarker || '');
-      assert(found.transient >= 1, '未找到 is-transient 箭头路径');
-      assert(marker.indexOf('aimArrow') >= 0, 'AI 瞬时方向线缺少箭头 marker：' + (marker || '—'));
-      // B1/B2：AI 瞬时箭头只保留约 1.2s。先冻结引擎，再立刻拍；被测对象就是瞄准线，显式豁免 aim。
-      await freezeEngineForShot('qa_ai_arrow');
+      // B1/B2：引擎已在上面的循环里冻结；被测对象就是瞄准线，显式豁免 aim。
       try {
+        assert(found.transient >= 1, '未找到 is-transient 箭头路径');
+        assert(marker.indexOf('aimArrow') >= 0, 'AI 瞬时方向线缺少箭头 marker：' + (marker || '—'));
         await shot('qa_ai_arrow.png', row, {
           allow: ['aim'],
-          require: [{ sel: '#aim-layer path.is-transient', min: 1 }],
+          require: [{ sel: '#aim-layer path.is-transient', min: 1, hit: 'line', any: true }],
           expect: 'AI 出牌方向箭头：' + found.transient + ' 条橙色单段直线由出牌者指向目标，箭头按起点到终点自动定向（历史上原版为蓝色虚线，本轮颜色与箭头未改）',
         });
       } finally {
+        await cdp.eval(() => { delete window.__AIM_TRANSIENT_MS; return true; });
         await thawEngineAfterShot('qa_ai_arrow');
+        // 等加长过的箭头自然消失，别留给后面的用例
+        for (let i = 0; i < 70 && (await state()).transient > 0; i++) await sleep(100);
       }
       const isBlue = stroke.indexOf('128,206,255') >= 0 || marker.indexOf('aimArrowBlue') >= 0;
       // 复核10 U5：「蓝色需求」出处已查实——docs/原版箭头样式审计.md 第 19/221/236/273 行记录原版/旧实现
@@ -7892,7 +7915,7 @@ function archiveFailShots(runLog) {
       assert(!picked.tooltip, '从装备格发起动作后仍自动弹说明');
       assert(/确认/.test(picked.bar), '操作条未出现确认按钮：' + picked.bar);
       await freezeForShotAndQuiet('qa_equip_wusheng_play');
-      try { await shot('qa_equip_wusheng_play.png', row, { allow: ['aim'], require: [{ sel: '#aim-layer path.aim-stroke', min: 1 }], expect: '8p 牌桌：【武圣】【杀】已选，底部玩家关羽、装备区麒麟弓，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段' }); } finally { await thawEngineAfterShot('qa_equip_wusheng_play'); }
+      try { await shot('qa_equip_wusheng_play.png', row, { allow: ['aim'], require: [{ sel: '#aim-layer path.aim-stroke', min: 1, hit: 'line' }], expect: '8p 牌桌：【武圣】【杀】已选，底部玩家关羽、装备区麒麟弓，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段' }); } finally { await thawEngineAfterShot('qa_equip_wusheng_play'); }
       await cdp.click('#seats .seat[data-seat="' + setup.target + '"]');
       await sleep(180);
       await cdp.click('[data-act="play-confirm"]');
@@ -8031,7 +8054,7 @@ function archiveFailShots(runLog) {
       assert(picked.picked.indexOf('weapon') >= 0, '奇袭装备格未显示 is-picked');
       assert(!picked.tooltip, '从装备格发起奇袭后仍自动弹说明');
       await freezeForShotAndQuiet('qa_equip_qixi_play');
-      try { await shot('qa_equip_qixi_play.png', row, { allow: ['aim'], require: [{ sel: '#aim-layer path.aim-stroke', min: 1 }], expect: '8p 牌桌：【奇袭】【过河拆桥】已选，底部玩家甘宁、装备区青龙偃月刀，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段' }); } finally { await thawEngineAfterShot('qa_equip_qixi_play'); }
+      try { await shot('qa_equip_qixi_play.png', row, { allow: ['aim'], require: [{ sel: '#aim-layer path.aim-stroke', min: 1, hit: 'line' }], expect: '8p 牌桌：【奇袭】【过河拆桥】已选，底部玩家甘宁、装备区青龙偃月刀，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段' }); } finally { await thawEngineAfterShot('qa_equip_qixi_play'); }
       await cdp.click('#seats .seat[data-seat="' + setup.target + '"]');
       await sleep(180);
       await cdp.click('[data-act="play-confirm"]');
