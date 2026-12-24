@@ -2020,6 +2020,19 @@ function archiveFailShots(runLog) {
     return froze;
   }
 
+  /* 1.1.3：AI 仍在行动的对局取证用。冻结那一刻可能正好有瞄准线/横幅，冻住后不会自己消失：
+   * 有残留就解冻让牌局继续走一小段再冻，直到冻住的画面没有瞬态；只等不删。
+   * 多次仍不干净就保持冻结返回，由 shot() 的空闲断言照常判 FAIL。 */
+  async function freezeLiveForShot(label) {
+    for (let i = 0; i < 12; i++) {
+      await freezeEngineForShot(label);
+      const r = await settleAfterFreeze(label, {}, 1200);
+      if (r.ok || i === 11) return r;
+      await thawEngineAfterShot(label);
+      await sleep(350);
+    }
+  }
+
   /* B2/B4：记录一张放大取证图的裁剪区域与「画面里看到什么」；expect 由脚本从这里取值生成。 */
   function addCropTarget(source, rect, expect, scale) {
     if (!rect || !(rect.width > 0) || !(rect.height > 0)) return null;
@@ -4003,7 +4016,8 @@ function archiveFailShots(runLog) {
         assertEq(s0.sfx, '70', '音效滑杆初始值');
         assert(s0.anim, '动画开关初始应为开');
         assertEq(s0.paceOn, 'fast', '设置内节奏应反映菜单当前快节奏');
-        await shot('qa_settings.png', row, { expect: '设置抽屉：背景音乐 35%、音效 70%、动画效果开，节奏与 AI 速度显示「标准/快」档位；画面只显示百分比与档位，不显示毫秒数或停顿系数', require: ['#settings-panel.is-open'] });
+        await freezeLiveForShot('qa_settings');
+        try { await shot('qa_settings.png', row, { expect: '设置抽屉：背景音乐 35%、音效 70%、动画效果开，节奏与 AI 速度显示「标准/快」档位；画面只显示百分比与档位，不显示毫秒数或停顿系数', require: ['#settings-panel.is-open'] }); } finally { await thawEngineAfterShot('qa_settings'); }
 
         // 设置里的“节奏”改的是 AI 行动间隔（game.agents[].speed），不是引擎 pause 系数
         const aiSpeeds = () => cdp.eval(() => {
@@ -4091,7 +4105,8 @@ function archiveFailShots(runLog) {
       }, sel);
       assertEq(m.text, '反', '第二次点击标记');
       assert(m.cls.indexOf('mark-rebel') >= 0, '第二次点击 class 未添加 mark-rebel：' + m.cls);
-      await shot('qa_identity_mark.png', row);
+      await freezeLiveForShot('qa_identity_mark');
+      try { await shot('qa_identity_mark.png', row); } finally { await thawEngineAfterShot('qa_identity_mark'); }
       await cdp.eval((s) => { const e = document.querySelector(s); if (e) e.click(); }, sel);
       m = await cdp.eval((s) => ({ text: document.querySelector(s).textContent }), sel);
       assertEq(m.text, '内', '第三次点击标记');
@@ -4576,10 +4591,9 @@ function archiveFailShots(runLog) {
       '读取顶栏秒数 t0',
       '等待 3.2 秒后读取 t1',
     ], 't0 与 t1 均为“Ns”；3.2 秒内减少 2~4 秒；未进入告警态', 'P1', async (row) => {
-      // 确定性冻结对局：直接进入人类出牌阶段，避免 8p 人机回合把倒计时用例拖死
-      await cdp.navigate(BASE + '?nofx=1&demo=1&freeze=play&mode=8p&seed=2026');
-      await waitState((s) => s.screenActive.game && s.seats >= 7, 10000, '冻结出牌阶段');
-      // 冻结演示不一定有人类 pending；合成一个 play 请求专测读秒 UI
+      // 必须等 0 号位真正出牌、引擎停住：只等座位渲染时后台 AI 还在打牌，截图会撞上飞牌/浮字
+      await startFrozenPlay8p('冻结出牌阶段');
+      // UI.freeze() 的请求不带读秒；合成一个 play 请求专测读秒 UI
       await cdp.eval(() => {
         const g = SGS_UI._state().game;
         SGS_UI.request({ type: 'play', player: g.players[0], actions: [], reason: '出牌阶段' }, () => {});
@@ -5812,7 +5826,8 @@ function archiveFailShots(runLog) {
       await dismissTooltip('qa_role_marks');
       await pauseForEvidence('qa_role_marks');
       try {
-        await shot('qa_role_marks.png', row, { expect: '8p 牌桌，座位 1/2 的身份珠显示用户标记「忠」「反」；画面看不到身份标记的存档细节（槽位、读档恢复、新局清空）' });
+        await freezeLiveForShot('qa_role_marks');
+        try { await shot('qa_role_marks.png', row, { expect: '8p 牌桌，座位 1/2 的身份珠显示用户标记「忠」「反」；画面看不到身份标记的存档细节（槽位、读档恢复、新局清空）' }); } finally { await thawEngineAfterShot('qa_role_marks'); }
       } finally {
         await resumeAfterEvidence();
       }
@@ -6382,7 +6397,8 @@ function archiveFailShots(runLog) {
         await sleep(500);
         const wide = await inspect();
         assertView(wide, '1600×900', 17, 71, true);
-        await shot('qa_equip_strip.png', row, { expect: '1600×900 牌桌：座位 1 右侧外挂装备栏显示 4 件装备（分 4 行），栏完整落在牌桌内，不越出手牌区、不与中央牌/按钮重叠' });
+        await freezeForShotAndQuiet('qa_equip_strip');
+        try { await shot('qa_equip_strip.png', row, { expect: '1600×900 牌桌：座位 1 右侧外挂装备栏显示 4 件装备（分 4 行），栏完整落在牌桌内，不越出手牌区、不与中央牌/按钮重叠' }); } finally { await thawEngineAfterShot('qa_equip_strip'); }
 
         await setQaViewport(792, 323);
         await sleep(700);
@@ -6403,7 +6419,8 @@ function archiveFailShots(runLog) {
         }
         const phone = await inspect();
         assertView(phone, '792×323', 14, 59, false);
-        await shot('qa_equip_strip_792.png', row, { expect: '792×323 牌桌：座位 1 右侧外挂装备栏显示 4 件装备（分 4 行）；牌桌上各外挂栏均完整落在牌桌内、不与玩家区相交' });
+        await freezeForShotAndQuiet('qa_equip_strip_792');
+        try { await shot('qa_equip_strip_792.png', row, { expect: '792×323 牌桌：座位 1 右侧外挂装备栏显示 4 件装备（分 4 行）；牌桌上各外挂栏均完整落在牌桌内、不与玩家区相交' }); } finally { await thawEngineAfterShot('qa_equip_strip_792'); }
         row.notes.push('1600 宽=' + wide.bar.w + ' 高=' + wide.bar.h + '；792 宽=' + phone.bar.w + ' 高=' + phone.bar.h +
           '；1600 行宽=' + wide.rows.map((r) => Math.round(r.w)).join('/') + '；792 外挂栏全部落在牌桌内（' + phone.rails.length + ' 个座位）');
         return { actual: '1600 外挂栏 ' + Math.round(wide.bar.w) + '×' + Math.round(wide.bar.h) + '（4 行 17px，方向 ' + wide.seatClass.split(' ').filter((c) => c.indexOf('eq-') === 0).join('') + '）；792 外挂栏 ' + Math.round(phone.bar.w) + '×' + Math.round(phone.bar.h) + '（4 行 14px，' + phone.rails.length + ' 个座位外挂栏均在牌桌内、不与玩家区相交）；结束出牌中心+四角可点' };
@@ -6802,7 +6819,13 @@ function archiveFailShots(runLog) {
         '地主': 'rgb(184, 52, 42)',
         '农': 'rgb(31, 143, 51)',
       };
-      await shot('qa_identity_colors.png', row);
+      // 8p 对局仍在进行：先冻结引擎并等瞬态自然消失再拍，否则会撞上 AI 的飞牌/横幅
+      await freezeLiveForShot('qa_identity_colors');
+      try {
+        await shot('qa_identity_colors.png', row);
+      } finally {
+        await thawEngineAfterShot('qa_identity_colors');
+      }
       const bad = [];
       // 复核10 U4：主公只能有一个（自己）；两个主公是不可能出现的局面
       const lordCount = (snap.meLord ? 1 : 0) + snap.lordSeats.length;
@@ -7711,7 +7734,8 @@ function archiveFailShots(runLog) {
       // A6：对局座位不再有主/副角标
       assertEq(dead.seatTags, 0, '对局座位仍有主副角标 ' + dead.seatTags + ' 个');
       await dismissTooltip('qa_role_death_reveal');
-      await shot('qa_role_death_reveal.png', row);
+      await freezeForShotAndQuiet('qa_role_death_reveal');
+      try { await shot('qa_role_death_reveal.png', row); } finally { await thawEngineAfterShot('qa_role_death_reveal'); }
       return { actual: '标记态=' + marked.text + '/' + marked.cls + '；死亡后=' + dead.text + '/' + dead.cls + '（无 filter，opacity=' + dead.opac.toFixed(2) + '，座位主副角标=0）' };
     });
 
@@ -7721,9 +7745,11 @@ function archiveFailShots(runLog) {
       '悬停第一条 .eq-bar，读取 .sgs-tooltip 与 #hand 矩形',
       '读取 .seat-hand 文本/换行/滚动宽度',
     ], 'tooltip 可见且不与手牌区相交；.seat-hand 文本“手牌 4”单行、不换行、不溢出；截图 qa_equip_tooltip.png', 'P2', async (row) => {
-      await startFrozenDemo8p();
+      await startFrozenPlay8p('冻结出牌请求（装备 tooltip）');
       const prep = await cdp.eval(() => {
         const g = SGS_UI._state().game;
+        // 引擎已冻结，固定 1 号位 4 张手牌（发牌结果随 AI 行动变化，不能靠运气）
+        g.players[1].hand = g.players[1].hand.slice(0, 4);
         g.players[1].equips = {
           weapon: { id: 'qa_w', name: 'zhugeliannu', suit: 'club', rank: 1 },
           armor: { id: 'qa_a', name: 'bagua', suit: 'spade', rank: 2 },
@@ -7865,7 +7891,8 @@ function archiveFailShots(runLog) {
       assert(picked.picked.indexOf('weapon') >= 0, '发起的装备格未显示 is-picked');
       assert(!picked.tooltip, '从装备格发起动作后仍自动弹说明');
       assert(/确认/.test(picked.bar), '操作条未出现确认按钮：' + picked.bar);
-      await shot('qa_equip_wusheng_play.png', row, { allow: ['aim'], require: [{ sel: '#aim-layer path.aim-stroke', min: 1 }], expect: '8p 牌桌：【武圣】【杀】已选，底部玩家关羽、装备区麒麟弓，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段' });
+      await freezeForShotAndQuiet('qa_equip_wusheng_play');
+      try { await shot('qa_equip_wusheng_play.png', row, { allow: ['aim'], require: [{ sel: '#aim-layer path.aim-stroke', min: 1 }], expect: '8p 牌桌：【武圣】【杀】已选，底部玩家关羽、装备区麒麟弓，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段' }); } finally { await thawEngineAfterShot('qa_equip_wusheng_play'); }
       await cdp.click('#seats .seat[data-seat="' + setup.target + '"]');
       await sleep(180);
       await cdp.click('[data-act="play-confirm"]');
@@ -7917,7 +7944,8 @@ function archiveFailShots(runLog) {
       assert(picked.picked.indexOf('weapon') >= 0, '装备格响应未显示 is-picked');
       assert(/已选：麒麟弓/.test(picked.bar), '操作条未显示已选装备牌：' + picked.bar);
       assert(!picked.tooltip, '从装备格选择响应后仍自动弹说明');
-      await shot('qa_equip_wusheng_resp.png', row, { expect: '8p 牌桌响应【杀】：顶部「响应【杀】」提示条，按钮「不响应」「打出」，底部玩家关羽、装备区麒麟弓；画面不显示 cardId/as/skill 等答案字段' });
+      await freezeForShotAndQuiet('qa_equip_wusheng_resp');
+      try { await shot('qa_equip_wusheng_resp.png', row, { expect: '8p 牌桌响应【杀】：顶部「响应【杀】」提示条，按钮「不响应」「打出」，底部玩家关羽、装备区麒麟弓；画面不显示 cardId/as/skill 等答案字段' }); } finally { await thawEngineAfterShot('qa_equip_wusheng_resp'); }
       await cdp.click('[data-act="resp-confirm"]');
       await sleep(220);
       const ans = await cdp.eval(() => (window.__qaRespAns || []).slice());
@@ -8002,7 +8030,8 @@ function archiveFailShots(runLog) {
       assert(picked.sel && picked.sel.as === 'guohe' && picked.sel.skill === 'qixi', '装备格未发起奇袭：' + JSON.stringify(picked.sel));
       assert(picked.picked.indexOf('weapon') >= 0, '奇袭装备格未显示 is-picked');
       assert(!picked.tooltip, '从装备格发起奇袭后仍自动弹说明');
-      await shot('qa_equip_qixi_play.png', row, { allow: ['aim'], require: [{ sel: '#aim-layer path.aim-stroke', min: 1 }], expect: '8p 牌桌：【奇袭】【过河拆桥】已选，底部玩家甘宁、装备区青龙偃月刀，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段' });
+      await freezeForShotAndQuiet('qa_equip_qixi_play');
+      try { await shot('qa_equip_qixi_play.png', row, { allow: ['aim'], require: [{ sel: '#aim-layer path.aim-stroke', min: 1 }], expect: '8p 牌桌：【奇袭】【过河拆桥】已选，底部玩家甘宁、装备区青龙偃月刀，桌面黄色虚线指向候选目标，按钮区「取消」「确认」；画面不显示 JSON 答案字段' }); } finally { await thawEngineAfterShot('qa_equip_qixi_play'); }
       await cdp.click('#seats .seat[data-seat="' + setup.target + '"]');
       await sleep(180);
       await cdp.click('[data-act="play-confirm"]');
@@ -8057,7 +8086,8 @@ function archiveFailShots(runLog) {
         assertEq(picked, 1, reason + ' 装备牌选中数');
         // 复核9 V3：弹窗开着、装备牌已选中时截图（旧写法在确认关闭后才截，图里没有弹窗）
         if (reason === reasons[0]) {
-          await shot('qa_choosecards_equip.png', row, { expect: 'chooseCards「选择牌」弹窗：【离间】弃置一张牌（手牌或装备区），已选 1/1（装备牌），底部「确认」可点；画面只有离间一类，流离/悲歌不在本帧', require: ['#modal-root .modal', '#modal-root .pick-card.is-picked'] });
+          await freezeForShotAndQuiet('qa_choosecards_equip');
+          try { await shot('qa_choosecards_equip.png', row, { expect: 'chooseCards「选择牌」弹窗：【离间】弃置一张牌（手牌或装备区），已选 1/1（装备牌），底部「确认」可点；画面只有离间一类，流离/悲歌不在本帧', require: ['#modal-root .modal', '#modal-root .pick-card.is-picked'] }); } finally { await thawEngineAfterShot('qa_choosecards_equip'); }
         }
         await cdp.click('#modal-root [data-m="confirm"]');
         await sleep(240);
