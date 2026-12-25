@@ -610,26 +610,6 @@
   }
 }
 
-/* ===== 1.0.8 收尾：主菜单高分辨率缩放/去重摘要 ===== */
-#screen-menu .b5-head .logo-desc,
-#screen-menu .b5-note { display: none !important; }
-@media (orientation: landscape) and (min-width: 998px) {
-  #screen-menu { align-items: center; justify-content: center; overflow: hidden; }
-  #screen-menu .b5-menu {
-    position: relative !important; top: auto !important; left: auto !important;
-    width: min(900px, calc(100vw - 28px)) !important;
-    height: auto !important;
-    /* zoom 会把 100vh 一起放大：按 --ui-scale 折算；左列行高可收缩，放不下时在列内滚动 */
-    max-height: calc((100vh - 16px) / var(--ui-scale, 1)) !important;
-    grid-template-rows: auto minmax(0, 1fr) !important;
-    zoom: var(--ui-scale, 1);
-  }
-}
-#screen-menu .b5-label,
-#screen-menu .b5-btn-sub,
-#screen-menu .b5-adv summary,
-#screen-menu .b5-note { font-size: 12px !important; }
-
 /* ===== 1.0.8 收尾：720×619 顶栏标签保留 ===== */
 @media (orientation: landscape) and (min-width: 701px) and (max-width: 760px) {
   #screen-game .tb-label { display: inline !important; font-size: 10px !important; letter-spacing: 0 !important; }
@@ -755,12 +735,6 @@
     min-height: calc(38px * var(--ui-scale, 1)) !important;
   }
 }
-/* 1.0.8 收尾：主菜单所有信息字号 ≥12 */
-#screen-menu .b5-modes .seg-btn em,
-#screen-menu .b5-adv-body .seg-btn,
-#screen-menu .b5-start .b5-btn-sub,
-#screen-menu .b5-continue-btn .b5-btn-sub { font-size: 12px !important; }
-
 /* 1.0.8 收尾：短横屏去掉手牌区两侧装饰字（任务 1.5） */
 @media (orientation: landscape) and (max-height: 640px) {
   #screen-game .human-mid::before,

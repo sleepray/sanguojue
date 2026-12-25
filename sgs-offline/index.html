@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <title>三国杀 · 单机版</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111'/%3E%3Ctext x='32' y='45' font-size='40' text-anchor='middle' fill='%23e9c26a' font-family='serif'%3E%E6%AE%BA%3C/text%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="assets/icons/icon.svg">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0a0d10">
 <link rel="stylesheet" href="css/style.css">
@@ -22,109 +22,102 @@
   <!-- ================= 主菜单 ================= -->
   <section id="screen-menu" class="screen">
     <div class="menu-bg" aria-hidden="true">
-      <i class="ink ink-a"></i><i class="ink ink-b"></i><i class="ink ink-c"></i>
-      <i class="mountain"></i><i class="moon"></i>
+      <i class="ink ink-a"></i>
+      <i class="menu-hero" id="menu-hero"></i>
     </div>
 
     <div class="menu-frame b5-menu" id="menu-box">
-      <div class="b5-scroll-hint" id="menu-scroll-hint">⌄ 可上下滑动查看</div>
+      <div class="b5-scroll-hint" id="menu-scroll-hint">⌄ 下面还有</div>
       <header class="menu-head b5-head">
-        <div class="logo-mark">殺</div>
+        <img class="logo-mark" src="assets/icons/logo-card.svg" alt="" draggable="false">
         <h1 class="logo">三国杀<span class="logo-sub">单机版</span></h1>
         <p class="logo-desc" id="logo-sub">身份局 · 标准牌堆 · 57 名武将</p>
       </header>
 
       <div class="b5-left">
         <div class="b5-group">
-          <div class="b5-label">模式</div>
           <div class="seg b5-modes" id="seg-mode" role="group" aria-label="模式">
-            <button class="seg-btn is-on" data-mode="5p">五人身份局<em>5 人</em></button>
-            <button class="seg-btn" data-mode="1v1">单挑<em>1v1</em></button>
-            <button class="seg-btn" data-mode="8p">八人身份局<em>8 人</em></button>
-            <button class="seg-btn" data-mode="2v2">2v2<em>4 人</em></button>
-            <button class="seg-btn" data-mode="3v3">3v3<em>6 人</em></button>
-            <button class="seg-btn" data-mode="ddz">斗地主<em>地主 1v2</em></button>
+            <button class="seg-btn is-on" data-mode="5p">五人身份局<em><i class="mb mb-r">主</i><i class="mb mb-o">忠</i><i class="mb mb-g">反</i><i class="mb mb-b">内</i>5 人</em></button>
+            <button class="seg-btn" data-mode="8p">八人身份局<em><i class="mb mb-r">主</i><i class="mb mb-o">忠</i><i class="mb mb-g">反</i><i class="mb mb-b">内</i>8 人</em></button>
+            <button class="seg-btn" data-mode="ddz">斗地主<em><i class="mb mb-r">地</i><i class="mb mb-g">农</i><i class="mb mb-g">农</i>1 打 2</em></button>
+            <button class="seg-btn" data-mode="1v1">单挑<em>1 对 1</em></button>
+            <button class="seg-btn" data-mode="2v2">2v2<em><i class="mb mb-r">红</i><i class="mb mb-b">蓝</i>4 人</em></button>
+            <button class="seg-btn" data-mode="3v3">3v3<em><i class="mb mb-r">红</i><i class="mb mb-b">蓝</i>6 人</em></button>
           </div>
         </div>
 
-        <div class="b5-group" id="row-packs">
-          <div class="b5-label">武将包</div>
-          <div class="chips b5-packs" id="seg-packs" role="group" aria-label="武将包">
-            <button class="chip is-on" data-pack="标准">标准</button>
-            <button class="chip is-on" data-pack="风">风</button>
-            <button class="chip is-on" data-pack="火">火</button>
-            <button class="chip is-on" data-pack="林">林</button>
-            <button class="chip is-on" data-pack="山">山</button>
-            <button class="chip" data-pack="神">神</button>
-            <label class="b5-extra-chip" for="toggle-extras">
-              <input type="checkbox" id="toggle-extras">
-              <span>变体扩展</span>
-            </label>
+        <div class="b5-group b5-line">
+          <div class="b5-pair">
+            <div class="b5-label">AI 难度</div>
+            <div class="seg seg-sm b5-join" id="seg-ai" role="group" aria-label="AI 难度"><button class="seg-btn" data-ai="easy">简单</button><button class="seg-btn is-on" data-ai="normal">普通</button><button class="seg-btn" data-ai="hard">困难</button></div>
           </div>
-          <div class="b5-extra-note"><b id="extras-title">变体扩展（默认关闭）</b><em id="extras-status">开启后加入 30 名变体武将</em></div>
+          <div class="b5-pair" id="row-dual">
+            <div class="b5-label">双将</div>
+            <div class="seg seg-sm b5-join" id="seg-dual" role="group" aria-label="双将"><button class="seg-btn is-on" data-dual="off">关</button><button class="seg-btn" data-dual="on">开</button></div>
+          </div>
+          <div class="b5-pair is-hidden" id="row-dual-ddz">
+            <div class="b5-label">双将</div>
+            <div class="b5-hint">地主固定双将</div>
+          </div>
         </div>
 
         <div class="b5-group is-hidden" id="row-duel-pool" data-row="duel-pool">
           <div class="b5-label">单挑将池</div>
-          <div class="seg seg-sm b5-duel" id="seg-duel-pool" role="group" aria-label="单挑将池">
+          <div class="seg seg-sm b5-join" id="seg-duel-pool" role="group" aria-label="单挑将池">
             <button class="seg-btn is-on" data-duel="classic">经典</button>
             <button class="seg-btn" data-duel="all">全武将</button>
             <button class="seg-btn" data-duel="new1v1">新1V1</button>
           </div>
         </div>
 
-        <div class="b5-group" id="row-dual">
-          <div class="b5-label">双将</div>
-          <div class="seg seg-sm" id="seg-dual" role="group" aria-label="双将">
-            <button class="seg-btn is-on" data-dual="off">关闭</button>
-            <button class="seg-btn" data-dual="on">开启</button>
-          </div>
-          <div class="b5-extra-note"><b id="dual-title">双将（默认关闭）</b><em id="dual-status">身份局：双明将，选两张武将</em></div>
-        </div>
-        <div class="b5-group is-hidden" id="row-dual-god">
-          <div class="b5-label">双将神将</div>
-          <label class="b5-extra-chip" for="toggle-dual-god">
-            <input type="checkbox" id="toggle-dual-god">
-            <span>双将可用神将（只能做副将）</span>
-          </label>
-        </div>
-        <div class="b5-group is-hidden" id="row-dual-ddz">
-          <div class="b5-label">双将</div>
-          <div class="b5-hint">斗地主：地主固定双将（官方规则）</div>
-        </div>
-
-        <div class="b5-group is-hidden" id="row-independent">
-          <div class="b5-label">将池</div>
-          <div class="b5-hint" id="independent-hint">3v3 使用欢乐33 独立将池，不受武将包影响</div>
-        </div>
-
-        <div class="b5-group" id="row-deck" data-row="deck">
-          <div class="b5-label">牌堆</div>
-          <div class="seg seg-sm b5-deck" id="seg-deck" role="group" aria-label="牌堆">
-            <button class="seg-btn is-on" data-deck="standard">标准 · 108 张</button>
-            <button class="seg-btn" data-deck="full">标准 + 军争 · 160 张</button>
-          </div>
-        </div>
-
         <details class="b5-adv">
-          <summary><span class="b5-adv-text">节奏 标准 · AI 普通</span><span class="b5-adv-open">展开 ›</span></summary>
+          <summary><b>对局设置</b><span class="b5-adv-text">标准风火林山 · 108 张 · 标准节奏</span><span class="b5-adv-open"></span></summary>
           <div class="b5-adv-body">
-            <div class="b5-label">节奏</div>
-            <div class="seg seg-sm" id="seg-pace" role="group" aria-label="节奏">
-              <button class="seg-btn" data-pace="slow">慢</button>
-              <button class="seg-btn is-on" data-pace="normal">标准</button>
-              <button class="seg-btn" data-pace="fast">快</button>
+            <div class="b5-group" id="row-packs">
+              <div class="b5-label">武将包</div>
+              <div class="chips b5-packs" id="seg-packs" role="group" aria-label="武将包">
+                <button class="chip is-on" data-pack="标准">标准</button>
+                <button class="chip is-on" data-pack="风">风</button>
+                <button class="chip is-on" data-pack="火">火</button>
+                <button class="chip is-on" data-pack="林">林</button>
+                <button class="chip is-on" data-pack="山">山</button>
+                <button class="chip" data-pack="神">神</button>
+                <label class="b5-extra-chip" for="toggle-extras">
+                  <input type="checkbox" id="toggle-extras">
+                  <span>变体扩展</span>
+                </label>
+              </div>
+              <div class="b5-extra-note"><b id="extras-title">变体扩展（默认关闭）</b><em id="extras-status">开启后加入 30 名变体武将</em></div>
             </div>
-            <div class="b5-label">AI 难度</div>
-            <div class="seg seg-sm" id="seg-ai" role="group" aria-label="AI 难度">
-              <button class="seg-btn" data-ai="easy">简单</button>
-              <button class="seg-btn is-on" data-ai="normal">普通</button>
-              <button class="seg-btn" data-ai="hard">困难</button>
+            <div class="b5-group is-hidden" id="row-independent">
+              <div class="b5-label">将池</div>
+              <div class="b5-hint" id="independent-hint">3v3 使用欢乐33 独立将池，不受武将包影响</div>
             </div>
-            <div class="b5-label">声音</div>
-            <div class="seg seg-sm" id="seg-mute" role="group" aria-label="声音">
-              <button class="seg-btn is-on" data-mute="off">开启</button>
-              <button class="seg-btn" data-mute="on">静音</button>
+            <div class="b5-group is-hidden" id="row-dual-god">
+              <div class="b5-label">神将</div>
+              <label class="b5-extra-chip" for="toggle-dual-god">
+                <input type="checkbox" id="toggle-dual-god">
+                <span>双将可用神将（只能做副将）</span>
+              </label>
+            </div>
+            <div class="b5-group" id="row-deck" data-row="deck">
+              <div class="b5-label">牌堆</div>
+              <div class="seg seg-sm b5-deck" id="seg-deck" role="group" aria-label="牌堆">
+                <button class="seg-btn is-on" data-deck="standard">标准 · 108 张</button>
+                <button class="seg-btn" data-deck="full">标准 + 军争 · 160 张</button>
+              </div>
+            </div>
+            <div class="b5-group">
+              <div class="b5-label">节奏</div>
+              <div class="seg seg-sm b5-join" id="seg-pace" role="group" aria-label="节奏"><button class="seg-btn" data-pace="slow">慢</button><button class="seg-btn is-on" data-pace="normal">标准</button><button class="seg-btn" data-pace="fast">快</button></div>
+            </div>
+            <div class="b5-group">
+              <div class="b5-label">声音</div>
+              <div class="seg seg-sm b5-join" id="seg-mute" role="group" aria-label="声音"><button class="seg-btn is-on" data-mute="off">开启</button><button class="seg-btn" data-mute="on">静音</button></div>
+            </div>
+            <div class="b5-group" id="row-heroes">
+              <div class="b5-label">立绘<small>可多选</small></div>
+              <div class="b5-heroes" id="seg-heroes" role="group" aria-label="首页立绘"></div>
             </div>
           </div>
         </details>
@@ -133,16 +126,16 @@
       </div>
 
       <aside class="b5-actions">
-        <button id="btn-start" class="btn b5-start">
-          <span class="b5-btn-main">开始游戏</span>
-          <span class="b5-btn-sub" id="start-summary">五人身份局 · 5 包 · 108 张</span>
-        </button>
         <div id="continue-wrap" class="b5-continue is-hidden">
           <button id="btn-continue" class="btn b5-continue-btn">
             <span class="b5-btn-main">继续游戏</span>
             <span id="continue-meta" class="b5-btn-sub"></span>
           </button>
         </div>
+        <button id="btn-start" class="btn b5-start">
+          <span class="b5-btn-main" id="start-label">开始游戏</span>
+          <span class="b5-btn-sub" id="start-summary">五人身份局 · 普通难度</span>
+        </button>
         <div class="b5-small">
           <button id="btn-saves" class="btn b5-small-btn is-hidden">
             <span class="b5-btn-main">读取存档</span>
@@ -495,13 +488,16 @@
   function summary() {
     var c = current();
     var modeName = { '5p': '五人身份局', '8p': '八人身份局', '1v1': '单挑', '2v2': '2v2', '3v3': '3v3', ddz: '斗地主' }[c.mode] || '五人身份局';
-    var packs = c.packs.length + (c.extras ? 1 : 0);
+    var start = $('#btn-start');
+    var ai = { easy: '简单', normal: '普通', hard: '困难' }[c.ai] || '普通';
+    var packs = c.packs.join('') + (c.extras ? (c.packs.length ? '、' : '') + '变体' : '');
     var independent = c.mode === '1v1' || c.mode === '3v3';
     var deck = c.mode === 'ddz' ? '108 张' : (c.mode === '1v1' ? '108 张' : (c.deck === 'standard' ? '108 张' : '160 张'));
     var st = $('#start-summary');
-    if (st) st.textContent = modeName + ' · ' + (independent ? '独立将池' : packs + ' 包') + ' · ' + deck + (c.dual && c.mode !== 'ddz' ? ' · 双将' : '');
+    if (st) st.textContent = start && start.disabled ? '武将不够，请多选武将包' : modeName + ' · ' + ai + '难度' + (c.dual && c.mode !== 'ddz' ? ' · 双将' : '');
     var adv = $('.b5-adv-text');
-    if (adv) adv.textContent = '节奏 ' + ({ slow: '慢', normal: '标准', fast: '快' }[c.pace] || '标准') + ' · AI ' + ({ easy: '简单', normal: '普通', hard: '困难' }[c.ai] || '普通');
+    var mute = $('#seg-mute .is-on');
+    if (adv) adv.textContent = (independent ? '独立将池' : packs) + ' · ' + deck + ' · ' + ({ slow: '慢', normal: '标准', fast: '快' }[c.pace] || '标准') + '节奏' + (mute && mute.dataset.mute === 'on' ? ' · 静音' : '');
   }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(current())); } catch (e) {} }
   function applySaved() {
@@ -535,7 +531,77 @@
     btn.disabled = !has;
     if (sub) sub.textContent = has ? '查看全部槽位' : '暂无存档';
   }
+  /* 首页右侧立绘：在选中的武将里随机一位，一位都没选就是全部随机。
+     每项是 [武将 id, 竖向取景 %]（横屏只露出上半身） */
+  var HEROES = [[15, 10], [2, 8], [9, 6], [20, 4], [52, 4], [1, 4], [12, 4], [13, 8], [21, 4], [46, 14], [441, 4], [443, 6], [445, 10]];
+  function heroPicks() {
+    var a = (SGS_UI.readSettings() || {}).heroes;
+    return HEROES.filter(function (h) { return Array.isArray(a) && a.indexOf(h[0]) >= 0; });
+  }
+  function showHero(h) {
+    var el = $('#menu-hero');
+    if (!el || !h) return;
+    var src = 'assets/big/' + ('00' + h[0]).slice(-3) + '.png', img = new Image();
+    el.dataset.hero = h[0];
+    img.onload = function () {
+      if (el.dataset.hero !== String(h[0])) return; // 连点几位时只认最后一位
+      el.style.backgroundImage = 'url(' + src + ')';
+      el.style.backgroundPosition = '50% ' + h[1] + '%';
+      el.classList.add('is-on');
+    };
+    img.src = src;
+  }
+  function pickHero() {
+    var picks = heroPicks(), list = picks.length ? picks : HEROES;
+    var m = /[?&]hero=(\d+)/.exec(location.search);
+    showHero((m && HEROES.filter(function (x) { return x[0] === +m[1]; })[0]) || list[Math.floor(Math.random() * list.length)]);
+  }
+  function markHeroes() {
+    var on = heroPicks().map(function (h) { return String(h[0]); });
+    $$('#seg-heroes .hero-tile').forEach(function (b) {
+      var v = b.dataset.hero, sel = v === 'all' ? !on.length : on.indexOf(v) >= 0;
+      b.classList.toggle('is-on', sel);
+      b.setAttribute('aria-pressed', sel ? 'true' : 'false');
+    });
+  }
+  function buildHeroes() {
+    var box = $('#seg-heroes');
+    if (!box) return;
+    [['all', '全部随机']].concat(HEROES.map(function (h) {
+      return [h[0], SGS_DATA.GENERALS.filter(function (g) { return g.id === h[0]; })[0].name];
+    })).forEach(function (x) {
+      var b = document.createElement('button');
+      b.className = 'hero-tile'; b.dataset.hero = x[0];
+      var t = document.createElement('span');
+      t.textContent = x[1];
+      if (x[0] !== 'all') {
+        // 小图用座位立绘，点了右侧就换成同一位的大图
+        var im = document.createElement('img');
+        im.src = 'assets/seat/' + ('00' + x[0]).slice(-3) + '.png'; im.alt = ''; im.draggable = false;
+        im.style.objectPosition = ((SGS_DATA.FOCUS || {})[x[0]] || 50) + '% 13%';
+        b.appendChild(im);
+      }
+      b.appendChild(t);
+      box.appendChild(b);
+    });
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('.hero-tile');
+      if (!b) return;
+      var id = +b.dataset.hero, ids = heroPicks().map(function (h) { return h[0]; });
+      if (b.dataset.hero === 'all') ids = [];
+      else if (ids.indexOf(id) >= 0) ids = ids.filter(function (x) { return x !== id; });
+      else ids.push(id);
+      SGS_UI.writeSettings({ heroes: ids });
+      markHeroes();
+      // 选中谁就立刻看到谁；取消或改回全部时，当前这位不在名单里才换
+      if (ids.indexOf(id) >= 0) showHero(HEROES.filter(function (h) { return h[0] === id; })[0]);
+      else if (ids.length && ids.indexOf(+$('#menu-hero').dataset.hero) < 0) pickHero();
+    });
+    markHeroes();
+  }
   function boot() {
+    buildHeroes();
+    pickHero();
     if (!applySaved()) {
       var m = $('#seg-mode [data-mode="5p"]'); if (m && !m.classList.contains('is-on')) m.click();
       var d = $('#seg-deck [data-deck="standard"]'); if (d && !d.classList.contains('is-on')) d.click();

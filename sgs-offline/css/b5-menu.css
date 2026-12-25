@@ -1,225 +1,217 @@
-/* ===== 第五轮主菜单 v7 ===== */
+/* ===== 主菜单（1.1.4 起）：左侧选项、右侧武将立绘与主按钮 =====
+   首屏只留模式、AI 难度、双将；武将包 / 牌堆 / 节奏 / 声音收进「对局设置」。
+   整个首页只在这一个文件里定样式；--menu-y 是内容上下留白，屏幕越高留得越多。 */
+#screen-menu .menu-hero {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 58%;
+  background: no-repeat 50% 10% / cover;
+  filter: brightness(.78) saturate(.95);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 48%);
+  mask-image: linear-gradient(90deg, transparent, #000 48%);
+  opacity: 0; transition: opacity .6s ease;
+}
+#screen-menu .menu-hero.is-on { opacity: 1; }
+#screen-menu .menu-bg::after {
+  background: linear-gradient(180deg, transparent 45%, rgba(5, 7, 8, .9) 96%);
+  mix-blend-mode: normal;
+}
+
 #screen-menu .b5-menu {
+  --menu-h: calc(100vh / var(--ui-scale, 1));
+  --menu-y: max(12px, calc((var(--menu-h) - 440px) / 2));
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 268px;
+  grid-template-columns: minmax(0, 520px) 262px;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: 10px 18px;
-  width: min(1100px, calc(100vw - 28px));
-  height: min(620px, calc(100vh - 24px));
-  max-height: calc(100vh - 24px);
+  justify-content: space-between;
+  align-items: stretch;
+  gap: 12px 24px;
+  width: min(1120px, 100%);
+  height: var(--menu-h);
+  max-height: none;
   margin: 0 auto;
-  padding: 16px 22px 18px;
+  padding: var(--menu-y) 34px 0;
   box-sizing: border-box;
+  overflow: hidden;
+  zoom: var(--ui-scale, 1);
 }
+
 #screen-menu .b5-head {
   grid-column: 1 / -1;
-  display: flex;
-  min-height: 48px !important;
-  align-items: center;
-  gap: 10px;
-  min-height: 52px;
-  margin: 0;
-  padding: 0;
+  display: flex; align-items: center; justify-content: flex-start; gap: 12px;
+  height: 48px; min-height: 48px; margin: 0; padding: 0; text-align: left;
 }
-#screen-menu .b5-head .logo-mark { width: 40px; height: 40px; font-size: 24px; }
-#screen-menu .b5-head .logo { font-size: 40px; line-height: 1; margin: 0; display: flex; align-items: center; gap: 10px; }
-#screen-menu .b5-head .logo-sub { font-size: 12px; padding: 3px 7px; }
-#screen-menu .b5-head .logo-desc { margin: 0 0 0 auto; font-size: 11px; color: var(--muted); }
+#screen-menu .b5-head .logo-mark { width: auto; height: 48px; margin: 0; border-radius: 0; background: none; box-shadow: none; }
+#screen-menu .b5-head .logo { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 38px; line-height: 1; letter-spacing: .16em; }
+#screen-menu .b5-head .logo-sub { margin: 0; padding: 3px 8px; font-size: 12px; letter-spacing: .2em; transform: none; }
+#screen-menu .b5-head .logo-desc { display: none; }
 
+/* 左列：放不下时在列内滚动 */
 #screen-menu .b5-left {
-  grid-column: 1;
-  grid-row: 2;
-  min-width: 0;
-  min-height: 0;
-  /* .menu-frame 的 align-items:center 会残留到 grid 上，左列不会拉伸；只靠 overflow-y:auto
-     时高度仍等于内容高度，永远滚不动（10.2 根因）。max-height:100% 以网格行高为上限：
-     内容放得下时保持原来的垂直居中，放不下时才被行高钳制并出现滚动。 */
-  max-height: 100%;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding-right: 4px;
+  grid-column: 1; grid-row: 2;
+  min-width: 0; min-height: 0; max-height: 100%;
+  padding: 0 4px 14px 0; box-sizing: border-box;
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
   scrollbar-width: thin;
 }
-#screen-menu .b5-group { margin: 0 0 10px; }
-#screen-menu .b5-label { font-size: 11px; letter-spacing: .14em; color: #c9b98f; margin: 0 0 5px; }
-#screen-menu .b5-modes {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-  gap: 6px;
-}
+#screen-menu .b5-group { margin: 0 0 12px; }
+#screen-menu .b5-label { flex: none; margin: 0; font-size: 12px; letter-spacing: .04em; color: #c9bfa4; }
+#screen-menu .seg-btn { min-width: 0; }
+
+#screen-menu #seg-mode { display: grid; width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 #screen-menu .b5-modes .seg-btn {
-  height: 50px;
-  min-height: 50px;
-  padding: 4px 8px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 1px;
-  font-size: 13px;
-  text-align: left;
+  height: 60px; min-height: 60px; padding: 0 12px;
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 6px;
+  font-size: 14px; line-height: 1.1; text-align: left; color: #eee4cc;
+  background: rgba(12, 20, 22, .82); border-color: rgba(216, 179, 106, .24);
 }
-#screen-menu .b5-modes .seg-btn em { font-size: 10px; color: var(--muted); font-style: normal; }
-#screen-menu .b5-packs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-#screen-menu .b5-packs .chip { height: 30px; min-height: 30px; padding: 0 12px; font-size: 12px; }
-#screen-menu .b5-extra-chip {
-  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px;
-  border: 1px solid rgba(216,179,106,.28); border-radius: 999px;
-  font-size: 12px; color: #d8cba9; cursor: pointer; user-select: none;
+#screen-menu .b5-modes .seg-btn.is-on {
+  color: #ffe9b8; border-color: #e3bd70;
+  background: linear-gradient(180deg, rgba(75, 58, 28, .9), rgba(37, 29, 16, .9));
+  box-shadow: 0 0 14px rgba(216, 179, 106, .2);
 }
+#screen-menu .b5-modes .seg-btn em { display: flex; align-items: center; gap: 3px; margin: 0; font-size: 12px; letter-spacing: 0; color: #aea78f; }
+#screen-menu .mb {
+  width: 16px; height: 16px; border-radius: 50%; background: #f3ecdc;
+  font: normal 10px/16px var(--font-kai); text-align: center;
+}
+#screen-menu .mb + .mb { margin-left: 0; }
+#screen-menu .mb:last-of-type { margin-right: 4px; }
+#screen-menu .mb-r { color: #c0281f; }
+#screen-menu .mb-o { color: #b06a08; }
+#screen-menu .mb-g { color: #1f7a44; }
+#screen-menu .mb-b { color: #2f5fae; }
+
+#screen-menu .b5-line { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+#screen-menu .b5-pair { display: flex; align-items: center; gap: 9px; min-width: 0; }
+#screen-menu .b5-pair.is-hidden { display: none; }
+#screen-menu #row-duel-pool:not(.is-hidden) { display: flex; align-items: center; gap: 9px; }
+
+/* 连在一起的一组选项 */
+#screen-menu .b5-join { display: inline-flex; flex-wrap: nowrap; gap: 0; border: 1px solid rgba(216, 179, 106, .28); border-radius: 8px; background: rgba(12, 20, 22, .82); }
+#screen-menu .b5-join .seg-btn {
+  position: relative; height: 34px; min-height: 34px; padding: 0 13px;
+  border: 0; border-radius: 7px; background: none; box-shadow: none;
+  font-size: 12px; white-space: nowrap; text-align: center; color: #bdb59d;
+}
+#screen-menu .b5-join .seg-btn::before { content: ""; position: absolute; inset: -5px 0; }
+#screen-menu .b5-join .seg-btn.is-on { background: #4b3a1c; color: #ffe3a6; }
+#screen-menu .b5-hint { font-size: 12px; line-height: 1.5; color: #c9bfa4; }
+
+/* 对局设置 */
+#screen-menu .b5-adv { border: 1px solid rgba(216, 179, 106, .2); border-radius: 9px; background: rgba(12, 20, 22, .82); }
+#screen-menu .b5-adv summary {
+  display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px;
+  list-style: none; cursor: pointer; font-size: 12px; color: #bdb59d;
+}
+#screen-menu .b5-adv summary::-webkit-details-marker { display: none; }
+#screen-menu .b5-adv summary b { flex: none; font-size: 13px; font-weight: 600; color: #eee4cc; }
+#screen-menu .b5-adv-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#screen-menu .b5-adv-open { flex: none; color: var(--gold); }
+#screen-menu .b5-adv-open::before { content: "修改 ›"; }
+#screen-menu .b5-adv[open] .b5-adv-open::before { content: "收起"; }
+#screen-menu .b5-adv-body { padding: 2px 14px 12px; }
+#screen-menu .b5-adv-body .b5-group { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 8px; margin: 0 0 10px; }
+#screen-menu .b5-adv-body .b5-group.is-hidden { display: none; }
+#screen-menu .b5-adv-body .b5-group:last-child { margin-bottom: 0; }
+#screen-menu .b5-adv-body .b5-join { justify-self: start; }
+#screen-menu .b5-packs { display: flex; flex-wrap: wrap; gap: 8px 6px; align-items: center; }
+#screen-menu .b5-packs .chip, #screen-menu .b5-extra-chip {
+  position: relative; display: inline-flex; align-items: center; height: 32px; min-height: 32px; padding: 0 12px; box-sizing: border-box;
+  border: 1px solid rgba(216, 179, 106, .24); border-radius: 999px; background: none; box-shadow: none;
+  font-size: 12px; font-weight: 400; letter-spacing: 0; color: #a49d88; cursor: pointer; user-select: none;
+}
+#screen-menu .b5-extra-chip { justify-self: start; }
+#screen-menu .b5-packs .chip::before, #screen-menu .b5-extra-chip::before { content: ""; position: absolute; inset: -4px 0; }
+#screen-menu .b5-packs .chip.is-on, #screen-menu .b5-extra-chip:has(input:checked) { border-color: var(--gold); background: rgba(216, 179, 106, .16); color: #ffe3a6; }
+#screen-menu .b5-extra-chip:has(input:checked)::after { content: " ✓"; }
 #screen-menu .b5-extra-chip input { position: absolute; opacity: 0; pointer-events: none; }
-#screen-menu .b5-extra-chip:has(input:checked) { background: rgba(216,179,106,.18); border-color: var(--gold); color: #f6e3ad; }
 #screen-menu .b5-extra-note { display: none; }
 #screen-menu .b5-deck { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-#screen-menu .b5-deck .seg-btn, #screen-menu .b5-duel .seg-btn { height: 44px; min-height: 44px; font-size: 12px; }
-#screen-menu .b5-adv { margin-top: 2px; border-top: 1px solid rgba(216,179,106,.16); padding-top: 6px; }
-#screen-menu .b5-adv summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; height: 30px; font-size: 12px; color: #d8cba9; }
-#screen-menu .b5-adv summary::-webkit-details-marker { display: none; }
-#screen-menu .b5-adv-open { color: var(--gold); }
-#screen-menu .b5-adv-body { display: grid; grid-template-columns: 48px 1fr; gap: 6px 8px; align-items: center; padding: 4px 0 6px; }
-#screen-menu .b5-adv-body .b5-label { margin: 0; }
-#screen-menu .b5-adv-body .seg { display: flex; gap: 4px; }
-#screen-menu .b5-adv-body .seg-btn { height: 30px; min-height: 30px; padding: 0 8px; font-size: 11px; }
-#screen-menu .b5-note { margin: 2px 0 0; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#screen-menu .b5-deck .seg-btn { height: 40px; min-height: 40px; padding: 0 10px; font-size: 12px; text-align: center; }
 
+/* 首页立绘：小头像点选，右侧大图即时预览 */
+#screen-menu #row-heroes { align-items: start; }
+#screen-menu #row-heroes .b5-label { padding-top: 14px; line-height: 1.5; }
+#screen-menu #row-heroes .b5-label small { display: block; font-size: 12px; opacity: .7; }
+#screen-menu .b5-heroes { display: grid; grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); gap: 6px; }
+#screen-menu .hero-tile {
+  position: relative; height: 62px; padding: 0; overflow: hidden; cursor: pointer;
+  border: 1px solid rgba(216, 179, 106, .24); border-radius: 7px; background: rgba(12, 20, 22, .82);
+  font: inherit; color: #d8cfb8;
+}
+#screen-menu .hero-tile img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: .72; }
+#screen-menu .hero-tile span {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 0 2px; font-size: 12px; line-height: 1.2; text-align: center;
+  background: linear-gradient(transparent, rgba(5, 7, 8, .92) 60%);
+}
+#screen-menu .hero-tile[data-hero="all"] span { top: 0; padding: 0 calc(50% - 1.05em); display: flex; align-items: center; background: none; line-height: 1.4; }
+#screen-menu .hero-tile.is-on { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); color: #ffe3a6; }
+#screen-menu .hero-tile.is-on img { opacity: 1; }
+#screen-menu .hero-tile.is-on::after {
+  content: "✓"; position: absolute; top: 2px; right: 2px; width: 15px; height: 15px; border-radius: 50%;
+  background: var(--gold); color: #1c1206; font: 700 10px/15px sans-serif; text-align: center;
+}
+
+#screen-menu .b5-note { display: none; }
+@media (min-width: 1101px) and (min-height: 641px) {
+  #screen-menu .b5-note { display: block; margin: 8px 2px 0; font-size: 11px; line-height: 1.6; letter-spacing: 0; text-align: left; color: #8d8773; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* 右下角按钮：靠近拇指 */
 #screen-menu .b5-actions {
-  grid-column: 2;
-  grid-row: 2;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  align-self: start;
-  padding-top: 2px;
+  grid-column: 2; grid-row: 2; align-self: end;
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  padding-bottom: calc(var(--menu-y) - 2px);
 }
 #screen-menu .b5-start, #screen-menu .b5-continue-btn {
-  width: 100%;
-  height: 58px;
-  min-height: 58px;
-  padding: 6px 14px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 2px;
-  text-align: left;
-  border-radius: 8px;
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 5px;
+  width: 100%; height: 64px; min-height: 64px; padding: 0 18px; box-sizing: border-box;
+  text-align: left; border-radius: 10px;
+  background: linear-gradient(180deg, #f0cd83, #c79434); border: 1px solid #f4dfa4; color: #1c1206;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .5);
 }
-#screen-menu .b5-start {
-  background: linear-gradient(160deg, #e7c46e, #c9973e);
-  color: #1b1206;
-  border: 1px solid #f4dfa4;
-  box-shadow: 0 6px 18px rgba(0,0,0,.35);
-}
-#screen-menu .b5-start:disabled { filter: grayscale(.5); opacity: .55; }
-#screen-menu .b5-btn-main { font-size: 17px; font-weight: 700; line-height: 1.1; }
-#screen-menu .b5-btn-sub { font-size: 9px; line-height: 1.15; letter-spacing: 0 !important; color: inherit; opacity: .8; white-space: normal; overflow: visible; text-overflow: clip; max-width: 100%; }
-#screen-menu .b5-continue-btn { background: rgba(8,12,15,.72); border: 1px solid rgba(216,179,106,.55); color: #f2e6c8; }
 #screen-menu .b5-continue.is-hidden { display: none; }
-#screen-menu .b5-small { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-#screen-menu .b5-small-btn { height: 44px; min-height: 44px; font-size: 12px; padding: 0 8px; }
-#screen-menu .b5-small-btn.is-hidden { display: none; }
-#screen-menu .b5-small-btn:last-child { opacity: .72; }
-
-@media (max-width: 720px) {
-  #screen-menu .b5-menu { grid-template-columns: minmax(0, 1fr) 148px; gap: 8px 10px; padding: 10px 12px; }
-  #screen-menu .b5-head { min-height: 48px; }
-  #screen-menu .b5-head .logo { font-size: 26px; }
-  #screen-menu .b5-head .logo-mark { width: 30px; height: 30px; font-size: 18px; }
-  #screen-menu .b5-head .logo-desc { display: none; }
-  #screen-menu .b5-modes .seg-btn { height: 44px; min-height: 44px; font-size: 11px; }
-  #screen-menu .b5-start, #screen-menu .b5-continue-btn { height: 52px; min-height: 52px; }
-  #screen-menu .b5-btn-main { font-size: 14px; }
+/* 有自动档：继续游戏为主，开始新对局为次 */
+#screen-menu .b5-continue:not(.is-hidden) ~ .b5-start {
+  height: 50px; min-height: 50px; gap: 3px; box-shadow: none;
+  background: rgba(11, 17, 19, .88); border-color: rgba(216, 179, 106, .5); color: #eee4cc;
 }
-@media (max-height: 380px) and (orientation: landscape) {
-  #screen-menu .b5-menu { height: calc(100vh - 10px); max-height: calc(100vh - 10px); padding: 6px 12px 8px; gap: 4px 10px; grid-template-columns: minmax(0, 1fr) 190px; }
-  #screen-menu .b5-head { min-height: 48px; }
-  #screen-menu .b5-head .logo { font-size: 24px; }
-  #screen-menu .b5-head .logo-mark { width: 26px; height: 26px; font-size: 16px; }
-  #screen-menu .b5-head .logo-desc { display: none; }
-  #screen-menu .b5-group { margin-bottom: 4px; }
-  #screen-menu .b5-label { margin-bottom: 2px; font-size: 9px; }
-  #screen-menu .b5-modes .seg-btn { height: 44px; min-height: 44px; font-size: 10px; }
-  #screen-menu .b5-modes .seg-btn em { display: none; }
-  #screen-menu .b5-packs .chip, #screen-menu .b5-extra-chip { height: 24px; min-height: 24px; padding: 0 8px; font-size: 10px; }
-  #screen-menu .b5-deck .seg-btn, #screen-menu .b5-duel .seg-btn { height: 28px; min-height: 28px; font-size: 10px; }
-  #screen-menu .b5-adv summary { height: 24px; font-size: 10px; }
-  #screen-menu .b5-note { display: none; }
-  #screen-menu .b5-start, #screen-menu .b5-continue-btn { height: 48px; min-height: 48px; }
-  #screen-menu .b5-btn-main { font-size: 13px; }
-  #screen-menu .b5-small-btn { height: 44px; min-height: 44px; font-size: 11px; }
-}
+#screen-menu .b5-continue:not(.is-hidden) ~ .b5-start .b5-btn-main { font-size: 15px; }
+#screen-menu .b5-start:disabled { filter: grayscale(.5); opacity: .6; }
+#screen-menu .b5-btn-main { font-size: 19px; font-weight: 700; line-height: 1.1; letter-spacing: .1em; }
+#screen-menu .b5-btn-sub { display: block; max-width: 100%; font-size: 12px; line-height: 1.15; letter-spacing: 0; color: inherit; opacity: .82; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#screen-menu .b5-small { display: flex; justify-content: flex-end; }
 #screen-menu .b5-small-btn {
-  background: rgba(8,12,15,.62) !important;
-  border: 1px solid rgba(216,179,106,.38) !important;
-  color: #e9ddc0 !important;
-  border-radius: 6px;
+  height: 44px; min-height: 44px; padding: 0 6px; background: none; border: 0; box-shadow: none;
+  font-size: 13px; letter-spacing: 0; color: #eadfc4; text-shadow: 0 1px 4px #000, 0 0 2px #000;
 }
-#screen-menu .b5-small-btn:last-child { opacity: .78; }
-@media (max-width: 720px) {
-  #screen-menu .b5-modes .seg-btn { padding: 3px 4px; font-size: 10px; }
-  #screen-menu .b5-deck .seg-btn, #screen-menu .b5-duel .seg-btn { height: 44px; min-height: 44px; padding: 3px 5px; font-size: 10px; line-height: 1.15; }
-  #screen-menu .b5-packs .chip { height: 34px; min-height: 34px; padding: 0 9px; font-size: 11px; }
-  #screen-menu .b5-extra-chip { height: 34px; min-height: 34px; padding: 0 8px; font-size: 11px; }
-}
-@media (max-width: 720px) { #screen-menu .b5-note { display: none; } }
-.gi-chip .gi-range { font-style: normal; font-size: 10px; color: #d8b36a; margin-left: 4px; }
-/* 无存档时也保留「读取存档」，点击打开空面板；有档时正常可用 */
-#screen-menu #btn-saves.is-hidden { display: flex !important; }
-
-#screen-menu #btn-saves { display: flex !important; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 4px 8px; }
-#screen-menu #btn-saves .b5-btn-main { font-size: 12px; font-weight: 600; line-height: 1.1; }
-#screen-menu #btn-saves .b5-btn-sub { font-size: 9px; line-height: 1.1; opacity: .75; }
-#screen-menu #btn-saves:disabled { background: rgba(8,12,15,.35) !important; border-color: rgba(120,112,96,.45) !important; color: #77705f !important; cursor: not-allowed; opacity: 1 !important; }
-#screen-menu #btn-saves:disabled .b5-btn-sub { color: #8a8270 !important; }
-#screen-menu .b5-head { justify-content: flex-start !important; text-align: left !important; }
-#screen-menu .b5-head .logo { margin-left: 0 !important; margin-right: 0 !important; }
-#screen-menu .b5-small-btn { letter-spacing: 0 !important; }
-#screen-menu .b5-head .logo-mark { margin-left: 0 !important; margin-right: 0 !important; }
-
-/* ===== 1.0.8 收尾4 · 7.5：792×323 继续游戏副标题不拆行（日期与时间保持整体） ===== */
-#screen-menu #continue-meta {
-  display: block;
-  min-width: 0;
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* ===== 1.0.8 收尾5 · 10.2：短横屏（381～520 高）主菜单左列必须能滚动 =====
-   1.0.8 收尾的 (orientation:landscape) and (min-width:998px) 规则把 .b5-menu 设为
-   height:auto + grid-template-rows:auto auto，两行都按内容撑高：左列没有可滚空间，
-   「单挑将池」多一行后整列超出 max-height 被 #screen-menu 裁掉（998×448 APK 截图）。
-   这里统一改为 height:auto + max-height + minmax(0,1fr) 行：内容放得下时按内容高度（不留白），
-   放不下时按 max-height 定高、左列可滚。max-height 按 --ui-scale 折算，
-   避免 zoom 把 100vh 一并放大后菜单自身又超出视口（1067×480 scale=1.07，实测会多出 16px）。
-   组间距 10→8px 是必要的压缩：915×412 非单挑模式严格钳制后只差 17px 放不下，
-   压缩后 5p/8p/2v2/3v3/ddz 都能一屏放下（字号与 44px 触控高度均未改动）。 */
-@media (orientation: landscape) and (min-height: 381px) and (max-height: 520px) {
-  #screen-menu .b5-menu {
-    height: auto !important;
-    max-height: calc(100vh - 12px) !important;
-    max-height: calc((100vh - 12px) / var(--ui-scale, 1)) !important;
-    grid-template-rows: auto minmax(0, 1fr) !important;
-  }
-  #screen-menu .b5-group { margin-bottom: 8px; }
-}
+#screen-menu #btn-saves { margin-right: auto; }
+#screen-menu .b5-small-btn.is-hidden { display: none; }
+#screen-menu .b5-small-btn .b5-btn-main { font: inherit; letter-spacing: 0; }
+#screen-menu .b5-small-btn .b5-btn-sub { display: none; }
 
 #screen-menu .b5-scroll-hint {
-  position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%);
+  grid-column: 1; grid-row: 2; align-self: end; justify-self: end; margin: 0 12px 6px 0;
   display: none; padding: 3px 10px; border-radius: 10px;
-  font-size: 10px; letter-spacing: .08em; color: #e6d7b4;
-  background: rgba(10, 14, 17, .82); border: 1px solid rgba(216,179,106,.28);
+  font-size: 11px; color: #e6d7b4; background: rgba(10, 14, 17, .9); border: 1px solid rgba(216, 179, 106, .28);
   pointer-events: none; z-index: 30;
 }
 #screen-menu .b5-scroll-hint.is-on { display: block; }
 
-#screen-menu .b5-hint { font-size: 11px; line-height: 1.6; color: #c9b98f; padding: 7px 10px; border: 1px dashed rgba(201,185,143,.35); border-radius: 8px; }
-
-/* 复核7 Z1：桌面/平板主菜单恢复候选数摘要（#menu-note 由引擎 previewDraftPer() 生成）。
-   手机短横屏（height<=640）仍隐藏，避免挤压单屏菜单。 */
-@media (min-width: 1101px) and (min-height: 641px) {
-  #screen-menu .b5-note { display: block !important; }
+/* 窄屏与最矮的手机：收紧间距，不缩小文字 */
+@media (max-width: 860px) {
+  #screen-menu .b5-menu { grid-template-columns: minmax(0, 1fr) 218px; gap: 10px 16px; padding-left: 20px; padding-right: 18px; }
+  #screen-menu .b5-line { gap: 8px 14px; }
+  #screen-menu .b5-modes .seg-btn { padding: 0 9px; }
+  #screen-menu .b5-join .seg-btn { padding: 0 10px; }
+  #screen-menu .b5-start, #screen-menu .b5-continue-btn { padding: 0 14px; }
 }
+@media (max-height: 380px) {
+  #screen-menu .b5-menu { --menu-y: 8px; row-gap: 8px; }
+  #screen-menu .b5-group { margin-bottom: 8px; }
+  #screen-menu #seg-mode { gap: 6px; }
+  #screen-menu .b5-modes .seg-btn { height: 52px; min-height: 52px; gap: 4px; }
+  #screen-menu .b5-start, #screen-menu .b5-continue-btn { height: 56px; min-height: 56px; }
+}
+
+.gi-chip .gi-range { font-style: normal; font-size: 10px; color: #d8b36a; margin-left: 4px; }

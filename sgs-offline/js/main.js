@@ -289,6 +289,9 @@
     const wrap = q('continue-wrap');
     if (wrap) wrap.classList.toggle('is-hidden', !okAuto);
     if (btn) btn.classList.toggle('is-hidden', !okAuto);
+    // 有自动档时「继续游戏」是主按钮，开始按钮退为次要并改名
+    const startLabel = q('start-label');
+    if (startLabel) startLabel.textContent = okAuto ? '开始新对局' : '开始游戏';
     if (meta) {
       meta.classList.toggle('is-hidden', !okAuto);
       if (okAuto) {
@@ -806,8 +809,26 @@
     }
     q('btn-start').addEventListener('click', function () { startGame({ demo: false }); });
     q('btn-demo').addEventListener('click', function () { startGame({ demo: true, speed: 300 }); });
+    const menuLeft = document.querySelector('#screen-menu .b5-left');
+    if (menuLeft) menuLeft.addEventListener('scroll', scheduleMenuScrollHint, { passive: true });
+    const adv = document.querySelector('#screen-menu .b5-adv');
+    if (adv) adv.addEventListener('toggle', function () {
+      // 小屏展开后把面板滚到眼前，不用自己找
+      if (adv.open && menuLeft && menuLeft.scrollHeight > menuLeft.clientHeight + 12) adv.scrollIntoView({ block: 'start' });
+      scheduleMenuScrollHint();
+    });
     const btnSaves = q('btn-saves');
     if (btnSaves) btnSaves.addEventListener('click', function () { openSavesPanel('load'); });
+  }
+
+  /* 左列放不下时提示「下面还有」，滑到底就收起（scrollHeight 在下一帧才稳定） */
+  function scheduleMenuScrollHint() {
+    if (!global.requestAnimationFrame) return;
+    global.requestAnimationFrame(function () {
+      const box = document.querySelector('#screen-menu .b5-left');
+      const hint = q('menu-scroll-hint');
+      if (box && hint) hint.classList.toggle('is-on', box.scrollHeight - box.clientHeight - box.scrollTop > 12);
+    });
   }
 
   function updateMenuUI() {
@@ -895,15 +916,7 @@
           (menu.duelPool === 'new1v1' ? '。部分武将使用标准版技能，与官方新1V1 版本不完全相同' : ''))
         : '3v3 使用欢乐33 独立将池，不受武将包影响';
     }
-    // 单挑等模式在小屏上菜单会超出一屏：给出可滚动提示（scrollHeight 在下一帧才稳定）
-    if (global.requestAnimationFrame) {
-      global.requestAnimationFrame(function () {
-        const box = document.querySelector('#screen-menu .b5-left') || q('menu-box');
-        const hint = q('menu-scroll-hint');
-        if (!box || !hint) return;
-        hint.classList.toggle('is-on', box.scrollHeight > box.clientHeight + 2);
-      });
-    }
+    scheduleMenuScrollHint();
     const rowDuel = q('row-duel-pool');
     if (rowDuel) rowDuel.classList.toggle('is-hidden', menu.mode !== '1v1');
     const segDuel = q('seg-duel-pool');
