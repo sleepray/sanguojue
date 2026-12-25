@@ -1909,6 +1909,23 @@ async function probeWalk(page) {
     ck(tip2 && !await ev(() => !!SGS_UI._state().sel.action), tag + '：技能', { 说明: tip2, 误发动: await ev(() => !!SGS_UI._state().sel.action) });
   });
 
+  await run('U30', '座位重画后移开鼠标，说明浮层要收起', async (tag) => {
+    await view(1376, 1032); await frozen(); await sleep(1200);
+    const box = () => ev(() => { const r = document.querySelector('#seats .seat[data-seat="1"] .seat-role').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    const over = async () => { await page.mouse.move(3, 3); await sleep(120); const b = await box(); await page.mouse.move(b.x, b.y); await sleep(200); return (await tooltipState(page)).on; };
+    const a = await over(); await page.mouse.move(3, 3); await sleep(200); const b = (await tooltipState(page)).on;
+    ck(a && !b, tag + '：平时悬停显示、移开收起', { a, b });
+    const c = await over();
+    await ev(() => { const s = document.querySelector('#seats .seat[data-seat="1"]'); s.replaceWith(s.cloneNode(true)); });
+    await page.mouse.move(3, 3); await sleep(250); const d = (await tooltipState(page)).on;
+    ck(c && !d, tag + '：座位重画后移开也收起', { c, d });
+    // 座位还在，只有鼠标底下的身份珠被重画（标记身份、阵亡揭示）
+    const e = await over();
+    await ev(() => { const r = document.querySelector('#seats .seat[data-seat="1"] .seat-role'); r.replaceWith(r.cloneNode(true)); });
+    await page.mouse.move(3, 3); await sleep(250); const f = (await tooltipState(page)).on;
+    ck(e && !f, tag + '：只重画身份珠后移开也收起', { e, f });
+  });
+
   await run('U17', '顶栏写明还差什么', async (tag) => {
     for (const [w, h] of [[792, 323], [915, 412], [1280, 576]]) {
       await view(w, h); await frozen();
@@ -2153,30 +2170,53 @@ async function probeWalk(page) {
     ck(adv.every(Boolean), tag + '：展开对局设置后各项直接可见', adv);
   });
 
-  await run('U29', '首页立绘可以选', async (tag) => {
-    const st = () => ev(() => ({ 选中: [...document.querySelectorAll('#seg-heroes .hero-tile.is-on')].map((b) => b.textContent), 显示: +(document.querySelector('#menu-hero').dataset.hero || 0), 存储: (JSON.parse(localStorage.getItem('sgs.settings.v1') || '{}').heroes) || [] }));
-    const pick = async (id) => { await ev((i) => { document.querySelector('.b5-adv').open = true; const b = document.querySelector('#seg-heroes [data-hero="' + i + '"]'); if (b) b.scrollIntoView({ block: 'nearest' }); }, id); await sleep(80); if (await ev((i) => !!document.querySelector('#seg-heroes [data-hero="' + i + '"]'), id)) await click('#seg-heroes [data-hero="' + id + '"]'); await sleep(150); };
-    const reload = async () => { await page.reload({ waitUntil: 'load' }); await sleep(250); };
-    for (const [w, h] of [[792, 323], [915, 412], [1376, 1032]]) {
+  await run('U29', '首页立绘可以从全部武将里选', async (tag) => {
+    const st = () => ev(() => ({ 选中: [...document.querySelectorAll('#seg-heroes .hero-tile.is-on')].map((b) => +b.dataset.hero), 范围: [...document.querySelectorAll('#hero-random .is-on')].map((b) => b.dataset.rand).join(), 显示: +document.querySelector('#menu-hero').dataset.hero, 摘要: document.querySelector('#hero-summary').textContent, 页开: document.querySelector('#menu-box').classList.contains('is-picking') }));
+    const open = async () => { await ev(() => { document.querySelector('.b5-adv').open = true; document.querySelector('#btn-heroes').scrollIntoView({ block: 'nearest' }); }); await sleep(120); await click('#btn-heroes'); await sleep(120); };
+    const pick = async (t, id) => { await click('#hero-tabs [data-tab="' + t + '"]'); await sleep(60); await ev((i) => document.querySelector('#seg-heroes [data-hero="' + i + '"]').scrollIntoView({ block: 'nearest' }), id); await sleep(60); await click('#seg-heroes [data-hero="' + id + '"]'); await sleep(200); };
+    const reload = async () => { await page.reload({ waitUntil: 'load' }); await sleep(200); };
+    // 脸部中心落在屏幕内，且不在左列、按钮底下
+    const face = () => ev(() => { const a = document.querySelector('#menu-hero').getBoundingClientRect(); const id = document.querySelector('#menu-hero').dataset.hero; const f = SGS_DATA.FACE_BIG[id]; const x = a.left + a.width * f[0] / 100, y = a.top + a.height * f[1] / 100; const e = document.elementFromPoint(x, y); return x > 0 && x < innerWidth && y > 0 && y < innerHeight && !(e && e.closest('.b5-left > *, .b5-heropage > *, .b5-actions > *, .b5-head > *')); });
+    ck(await ev(() => { const g = SGS_DATA.GENERALS.filter((x) => x.id < 7000), n = Object.keys(SGS_DATA.FACE_BIG).length; return g.length === n && g.every((x) => SGS_DATA.FACE_BIG[x.id]); }), tag + '：每位有大图的武将都有脸部位置');
+    for (const [w, h] of [[792, 323], [915, 412], [720, 619], [1376, 1032]]) {
       const v = '/' + w + 'x' + h;
       await view(w, h); await clean(); await reload();
-      const a = await st();
-      ck(a.选中.join() === '全部随机' && a.显示 > 0, tag + '：默认全部随机' + v, a);
-      const im = await ev(() => { const a = [...document.querySelectorAll('#seg-heroes img')]; document.querySelector('.b5-adv').open = true; return { 小图: a.length, 没加载: a.filter((i) => !i.naturalWidth).length, 小于44: [...document.querySelectorAll('.hero-tile')].filter((b) => { const r = b.getBoundingClientRect(); return r.width < 44 || r.height < 44; }).length }; });
-      ck(im.小图 === 13 && !im.没加载 && !im.小于44, tag + '：每位都有小图、点得到' + v, im);
-      await pick(445); const b = await st();
-      ck(b.选中.join() === '貂蝉' && b.显示 === 445, tag + '：点一位就换成那位' + v, b);
-      await reload(); const c = await st();
-      ck(c.选中.join() === '貂蝉' && c.显示 === 445, tag + '：重开后保持' + v, c);
-      await pick(15); const seen = new Set();
+      const a = await st(); ck(a.摘要 === '推荐 13 位随机' && a.显示 > 0, tag + '：默认推荐随机' + v, a);
+      await open();
+      const lay = []; let total = 0;
+      for (const t of ['荐', '魏', '蜀', '吴', '群', '神']) {
+        await click('#hero-tabs [data-tab="' + t + '"]'); await sleep(350);
+        const r = await ev(() => { const b = [...document.querySelectorAll('.hero-tile')], g = document.querySelector('#seg-heroes'), gr = g.getBoundingClientRect(); g.scrollTop = 1e5; const last = b[b.length - 1].getBoundingClientRect(); const out = { n: b.length, 没图: b.filter((x) => !x.firstChild.naturalWidth).length, 太小: b.filter((x) => { const q = x.getBoundingClientRect(); return q.width < 44 || q.height < 44; }).length, 截断: b.filter((x) => { const q = x.querySelector('span'); return q.scrollWidth > q.clientWidth + 1; }).map((x) => x.textContent), 够不到: last.bottom > gr.bottom + 2 || gr.bottom > innerHeight }; g.scrollTop = 0; return out; });
+        if (t !== '荐') total += r.n;
+        if (!r.n || r.没图 || r.太小 || r.截断.length || r.够不到) lay.push([t, r]);
+      }
+      ck(!lay.length && total === 93, tag + '：93 位小图齐全、点得到、名字不截断' + v, { total, lay });
+      await pick('群', 23); const b = await st();
+      ck(b.选中.join() === '23' && b.显示 === 23 && b.摘要 === '固定 吕布' && await face(), tag + '：点小图立刻看到大图，脸不被挡' + v, b);
+      const bar = await ev(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); const a = r('#btn-hero-back'), d = r('#btn-hero-done'), t = r('#hero-tabs'), c = r('#hero-random'); const g = r('.b5-heropage').right; return { 在底部: a.top > r('#seg-heroes').bottom - 1 && d.bottom <= innerHeight, 同一行: Math.abs((a.top + a.bottom) - (d.top + d.bottom)) < 6 && Math.abs((c.top + c.bottom) - (t.top + t.bottom)) < 6, 右侧没有按钮: d.right <= g + 1 && ![0.3, 0.5, 0.7, 0.85].some((k) => { const e = document.elementFromPoint((g + innerWidth) / 2, innerHeight * k); return e && e.closest('button'); }), 位置: document.querySelector('#menu-hero').style.left + ',' + document.querySelector('#menu-hero').style.top }; });
+      await click('#btn-hero-back'); await sleep(80); const e1 = await st();
+      const pos = await ev(() => document.querySelector('#menu-hero').style.left + ',' + document.querySelector('#menu-hero').style.top);
+      ck(bar.在底部 && bar.同一行 && bar.右侧没有按钮 && bar.位置 === pos && !e1.页开 && e1.显示 === 23, tag + '：返回和完成在左列底部，右侧无遮挡，退出后画面不跳' + v, Object.assign(bar, e1, { pos }));
+      await open(); await click('#btn-hero-done'); await sleep(100); await reload(); const c = await st();
+      ck(!c.页开 && c.显示 === 23 && await face(), tag + '：完成后保持' + v, c);
+      await open(); await pick('蜀', 5); const seen = new Set();
       for (let i = 0; i < 12; i++) { await reload(); seen.add((await st()).显示); }
-      ck([...seen].sort().join() === '15,445', tag + '：选两位就在两位里随机' + v, [...seen]);
-      await pick(445); await pick(15); const d = await st();
-      ck(d.选中.join() === '全部随机' && !d.存储.length, tag + '：全取消后回到全部随机' + v, d);
+      ck([...seen].sort((x, y) => x - y).join() === '5,23', tag + '：选两位就在两位里轮换' + v, [...seen]);
+      await open(); await click('#hero-random [data-rand="all"]'); await sleep(80); const d = await st();
+      ck(d.范围 === 'all' && d.摘要 === '全部 93 位随机' && !d.选中.length, tag + '：全部随机' + v, d);
+      await page.keyboard.press('Escape'); await sleep(60); const back1 = (await st()).页开;
+      await ev(() => document.querySelector('#btn-heroes').click()); const back2 = await ev(() => [SGS_BACK(), document.querySelector('#menu-box').classList.contains('is-picking')]);
+      ck(!back1 && back2[0] === true && !back2[1], tag + '：Esc 和返回键只关选择页' + v, [back1, back2]);
     }
-    // 存储里有不认识的编号时不能空着
+    // 每次打开都换人；打完一局回首页也换；固定一位时不变
+    const again = async (heroes, n) => { await ev((x) => localStorage.setItem('sgs.settings.v1', JSON.stringify({ heroes: x })), heroes); const r = []; for (let i = 0; i < n; i++) { await reload(); r.push((await st()).显示); } return r; };
+    const two = await again([5, 23], 8), all = await again('all', 8), one = await again([5], 3);
+    ck(two.every((x, i) => !i || x !== two[i - 1]) && all.every((x, i) => !i || x !== all[i - 1]) && one.every((x) => x === 5), tag + '：每次打开都和上次不同，固定一位时不变', { two, all, one });
+    const back = async (heroes) => { await again(heroes, 1); const r = [(await st()).显示]; for (let i = 0; i < 4; i++) { await ev(() => SGS_UI.showScreen('result')); await sleep(60); await ev(() => SGS_UI.showScreen('menu')); await sleep(250); r.push((await st()).显示); } return r; };
+    const b2 = await back([5, 23]), b1 = await back([5]); const vis = await ev(() => document.querySelector('#menu-hero').classList.contains('is-on'));
+    ck(b2.every((x, i) => !i || x !== b2[i - 1]) && b1.every((x) => x === 5) && vis, tag + '：打完一局回首页换一位', { b2, b1, vis });
     await ev(() => localStorage.setItem('sgs.settings.v1', JSON.stringify({ heroes: [99999, 'x'] }))); await reload(); const bad = await st();
-    ck(bad.显示 > 0 && bad.选中.join() === '全部随机', tag + '：存储里有未知武将时按全部随机', bad);
+    ck(bad.显示 > 0 && bad.摘要 === '推荐 13 位随机', tag + '：存储里有未知武将时按推荐随机', bad);
     await clean();
   });
 

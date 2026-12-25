@@ -91,6 +91,7 @@ const MD5_FILES = [
   'index.html',
   'css/style.css',
   'js/main.js',
+  'js/hero.js',
   'js/ui.js',
   'js/game.js',
   'js/cards.js',
