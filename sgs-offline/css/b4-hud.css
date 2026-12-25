@@ -415,6 +415,8 @@
   border: 1px solid #6f6758 !important; box-shadow: none !important;
   opacity: 1 !important; filter: none !important;
 }
+/* 弃牌没选够时读秒写在禁用的主按钮里：最后 10 秒仍要变色 */
+#screen-game #action-bar .bar-btn.is-warn:disabled { color: #ff9a82 !important; }
 
 /* 1.4 中央牌左上角：花色与点数同一行，牌名在其下 */
 #screen-game .played-card .card-corner {
@@ -617,8 +619,9 @@
     position: relative !important; top: auto !important; left: auto !important;
     width: min(900px, calc(100vw - 28px)) !important;
     height: auto !important;
-    max-height: calc(100vh - 16px) !important;
-    grid-template-rows: auto auto !important;
+    /* zoom 会把 100vh 一起放大：按 --ui-scale 折算；左列行高可收缩，放不下时在列内滚动 */
+    max-height: calc((100vh - 16px) / var(--ui-scale, 1)) !important;
+    grid-template-rows: auto minmax(0, 1fr) !important;
     zoom: var(--ui-scale, 1);
   }
 }
@@ -811,10 +814,9 @@
 @media (min-width: 1401px) and (max-height: 760px) {
   #screen-game .judge-box { max-height: 245px; }
 }
-/* 1.4 判定浮层期间中央事件文字/浮动字让位，不叠在判定上 */
-#screen-game:has(.judge-overlay.is-on) .skill-banner,
-#screen-game:has(.judge-overlay.is-on) .flow-float,
-#screen-game:has(.judge-overlay.is-on) .fx-float { opacity: 0 !important; visibility: hidden !important; }
+/* 1.4 判定浮层期间中央技能文字让位。伤害/回复/牌数浮字贴着座位显示，不能藏：
+   判定后马上受伤（闪电、刚烈）时藏掉就看不到扣了多少血 */
+#screen-game:has(.judge-overlay.is-on) .skill-banner { opacity: 0 !important; visibility: hidden !important; }
 /* 1.6 中央牌底部只保留点数框，牌名用卡图书法；出牌人标签始终在牌上方 */
 #screen-game .played-card .hc-name { display: none !important; }
 #screen-game .played-card .pc-src {
@@ -887,10 +889,12 @@
 @media (orientation: landscape) and (max-height: 640px) and (max-width: 1400px) {
   #screen-game.bar-noshift .hand-wrap.is-hand-lift {
     margin-top: 0;
-    height: calc(98px * var(--ui-scale, 1)); min-height: calc(98px * var(--ui-scale, 1));
+    height: calc(106px * var(--ui-scale, 1)); min-height: calc(106px * var(--ui-scale, 1));
   }
+  /* 牌底留 8px：选中牌下移 7px 后仍完整落在手牌区内，牌名和点数不被裁掉 */
+  #screen-game.bar-noshift .hand-wrap.is-hand-lift .hand-card { bottom: calc(8px * var(--ui-scale, 1)); }
   #screen-game.bar-noshift .hand-card.is-selected {
-    transform: translateX(var(--x, 0)) translateY(calc(10px * var(--ui-scale, 1))) rotate(0deg) scale(1.03);
+    transform: translateX(var(--x, 0)) translateY(calc(7px * var(--ui-scale, 1))) rotate(0deg) scale(1.03);
   }
 }
 
@@ -1070,3 +1074,63 @@
     background: linear-gradient(180deg, rgba(8,12,15,0), rgba(8,12,15,.95) 70%);
   }
 }
+
+/* ===== 手牌溢出提示：左右还有牌时，对应边缘画渐隐 + 小箭头（做法同技能列的 has-skill-above / below）=====
+   位置由 js/ui.js updateHandMore() 按手牌区实测写入；不占布局、不接收点击。 */
+#screen-game .hand-more {
+  position: absolute; z-index: 120; display: none; place-items: center;
+  width: calc(16px * var(--ui-scale, 1)); box-sizing: border-box;
+  font-style: normal; font-size: calc(18px * var(--ui-scale, 1)); line-height: 1;
+  color: var(--gold-2); pointer-events: none;
+}
+#screen-game .hand-more.is-on { display: grid; }
+#screen-game .hand-more.is-left { background: linear-gradient(270deg, rgba(8,12,15,0), rgba(8,12,15,.95) 70%); }
+#screen-game .hand-more.is-right { background: linear-gradient(90deg, rgba(8,12,15,0), rgba(8,12,15,.95) 70%); }
+#screen-game .hand-more.is-left::before { content: "‹"; }
+#screen-game .hand-more.is-right::before { content: "›"; }
+
+/* 选多张且手牌叠放：已选牌不抬层级，右边那张仍露得出、点得到；✓ 挪到左侧露出的那一条里 */
+#screen-game .hand-wrap.is-overlap.is-multi-pick .hand-card.is-selected { z-index: var(--z, 10) !important; }
+#screen-game .hand-wrap.is-overlap.is-multi-pick .hand-card.is-selected .hc-check { left: 3px; right: auto; }
+
+/* ===== 1.1.4：技能询问统一放在手牌上方的操作条 =====
+   发不发动、选手牌、选目标、二选一都在这里作答；手机上问题写在按钮左边，牌桌保持可见。 */
+#screen-game .bar-btn.is-choice { color: var(--gold-2); border-color: rgba(216,179,106,.6); }
+/* 平板：问题写不下一行时换行，不省略 */
+#screen-game #action-bar.has-ask .bar-title { white-space: normal; overflow: visible; letter-spacing: 0; line-height: 1.3; }
+@media (orientation: landscape) and (max-height: 640px), (orientation: landscape) and (max-width: 1100px) {
+  #screen-game #action-bar.has-ask { display: flex !important; align-items: flex-end !important; gap: 8px; }
+  #screen-game #action-bar.has-ask .bar-prompt {
+    display: flex !important; flex: 0 1 auto; padding: 0 calc(9px * var(--ui-scale, 1));
+    min-height: calc(32px * var(--ui-scale, 1)); max-width: 44vw; box-sizing: border-box;
+    background: rgba(8, 11, 13, .9); border: 1px solid rgba(216,179,106,.3); border-radius: 6px;
+    pointer-events: none;
+  }
+  #screen-game #action-bar.has-ask .bar-icon,
+  #screen-game #action-bar.has-ask .bar-sub { display: none; }
+  #screen-game #action-bar.has-ask .bar-title {
+    white-space: normal; overflow: visible; letter-spacing: 0;
+    font-size: calc(12px * var(--ui-scale, 1)); line-height: calc(15px * var(--ui-scale, 1));
+  }
+}
+
+/* 武将牌上的牌（田 / 不屈 / 星 / 移出）和标记：贴立绘右侧，在手牌数上方，各档都显示；牌面看长按详情 */
+#screen-game .seat-piles {
+  position: absolute; right: 1px; bottom: calc(33px * var(--ui-scale, 1)); z-index: 7;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 1px; pointer-events: none;
+}
+#screen-game .seat-piles:empty { display: none; }
+#screen-game .pile-tag {
+  padding: 0 3px; border-radius: 3px; white-space: nowrap; letter-spacing: 0;
+  font-size: calc(9px * var(--ui-scale, 1)); line-height: calc(12px * var(--ui-scale, 1));
+  color: #efe3c4; background: rgba(6, 9, 11, .88); border: 1px solid rgba(216,179,106,.45);
+}
+#screen-game .pile-tag b { margin-left: 2px; color: var(--gold-2); }
+#screen-game .pile-tag.is-tian { color: #c7e0a0; border-color: rgba(160,200,110,.6); }
+#screen-game .pile-tag.is-buqu, #screen-game .pile-tag.is-baonu, #screen-game .pile-tag.is-mengyan { color: #f0b0a6; border-color: rgba(220,120,110,.6); }
+#screen-game .seat-piles:has(.is-short) { flex-flow: row wrap; justify-content: flex-end; left: 4px; }
+#screen-game .pile-tag.is-short { padding: 0 2px; }
+#screen-game .pile-tag.is-short b { margin-left: 1px; }
+/* 平板玩家头像下方是名字和称号，标签抬到其上 */
+@media (min-width: 1101px) and (min-height: 641px) { #screen-game #me-piles { bottom: calc(62px * var(--ui-scale, 1)); } }
+@media (max-height: 640px) { #screen-game .pile-tag.is-short { line-height: 9px; } }

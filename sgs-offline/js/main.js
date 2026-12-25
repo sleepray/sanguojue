@@ -28,6 +28,7 @@
   function dualAllowedMode(mode) { return mode === '5p' || mode === '8p' || mode === '1v1' || mode === '2v2' || mode === '3v3'; }
   let session = 0;
   let lastStart = null;
+  let demoSession = 0;              // 自动演示所在的会话号；读档/新开局后自然失效
   let trusteeship = false;
   let currentAI = null;
   let battleBgmOn = false;
@@ -81,7 +82,7 @@
 
   // MODE-05：mode / packs / aiLevel / cardPack 四项改动后一起落盘，刷新后保持。
   function saveMenuSettings() {
-    writeSettings({ mode: menu.mode, packs: menu.packs.slice(), aiLevel: menu.aiLevel, cardPack: menu.cardPack });
+    writeSettings({ mode: menu.mode, packs: menu.packs.slice(), aiLevel: menu.aiLevel, cardPack: menu.cardPack, duelPool: menu.duelPool });
   }
 
   // 静音与“后台/手动暂停”分离：静音只关闭音频总开关，不改变暂停态；
@@ -98,6 +99,10 @@
     }
     const cb = q('set-mute');
     if (cb) cb.checked = muted;
+    const seg = q('seg-mute');
+    if (seg) Array.prototype.forEach.call(seg.querySelectorAll('[data-mute]'), function (b) {
+      b.classList.toggle('is-on', (b.dataset.mute === 'on') === muted);
+    });
     if (persist) writeSettings({ mute: muted });
   }
 
@@ -132,6 +137,7 @@
   const SAVE_VERSION = 2;
   const MODE_LABELS = { '8p': '八人身份局', '5p': '五人身份局', '1v1': '单挑', '2v2': '2v2', '3v3': '3v3', ddz: '斗地主' };
   let lastSnapshot = null;          // 最近一次“回合开始”快照（手动保存也用它）
+  let autoOwner = 0;                // 自动档由哪个会话写入：只有写入它的那一局才能清掉它
   let autoInfo = { status: 'empty' };
   let slotInfo = [{ status: 'empty' }, { status: 'empty' }, { status: 'empty' }];
   let saveNotices = [];
@@ -322,6 +328,7 @@
     const w = writeSaveAt(SAVE_AUTO_KEY, env);
     if (w.ok) {
       autoInfo = { status: 'ok', save: env, bytes: w.bytes };
+      autoOwner = session;
       autosaveFailed = false;
       if (!opts || !opts.silent) showAutoSaveToast('已自动保存');
     } else {
@@ -343,6 +350,14 @@
     lastSnapshot = null;
     updateSaveButtons();
   }
+
+  // 判负 / 结算 / 回主菜单时用：自动档不是本局写的（演示、开局前就退出）就原样保留
+  function clearOwnAuto() {
+    if (autoOwner === session) clearAuto();
+  }
+
+  // 选将阶段的快照不写自动档：旧自动档保留到新局真正开始，「继续游戏」也不会回到选将半途
+  function isDraftSnapshot(snap) { return !!(snap && snap.draft && snap.draft.active); }
 
   function migrateLegacySave() {
     const legacy = readSaveAt(LEGACY_SAVE_KEY);
@@ -445,6 +460,12 @@
     if (Array.isArray(snap.packs)) {
       menu.packs = snap.packs.filter(function (p) { return ALL_PACKS.indexOf(p) >= 0; });
     }
+    // 「再来一局」按读入的这一局来开：不再沿用上次的演示标记，双将 / 将池 / 牌堆跟随存档
+    if (snap.dual != null && dualAllowedMode(menu.mode)) menu.dualModes[menu.mode] = !!snap.dual;
+    if (snap.dualGod != null) menu.dualGod = !!snap.dualGod;
+    if (snap.duelPool) menu.duelPool = snap.duelPool;
+    if (snap.cardPack && menu.mode !== 'ddz' && menu.mode !== '1v1') menu.cardPack = snap.cardPack;
+    lastStart = { demo: false };
     updateMenuUI();
     trusteeship = false;
     battleBgmOn = false;
@@ -470,10 +491,10 @@
           battleBgmOn = true;
           try { if (global.SGS_AUDIO) global.SGS_AUDIO.playBgm('battle'); } catch (e) { /* ignore */ }
         }
-        if (g.over) clearAuto();
+        if (g.over) clearOwnAuto();
       },
       onSnapshot: function (s) {
-        if (mySession !== session) return;
+        if (mySession !== session || isDraftSnapshot(s)) return;
         lastSnapshot = s;
         saveAuto(s);
       },
@@ -685,6 +706,7 @@
         const btn = e.target.closest('[data-duel]');
         if (!btn) return;
         menu.duelPool = btn.dataset.duel;
+        saveMenuSettings();
         updateMenuUI();
       });
     }
@@ -723,7 +745,15 @@
         const btn = e.target.closest('[data-pace]');
         if (!btn) return;
         menu.pace = btn.dataset.pace;
+        writeSettings({ pace: menu.pace });
         updateMenuUI();
+      });
+    }
+    const segMute = q('seg-mute');
+    if (segMute) {
+      segMute.addEventListener('click', function (e) {
+        const btn = e.target.closest('[data-mute]');
+        if (btn) applyMute(btn.dataset.mute === 'on', true);
       });
     }
     if (segPacks) {
@@ -968,8 +998,10 @@
     trusteeship = false;
     battleBgmOn = false;
     try { UI.setTrust(false); } catch (e) { /* ignore */ }
-    // 演示完全不读写玩家存档；正常新游戏只覆盖自动档，手动槽位一律保留
-    if (!opts.demo) clearAuto();
+    // 演示完全不读写玩家存档；正常新游戏到第一次对局快照才覆盖自动档，
+    // 只进选将页就返回时旧自动档仍在。手动槽位一律保留。
+    demoSession = opts.demo ? mySession : 0;
+    lastSnapshot = null;
     loadLordHistories();
     const game = new SGS.Game({
       mode: menu.mode,
@@ -992,11 +1024,11 @@
           battleBgmOn = true;
           try { if (global.SGS_AUDIO) global.SGS_AUDIO.playBgm('battle'); } catch (e) { /* ignore */ }
         }
-        if (g.over && !opts.demo) clearAuto();
+        if (g.over && !opts.demo) clearOwnAuto();
       },
       onSnapshot: function (snap) {
         if (mySession !== session) return;
-        if (opts.demo) return; // 自动演示不写任何存档
+        if (opts.demo || isDraftSnapshot(snap)) return; // 自动演示不写任何存档；选将半途也不写
         lastSnapshot = snap;
         saveAuto(snap);
       },
@@ -1034,10 +1066,16 @@
     return {
       decide: function (req) {
         if (mySession !== session) return Promise.resolve(null);
-        if (trusteeship && ai) return ai.decide(req);
-        return new Promise(function (resolve) {
-          UI.request(req, resolve);
-        });
+        const askHuman = function () {
+          return new Promise(function (resolve) { UI.request(req, resolve); });
+        };
+        if (trusteeship && ai) {
+          return Promise.resolve(ai.decide(req)).then(function (a) {
+            // AI 思考期间玩家取消了托管：这一步交还给玩家
+            return (mySession === session && !trusteeship) ? askHuman() : a;
+          });
+        }
+        return askHuman();
       },
     };
   }
@@ -1134,13 +1172,14 @@
       onPause: pauseGame,
       onQuit: function () {
         if (UI._state && UI._state().game && !UI._state().game.over) {
-          UI.confirmDialog('退出本局将判负，确定返回主菜单？', function () {
-            clearAuto(); // 判负退出只清自动档，手动槽位保留
+          const demo = demoSession === session;
+          UI.confirmDialog(demo ? '结束演示，返回主菜单？' : '退出本局将判负，确定返回主菜单？', function () {
+            clearOwnAuto(); // 判负退出只清本局的自动档，手动槽位保留
             UI.surrender();
             session += 1;
             UI.showScreen('menu');
             try { if (global.SGS_AUDIO) global.SGS_AUDIO.playBgm('menu'); } catch (e) { /* ignore */ }
-          }, { okText: '退出', danger: true });
+          }, { okText: demo ? '结束演示' : '退出', danger: !demo });
           return;
         }
         session += 1;
@@ -1153,10 +1192,10 @@
       },
       onContinue: function () { loadAuto(); },
       onSurrender: function () {
-        UI.confirmDialog('确定投降？本局将判负。', function () {
-          clearAuto(); // 投降判负只清自动档，手动槽位保留
+        UI.confirmDialog(demoSession === session ? '结束这局演示？' : '确定投降？本局将判负。', function () {
+          clearOwnAuto(); // 投降判负只清本局的自动档，手动槽位保留
           UI.surrender();
-        }, { okText: '投降', danger: true });
+        }, { okText: demoSession === session ? '结束演示' : '投降', danger: true });
       },
       onTrust: function () {
         trusteeship = !trusteeship;
@@ -1164,11 +1203,16 @@
         UI.toast(trusteeship ? '已开启托管，AI 将代你行动' : '已取消托管');
         if (trusteeship) {
           const st = UI._state && UI._state();
-          const req = st && st.pending && st.pending.req;
+          const asked = st && st.pending;
+          const req = asked && asked.req;
           if (req) {
             /* 让当前等待中的请求由 AI 立即处理 */
             const ans = currentAI ? currentAI.decide(req) : null;
-            Promise.resolve(ans).then(function (a) { try { UI.answerPending(a); } catch (e) { /* ignore */ } });
+            Promise.resolve(ans).then(function (a) {
+              // 期间取消了托管、或请求已经换了：这个答案作废
+              if (!trusteeship || UI._state().pending !== asked) return;
+              try { UI.answerPending(a); } catch (e) { /* ignore */ }
+            });
           }
         }
       },
@@ -1200,7 +1244,7 @@
         }
       },
       onHome: function () {
-        clearAuto(); // 对局结束回主菜单：只清自动档
+        clearOwnAuto(); // 对局结束回主菜单：只清本局的自动档
         session += 1;
         try { if (global.SGS_AUDIO) global.SGS_AUDIO.playBgm('menu'); } catch (e) { /* ignore */ }
         UI.showScreen('menu');
@@ -1236,8 +1280,10 @@
           return true;
         }
         // 选目标/选牌中的“取消”优先消费返回键，避免直接弹退出确认
-        const pickCancel = d.querySelector('#pick-bar [data-pick="cancel"]');
+        const pickCancel = d.querySelector('#action-bar [data-act="target-cancel"]');
         if (pickCancel) { pickCancel.click(); return true; }
+        // 必须选目标、发不发动这类询问不能用返回键跳过（与弹窗一致）
+        if (d.querySelector('#action-bar [data-act="target-confirm"], #action-bar [data-act="option"]')) return true;
         const playCancel = d.querySelector('#action-bar [data-act="play-cancel"]');
         if (playCancel) { playCancel.click(); return true; }
         if (d.querySelector('.modal-mask')) {
@@ -1327,6 +1373,7 @@
         for (const m of ['5p', '8p', '1v1', '2v2', '3v3']) if (st.dualModes[m] != null) menu.dualModes[m] = !!st.dualModes[m];
       }
       if (st.dualGod != null) menu.dualGod = !!st.dualGod;
+      if (['classic', 'all', 'new1v1'].indexOf(st.duelPool) >= 0) menu.duelPool = st.duelPool;
     }
     bindMenu();
     updateMenuUI();

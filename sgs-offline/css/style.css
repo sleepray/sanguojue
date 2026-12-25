@@ -446,8 +446,6 @@ img { display: block; }
   color: #d8cfba; background: rgba(6, 8, 10, .6); border: 1px solid rgba(255,255,255,.1);
 }
 .badge-mini.is-chain { color: #9fd0e8; border-color: rgba(120,180,210,.4); }
-.badge-mini.is-tian { color: #c7e0a0; border-color: rgba(160,200,110,.4); }
-.badge-mini.is-buqu { color: #e6a8a0; border-color: rgba(220,120,110,.4); }
 .badge-mini.is-mark-label { color: var(--muted); border-color: transparent; background: transparent; padding-left: 0; letter-spacing: .1em; }
 .seat-distance {
   position: absolute; left: 50%; top: auto; bottom: 58px; transform: translateX(-50%);
@@ -908,25 +906,6 @@ img { display: block; }
 }
 .option-btn:hover { border-color: var(--gold); background: rgba(216,179,106,.1); color: var(--gold-2); padding-left: 22px; }
 
-.seat-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); gap: 10px; }
-.seat-pick {
-  position: relative; height: 120px; border-radius: 8px; overflow: hidden;
-  border: 1px solid var(--line-soft); background: #101418; text-align: left;
-  transition: all .15s ease;
-}
-.seat-pick img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 18%; opacity: .85; }
-.seat-pick .sp-veil { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5,7,8,.1) 30%, rgba(5,7,8,.9) 82%); }
-.seat-pick .sp-name { position: absolute; left: 8px; bottom: 7px; z-index: 2; font-family: var(--font-kai); font-size: 16px; color: #f4ecd8; text-shadow: 0 2px 6px #000; }
-.seat-pick .sp-role { position: absolute; left: 8px; top: 7px; z-index: 2; padding: 2px 6px; font-size: 9px; border-radius: 3px; background: rgba(6,8,10,.7); border: 1px solid rgba(255,255,255,.12); color: #e0d7c3; }
-.seat-pick .sp-hp { position: absolute; right: 8px; bottom: 8px; z-index: 2; font-size: 10px; color: #e6ddc7; }
-.seat-pick:hover { border-color: var(--gold-dim); transform: translateY(-2px); }
-.seat-pick.is-picked { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(216,179,106,.4), 0 8px 20px rgba(0,0,0,.55); }
-.seat-pick.is-picked::after {
-  content: "✓"; position: absolute; right: 7px; top: 7px; z-index: 3; width: 20px; height: 20px;
-  display: grid; place-items: center; border-radius: 50%; font-size: 12px;
-  color: #1b1206; background: var(--gold);
-}
-.seat-pick.is-disabled { filter: grayscale(.8) brightness(.6); pointer-events: none; }
 
 .zone-list { display: flex; flex-direction: column; gap: 8px; }
 .zone-item {
@@ -1197,7 +1176,6 @@ img { display: block; }
 .hand-card.is-selected .hc-check { display: grid; }
 .sgs-tooltip { white-space: pre-line; }
 .tb-phase.is-yours { color: #1b1206; background: linear-gradient(160deg, var(--gold-2), var(--gold)); border-color: transparent; font-weight: 700; }
-.seat-pick .sp-name { color: #f4ecd8 !important; }
 
 /* ---------- 缺图兜底与中心清理 ---------- */
 .deck-stack { display: none; }
@@ -1395,6 +1373,8 @@ body.reduce-motion .phase-banner.is-on,
 body.reduce-motion .skill-banner.is-on { animation: none !important; opacity: 1; transform: translate(-50%, -50%); }
 body.reduce-motion .toast { animation: none !important; opacity: 1; }
 body.reduce-motion .fx-float { animation: none !important; opacity: 1; }
+body.reduce-motion .skill-line { animation: none !important; }
+body.reduce-motion .flow-float { animation: none !important; opacity: 1; }
 body.reduce-motion .fx-ring { animation: none !important; opacity: .5; }
 
 @media (max-width: 1100px) {
@@ -1513,13 +1493,6 @@ body.reduce-motion .fx-ring { animation: none !important; opacity: .5; }
   #seg-mode { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* 桌面选目标（流离/天香等）：不弹整屏，直接点座位 */
-.pick-bar { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 40; pointer-events: none; }
-.pick-bar:empty { display: none; }
-.pick-bar-inner { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px; background: rgba(10,14,17,.94); border: 1px solid rgba(216,179,106,.45); box-shadow: 0 12px 30px rgba(0,0,0,.55); }
-.pick-bar-text { color: #f2e6c8; font-size: 13px; letter-spacing: .04em; }
-.pick-bar-count { color: var(--gold-2); font-size: 12px; min-width: 34px; text-align: center; }
-.pick-bar .btn { padding: 5px 10px; }
 .modal-mask.is-refresh { animation: none; }
 /* 对手 4 件装备用 2×2，避免横排溢出座位 */
 .seat-eqs { display: grid; grid-template-columns: repeat(2, 26px); gap: 3px; justify-content: end; }
@@ -1710,6 +1683,7 @@ body.reduce-motion .fx-ring { animation: none !important; opacity: .5; }
   transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% + var(--dy, 0px))) scale(1) rotate(var(--rot, 0deg));
   opacity: 1;
 }
+.flow-card.is-fly.is-landed { opacity: 0; }
 .flow-float {
   position: absolute; z-index: 2; transform: translate(-50%, -50%);
   padding: 2px 8px; border-radius: 999px; white-space: nowrap;
@@ -3072,8 +3046,6 @@ body > .sgs-tooltip {
   #modal-root .mul-card { width: 52px; flex: 0 0 52px; }
   #modal-root .mul-name { font-size: 9px; padding: 1px 0; }
   #modal-root .cards-grid { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
-  #modal-root .seat-pick-grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 6px; }
-  #modal-root .seat-pick { height: 92px; }
   #modal-root .modal-foot .btn { padding: 7px 12px; font-size: 11px; }
 
   /* 结算：8p/5p 四列、duel 两列，小卡 + 可滚动 */
@@ -3405,7 +3377,8 @@ body > .sgs-tooltip {
 @media (hover: none), (pointer: coarse) {
   .hand-card:hover:not(.is-selected) {
     transform: translateX(var(--x, 0)) translateY(var(--y, 0)) rotate(var(--rot, 0)) !important;
-    z-index: 1 !important;
+    /* 保持原叠放次序：压到最底会让手指下那张在松手前被左边的牌盖住，点中的变成左边那张 */
+    z-index: var(--z, 1) !important;
     box-shadow: 0 8px 18px rgba(0,0,0,.6);
     border-color: rgba(216,179,106,.24);
   }
@@ -3590,7 +3563,7 @@ body > .sgs-tooltip {
   #screen-game .reveal-box { top: 58%; }
 }
 
-/* ===== 1.0.7 A: 短方屏手牌裁切 / 顶栏换行 / 选目标条遮挡 ===== */
+/* ===== 1.0.7 A: 短方屏手牌裁切 / 顶栏换行 ===== */
 .tb-btn { flex: 0 0 auto; white-space: nowrap; }
 
 /* 619×720 等“短方屏”：底栏高度不足会把手牌顶出 human 裁切 */
@@ -3602,47 +3575,15 @@ body > .sgs-tooltip {
   #screen-game .hand-card { --hand-w: 76px; --hand-h: 100px; }
 }
 
-/* 窄屏选目标条：放在顶栏下方，避免压住座位角点 */
-@media (max-width: 480px) {
-  .pick-bar { top: 78px; left: 50%; width: calc(100vw - 12px); }
-  .pick-bar-inner { justify-content: center; gap: 4px; padding: 5px 6px; }
-  .pick-bar-text { max-width: 132px; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pick-bar-count { min-width: 28px; font-size: 10px; }
-  .pick-bar .btn { padding: 3px 6px; font-size: 10px; }
-}
-@media (orientation: portrait) and (min-width: 481px) and (max-width: 760px) {
-  .pick-bar { top: 44px; left: 50%; width: min(94vw, 420px); }
-  .pick-bar-inner { justify-content: center; gap: 6px; padding: 5px 8px; }
-  .pick-bar-text { max-width: 190px; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pick-bar-count { min-width: 30px; font-size: 10px; }
-  .pick-bar .btn { padding: 3px 7px; font-size: 10px; }
-}
 
-/* ===== 1.0.7 A: 选目标条压缩为顶栏下单行，避免覆盖座位 ===== */
-.pick-bar { top: 43px; }
-.pick-bar-inner {
-  flex-wrap: nowrap !important; height: 30px; box-sizing: border-box;
-  padding: 3px 8px !important; gap: 6px !important;
-}
-.pick-bar-text {
-  max-width: min(42vw, 360px) !important; font-size: 11px !important;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.pick-bar-count { min-width: 30px !important; font-size: 11px !important; }
-.pick-bar .btn { padding: 3px 8px !important; font-size: 10px !important; }
 
 /* 宽屏短横屏：底栏 264 不够，补 26px 消除 human 内容纵向裁切 */
 @media (min-width: 1101px) and (max-height: 820px) {
   #screen-game { grid-template-rows: 42px minmax(0, 1fr) 290px; }
 }
 
-/* 选目标：pickbar 临时替换顶栏，避免覆盖顶排座位 */
-.pick-bar { top: 4px !important; }
-.pick-bar-inner { height: 34px !important; }
-body.is-table-pick #screen-game .topbar { visibility: hidden; }
 /* 「更多」菜单打开时 topbar 必须压过小屏 action-bar(z140)，菜单不能被结束出牌按钮穿透 */
 #screen-game.is-more-open .topbar { z-index: 300; }
-body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 
 /* ===== 1.0.7 B2: 对局顶栏三按钮 + 「更多」菜单 + 选目标暂停 ===== */
 #screen-game .tb-right { gap: 6px; }
@@ -3678,19 +3619,6 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 }
 
 
-/* 选目标：pick-bar 替换顶栏时仍保留 44 高暂停按钮 */
-.pick-bar { top: calc(4px + env(safe-area-inset-top, 0px)) !important; }
-.pick-bar-inner { height: 44px !important; padding: 0 8px !important; gap: 6px !important; }
-.pick-bar .btn { min-width: 44px; min-height: 44px; padding: 0 8px !important; font-size: 12px !important; }
-.pick-bar-text { max-width: 200px !important; font-size: 12px !important; }
-.pick-bar-count { min-width: 30px !important; font-size: 12px !important; }
-@media (max-width: 480px) and (orientation: portrait) {
-  .pick-bar { width: calc(100vw - 8px) !important; }
-  .pick-bar-inner { padding: 0 6px !important; gap: 4px !important; }
-  .pick-bar-text { max-width: 96px !important; font-size: 11px !important; }
-  .pick-bar-count { min-width: 26px !important; font-size: 11px !important; }
-  .pick-bar .btn { padding: 0 6px !important; font-size: 11px !important; }
-}
 
 /* 619×720 等短方屏：顶栏 42→44，容纳 44×44 按钮，避免按钮越出顶栏 2px */
 @media (orientation: portrait) and (min-width: 481px) and (max-width: 760px) and (max-height: 820px) {
@@ -3707,12 +3635,6 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   #screen-game { grid-template-rows: 44px minmax(0, 1fr) 238px; }
 }
 
-/* A2: pick-bar 内取消/确认也满足 44×44 与 ≥12px（不改变 B 的顶栏结构） */
-.pick-bar-inner { height: auto !important; min-height: 44px; align-items: center; }
-.pick-bar .btn {
-  min-height: 44px; min-width: 44px; padding: 8px 12px !important;
-  font-size: 12px !important; display: inline-flex; align-items: center; justify-content: center;
-}
 
 /* A2b：323/412 武将详情长名不拆行，保持全文 */
 @media (max-width: 480px) {
@@ -3909,17 +3831,7 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   #screen-game .seat-jds .jd-dot { width: 8px; height: 8px; font-size: 6px; }
   #screen-game .seat-distance { bottom: 18px; font-size: 10px; padding: 1px 5px; }
 
-  /* pick-bar 不压座位；只保留一个暂停入口（顶栏已隐藏） */
-  .pick-bar { top: env(safe-area-inset-top, 0px) !important; }
-  .pick-bar-inner { height: 44px !important; padding: 0 6px !important; gap: 4px !important; }
-  .pick-bar .btn { min-width: 44px; min-height: 44px; padding: 0 6px !important; font-size: 12px !important; }
-  .pick-bar-text { max-width: 120px !important; font-size: 11px !important; }
-  .pick-bar-count { min-width: 26px !important; font-size: 11px !important; }
-  #screen-game .pick-bar .btn-primary:disabled {
-    background: rgba(255,255,255,.06); color: var(--muted); border-color: var(--line-soft);
-    box-shadow: none; filter: none; opacity: .7;
   }
-}
 
 /* ===== 1.0.7 B3 1c: 座位名/装备、1v1 头像、目标高亮、确认框、菜单 ===== */
 /* 2/1：座位名有效字号 ≥12，名字与手牌数分开 */
@@ -4220,11 +4132,6 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
 #modal-root .pz-hand.is-overlap .hidden-card.is-picked .hc-pos { color: #fff6e2; }
 
 /* 收尾3：412×915 竖屏取牌/确认按钮不竖排换行 */
-@media (max-width: 520px) {
-  .pick-bar-inner { flex-wrap: nowrap; }
-  .pick-bar .btn { white-space: nowrap; min-width: 48px; }
-  .pick-bar-text { max-width: 104px; }
-}
 
 /* 收尾3：窄屏弹窗按钮减少左右内边距，避免两个汉字被拆成竖排 */
 @media (max-width: 520px) {
@@ -4415,7 +4322,8 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   right: -12px; top: -12px;
   width: 32px; height: 32px; font-size: 15px; border-width: 1.5px;
 }
-#screen-game .portrait-frame .pf-role.is-vertical { font-size: 10px; letter-spacing: -.5px; }
+/* 「地主」两字竖叠：两个字的总高要放得进珠子内圈（32px 珠 / 手机 24px 珠） */
+#screen-game .portrait-frame .pf-role.is-vertical { font-size: 12px !important; }
 /* 武将名统一放底栏（大屏此前在顶部） */
 #screen-game .seat-name {
   left: 2px !important; right: 2px !important; top: auto !important; bottom: 0 !important;
@@ -4429,6 +4337,7 @@ body.is-table-pick #screen-game .pick-bar { z-index: 130; }
   #screen-game .seat .seat-role { border-width: 1px !important; }
   #screen-game .portrait-frame .pf-kingdom { left: -8px; top: -8px; width: 18px; height: 18px; font-size: 10px; }
   #screen-game .portrait-frame .pf-role { right: -8px !important; top: -8px !important; width: 24px !important; height: 24px !important; font-size: 12px !important; }
+  #screen-game .portrait-frame .pf-role.is-vertical { font-size: 9px !important; }
   #screen-game .seat-name { height: 14px !important; font-size: 12px; padding-left: 5px; }
 }
 /* 贴屏幕边/顶栏的座位：珠子向内收，不裁切、不压顶栏文字 */

@@ -121,6 +121,11 @@
               <button class="seg-btn is-on" data-ai="normal">普通</button>
               <button class="seg-btn" data-ai="hard">困难</button>
             </div>
+            <div class="b5-label">声音</div>
+            <div class="seg seg-sm" id="seg-mute" role="group" aria-label="声音">
+              <button class="seg-btn is-on" data-mute="off">开启</button>
+              <button class="seg-btn" data-mute="on">静音</button>
+            </div>
           </div>
         </details>
 
@@ -253,18 +258,20 @@
           <div class="pf-name" id="me-name">—</div>
           <div class="pf-title" id="me-title"></div>
           <div class="pf-status" id="me-status"></div>
+          <div class="seat-piles" id="me-piles"></div>
         </div>
         <div class="me-hp" id="me-hp"></div>
       </div>
 
       <div class="human-mid">
-        <div class="pick-bar" id="pick-bar"></div>
         <div class="hand-wrap">
           <div class="action-progress" id="action-progress"></div>
           <div class="hand-timer" id="hand-timer" aria-live="polite"></div>
           <div class="hand" id="hand"></div>
           <div class="card-chooser" id="card-chooser"></div>
         </div>
+        <i class="hand-more is-left" id="hand-more-left" aria-hidden="true"></i>
+        <i class="hand-more is-right" id="hand-more-right" aria-hidden="true"></i>
       </div>
 
       <div class="human-right">
@@ -499,19 +506,23 @@
   function save() { try { localStorage.setItem(KEY, JSON.stringify(current())); } catch (e) {} }
   function applySaved() {
     var raw = null;
+    // 设置以 sgs.settings.v1 为准（js/main.js 启动时已读入）；这里只补旧版本留下、那边还没有的项
+    var st = null;
+    try { st = JSON.parse(localStorage.getItem('sgs.settings.v1') || 'null'); } catch (e) {}
+    st = st && typeof st === 'object' ? st : {};
     try { raw = localStorage.getItem(KEY); } catch (e) {}
-    if (!raw) return false;
+    if (!raw) return !!st.mode;
     var c; try { c = JSON.parse(raw); } catch (e) { return false; }
     if (!c) return false;
-    var mb = $('#seg-mode [data-mode="' + c.mode + '"]'); if (mb && !mb.classList.contains('is-on')) mb.click();
-    var db = $('#seg-deck [data-deck="' + c.deck + '"]'); if (db && !db.classList.contains('is-on')) db.click();
-    $$('#seg-packs .chip').forEach(function (b) { var want = (c.packs || []).indexOf(b.dataset.pack) >= 0; if (want !== b.classList.contains('is-on')) b.click(); });
-    var ex = $('#toggle-extras'); if (ex && !!c.extras !== !!ex.checked) ex.click();
-    var pb = $('#seg-pace [data-pace="' + c.pace + '"]'); if (pb && !pb.classList.contains('is-on')) pb.click();
-    var ab = $('#seg-ai [data-ai="' + c.ai + '"]'); if (ab && !ab.classList.contains('is-on')) ab.click();
-    var ub = $('#seg-duel-pool [data-duel="' + c.duel + '"]'); if (ub && !ub.classList.contains('is-on')) ub.click();
-    var db2 = $('#seg-dual [data-dual="' + (c.dual ? 'on' : 'off') + '"]'); if (db2 && !db2.classList.contains('is-on')) db2.click();
-    var dg = $('#toggle-dual-god'); if (dg && !!c.dualGod !== !!dg.checked) dg.click();
+    var mb = st.mode ? null : $('#seg-mode [data-mode="' + c.mode + '"]'); if (mb && !mb.classList.contains('is-on')) mb.click();
+    var db = st.cardPack ? null : $('#seg-deck [data-deck="' + c.deck + '"]'); if (db && !db.classList.contains('is-on')) db.click();
+    if (!st.packs) $$('#seg-packs .chip').forEach(function (b) { var want = (c.packs || []).indexOf(b.dataset.pack) >= 0; if (want !== b.classList.contains('is-on')) b.click(); });
+    var ex = st.packs ? null : $('#toggle-extras'); if (ex && !!c.extras !== !!ex.checked) ex.click();
+    var pb = st.pace ? null : $('#seg-pace [data-pace="' + c.pace + '"]'); if (pb && !pb.classList.contains('is-on')) pb.click();
+    var ab = st.aiLevel ? null : $('#seg-ai [data-ai="' + c.ai + '"]'); if (ab && !ab.classList.contains('is-on')) ab.click();
+    var ub = st.duelPool ? null : $('#seg-duel-pool [data-duel="' + c.duel + '"]'); if (ub && !ub.classList.contains('is-on')) ub.click();
+    var db2 = st.dualModes ? null : $('#seg-dual [data-dual="' + (c.dual ? 'on' : 'off') + '"]'); if (db2 && !db2.classList.contains('is-on')) db2.click();
+    var dg = st.dualGod != null ? null : $('#toggle-dual-god'); if (dg && !!c.dualGod !== !!dg.checked) dg.click();
     return true;
   }
   function refreshSaves() {
@@ -519,7 +530,7 @@
     if (!btn) return;
     var has = false;
     try {
-      has = !!(localStorage.getItem('sgs.save.v1') || localStorage.getItem('sgs.save.slot1') || localStorage.getItem('sgs.save.slot2') || localStorage.getItem('sgs.save.slot3'));
+      has = !!(localStorage.getItem('sgs.save.auto') || localStorage.getItem('sgs.save.v1') || localStorage.getItem('sgs.save.slot1') || localStorage.getItem('sgs.save.slot2') || localStorage.getItem('sgs.save.slot3'));
     } catch (e) {}
     btn.disabled = !has;
     if (sub) sub.textContent = has ? '查看全部槽位' : '暂无存档';
@@ -532,6 +543,9 @@
     refreshSaves();
     var sb = document.getElementById('btn-saves');
     if (sb && typeof MutationObserver !== 'undefined') new MutationObserver(refreshSaves).observe(sb, { attributes: true, attributeFilter: ['class'] });
+    // 对局里改节奏、读档换模式都会改按钮高亮：摘要文字跟着更新
+    var left = $('#screen-menu .b5-left');
+    if (left && typeof MutationObserver !== 'undefined') new MutationObserver(summary).observe(left, { attributes: true, subtree: true, attributeFilter: ['class'] });
     summary();
   }
   if (document.readyState === 'complete') boot(); else window.addEventListener('load', boot);
