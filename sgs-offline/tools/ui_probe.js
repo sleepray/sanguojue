@@ -2122,6 +2122,64 @@ async function probeWalk(page) {
     ck(c.back > 0 && c.face === 0, tag + '：筹伐', c);
   });
 
+  await run('U28', '首页首屏看得全、主按钮随存档变化、有武将立绘', async (tag) => {
+    const seen = (sel) => ev((q) => {
+      const el = document.querySelector(q); if (!el) return false;
+      const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false;
+      if (r.left < -0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) return false;
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!hit && el.contains(hit);
+    }, sel);
+    for (const [w, h] of WALK_VIEWS) {
+      await view(w, h); await clean(); await page.reload({ waitUntil: 'load' }); await sleep(300);
+      const miss = [];
+      for (const mode of ['5p', '1v1', 'ddz']) {
+        await ev((m) => { document.querySelector('.b5-adv').open = false; document.querySelector('#seg-mode [data-mode="' + m + '"]').click(); }, mode); await sleep(60);
+        const need = ['#seg-mode', '#seg-ai', mode === 'ddz' ? '#row-dual-ddz' : '#seg-dual', '.b5-adv summary', '#btn-start', '#btn-demo'].concat(mode === '1v1' ? ['#seg-duel-pool'] : []);
+        for (const q of need) if (!await seen(q)) miss.push(mode + ' ' + q);
+      }
+      // 选项文字不能被截断
+      const cut = await ev(() => [...document.querySelectorAll('#seg-mode .seg-btn, #seg-ai .seg-btn, .b5-adv-text, #start-summary')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.trim()));
+      ck(!miss.length && !cut.length, tag + '：不用滑动/' + w + 'x' + h, { 看不全: miss, 文字截断: cut });
+    }
+    await view(915, 412); await clean(); await page.reload({ waitUntil: 'load' }); await sleep(900);
+    const none = await ev(() => ({ 主按钮: document.querySelector('#start-label').textContent, 读档: document.querySelector('#btn-saves').getClientRects().length > 0, 立绘: document.querySelector('#menu-hero').classList.contains('is-on') && /assets\/big\/\d{3}\.png/.test(document.querySelector('#menu-hero').style.backgroundImage) }));
+    ck(none.主按钮 === '开始游戏' && !none.读档 && none.立绘, tag + '：没有存档', none);
+    await realDuel(); await page.goto(args.baseUrl + '?screen=menu', { waitUntil: 'load' }); await sleep(600);
+    const has = await ev(() => { const t = (q) => document.querySelector(q).getBoundingClientRect(); return { 主按钮: document.querySelector('#start-label').textContent, 继续在上: t('#btn-continue').height > 0 && t('#btn-continue').bottom <= t('#btn-start').top, 读档: t('#btn-saves').height >= 44, 说明: document.querySelector('#continue-meta').textContent }; });
+    ck(has.主按钮 === '开始新对局' && has.继续在上 && has.读档 && /单挑/.test(has.说明), tag + '：有自动存档', has);
+    await ev(() => document.querySelector('.b5-adv').open = false); await click('.b5-adv summary'); await sleep(250);
+    const adv = await ev(() => ['#row-deck', '#seg-pace', '#seg-mute'].map((q) => { const r = document.querySelector(q).getBoundingClientRect(); return r.height > 1 && r.bottom <= innerHeight; }));
+    ck(adv.every(Boolean), tag + '：展开对局设置后各项直接可见', adv);
+  });
+
+  await run('U29', '首页立绘可以选', async (tag) => {
+    const st = () => ev(() => ({ 选中: [...document.querySelectorAll('#seg-heroes .hero-tile.is-on')].map((b) => b.textContent), 显示: +(document.querySelector('#menu-hero').dataset.hero || 0), 存储: (JSON.parse(localStorage.getItem('sgs.settings.v1') || '{}').heroes) || [] }));
+    const pick = async (id) => { await ev((i) => { document.querySelector('.b5-adv').open = true; const b = document.querySelector('#seg-heroes [data-hero="' + i + '"]'); if (b) b.scrollIntoView({ block: 'nearest' }); }, id); await sleep(80); if (await ev((i) => !!document.querySelector('#seg-heroes [data-hero="' + i + '"]'), id)) await click('#seg-heroes [data-hero="' + id + '"]'); await sleep(150); };
+    const reload = async () => { await page.reload({ waitUntil: 'load' }); await sleep(250); };
+    for (const [w, h] of [[792, 323], [915, 412], [1376, 1032]]) {
+      const v = '/' + w + 'x' + h;
+      await view(w, h); await clean(); await reload();
+      const a = await st();
+      ck(a.选中.join() === '全部随机' && a.显示 > 0, tag + '：默认全部随机' + v, a);
+      const im = await ev(() => { const a = [...document.querySelectorAll('#seg-heroes img')]; document.querySelector('.b5-adv').open = true; return { 小图: a.length, 没加载: a.filter((i) => !i.naturalWidth).length, 小于44: [...document.querySelectorAll('.hero-tile')].filter((b) => { const r = b.getBoundingClientRect(); return r.width < 44 || r.height < 44; }).length }; });
+      ck(im.小图 === 13 && !im.没加载 && !im.小于44, tag + '：每位都有小图、点得到' + v, im);
+      await pick(445); const b = await st();
+      ck(b.选中.join() === '貂蝉' && b.显示 === 445, tag + '：点一位就换成那位' + v, b);
+      await reload(); const c = await st();
+      ck(c.选中.join() === '貂蝉' && c.显示 === 445, tag + '：重开后保持' + v, c);
+      await pick(15); const seen = new Set();
+      for (let i = 0; i < 12; i++) { await reload(); seen.add((await st()).显示); }
+      ck([...seen].sort().join() === '15,445', tag + '：选两位就在两位里随机' + v, [...seen]);
+      await pick(445); await pick(15); const d = await st();
+      ck(d.选中.join() === '全部随机' && !d.存储.length, tag + '：全取消后回到全部随机' + v, d);
+    }
+    // 存储里有不认识的编号时不能空着
+    await ev(() => localStorage.setItem('sgs.settings.v1', JSON.stringify({ heroes: [99999, 'x'] }))); await reload(); const bad = await st();
+    ck(bad.显示 > 0 && bad.选中.join() === '全部随机', tag + '：存储里有未知武将时按全部随机', bad);
+    await clean();
+  });
+
   await run('U27', '动效：不丢、不落后、不互相压住', async (tag) => {
     const boot = async (w, h, rm, mode) => {
       await view(w, h); await frozen(mode || '5p', 91); await sleep(900);

@@ -6,7 +6,7 @@
  *   node tools/layout_check.js --viewport=792x323 --scene=play5,target
  *   node tools/layout_check.js --viewport=323x792 --scene=all --no-shot
  *   node tools/layout_check.js --scene=judge       # 只跑判定浮层，遍历全部 10 个视口
- *   node tools/layout_check.js --scene=menu        # 主菜单 5 短横屏 × 6 模式可达性 + b8j/9b 截图
+ *   node tools/layout_check.js --scene=menu        # 主菜单 全部视口 × 6 模式可达性 + b8j/9b 截图
  *   node tools/layout_check.js --scene=menu --viewport=998x448 --no-shot
  *   node tools/layout_check.js --scene=realtarget --mode=5p --viewport=792x323 --no-shot
  *     # 复核9 V1：目标线必须是单段直线（M x y L x y），箭头尖距目标外沿 6px±1；
@@ -95,6 +95,11 @@ const MENU_VPS = [
   { id: '997x448', width: 997, height: 448 },
   { id: '998x448', width: 998, height: 448 },
   { id: '1067x480', width: 1067, height: 480 },
+  { id: '1280x576', width: 1280, height: 576 },
+  { id: '1600x720', width: 1600, height: 720 },
+  { id: '720x619', width: 720, height: 619 },
+  { id: '1280x800', width: 1280, height: 800 },
+  { id: '1376x1032', width: 1376, height: 1032 },
 ];
 
 function ensureDirs() {
@@ -572,8 +577,16 @@ function auditMenuMatrix(arg) {
     return { name, sel, state, rect: rect(el) };
   };
   out.keys.push(checkKey('开始游戏', '#btn-start'));
+  // 首屏必须直接看得到：AI 难度、对局设置；展开后牌堆 / 节奏 / 声音要能滚到
+  out.keys.push(checkKey('AI 难度', '#seg-ai'));
+  out.keys.push(checkKey('对局设置', '#screen-menu .b5-adv summary'));
+  const adv = document.querySelector('#screen-menu .b5-adv');
+  adv.open = true;
   out.keys.push(checkKey('牌堆', '#row-deck'));
-  out.keys.push(checkKey('节奏', '#screen-menu .b5-adv'));
+  out.keys.push(checkKey('节奏', '#seg-pace'));
+  out.keys.push(checkKey('声音', '#seg-mute'));
+  ['#row-deck', '#seg-pace', '#seg-mute'].forEach((q) => { if (!vis(document.querySelector(q))) add('P1', '对局设置展开后缺项', q, ''); });
+  adv.open = false;
   if (arg.mode === '1v1') out.keys.push(checkKey('单挑将池', '#row-duel-pool'));
 
   // 6) 分组可见性（报告素材）
@@ -651,7 +664,7 @@ async function main() {
     } catch (e) { /* first incremental run */ }
   }
   /* 10.2：主菜单 × 模式矩阵。用法：
-   *   node tools/layout_check.js --scene=menu                  # 5 个短横屏视口 × 6 模式
+   *   node tools/layout_check.js --scene=menu                  # 全部视口 × 6 模式
    *   node tools/layout_check.js --scene=menu --viewport=997x448 --no-shot
    * 截图写 out/ui/b8j/9b_menu_<mode>_<vp>.jpg（JPEG q70、dsf=1，拍前断言 menu + 空闲）。
    * 注意：?mode= 会被 index.html 末尾内联启动脚本按 localStorage 覆盖，这里按真实用户

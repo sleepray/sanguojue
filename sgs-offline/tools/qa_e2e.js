@@ -2945,8 +2945,8 @@ function archiveFailShots(runLog) {
     }, delayMs || 320);
   }
 
-  // B5 菜单把节奏收进 <details class="b5-adv">，先展开再真实点击
-  async function setMenuPace(pace) {
+  // 武将包 / 牌堆 / 节奏 / 声音都收在「对局设置」<details class="b5-adv"> 里，先展开再真实点击
+  async function openMenuAdv() {
     const open = await cdp.eval(() => {
       const d = document.querySelector('details.b5-adv');
       return !!(d && d.open);
@@ -2954,7 +2954,11 @@ function archiveFailShots(runLog) {
     if (!open) {
       await cdp.click('details.b5-adv summary');
       await cdp.waitExpr('!!(document.querySelector("details.b5-adv") && document.querySelector("details.b5-adv").open)', 1500).catch(() => {});
+      await sleep(120);
     }
+  }
+  async function setMenuPace(pace) {
+    await openMenuAdv();
     await cdp.click('#seg-pace [data-pace="' + pace + '"]');
   }
 
@@ -3595,6 +3599,10 @@ function archiveFailShots(runLog) {
       '依次点击 5p / 2v2 / 3v3 / 1v1 / 8p',
       '每次读取选中态、牌堆行与底部提示',
     ], '每次仅一个模式选中；2v2/3v3 提示 4/6 人、每人 3 张候选且牌堆可用；1v1 牌堆行置灰、4 张候选；切回 8p 恢复', 'P1', async (row) => {
+      await openMenuAdv();
+      // 展开后左列会自动滑到面板处，先滑回顶部才看得到模式卡
+      await cdp.eval(() => { document.querySelector('#screen-menu .b5-left').scrollTop = 0; });
+      await sleep(120);
       await cdp.click('#seg-mode [data-mode="5p"]');
       let m5 = await cdp.eval(() => ({
         on: [].map.call(document.querySelectorAll('#seg-mode [data-mode].is-on'), (b) => b.dataset.mode),
@@ -3663,6 +3671,7 @@ function archiveFailShots(runLog) {
         note: document.querySelector('#menu-note').textContent,
         toast: (document.querySelector('#toast-root .toast') || {}).textContent || '',
       }));
+      await openMenuAdv();
       await cdp.click('#seg-packs [data-pack="风"]');
       let s = await packState();
       assertEq(s.on.length, 4, '取消风后选中数');
@@ -3701,6 +3710,7 @@ function archiveFailShots(runLog) {
       '点击牌堆“标准”再点“标准 + 军争”',
       '依次点击节奏“慢/标准/快”',
     ], '牌堆选中态与提示中的 108/160 张一致；节奏选中态与提示中的慢/标准/快一致', 'P1', async (row) => {
+      await openMenuAdv();
       await cdp.click('#seg-deck [data-deck="standard"]');
       let s = await cdp.eval(() => ({
         on: document.querySelector('#seg-deck .is-on').dataset.deck,
@@ -3740,6 +3750,7 @@ function archiveFailShots(runLog) {
       // 独立起点：回主菜单并显式设置 8p / 5 包 / 军争 / 快节奏
       await resetMenu();
       await cdp.click('#seg-mode [data-mode="8p"]');
+      await openMenuAdv();
       await cdp.click('#seg-deck [data-deck="full"]');
       await setMenuPace('fast');
       const menu = await state();
@@ -5612,6 +5623,8 @@ function archiveFailShots(runLog) {
       const duelAfter = await cdp.eval(() => SGS_UI._state().game.players[0].duelFirstDraw === true);
       assert(duelAfter, '读档后 p0.duelFirstDraw 丢失');
       await clearPendingSafely(8000);
+      // 本用例只验结算后的存档：双方降到 1 体力再托管，否则约 0.25% 的单挑会打 60 回合以上、超过等待上限
+      await cdp.eval(() => { const g = SGS_UI._state().game; g.players.forEach((p) => { p.hp = 1; }); g.emit(); });
       await clickMenu('#btn-trust');
       await waitState((s) => s.screenActive.result, 240000, '1v1 托管未到结算');
       const autoEnd = await readAuto();
