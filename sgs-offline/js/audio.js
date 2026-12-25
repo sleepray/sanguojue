@@ -209,6 +209,59 @@
     }
   }
 
+  // ---------------------------------------------------------------- 语音声道
+  // 武将台词（技能、阵亡）和卡牌语音各占一条声道，同一声道同一时间只播一句：
+  // 新的一句来了，正在播的至少播满 min 毫秒再让位；等候的最多 keep 句，多出来的丢最旧的（阵亡不丢）。
+  // 台词播放期间，卡牌语音压低音量，不和台词抢。
+  var LANES = {
+    line: { min: 1600, keep: 2, el: null, at: 0, queue: [], timer: 0 },
+    card: { min: 480, keep: 2, el: null, at: 0, queue: [], timer: 0 }
+  };
+  var DUCK = 0.45;
+
+  function laneBusy(lane) { return !!(lane.el && !lane.el.paused && !lane.el.ended); }
+
+  function playVoice(name, path, keepAlways) {
+    if (!path || !state.enabled || state.suspended || !isBrowser()) return;
+    var lane = LANES[name];
+    lane.queue.push({ path: path, must: !!keepAlways });
+    while (lane.queue.length > lane.keep) {
+      var drop = -1;
+      for (var i = 0; i < lane.queue.length; i++) if (!lane.queue[i].must) { drop = i; break; }
+      if (drop < 0) break;
+      lane.queue.splice(drop, 1);
+    }
+    pumpLane(name);
+  }
+
+  function pumpLane(name) {
+    var lane = LANES[name];
+    if (lane.timer || !lane.queue.length) return;
+    var wait = laneBusy(lane) ? lane.at + lane.min - Date.now() : 0;
+    if (wait > 0) {
+      lane.timer = global.setTimeout(function () { lane.timer = 0; pumpLane(name); }, wait);
+      return;
+    }
+    var item = lane.queue.shift();
+    var el = getAudio(item.path);
+    if (laneBusy(lane) && lane.el !== el) { try { lane.el.pause(); } catch (e) { /* 静默 */ } }
+    lane.el = el;
+    lane.at = Date.now();
+    if (name === 'line' && laneBusy(LANES.card)) LANES.card.el.volume = state.volume * DUCK;
+    playPath(item.path, name === 'card' && laneBusy(LANES.line) ? { volume: state.volume * DUCK } : null);
+    if (lane.queue.length) pumpLane(name);
+  }
+
+  /** 清空等候的语音；stop 为真时连正在播的也停。 */
+  function clearLanes(stop) {
+    Object.keys(LANES).forEach(function (k) {
+      var lane = LANES[k];
+      lane.queue.length = 0;
+      if (lane.timer) { global.clearTimeout(lane.timer); lane.timer = 0; }
+      if (stop && lane.el) { try { lane.el.pause(); } catch (e) { /* 静默 */ } }
+    });
+  }
+
   /** 从索引数组里挑一条播放，没有则用兜底路径。 */
   function playFromIndex(list, fallbackPath, opts) {
     var path = pickOne(list) || fallbackPath;
@@ -278,7 +331,7 @@
         var fallback = idx && idx.cardFallback ? idx.cardFallback
           : (SLASH_CARDS[key] ? FALLBACK_SFX.slash : FALLBACK_SFX.card_play);
         if (list && list.length) {
-          playFromIndex(list, fallback);
+          playVoice('card', pickOne(list) || fallback);
         } else if (idx && idx.cardFallback) {
           playPath(idx.cardFallback);
         } else {
@@ -301,7 +354,7 @@
         if (k === 'skill' && skillKey && idx && idx.generalSkills && gidKey) {
           var sm = idx.generalSkills[gidKey];
           var sl = sm && sm[skillKey];
-          if (sl && sl.length) { playFromIndex(sl, null); return; }
+          if (sl && sl.length) { playVoice('line', pickOne(sl)); return; }
           return;
         }
         if (k === 'damage') {
@@ -315,7 +368,7 @@
         }
         var list = g && g[k];
         if (list && list.length) {
-          playFromIndex(list, null);
+          playVoice('line', pickOne(list), k === 'death');
           return;
         }
         // 该武将没有对应语音：不做"随便找一条别的武将声音"的事，保持安静
@@ -388,6 +441,7 @@
 
     suspend: function () {
       state.suspended = true;
+      clearLanes(true);
       if (state.bgmEl) { try { state.bgmEl.pause(); } catch (e) { /* ignore */ } }
       Object.keys(state.pool || {}).forEach(function (k) {
         var el = state.pool[k];
@@ -472,6 +526,7 @@
     set: function (v) {
       state.enabled = !!v;
       if (!state.enabled) {
+        clearLanes(true);
         if (state.bgmEl) {
           try { state.bgmEl.pause(); } catch (e) { /* 静默 */ }
         }
