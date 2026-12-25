@@ -25,26 +25,21 @@
   proto.buildPlayActions = function (p) {
     const acts = origBuildPlayActions.apply(this, arguments);
     if (!has(p, 'shen_wushen') || (p.flags && p.flags.noHand)) return acts;
-    // 同一张牌已经能当【杀】的（本体是【杀】/已被其它转化覆盖）不重复加
-    const covered = new Set(
-      acts.filter((a) => a && a.kind === 'card' && a.as === 'sha' && Array.isArray(a.subcards) && a.subcards.length === 1)
-        .map((a) => a.subcards[0])
-    );
     const extra = [];
     const heartIds = new Set();
     for (const c of p.hand) {
       if (this.suitOf(p, c) !== 'heart') continue;
       heartIds.add(c.id);
-      if (covered.has(c.id)) continue;
       // 武神 II：红桃【杀】不计入每回合次数限制
       const a = this.cardActionFor(p, [c], 'sha', 'shen_wushen', { ignoreSlashLimit: true });
       if (!a) continue;
       a.key = 'a' + (acts.length + extra.length);
       extra.push(a);
     }
-    // 红桃手牌「均视为【杀】」：不能再按原牌名装备/使用（FAQ：红桃【赤兔】只能当【杀】）
+    // 红桃手牌「均视为【杀】」：不能再按原牌名装备/使用（FAQ：红桃【赤兔】只能当【杀】）；
+    // 本体就是【杀】的红桃牌同样换成武神动作，否则拿不到「造成伤害后摸一张牌」
     const filtered = acts.filter((a) => !(a && a.kind === 'card' && Array.isArray(a.subcards) && a.subcards.length === 1
-      && heartIds.has(a.subcards[0]) && a.as !== 'sha'));
+      && heartIds.has(a.subcards[0])));
     // 保持「结束出牌」恒为最后一个动作
     if (extra.length) {
       const endIdx = filtered.findIndex((a) => a && a.kind === 'end');
@@ -73,11 +68,12 @@
   // 3) 响应路径：南蛮 / 决斗 / 借刀等「打出【杀】」时，红桃手牌可当【杀】打出
   const origShaOptions = proto.shaOptions;
   proto.shaOptions = function (p) {
-    const opts = origShaOptions.apply(this, arguments) || [];
-    if (!has(p, 'shen_wushen') || (p.flags && p.flags.noHand)) return opts;
-    const ids = new Set(opts.map((o) => o.cardId));
+    const orig = origShaOptions.apply(this, arguments) || [];
+    if (!has(p, 'shen_wushen') || (p.flags && p.flags.noHand)) return orig;
+    // 单张红桃手牌（含本体【杀】）统一按武神【杀】打出；丈八两张牌的方案不动
+    const opts = orig.filter((o) => o.cardId2 != null || !this.lockedAsSha(p, p.hand.find((c) => c.id === o.cardId)));
     for (const c of p.hand) {
-      if (ids.has(c.id) || this.suitOf(p, c) !== 'heart') continue;
+      if (this.suitOf(p, c) !== 'heart') continue;
       opts.push({ cardId: c.id, as: 'sha', skill: 'shen_wushen' });
     }
     return opts;
@@ -128,6 +124,14 @@
 
   const origSkillTrigger = proto.skillTrigger; // 供下方 onDeath 钩子使用
 
+  // 记录进入濒死时的体力：濒死中吃过【桃】仍阵亡时，不能按回复后的体力少算伤害点数
+  const origDying = proto.dying;
+  proto.dying = async function (p) {
+    const ctx = this._shenHunCtx;
+    if (ctx && ctx.target === p && ctx.hpDying == null) ctx.hpDying = p.hp;
+    return origDying.apply(this, arguments);
+  };
+
   // 死亡入口：阵亡前补记致死伤害的标记（afterDamage 在 kill 之后才跑）
   const origKill = proto.kill;
   proto.kill = async function (p, source) {
@@ -135,7 +139,7 @@
     const isHun = has(p, 'shen_hun');
     const ctx = this._shenHunCtx;
     if (isHun && source && ctx && !ctx.marked && ctx.target === p && ctx.source === source) {
-      const dmg = ctx.hpBefore - p.hp;
+      const dmg = ctx.hpBefore - (ctx.hpDying == null ? p.hp : ctx.hpDying);
       if (dmg > 0) { addMengyan(this, source, dmg); ctx.marked = true; }
     }
     const res = await origKill.apply(this, arguments);
@@ -210,9 +214,10 @@
 
   // ===================== 涉猎（神吕蒙） =====================
   // 官方：摸牌阶段，你可以改为亮出牌堆顶 5 张牌，然后获得其中每种花色的牌各一张。
-  const origPhaseDraw = proto.phaseDraw;
-  proto.phaseDraw = async function (p) {
-    if (p && p.alive && has(p, 'shen_shelie') && !(p.skip && p.skip.draw)) {
+  // 接在 skillTrigger('drawPhase') 上：此时跳过判断、巧变 / 神速等「阶段开始」入口都已处理完
+  const drawPhaseTrigger = proto.skillTrigger;
+  proto.skillTrigger = async function (event, p) {
+    if (event === 'drawPhase' && has(p, 'shen_shelie')) {
       const r = await this.askOption(
         p,
         '【涉猎】：是否改为亮出牌堆顶 5 张牌，获得其中每种花色的牌各一张？',
@@ -221,10 +226,10 @@
       );
       if (r === 'yes') {
         await this.shenShelie(p);
-        return;
+        return true;
       }
     }
-    return origPhaseDraw.apply(this, arguments);
+    return drawPhaseTrigger.apply(this, arguments);
   };
 
   Object.assign(proto, {

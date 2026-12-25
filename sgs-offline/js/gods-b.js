@@ -23,7 +23,8 @@
   }
   // 狂风 / 大雾：官方持续到「神诸葛亮的下个回合开始」。
   // 授予时记录来源座位与回合序号；到来源的下个回合开始时统一清除。
-  proto.clearShenMarksForOwner = function (p) {
+  // 神诸葛亮阵亡时（force）立即清除：FAQ「神诸葛死亡则狂风大雾效果即刻消失」。
+  proto.clearShenMarksForOwner = function (p, force) {
     if (!p || !p.marks || this.over) return;
     const NAMES = { kuangfeng: '狂风', dawu: '大雾' };
     for (const q of this.players) {
@@ -31,7 +32,7 @@
       for (const key of Object.keys(NAMES)) {
         if (!q.marks[key]) continue;
         if (q.marks[key + 'FromSeat'] !== p.seat) continue;
-        if ((q.marks[key + 'FromTurn'] || 0) >= this.turnCount) continue;
+        if (!force && (q.marks[key + 'FromTurn'] || 0) >= this.turnCount) continue;
         delete q.marks[key];
         delete q.marks[key + 'FromSeat'];
         delete q.marks[key + 'FromTurn'];
@@ -55,7 +56,7 @@
     if (this.over) return false;
     if (pick === 'heal') {
       let n = 0;
-      for (const q of this.alivePlayers.slice()) {
+      for (const q of this.aliveOrder(p.seat, true)) { // 从神周瑜起按座次结算
         if (!q.alive || this.over) continue;
         if (q.hp >= q.maxHp) continue;
         if (await this.recover(q, 1, p, '琴音')) n += 1;
@@ -64,7 +65,7 @@
     } else {
       // 「失去体力」用 loseHp，不是 damage：不触发伤害/防具/狂风大雾等结算
       let n = 0;
-      for (const q of this.alivePlayers.slice()) {
+      for (const q of this.aliveOrder(p.seat, true)) { // 从神周瑜起按座次结算
         if (!q.alive) continue;
         if (this.over) break;
         await this.loseHp(q, 1, '琴音');
@@ -130,6 +131,8 @@
         .slice(0, 3);
     }
     if (!chosen.length) { this.log('【业炎】：未选择目标，取消发动', 'info'); return; }
+    // FAQ：业炎伤害从神周瑜起按行动顺序结算，与点选目标的先后无关
+    chosen = this.aliveOrder(p.seat).filter((q) => chosen.includes(q));
 
     // 逐目标分配点数（总和 ≤3）。选项按 1..n 再 0 排列：AI 无对应分支时默认取首项，
     // 会自然选择「每名目标各 1 点」，不会因为默认 0 点而白废限定技。
@@ -171,7 +174,7 @@
       if (suitsInHand.size < 4) {
         fallbackAlloc();
       }
-      for (let attempt = 0; attempt < 3 && !cost.length; attempt++) {
+      for (let attempt = 0; needCost && attempt < 3 && !cost.length; attempt++) {
         const pool = (p.hand || []).slice();
         const sel = await this.ask(p, {
           type: 'chooseCards', player: p, cards: pool, min: 4, max: 4,
@@ -184,7 +187,7 @@
         if (picked.length === 4 && suits.size === 4) cost = picked;
         else if (attempt < 2) this.log('业炎：需要四种不同花色的手牌各一张，请重新选择', 'info');
       }
-      if (cost.length < 4) fallbackAlloc();
+      if (needCost && cost.length < 4) fallbackAlloc();
     }
     total = alloc.reduce((a, b) => a + b, 0);
 
@@ -263,39 +266,26 @@
   // 斗地主地主双将：第二武将是在 buildDeck 之后才确定的，若其为神诸葛亮需补挂「星」
   const origDdzPickSecondGeneral = proto.ddzPickSecondGeneral;
   if (typeof origDdzPickSecondGeneral === 'function') {
-    proto.ddzPickSecondGeneral = async function () {
+    proto.ddzPickSecondGeneral = async function (lord) {
       const ret = await origDdzPickSecondGeneral.apply(this, arguments);
       try { this.shenInitStars(); } catch (e) { console.error(e); }
+      // 「游戏开始时」的换星在 mulliganPhase 里，早于选第二武将，这里补一次
+      if (lord && lord.secondGeneral && hasSkill(lord, 'shen_qixing') && !lord.flags.qixingStartSwapped) {
+        lord.flags.qixingStartSwapped = true;
+        await this.shenQixingSwap(lord);
+      }
       return ret;
     };
   }
 
-  const origStart = proto.start;
-  if (typeof origStart === 'function') {
-    proto.start = async function () {
-      // 七星必须在 start() 内部「牌堆构建完成、发初始手牌之前」结算；
-      // 原 start() 会 await runLoop() 直到整局结束，不能在其返回后再补做。
-      // 这里对本次实例临时包装 buildDeck，start 结束后恢复。
-      const self = this;
-      const hadOwn = Object.prototype.hasOwnProperty.call(this, 'buildDeck');
-      const origBuildDeck = this.buildDeck;
-      if (typeof origBuildDeck === 'function') {
-        this.buildDeck = function () {
-          const r = origBuildDeck.apply(this, arguments);
-          try { self.shenInitStars(); } catch (e) { console.error(e); }
-          return r;
-        };
-      }
-      try {
-        return await origStart.apply(this, arguments);
-      } finally {
-        if (typeof origBuildDeck === 'function') {
-          if (hadOwn) this.buildDeck = origBuildDeck;
-          else delete this.buildDeck;
-        }
-      }
-    };
-  }
+  // 七星在「牌堆构建完成、发初始手牌之前」结算。挂在 buildDeck 上，
+  // 新开局（start）与读回选将阶段存档（resume → beginPlay）都会经过。
+  const origBuildDeck = proto.buildDeck;
+  proto.buildDeck = function () {
+    const r = origBuildDeck.apply(this, arguments);
+    try { this.shenInitStars(); } catch (e) { console.error(e); }
+    return r;
+  };
 
   proto.shenQixingSwap = async function (p) {
     const stars = starsOf(p);
@@ -326,8 +316,8 @@
   const origPhaseDraw = proto.phaseDraw;
   proto.phaseDraw = async function (p) {
     const ret = (typeof origPhaseDraw === 'function') ? await origPhaseDraw.apply(this, arguments) : undefined;
-    // 七星：摸牌阶段「结束时」替换（先摸牌，再换星）；跳过摸牌阶段则 phaseDraw 不会被调用
-    if (p && p.alive && !this.over && hasSkill(p, 'shen_qixing')) {
+    // 七星：摸牌阶段「结束时」替换（先摸牌，再换星）；跳过摸牌阶段时没有这个时机
+    if (p && p.alive && !this.over && !(p.skip && p.skip.draw) && hasSkill(p, 'shen_qixing')) {
       try { await this.shenQixingSwap(p); } catch (e) { console.error(e); }
     }
     return ret;
@@ -424,11 +414,25 @@
 
   const origPhaseStart = proto.phaseStart;
   proto.phaseStart = async function (p) {
-    // 神诸葛亮自己的回合开始：清理上一轮授予的狂风/大雾
-    if (p && (hasSkill(p, 'shen_kuangfeng') || hasSkill(p, 'shen_dawu'))) {
+    // 神诸葛亮自己的回合开始：清理上一轮授予的狂风/大雾（按来源座位清，期间失去技能也要清）
+    if (p) {
       try { this.clearShenMarksForOwner(p); } catch (e) { console.error(e); }
     }
     return (typeof origPhaseStart === 'function') ? origPhaseStart.apply(this, arguments) : undefined;
+  };
+
+  // 神诸葛亮阵亡：狂风/大雾即刻消失，剩余的「星」置入弃牌堆（行殇不能获得）
+  const origSkillTrigger = proto.skillTrigger;
+  proto.skillTrigger = async function (name, p) {
+    if (name === 'onDeath' && p && !p.alive) {
+      this.clearShenMarksForOwner(p, true);
+      const stars = (p.marks && Array.isArray(p.marks.stars)) ? p.marks.stars.splice(0) : [];
+      if (stars.length) {
+        this.toDiscard(stars);
+        this.log(`${this.nameOf(p)} 的 ${stars.length} 张「星」置入弃牌堆`, 'info');
+      }
+    }
+    return (typeof origSkillTrigger === 'function') ? origSkillTrigger.apply(this, arguments) : undefined;
   };
 
   const origPhaseEnd = proto.phaseEnd;

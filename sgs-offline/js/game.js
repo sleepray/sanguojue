@@ -31,6 +31,22 @@
     'ddz': { roles: ['landlord', 'farmer', 'farmer'], name: '斗地主', ddz: true },
   };
 
+  // 武将强弱：id → [当反贼, 当主忠]，每 1 点约 3 个百分点胜率；由 tools/general_power.js 生成。
+  // 只影响电脑选将的加权随机，每个候选仍都有机会。
+  const GENERAL_POWER = {
+    1: [0, -1], 2: [-1, 0], 3: [-2, -2], 4: [-1, -3], 5: [-1, 0], 6: [0, 0], 7: [-1, -1], 8: [-1, 0],
+    9: [-4, -2], 10: [0, 1], 11: [-4, -4], 12: [0, -1], 13: [-2, -2], 14: [-3, -3], 15: [1, 2], 16: [-1, -3],
+    17: [0, 1], 18: [6, 5], 19: [-3, -4], 20: [0, 0], 21: [1, 0], 22: [2, 2], 23: [-1, 0], 24: [5, 4],
+    25: [0, -1], 26: [0, 0], 27: [-2, -1], 28: [-3, -2], 29: [-2, -1], 30: [-3, -3], 31: [0, -1], 32: [0, 0],
+    33: [-3, -2], 34: [-1, -2], 35: [-1, -1], 36: [0, -2], 37: [-1, -2], 38: [-1, -2], 39: [0, 0], 40: [-3, -2],
+    41: [-2, -4], 42: [1, 2], 43: [-3, -4], 44: [0, 0], 45: [-1, -4], 46: [0, 1], 47: [0, 1], 48: [1, 1],
+    49: [3, 0], 50: [0, -1], 51: [4, 3], 52: [0, 2], 53: [-1, 1], 54: [3, 7], 55: [1, 1], 56: [-3, -3],
+    57: [-2, -1], 61: [3, 2], 108: [-1, 1], 299: [-1, -1], 300: [2, 3], 301: [1, 2], 302: [-2, -1], 303: [2, 3],
+    304: [-1, 1], 305: [-3, -2], 306: [0, -1], 307: [-2, -2], 308: [1, 0], 309: [2, 3], 310: [1, -1], 311: [3, 7],
+    312: [1, 0], 313: [2, 1], 314: [3, 2], 315: [1, 2], 316: [1, -1], 318: [1, 0], 319: [4, 3], 320: [1, 1],
+    440: [-3, -2], 441: [-3, -2], 442: [3, 3], 443: [2, 3], 444: [3, 0], 445: [7, 4], 446: [6, 5],
+  };
+
   class Game {
     constructor(opts = {}) {
       this.mode = opts.mode || '8p';
@@ -436,7 +452,7 @@
     // 选将阶段存档：主公开选前后、每个角色选完后各落一次，断电/刷新可续。
     _draftSave() {
       if (typeof this.onSnapshot !== 'function') return;
-      try { this.onSnapshot(this.snapshot()); } catch (e) { /* 选将存档失败不影响对局 */ }
+      try { this.onSnapshot(this.snapshot()); } catch (e) { console.error('[SGS] 存档失败', e); /* 选将存档失败不影响对局 */ }
     }
 
     // 非主公人类在主公选完前显示选将页等待态（沿用现有选将页组件）。
@@ -1063,10 +1079,15 @@
       // 复核14：高体力按 5 点封顶计分，避免 AI 主公永远选 8 血董卓；
       // 5 点以内仍按真实体力线性计分，董卓保留高体力优势。
       let s = Math.min(5, g.hp) * 2;
-      const offensive = { 关羽: 3, 张飞: 3, 吕布: 4, 马超: 2, 黄盖: 2, 许褚: 2, 貂蝉: 2, 甘宁: 2, 张辽: 2, 周瑜: 2 };
-      const support = { 刘备: 3, 郭嘉: 3, 华佗: 3, 孙权: 2, 大乔: 2, 孙尚香: 2, 甄姬: 2, 陆逊: 2 };
-      if (p.role === 'rebel') s += offensive[g.name] || 0;
-      if (p.role === 'lord' || p.role === 'loyalist') s += support[g.name] || 0;
+      // 武将强弱来自电脑自对弈统计（按身份分开算），见 GENERAL_POWER。主公先手亮将、要保持多样，
+      // 只看体力；反贼、忠臣、内奸看过主公再选，按强弱加权。5p 反贼人少，更挑武将。
+      const pw = GENERAL_POWER[g.id] || [0, 0];
+      const power = p.role === 'rebel' ? pw[0] : (p.role === 'loyalist' ? pw[1] : (pw[0] + pw[1]) / 2);
+      let bonus;
+      if (p.role === 'lord') bonus = 0;
+      else if (this.mode === '5p' && p.role === 'rebel') bonus = power > 0 ? power * power * 3 : power * 3;
+      else bonus = power * (this.mode === '5p' ? 0.6 : 1.6);
+      s = s * 0.3 + bonus;
       if (p.role === 'renegade') s += 1;
       return s + this.rand(3);
     }
@@ -1085,7 +1106,7 @@
       p.gender = g.gender;
       let hp = g.hp;
       if (g2) {
-        if (this.ddzMode && p.role === 'landlord') hp = g.hp + 2; // 平衡：官方固定 4 已退回第一武将+2
+        if (this.ddzMode && p.role === 'landlord') hp = 4; // 官方：地主体力上限固定 4
         else if (this.mode === '5p' || this.mode === '8p') hp = Math.max(1, g.hp + g2.hp - 3);
         else hp = (g.hp <= 3 && g2.hp <= 3) ? 3 : 4; // 1v1 / 2v2 / 3v3 民间双将
       }
@@ -1117,6 +1138,7 @@
       if (!p) return null;
       const agent = this.agentOf(p);
       if (!agent || typeof agent.decide !== 'function') return null;
+      await this.flushHooks();
       req.player = p;
       this.pendingRequest = req;
       this.emit();
@@ -1126,6 +1148,8 @@
       return res;
     }
     async ask(p, req) {
+      // 先把失去 / 获得牌的待结算钩子结算完，保证同一时刻只有一个未完成的询问
+      await this.flushHooks();
       // 已阵亡角色不得再被询问（死亡技能/响应一律不再向死者发请求）
       if (!p || !p.alive) return null;
       req.player = p;
@@ -1196,7 +1220,8 @@
 
     reshuffle() {
       if (this.discardPile.length === 0) return;
-      this.deck = this.shuffle(this.discardPile);
+      // 牌堆可能还有牌（荐言/宴戏）：剩余的留在牌堆顶，洗好的弃牌堆垫在下面
+      this.deck = this.shuffle(this.discardPile).concat(this.deck || []);
       this.discardPile = [];
       this.log('弃牌堆已洗入牌堆', 'system');
     }
@@ -1208,7 +1233,26 @@
       return moved;
     }
     toDiscard(cards) {
-      for (const c of [].concat(cards)) if (c) this.discardPile.push(c);
+      for (const c0 of [].concat(cards)) {
+        if (!c0 || c0.id === -1) continue; // id=-1 是牌堆、弃牌堆都空时的判定占位牌
+        const c = this.physOf(c0);
+        if (c.id === -1) continue; // 无牌可判时的占位，不是实体牌
+        if (c.name === 'diqi') { this.destroyDiqi(c); continue; }
+        this.discardPile.push(c);
+      }
+    }
+    // 判定区里放的是「当【乐不思蜀】使用」的牌面视图；离开判定区时还原成原来的实体牌
+    physOf(c) { return (c && c._orig) ? c._orig : c; }
+    // 记录一张牌从哪个区域移出（hand / equip / judge），供随后的 afterLoseCards 按区域结算
+    markLostZone(p, id, zone) {
+      if (!this._lostZone) this._lostZone = new Map();
+      this._lostZone.set(p.seat + ':' + id, zone);
+    }
+    takeLostZone(p, id) {
+      const k = p.seat + ':' + id;
+      const z = this._lostZone && this._lostZone.get(k);
+      if (z) this._lostZone.delete(k);
+      return z || null;
     }
     // 「你的牌 / 其一张牌」= 手牌 + 装备区；判定区只在「区域里的牌」中计入
     // zones 可选：默认 hand+equip+judge（兼容旧调用），只取「自己的牌」时传 ['hand','equip']
@@ -1224,6 +1268,15 @@
       }
       if (z.includes('judge')) return (p.judges || []).find((x) => x.id === id);
       return undefined;
+    }
+    // 当前有效的防具：【无前】令其无效时视为没有，但牌仍在装备区（可以被弃置 / 获得）
+    armorOf(p) {
+      if (p.flags && p.flags.armorDisabledTurn === this.turnCount) return null;
+      return p.equips.armor || null;
+    }
+    // 邓艾的「田」：判定牌实体，存放在武将牌上（p.marks.tian）；始终返回数组
+    tianOf(p) {
+      return (p && p.marks && Array.isArray(p.marks.tian)) ? p.marks.tian : [];
     }
     ownCardsOf(p) {
       return [...p.hand, ...Object.values(p.equips).filter(Boolean)];
@@ -1243,14 +1296,18 @@
     // 选将阶段的存档被读回时，resume() 续跑完 draft() 后也走这里。
     async beginPlay() {
       this.buildDeck();
+      this._dealing = true;
       // 发牌：1v1 中 2 号位 +1；斗地主地主 +1
+      // 3v3 的起手/首轮补偿按行动位次算，先手必须在发牌前定下（2v2 同一入口）
+      const teamStart = this.teamMode ? this.teamStartSeat() : 0;
       for (const p of this.players) {
         let n = 4;
         if (this.mode === '1v1' && p.seat === 1) n = 5;
         // 原版欢乐33：六号位初始手牌 5 张，其他位置 4 张
-        if (this.mode === '3v3' && p.seat === this.players.length - 1) n = 5;
+        if (this.mode === '3v3' && p.seat === (teamStart + this.players.length - 1) % this.players.length) n = 5;
         this.drawCards(p, n, '初始手牌');
       }
+      this._dealing = false;
       await this.mulliganPhase();
       if (this.ddzMode) await this.ddzAuction();
       this.started = true;
@@ -1262,12 +1319,18 @@
       else if (this.ddzMode) startSeat = (this.players.find((p) => p.role === 'landlord') || {}).seat || 0;
       else if (this.teamMode) {
         // 2v2/3v3：先随机队，再在队内随机一名；人类不再只可能第 1/最后。
-        startSeat = this.teamStartSeat();
+        startSeat = teamStart;
       }
       this.currentSeat = startSeat;
+      // 化身（左慈）：「游戏开始时」获得两张化身牌并展示一张，不等到他自己的首个回合
+      for (const q of this.aliveOrder(startSeat, true)) {
+        if (!q.skills.includes('huashen')) continue;
+        this.initHuashen(q);
+        await this.ensureHuashenSkill(q);
+      }
       // 开局先落一次快照：若人类不是先手，刷新/关闭也能继续，而不是等到自己回合
       if (typeof this.onSnapshot === 'function') {
-        try { this.onSnapshot(this.snapshot()); } catch (e) { /* 存档失败不影响对局 */ }
+        try { this.onSnapshot(this.snapshot()); } catch (e) { console.error('[SGS] 存档失败', e); /* 存档失败不影响对局 */ }
       }
       await this.runLoop();
     }
@@ -1278,19 +1341,23 @@
         await this.waitIfPaused();
         // 每个回合开始都落一次快照（含 AI 回合），8 人局最多损失一个回合的进度
         if (typeof this.onSnapshot === 'function') {
-          try { this.onSnapshot(this.snapshot()); } catch (e) { /* 存档失败不影响对局 */ }
+          try { this.onSnapshot(this.snapshot()); } catch (e) { console.error('[SGS] 存档失败', e); /* 存档失败不影响对局 */ }
         }
         await this.takeTurn();
         if (this.over) break;
-        if (this.extraTurnSeat != null) {
+        let extra = 0;
+        while (this.extraTurnSeat != null && extra++ < 50) {
           const s2 = this.extraTurnSeat; this.extraTurnSeat = null;
           if (this.players[s2] && this.players[s2].alive) {
+            const backSeat = this.currentSeat; // 额外回合插在当前回合之后，之后仍从原回合角色的下家继续
             this.log(`${this.nameOf(this.players[s2])} 执行【放权】的额外回合`, 'turn');
             this.currentSeat = s2;
             await this.takeTurn();
             if (this.over) break;
+            this.currentSeat = backSeat;
           }
         }
+        if (this.over) break;
         this.currentSeat = this.nextAliveSeat(this.currentSeat);
       }
       if (!this.over) { this.over = true; this.winText = '对局超时（平局）'; }
@@ -1391,12 +1458,24 @@
       }
       this.deck = snap.deck || [];
       this.discardPile = snap.discardPile || [];
+      // 旧存档里「田」只是数字（判定牌当时进了弃牌堆）：按数量从牌堆顶补成实体牌，总牌数不变
+      for (const p of this.players) {
+        if (!p.marks || typeof p.marks.tian !== 'number') continue;
+        const n = p.marks.tian;
+        p.marks.tian = [];
+        for (let i = 0; i < n; i++) {
+          if (!this.deck.length) this.reshuffle();
+          if (!this.deck.length) break;
+          p.marks.tian.push(this.deck.pop());
+        }
+      }
       this.table = [];
       this.recent = [];
       this.logs = snap.logs || [];
       this.stats = snap.stats || {};
       this.turnCount = snap.turnCount || 0;
       this.ddzMultiplier = snap.ddzMultiplier || 1;
+      this.ddzFierceAnnounced = this.ddzFierce; // 已进入鏖战的存档必已公告过，读档后不重复（旧存档同样适用）
       if (snap.ddzScene) this.ddzScene = snap.ddzScene;
       this.ddzMaxMultiple = ((D.DDZ_SCENES || {})[this.ddzScene] || {}).maxMultiple || this.ddzMaxMultiple;
       this.currentSeat = snap.currentSeat == null ? 0 : snap.currentSeat;
@@ -1471,10 +1550,8 @@
         p.skills = (p.skills || []).filter((s2) => s2 !== 'juzhong' && s2 !== 'gongji');
         if (p.role === 'farmer') p.skills.push('juzhong', 'gongji');
       });
-      // 平衡退回旧公式：地主初始体力 = 第一武将基础体力 + 2（官方原文为固定 4；AI 地主在 4 血下
-      // 胜率仅 13.3%，见 1.1.0-双将报告与本轮重测数据）。地契与起始手牌补偿保持不变。
-      const lordBaseHp = caller.general ? caller.general.hp : 4;
-      caller.maxHp = lordBaseHp + 2;
+      // 官方：地主体力上限固定 4（1.1.4 恢复；以前退回「第一武将 +2」是因为电脑总选董卓当副将，胜率只有 13%）
+      caller.maxHp = 4;
       caller.hp = caller.maxHp;
       this.drawCards(caller, 2, '地主底牌');
       // 地契：游戏开始时置入地主的防具栏（原版 6104）
@@ -1541,7 +1618,9 @@
         count -= 1;
         this.toDiscard(p.hand.slice());
         p.hand = [];
+        this._dealing = true;
         this.drawCards(p, n, '手气卡');
+        this._dealing = false;
         this.emit();
       }
     }
@@ -1570,7 +1649,9 @@
       for (const q of this.players) {
         if (q.flags && (q.flags.noSkills || q.flags.noHand)) { delete q.flags.noSkills; delete q.flags.noHand; }
       }
+      const tairan = p.flags && p.flags.tairan; // 泰然：上回合结束阶段的记录要留到本回合出牌阶段开始时结算
       p.flags = {};
+      if (tairan) p.flags.tairan = tairan;
       p.used = {};
       p.slashCount = 0;
       p.givenRende = 0;
@@ -1579,17 +1660,41 @@
       p.skip = {};
       this.log(`—— 第 ${this.turnCount} 回合：${this.nameOf(p)} ——`, 'turn');
       this.emit();
+      try {
+        await this.runPhases(p);
+      } finally {
+        // 「本回合」效果在回合结束时清除（含中途阵亡），不能留到回合外：裸衣 / 酒的增伤
+        p.damageBonus = 0;
+        p.drank = 0;
+        p.jiuExtraDamage = 0;
+        // 诈降 / 咆哮 / 义绝的「本回合」强化同样不能留到回合外（借刀、诛害等）
+        for (const k of ['zhaxiang', 'zhaxiangCount', 'paoNext', 'yijueTargets']) delete p.flags[k];
+      }
+      // 谦逊：当前回合角色中途阵亡时走不到结束阶段，移出游戏的手牌也要在此归还
+      if (!this.over) await this.returnExile();
+      await this.flushHooks();
+    }
+
+    async runPhases(p) {
       await this.phaseStart(p);
+      await this.flushHooks();
       if (this.over || !p.alive) return;
       await this.phaseJudge(p);
+      await this.flushHooks();
       if (this.over || !p.alive) return;
       await this.phaseDraw(p);
+      // 1v1 先手首回合少摸一张只看「首回合」：该阶段被跳过或改为其他摸法时，也不能顺延到下回合
+      if (this.mode === '1v1' && p.seat === 0) p.duelFirstDraw = true;
+      await this.flushHooks();
       if (this.over || !p.alive) return;
       if (!p.skip.play) await this.phasePlay(p);
+      await this.flushHooks();
       if (this.over || !p.alive) return;
       if (!p.skip.discard) await this.phaseDiscard(p);
+      await this.flushHooks();
       if (this.over || !p.alive) return;
       await this.phaseEnd(p);
+      await this.flushHooks();
     }
 
     async phaseStart(p) {
@@ -1608,11 +1713,16 @@
       await this.pause(450);
       if (!p.skip.judge) await this.skillPhaseHook(p, 'judge');
       if (p.skip.judge) { this.log(`${this.nameOf(p)} 跳过判定阶段`, 'turn'); return; }
-      const judges = p.judges.slice();
+      // 官方规则集 3.0：先结算最后置入判定区的延时锦囊
+      const judges = p.judges.slice().reverse();
       for (const jc of judges) {
         if (!p.alive) return;
         if (!p.judges.find((c) => c.id === jc.id)) continue;
-        if (await this.isNullified(jc, p, null)) {
+        const nullified = await this.isNullified(jc, p, null);
+        // 询问【无懈可击】期间此牌可能已被弃置（如【涯角】），不能再结算或重复弃置
+        if (!p.alive) return;
+        if (!p.judges.includes(jc)) continue;
+        if (nullified) {
           this.log(`【无懈可击】抵消了 ${this.cardText(jc)}`, 'wuxie');
           // 官方规则：闪电只有判定命中（黑桃2~9）才置入弃牌堆；被抵消后实体牌仍在判定区，
           // 结算结束须置入下家判定区（继续流转），不能直接弃置。
@@ -1620,8 +1730,7 @@
             const moved = this.moveLightningToNext(p, jc);
             if (moved) this.log(`【闪电】移动到 ${this.nameOf(moved)} 的判定区`, 'judge');
           } else {
-            jc._resolved = true;
-            this.toDiscard(jc);
+            this.discardDelayed(p, jc);
           }
           this.emit();
           continue;
@@ -1643,8 +1752,8 @@
             this.log(`${this.nameOf(p)} 的【闪电】命中，受到 3 点雷电伤害`, 'judge');
             await this.damage({ source: null, target: p, amount: 3, nature: 'thunder', card: jc });
             if (!p.alive) return;
-          } else if (jc._moved) {
-            this.log(`【闪电】移动到 ${this.nameOf(jc._moved)} 的判定区`, 'judge');
+          } else if (jc._moved != null) {
+            this.log(`【闪电】移动到 ${this.nameOf(this.players[jc._moved])} 的判定区`, 'judge');
           }
         }
       }
@@ -1652,39 +1761,48 @@
       this.emit();
     }
 
-    // 闪电：使用/判定结算结束后，若实体牌仍在判定区，置入下家的判定区（下家有闪电则继续往下找）
+    // 闪电：使用/判定结算结束后，若实体牌仍在判定区，置入下家的判定区；
+    // 下家不是合法目标（已有【闪电】，或【帷幕】对黑色锦囊）则顺延，全场都不合法时留在原判定区。
     moveLightningToNext(p, jc) {
       let seat = this.nextAliveSeat(p.seat);
       let guard = 0;
-      while (guard++ < this.players.length) {
+      while (seat !== p.seat && guard++ < this.players.length) {
         const q = this.players[seat];
-        if (q.judges.some((c) => c.name === 'shandian')) seat = this.nextAliveSeat(seat);
-        else break;
+        const illegal = q.judges.some((c) => c.name === 'shandian') || (q.skills.includes('weimu') && jc.color === 'black');
+        if (!illegal && q.alive) {
+          p.judges = p.judges.filter((c) => c.id !== jc.id);
+          jc._resolved = false;
+          q.judges.push(jc);
+          jc._moved = q.seat; // 只记座位号：挂玩家对象会形成循环引用，令 snapshot() 抛错、存档静默失败
+          return q;
+        }
+        seat = this.nextAliveSeat(seat);
       }
-      const q = this.players[seat];
-      if (q && q.seat !== p.seat && !q.judges.some((c) => c.name === 'shandian')) {
-        p.judges = p.judges.filter((c) => c.id !== jc.id);
-        jc._resolved = true;
-        q.judges.push(jc);
-        jc._moved = q;
-        return q;
-      }
-      this.toDiscard(jc);
+      jc._resolved = false;
+      jc._moved = null;
+      this.log('没有可以接收【闪电】的角色，【闪电】留在原判定区', 'judge');
       return null;
+    }
+
+    // 结算完的延时锦囊：移出判定区并进弃牌堆；判定途中已被别的效果拿走的不再处理
+    discardDelayed(p, jc) {
+      jc._resolved = true;
+      if (!p.judges.includes(jc)) return;
+      p.judges = p.judges.filter((c) => c !== jc);
+      this.toDiscard(jc);
     }
 
     async delayedTrickJudge(p, jc, successFn, isLightning) {
       const res = await this.judge(p, jc.name);
       jc._judgeCard = res.card;
       const success = successFn(res.card);
-      jc._resolved = true;
       if (isLightning) {
         jc._bad = success;
-        if (success) this.toDiscard(jc);
-        else this.moveLightningToNext(p, jc);
+        if (success) this.discardDelayed(p, jc);
+        else if (p.judges.includes(jc)) this.moveLightningToNext(p, jc);
       } else {
         jc._bad = !success;
-        this.toDiscard(jc);
+        this.discardDelayed(p, jc);
       }
       this.emit();
     }
@@ -1706,6 +1824,10 @@
       this.phase = 'draw';
       this.emit();
       await this.pause(350);
+      // 单挑先手首轮少摸 1 张：只认首个摸牌阶段；改用突袭 / 裸衣 / 慧识等也算用掉，不能顺延到下一回合
+      const duelFirst = this.mode === '1v1' && p.seat === 0 && !p.duelFirstDraw;
+      if (duelFirst) p.duelFirstDraw = true;
+      const drawN = this.normalDrawCount(p, duelFirst);
       if (p.skip.draw) { this.log(`${this.nameOf(p)} 跳过摸牌阶段`, 'turn'); this.jieziAfterSkipDraw(p); return; }
       await this.skillPhaseHook(p, 'draw');
       if (p.skip.draw) { this.log(`${this.nameOf(p)} 跳过摸牌阶段`, 'turn'); this.jieziAfterSkipDraw(p); return; }
@@ -1744,7 +1866,7 @@
         const r = await this.askOption(p, `【袭爵】：是否移除 1 枚“爵”（剩余 ${p.marks.jue}）发动【突袭】？`, ['yes', 'no'], ['发动', '不发动']);
         if (r === 'yes') {
           p.marks.jue -= 1;
-          if (await this.tuxiPoEffect(p)) return;
+          if (await this.tuxiPoEffect(p, drawN)) return;
           p.marks.jue += 1; // 未实际发动（选择少摸 0 张）则退回“爵”
         }
       }
@@ -1756,7 +1878,7 @@
             type: 'chooseOption', player: p, reason: '是否发动【突袭】？你可以少摸任意张牌，并获得等量其他角色的各一张手牌',
             options: [{ id: 'yes', label: '发动突袭' }, { id: 'no', label: '正常摸牌' }],
           });
-          if (res === 'yes' && await this.tuxiPoEffect(p)) return;
+          if (res === 'yes' && await this.tuxiPoEffect(p, drawN)) return;
         }
       }
       // 突袭
@@ -1769,9 +1891,10 @@
           });
           if (res === 'yes') {
             const t = await this.ask(p, {
-              type: 'chooseTargets', player: p, reason: '选择至多两名有手牌的角色', candidates: cands.map((q) => q.seat), min: 1, max: 2,
+              type: 'chooseTargets', player: p, reason: '突袭：选择至多两名有手牌的角色', candidates: cands.map((q) => q.seat), min: 1, max: 2,
             });
             const seats = (t || []).slice(0, 2);
+            let told = false;
             for (const s of seats) {
               const q = this.players[s];
               if (q.hand.length) {
@@ -1780,11 +1903,13 @@
                 p.hand.push(c);
                 this.afterCardGain(p, [c]);
                 await this.afterLoseCards(q, [c], true);
-                this.announceSkill(p, '突袭', `获得 ${this.nameOf(q)} 一张手牌`);
+                if (!told) this.announceSkill(p, '突袭', `获得 ${this.nameOf(q)} 一张手牌`); // 一次发动只报一条，免得语音播两遍
+                else this.log(`${this.nameOf(p)} 获得 ${this.nameOf(q)} 一张手牌`, 'info');
+                told = true;
               }
             }
             this.emit();
-            return;
+            if (seats.length) return; // 没选目标＝未发动，照常摸牌
           }
         }
       }
@@ -1793,12 +1918,9 @@
         const r = await this.askOption(p, '【慧识】：是否改为观看牌堆顶 X 张牌（X=牌堆数个数位），获得其中一半？', ['yes', 'no'], ['发动', '正常摸牌']);
         if (r === 'yes') { await this.huishi(p); this.emit(); return; }
       }
-      let n = 2;
-      if (this.ddzMode && p.role === 'landlord') n += 1;
-      // 原版欢乐33：首轮一号位摸牌 1 张，其他位置摸牌 2 张
-      if (this.mode === '3v3' && p.seat === 0 && this.turnCount <= this.players.length) n = 1;
-      if (this.mode === '1v1' && p.seat === 0 && !p.duelFirstDraw) { n = Math.max(0, n - 1); p.duelFirstDraw = true; this.log('1 号位首轮摸牌 -1', 'info'); }
-      if (p.skills.includes('yingzi') || p.skills.includes('j_yingzi')) { n += 1; this.announceSkill(p, '英姿', '，多摸一张牌'); }
+      let n = drawN;
+      if (duelFirst) this.log('1 号位首轮摸牌 -1', 'info');
+      if (p.skills.includes('yingzi') || p.skills.includes('j_yingzi')) this.announceSkill(p, '英姿', '，多摸一张牌');
       if (p.skills.includes('luoyi')) {
         const res = await this.ask(p, {
           type: 'chooseOption', player: p, reason: '是否发动【裸衣】？少摸一张牌，本回合你的【杀】和【决斗】伤害 +1',
@@ -1806,15 +1928,31 @@
         });
         if (res === 'yes') { n = Math.max(0, n - 1); p.damageBonus = 1; this.announceSkill(p, '裸衣'); }
       }
-      this.drawCards(p, n, '摸牌阶段');
+      // 好施：在本次正常摸牌数上多摸两张，摸完再结算交牌
+      const haoshi = await this.skillHaoshiAsk(p);
+      if (haoshi) n += 2;
+      this.drawCards(p, n, haoshi ? '好施' : '摸牌阶段');
+      if (haoshi) await this.skillHaoshiGive(p);
       this.emit();
     }
 
-    // 突袭（张辽 Po / 袭爵）通用效果：少摸 k 张，获得 k 名角色各一张手牌
-    async tuxiPoEffect(p) {
+    // 摸牌阶段的额定摸牌数（地主 / 英姿 +1，3v3 与单挑先手首轮 -1）
+    normalDrawCount(p, duelFirst) {
+      let n = 2;
+      if (this.ddzMode && p.role === 'landlord') n += 1;
+      // 原版欢乐33：首轮一号位（先手者，即全局第 1 个回合）摸牌 1 张，其他位置摸牌 2 张
+      if (this.mode === '3v3' && this.turnCount === 1) n = 1;
+      if (duelFirst) n = Math.max(0, n - 1);
+      if (p.skills.includes('yingzi') || p.skills.includes('j_yingzi')) n += 1;
+      return n;
+    }
+
+    // 突袭（张辽 Po / 袭爵）通用效果：少摸 k 张，获得 k 名角色各一张手牌；total 为本次额定摸牌数
+    async tuxiPoEffect(p, total = 2) {
       const cands = this.alivePlayers.filter((q) => q.seat !== p.seat && q.hand.length > 0);
       if (!cands.length) return false;
-      const maxK = Math.min(2, cands.length);
+      const maxK = Math.min(total, cands.length);
+      if (maxK <= 0) return false;
       const opts = [];
       for (let k = 1; k <= maxK; k++) opts.push({ id: String(k), label: `少摸 ${k} 张，获得 ${k} 名角色各一张手牌` });
       opts.push({ id: '0', label: '不发动（正常摸牌）' });
@@ -1822,7 +1960,8 @@
       const k = Number(kr) || 0;
       if (k <= 0) return false;
       const t = await this.ask(p, { type: 'chooseTargets', player: p, reason: `突袭：选择 ${k} 名有手牌的角色`, candidates: cands.map((q) => q.seat), min: k, max: k });
-      let got = 0;
+      if (!(t || []).length) return false; // 取消选目标：视为不发动，正常摸牌
+      let got = 0, told = false;
       for (const seat of (t || []).slice(0, k)) {
         const q = this.players[seat];
         if (q && q.hand.length) {
@@ -1832,10 +1971,12 @@
           this.afterCardGain(p, [c]);
           await this.afterLoseCards(q, [c], true);
           got++;
-          this.announceSkill(p, '突袭', `获得 ${this.nameOf(q)} 一张手牌`);
+          if (!told) this.announceSkill(p, '突袭', `获得 ${this.nameOf(q)} 一张手牌`); // 一次发动只报一条，免得语音播两遍
+          else this.log(`${this.nameOf(p)} 获得 ${this.nameOf(q)} 一张手牌`, 'info');
+          told = true;
         }
       }
-      this.drawCards(p, Math.max(0, 2 - got), '突袭');
+      this.drawCards(p, Math.max(0, total - got), '突袭');
       this.emit();
       return true;
     }
@@ -1868,6 +2009,8 @@
       if (p.skip.play) { this.log(`${this.nameOf(p)} 跳过出牌阶段`, 'turn'); return; }
       let guard = 0;
       while (p.alive && !this.over && !p.skip.play && guard++ < 100) {
+        await this.flushHooks(); // 可用动作必须按结算完的手牌来算
+        if (!p.alive || this.over || p.skip.play) break;
         const actions = this.buildPlayActions(p);
         const res = await this.ask(p, {
           type: 'play', player: p, actions, reason: '出牌阶段',
@@ -1875,6 +2018,7 @@
         const action = res && res.action ? res.action : res;
         if (!action || action.kind === 'end') break;
         await this.executeAction(p, action);
+        p.flags.playActed = true; // 放权是「跳过出牌阶段」，行动过就不能再跳过
         this.emit();
       }
     }
@@ -1886,7 +2030,7 @@
       await this.skillPhaseHook(p, 'discard');
       if (p.skip.discard) { this.log(`${this.nameOf(p)} 跳过弃牌阶段`, 'turn'); return; }
       // 克己：未于出牌阶段使用/打出过【杀】时自动跳过弃牌阶段（不再弹窗询问）
-      if (p.skills.includes('keji') && p.slashCount === 0) {
+      if (p.skills.includes('keji') && !p.flags.noSkills && p.slashCount === 0 && !p.flags.usedSha) {
         this.announceSkill(p, '克己', `，跳过弃牌阶段`);
         return;
       }
@@ -1918,28 +2062,35 @@
         p.lastDiscarded = moved.slice();
         this.log(`${this.nameOf(p)} 弃置了 ${moved.length} 张牌`, 'discard');
         p.flags.discardPhaseHandLost = (p.flags.discardPhaseHandLost || 0) + moved.length;
-        this.afterLoseCards(p, moved, true);
-        // 固政
-        const gz = this.alivePlayers.find((q) => q.seat !== p.seat && q.skills.includes('guzheng'));
-        if (gz && moved.length) {
-          const r = await this.askOption(gz, `【固政】：是否令 ${this.nameOf(p)} 获得其中一张，其余归你？`, ['yes', 'no'], ['发动', '放弃']);
-          if (r === 'yes') {
-            const sel = await this.ask(gz, { type: 'chooseCards', player: gz, reason: `固政：选择交给 ${this.nameOf(p)} 的一张牌`, cards: moved.slice(), min: 1, max: 1 });
-            const give = (sel && sel.length) ? moved.find((c) => c.id === sel[0].id) : moved[0];
-            this.discardPile = this.discardPile.filter((c) => !moved.includes(c));
-            if (give) {
-              p.hand.push(give);
-              this.afterCardGain(p, [give]);
-            }
-            for (const c of moved) if (c !== give) { gz.hand.push(c); this.afterCardGain(gz, [c]); }
-            this.announceSkill(gz, '固政', `：${give ? this.cardText(give) + ' 还给 ' + this.nameOf(p) + '，' : ''}其余 ${moved.length - (give ? 1 : 0)} 张归自己`);
-          }
-        }
+        await this.afterLoseCards(p, moved, true);
       }
       this.emit();
       // 琴音：弃牌阶段结束时，若本阶段累计弃置≥2 张手牌
       if (p.alive && !this.over && typeof this.shenQinyinEnd === 'function') {
         await this.shenQinyinEnd(p);
+      }
+      await this.guzhengEnd(p);
+    }
+
+    // 固政（张昭张纮）：同为「弃牌阶段结束时」，排在当前回合角色自己的琴音之后，其余持有者按座次询问
+    async guzhengEnd(p) {
+      for (const gz of this.aliveOrder(p.seat)) {
+        if (this.over || !p.alive) return;
+        if (!gz.alive || !gz.skills.includes('guzheng') || (gz.flags && gz.flags.noSkills)) continue;
+        // 弃牌后的钩子可能已把牌洗回牌堆或取走，只能处理仍在弃牌堆里的
+        const inPile = () => (p.lastDiscarded || []).filter((c) => this.discardPile.includes(c));
+        if (!inPile().length) return;
+        const r = await this.askOption(gz, `【固政】：是否令 ${this.nameOf(p)} 获得其中一张，其余归你？`, ['yes', 'no'], ['发动', '放弃']);
+        const moved = inPile();
+        if (r !== 'yes' || !moved.length) continue;
+        const sel = await this.ask(gz, { type: 'chooseCards', player: gz, reason: `固政：选择交给 ${this.nameOf(p)} 的一张牌`, cards: moved.slice(), min: 1, max: 1 });
+        const give = (sel && sel.length && moved.find((c) => c.id === sel[0].id)) || moved[0];
+        this.discardPile = this.discardPile.filter((c) => !moved.includes(c));
+        p.hand.push(give);
+        this.afterCardGain(p, [give]);
+        for (const c of moved) if (c !== give) { gz.hand.push(c); this.afterCardGain(gz, [c]); }
+        this.announceSkill(gz, '固政', `：${this.cardText(give)} 还给 ${this.nameOf(p)}，其余 ${moved.length - 1} 张归自己`);
+        this.emit();
       }
     }
 
@@ -1950,7 +2101,13 @@
       await this.skillTrigger('endPhase', p);
       await this.fireHook('phaseEnd', p);
       if (p.alive && p.flags.fangquan != null && p.flags.fangquan >= 0) {
-        const t = this.players[p.flags.fangquan];
+        let t = this.players[p.flags.fangquan];
+        // 官方在回合结束时才指定目标：预选的角色已阵亡时可另选一名
+        const others = this.aliveOrder(p.seat);
+        if (t && !t.alive && p.hand.length && others.length) {
+          const ts = await this.ask(p, { type: 'chooseTargets', player: p, reason: '放权：原目标已阵亡，另选一名角色获得额外回合', candidates: others.map((q) => q.seat), min: 1, max: 1 });
+          t = (ts && this.players[ts[0]]) || t;
+        }
         if (t && t.alive && p.hand.length) {
           const r = await this.askOption(p, `【放权】：是否弃置一张手牌，令 ${this.nameOf(t)} 获得额外回合？`, ['yes', 'no'], ['发动', '放弃']);
           if (r === 'yes') {
@@ -1959,7 +2116,7 @@
             if (c) {
               p.hand = p.hand.filter((x) => x.id !== c.id);
               this.toDiscard([c]);
-              await this.afterLoseCards(p, [c]);
+              await this.afterLoseCards(p, [c], true);
               this.extraTurnSeat = t.seat;
               this.announceSkill(p, '放权', `，${this.nameOf(t)} 将获得额外回合`);
             }
@@ -1969,7 +2126,7 @@
         }
         p.flags.fangquan = -1;
       }
-      if (p.alive && p.skills.includes('biyue')) {
+      if (p.alive && !p.flags.noSkills && p.skills.includes('biyue')) {
         this.drawCards(p, 1, '闭月');
         this.announceSkill(p, '闭月', `摸一张牌`);
       }
@@ -2025,13 +2182,17 @@
         }
         return false;
       };
-      for (const guicai of this.alivePlayers.filter(canGuicai)) {
+      // 同一时机多名角色：从当前回合角色起按座次依次询问
+      for (const guicai of this.aliveOrder(this.currentSeat, true)) {
+        if (!guicai.alive || !canGuicai(guicai)) continue;
         const replaced = await this.skillGuicai(guicai, who, card, reason);
         if (replaced) {
-          this.toDiscard(phys);
+          const usedSkill = this._judgeSkill;
+          // 「代替」（鬼才）：原判定牌进弃牌堆；「替换」（鬼道）：发动者获得原判定牌
+          if (usedSkill === '鬼道' && guicai.alive && phys.id >= 0) this.gainSpecific(guicai, phys, true);
+          else this.toDiscard(phys);
           phys = replaced;
-          card = replaced;
-          const usedSkill = (guicai.skills.includes('guicai') || guicai.skills.includes('j_guicai')) ? '鬼才' : '鬼道';
+          card = this.effCard(who, replaced); // 改判后的牌同样按判定者的【红颜】等视为花色
           this.announceSkill(guicai, usedSkill, `：判定牌改为 ${this.cardText(card)}`);
           this.emit();
         }
@@ -2047,7 +2208,7 @@
       }
       await this.fireHook('judge', who, card, reason);
       // 天妒
-      if (who.alive && !who.flags.noSkills && who.skills.includes('tiandu')) {
+      if (who.alive && !who.flags.noSkills && who.skills.includes('tiandu') && phys.id !== -1) {
         const res = await this.ask(who, {
           type: 'chooseOption', player: who, reason: '是否发动【天妒】获得此判定牌？',
           options: [{ id: 'yes', label: '获得判定牌' }, { id: 'no', label: '放弃' }],
@@ -2057,18 +2218,18 @@
           this.afterCardGain(who, [phys]);
           this.announceSkill(who, '天妒', `获得判定牌`);
           this.emit();
-          return { card, gained: true };
+          return { card, phys, gained: true };
         }
       }
       this.toDiscard(phys);
-      return { card, gained: false };
+      return { card, phys, gained: false };
     }
 
     // ---------------- 伤害 / 回复 / 濒死 ----------------
     async recover(p, amount, source, reason = '') {
       if (!p.alive) return 0;
       // 救援（孙权 Po，主公技）：其他吴势力角色于其回合内回复体力时，若其体力≥主公，可改为令主公回复1并摸一张
-      if (amount > 0 && !this._inJiuyuan && p.kingdom === '吴' && p.role !== 'lord' && this.currentSeat === p.seat) {
+      if (amount > 0 && p.hp < p.maxHp && !this._inJiuyuan && p.kingdom === '吴' && p.role !== 'lord' && this.currentSeat === p.seat) {
         const jl = this.lord;
         if (jl && jl.alive && !jl.flags.noSkills && jl.role === 'lord' && jl.skills.includes('j_jiuyuan') && p.hp >= jl.hp) {
           const r = await this.askOption(p, `【救援】：是否改为令主公 ${this.nameOf(jl)} 回复 1 点体力，然后你摸一张牌？`, ['yes', 'no'], ['发动', '不发动']);
@@ -2119,13 +2280,14 @@
 
       // 诈降（黄盖 Po，锁定技）：失去 1 点体力后摸三张牌；出牌阶段额外获得本回合杀强化
       if (p.alive && p.skills.includes('j_zhaxiang') && amount > 0) {
-        this.drawCards(p, 3, '诈降');
+        this.drawCards(p, 3 * amount, '诈降'); // 每失去 1 点体力摸三张
         if (this.phase === 'play' && this.currentSeat === p.seat) {
           p.flags = p.flags || {};
           p.flags.zhaxiang = true;
-          this.announceSkill(p, '诈降', `：本回合【杀】次数 +1，红色【杀】无距离限制且不能被抵消`);
+          p.flags.zhaxiangCount = (p.flags.zhaxiangCount || 0) + amount;
+          this.announceSkill(p, '诈降', `：本回合【杀】次数 +${p.flags.zhaxiangCount}，红色【杀】无距离限制且不能被抵消`);
         } else {
-          this.announceSkill(p, '诈降', `摸三张牌`);
+          this.announceSkill(p, '诈降', `摸 ${3 * amount} 张牌`);
         }
         this.emit();
       }
@@ -2148,9 +2310,10 @@
             const c = sel && sel.length ? this.findCard(mate, sel[0].id) : null;
             if (c) {
               mate.once.gongji = true;
+              const inHand = mate.hand.some((x) => x.id === c.id);
               this.removeAnyCard(mate, c.id);
               this.toDiscard([c]);
-              await this.afterLoseCards(mate, [c]);
+              await this.afterLoseCards(mate, [c], inHand, false, !inHand);
               await this.juzhongAfterDiscard(mate);
               this.announceSkill(mate, '共济', `弃置 ${this.cardText(c)}，代替 ${this.nameOf(target)} 受到此伤害`);
               this.emit();
@@ -2179,15 +2342,15 @@
               target.hand = target.hand.filter((x) => x !== c);
               this.toDiscard([c]);
               await this.afterLoseCards(target, [c], true);
-              const ts = await this.ask(target, { type: 'chooseTargets', player: target, reason: '天香：选择一名其他角色', candidates: cands.map((q) => q.seat), min: 1, max: 1 });
+              const ts = await this.ask(target, { type: 'chooseTargets', player: target, reason: '天香：选择一名其他角色', candidates: cands.map((q) => q.seat), min: 1, max: 1, must: true });
               const to = ts && this.players[ts[0]];
               if (to) {
                 const mode = await this.ask(target, {
                   type: 'chooseOption', player: target,
-                  reason: `【天香】：选择令 ${this.nameOf(to)} 执行的效果`,
+                  reason: `天香：令 ${this.nameOf(to)} 受到 1 点伤害并摸已损失体力张牌，或失去 1 点体力并获得弃置的牌`,
                   options: [
-                    { id: '1', label: '受到伤害来源的1点伤害并摸X张牌' },
-                    { id: '2', label: '失去1点体力并获得你弃置的牌' },
+                    { id: '1', label: '受伤并摸牌' },
+                    { id: '2', label: '失去体力并得牌' },
                   ],
                 });
                 this.announceSkill(target, '天香', mode === '2'
@@ -2209,7 +2372,7 @@
         }
       }
       // 地契：受到伤害时，可以弃置此牌防止本次伤害（离开防具栏即销毁）
-      if (this.ddzMode && target.equips.armor && target.equips.armor.name === 'diqi') {
+      if (this.ddzMode && this.armorOf(target) && this.armorOf(target).name === 'diqi') {
         const dq = await this.askOption(target, '【地契】：是否弃置此牌，防止本次伤害？', ['yes', 'no'], ['发动', '不发动']);
         if (dq === 'yes') {
           const card = target.equips.armor;
@@ -2222,14 +2385,15 @@
       }
       let amt = amount;
       // 藤甲：火焰伤害 +1；白银狮子：伤害至多 1
-      if (target.equips.armor) {
-        const an = target.equips.armor.name;
-        if (an === 'tengjia' && nature === 'fire') { amt += 1; this.log('【藤甲】火焰伤害 +1', 'info'); }
-        if (an === 'baiyinshizi' && amt > 1) { amt = 1; this.log('【白银狮子】将伤害减至 1 点', 'info'); }
+      if (this.armorOf(target)) {
+        const an = this.armorOf(target).name;
+        if (opts.ignoreArmor) { /* 青釭剑：无视防具 */ }
+        else if (an === 'tengjia' && nature === 'fire') { amt += 1; this.log('【藤甲】火焰伤害 +1', 'info'); }
+        if (!opts.ignoreArmor && an === 'baiyinshizi' && amt > 1) { amt = 1; this.log('【白银狮子】将伤害减至 1 点', 'info'); }
       }
       // 夷灭（司马师）：造成伤害时可失去 1 点体力令伤害 +X，伤害后目标回复 X
       let yimieHeal = 0;
-      if (source && source.alive && target !== source && source.skills.includes('j_yimie')) {
+      if (source && source.alive && target !== source && !source.flags.noSkills && source.skills.includes('j_yimie')) {
         source.flags = source.flags || {};
         const x = Math.max(0, target.hp - amt);
         if (x > 0 && source.flags.yimieTurn !== this.turnCount) {
@@ -2241,6 +2405,8 @@
           }
         }
       }
+      // 狂骨的距离在扣减体力之前计算（目标可能因此次伤害阵亡或触发【义从】）
+      const preDist = source && source.alive ? this.distance(source, target) : null;
       target.hp -= amt;
       // 本回合造成过伤害（诛害/袭爵等“结束阶段”判定用）：只记录当前回合角色在其自己回合内造成的伤害
       if (source && source.alive && this.currentSeat === source.seat) {
@@ -2260,7 +2426,8 @@
       if (yimieHeal > 0 && target.alive && !this.over) await this.recover(target, yimieHeal, source, '夷灭');
       // 此时仍存活（未致死 / 被救回 / 不屈）才结算自身“受到伤害后”技能；
       // 伤害来源与第三方的触发在 afterDamage 内单独处理，不要求目标存活。
-      await this.afterDamage(source, target, amt, card, nature);
+      await this.afterDamage(source, target, amt, card, nature, preDist);
+      await this.flushHooks();
       this.checkWin();
       // 铁索连环：属性伤害在横置角色间传导；无论是否有其他横置角色，
       // 受到属性伤害的横置角色都应在本轮结算后重置（官方“横置→重置”）。
@@ -2284,6 +2451,7 @@
       if (!ally || !ally.alive) return;
       const lord = this.lord;
       if (!lord || !lord.alive || lord.seat === ally.seat) return;
+      if (lord.flags && lord.flags.noSkills) return;
       if (!lord.skills || !lord.skills.includes('j_jijiang')) return;
       if (ally.kingdom !== '蜀') return;
       if (this.currentSeat === ally.seat) return; // 仅“于其回合外”
@@ -2303,6 +2471,7 @@
       if (!ally || !ally.alive) return;
       const lord = this.lord;
       if (!lord || !lord.alive || lord.seat === ally.seat) return;
+      if (lord.flags && lord.flags.noSkills) return;
       if (!lord.skills || !lord.skills.includes('j_hujia')) return;
       if (ally.kingdom !== '魏') return;
       if (this.currentSeat === ally.seat) return; // 仅于其回合外
@@ -2328,7 +2497,7 @@
       p.hand = [];
       // 官方（界）谦逊：把所有手牌扣置于武将牌上——这是「失去手牌」，
       // 因此会触发连营（失去最后的手牌/没有手牌），X 为此次扣置的张数。
-      this.afterLoseCards(p, exiled, true);
+      await this.afterLoseCards(p, exiled, true);
       this.announceSkill(p, '谦逊', `，将手牌移出游戏直到回合结束`);
       this.emit();
       return true;
@@ -2354,14 +2523,14 @@
       const c = opponent.hand[this.rand(opponent.hand.length)];
       if (!c) return;
       opponent.hand = opponent.hand.filter((x) => x.id !== c.id);
-      this.afterLoseCards(opponent, [c], true);
+      await this.afterLoseCards(opponent, [c], true);
       p.hand.push(c);
       this.afterCardGain(p, [c]);
       this.announceSkill(p, '冲阵', `获得 ${this.nameOf(opponent)} 一张手牌`);
       this.emit();
     }
 
-    async afterDamage(source, target, amount, card, nature) {
+    async afterDamage(source, target, amount, card, nature, preDist) {
       if (this.over) return;
       await this.fireHook('damageDealt', source, target, amount, card, nature);
       await this.fireHook('damaged', target, source, amount, card, nature);
@@ -2369,13 +2538,14 @@
       // 致命伤害的流程为：伤害 → 濒死求桃 → 未救回则 kill(alive=false) → 才轮到受伤后技能。
       if (target.alive) await this.afterDamageSelf(target, source, amount, card, nature);
       // —— 伤害来源 / 第三方的“造成伤害后”技能：不要求目标存活 ——
-      // 狂骨：伤害来源对距离 1 内角色造成伤害后回复 1 点
-      if (source && source.alive && !source.flags.noSkills && source.skills.includes('kuanggu') && this.distance(source, target) <= 1) {
-        await this.recover(source, 1, source, '狂骨');
-        this.announceSkill(source, '狂骨', '，回复 1 点体力');
+      // 狂骨：对距离 1 内角色每造成 1 点伤害后回复 1 点
+      if (source && source.alive && source.skills.includes('kuanggu') && (preDist == null ? this.distance(source, target) : preDist) <= 1) {
+        const points = Math.max(1, Number(amount) || 1);
+        await this.recover(source, points, source, '狂骨');
+        this.announceSkill(source, '狂骨', `，回复 ${points} 点体力`);
       }
       // 趫猛（公孙瓒）：使用【杀】造成伤害后，可弃置目标区域里的一张牌；若为坐骑牌则获得之
-      if (source && source.alive && target.alive && source.skills.includes('qiaomeng') && card && ['sha', 'huosha', 'leisha'].includes(card.name)) {
+      if (source && source.alive && target.alive && !source.flags.noSkills && this.allCardsOf(target).length && source.skills.includes('qiaomeng') && card && ['sha', 'huosha', 'leisha'].includes(card.name)) {
         const r = await this.askOption(source, `【趫猛】：是否弃置 ${this.nameOf(target)} 区域里的一张牌？`, ['yes', 'no'], ['发动', '放弃']);
         if (r === 'yes') {
           const equipBefore = Object.values(target.equips).filter(Boolean);
@@ -2397,7 +2567,7 @@
         }
       }
       // 利驭（吕布 Po）：杀造成伤害后获得其区域一张牌；非装备其摸一张，装备则视为对另一方使用决斗
-      if (source && source.alive && target.alive && source.skills.includes('j_liyu') && card && ['sha', 'huosha', 'leisha'].includes(card.name)) {
+      if (source && source.alive && target.alive && source !== target && !source.flags.noSkills && this.allCardsOf(target).length && source.skills.includes('j_liyu') && card && ['sha', 'huosha', 'leisha'].includes(card.name)) {
         const r = await this.askOption(source, `【利驭】：是否获得 ${this.nameOf(target)} 区域里的一张牌？`, ['yes', 'no'], ['发动', '放弃']);
         if (r === 'yes') {
           const equipBefore = Object.values(target.equips).filter(Boolean);
@@ -2412,9 +2582,9 @@
               this.drawCards(target, 1, '利驭');
               this.log(`${this.nameOf(target)} 因【利驭】摸一张牌`, 'skill');
             } else {
-              const cands = this.alivePlayers.filter((q) => q.seat !== source.seat && q.seat !== target.seat).map((q) => q.seat);
+              const cands = this.alivePlayers.filter((q) => q.seat !== source.seat && q.seat !== target.seat && !(q.skills.includes('kongcheng') && !q.hand.length)).map((q) => q.seat);
               if (cands.length) {
-                const ts = await this.ask(target, { type: 'chooseTargets', player: target, reason: '利驭：选择另一名角色，吕布视为对其使用【决斗】', candidates: cands, min: 1, max: 1 });
+                const ts = await this.ask(target, { type: 'chooseTargets', player: target, reason: '利驭：选择另一名角色，吕布视为对其使用【决斗】', candidates: cands, min: 1, max: 1, must: true });
                 const victim = ts && this.players[ts[0]];
                 if (victim && victim.alive) {
                   const vc = { id: -24, name: 'juedou', type: 'trick', subtype: null, nature: 'normal', suit: 'none', rank: 0, color: 'none', cards: [] };
@@ -2430,8 +2600,7 @@
       }
       // 潜心（徐庶，觉醒技）：造成伤害后若已受伤，减少 1 点体力上限并获得“荐言”
       if (source && source.alive && !source.flags.noSkills && source.skills.includes('qianxin') && !source.once.qianxin && source.hp < source.maxHp) {
-        const r = await this.askOption(source, '【潜心】：是否发动觉醒技——减少 1 点体力上限并获得“荐言”？', ['yes', 'no'], ['发动', '不发动']);
-        if (r === 'yes') {
+        { // 觉醒技：满足条件必须觉醒，不询问
           source.once.qianxin = true;
           source.skills = source.skills.filter((s) => s !== 'qianxin');
           if (!source.skills.includes('jianyan')) source.skills.push('jianyan');
@@ -2444,15 +2613,16 @@
       }
       // 悲歌：任意角色受到【杀】伤害后，蔡文姬可发动
       if (card && ['sha', 'huosha', 'leisha'].includes(card.name)) {
-        for (const q of this.alivePlayers) {
-          if (!q.skills.includes('beige') || q.flags.noSkills) continue;
+        for (const q of this.aliveOrder(this.currentSeat, true)) {
+          if (this.over || !target.alive) break; // 受伤角色已阵亡，没有可判定的对象
+          if (!q.alive || !q.skills.includes('beige') || q.flags.noSkills) continue;
           if (!this.selectableCards(q).length) continue;
           const r = await this.askOption(q, `【悲歌】：是否弃一张牌令 ${this.nameOf(target)} 判定？`, ['yes', 'no'], ['发动', '放弃']);
           if (r !== 'yes') continue;
           const sel = await this.ask(q, { type: 'chooseCards', player: q, reason: '悲歌：弃置一张牌', cards: this.selectableCards(q), min: 1, max: 1 });
           if (!sel || !sel.length) continue;
           const moved = this.removeAnyCard(q, sel[0].id);
-          if (moved) { this.toDiscard([moved]); this.afterLoseCards(q, [moved]); }
+          if (moved) { this.toDiscard([moved]); await this.afterLoseCards(q, [moved]); }
           const j = await this.judge(target, '悲歌');
           const su = j.card.suit;
           this.announceSkill(q, '悲歌', `：令 ${this.nameOf(target)} 判定为 ${this.cardText(j.card)}`);
@@ -2464,12 +2634,14 @@
             const n = Math.min(2, pool.length);
             if (n > 0) {
               const sel = await this.ask(source, { type: 'chooseCards', player: source, reason: `悲歌：弃置 ${n} 张牌`, cards: pool, min: n, max: n });
-              const picked = (sel || []).slice(0, n).map((x) => this.removeAnyCard(source, x.id)).filter(Boolean);
+              // 强制弃置：选择不足时按顺序补满
+              const ids = Array.from(new Set((sel || []).concat(pool).filter((x) => pool.some((c) => c.id === x.id)).map((x) => x.id))).slice(0, n);
+              const picked = ids.map((id) => this.removeAnyCard(source, id)).filter(Boolean);
               this.toDiscard(picked);
               await this.afterLoseCards(source, picked);
               this.log(`${this.nameOf(source)} 因【悲歌】弃置 ${picked.length} 张牌`, 'info');
             }
-          } else if (su === 'spade' && source && source.alive) source.flipped = true;
+          } else if (su === 'spade' && source && source.alive) source.flipped = !source.flipped; // 翻面：背面朝上的翻回正面
         }
       }
       // 暴虐：群势力角色造成伤害后，可由该角色令董卓判定，黑桃则回复 1 点
@@ -2488,17 +2660,19 @@
     async afterDamageSelf(target, source, amount, card, nature) {
       if (!target.alive) return;
       // 奸雄：获得造成伤害的牌（虚拟多牌如“两张当万箭”应获得全部实体牌）
-      if (!target.flags.noSkills && (target.skills.includes('jianxiong') || target.skills.includes('j_jianxiong')) && card) {
-        const phys = (Array.isArray(card.cards) && card.cards.length) ? card.cards.filter(Boolean) : [card];
+      if (!target.flags.noSkills && ((target.skills.includes('jianxiong') && card) || target.skills.includes('j_jianxiong'))) {
+        const phys = !card ? [] : ((Array.isArray(card.cards) && card.cards.length) ? card.cards.filter(Boolean) : [card]);
         const holder = this.table.find((t) => Array.isArray(t.cards) && t.cards.some((x) => phys.includes(x)));
-        const gain = phys.filter((c) => (holder && holder.cards.includes(c)) || this.discardPile.some((x) => x.id === c.id));
-        if (gain.length) {
+        // _inDiscard：打出后已进弃牌堆的牌（借刀、挑衅、乱击等），只有仍在弃牌堆才能获得
+        const gain = phys.filter((c) => (!card._inDiscard && holder && holder.cards.includes(c)) || this.discardPile.some((x) => x.id === c.id));
+        const jj = target.skills.includes('j_jianxiong');
+        if (gain.length || jj) { // 界奸雄：拿不到牌时仍可发动摸一张
           const res = await this.ask(target, {
-            type: 'chooseOption', player: target, reason: '是否发动【奸雄】获得造成伤害的牌？',
+            type: 'chooseOption', player: target, reason: gain.length ? '是否发动【奸雄】获得造成伤害的牌？' : '是否发动【奸雄】摸一张牌？',
             options: [{ id: 'yes', label: '获得' }, { id: 'no', label: '放弃' }],
           });
           if (res === 'yes') {
-            if (target.skills.includes('j_jianxiong')) this.drawCards(target, 1, '奸雄');
+            if (jj) this.drawCards(target, 1, '奸雄');
             for (const c of gain) {
               if (holder && Array.isArray(holder.cards)) holder.cards = holder.cards.filter((x) => x !== c);
               this.discardPile = this.discardPile.filter((x) => x.id !== c.id);
@@ -2507,7 +2681,7 @@
             }
             if (holder && Array.isArray(holder.cards) && holder.cards.length === 0) holder.keep = true;
             this.afterCardGain(target, gain);
-            this.announceSkill(target, '奸雄', `获得 ${gain.map((c) => this.cardText(c)).join('、')}`);
+            this.announceSkill(target, '奸雄', gain.length ? `获得 ${gain.map((c) => this.cardText(c)).join('、')}` : '摸一张牌');
             this.emit();
           }
         }
@@ -2518,7 +2692,7 @@
         for (let i = 0; i < points && target.alive && source.alive; i++) {
           if (!this.ownCardsOf(source).length) break;
           const res = await this.ask(target, {
-            type: 'chooseOption', player: target, reason: `【反馈】：是否获得伤害来源的一张牌？（${i + 1}/${points}）`,
+            type: 'chooseOption', player: target, reason: `【反馈】：是否获得伤害来源的一张牌？（${i + 1}/${points}）`, otherSeat: source.seat,
             options: [{ id: 'yes', label: '发动' }, { id: 'no', label: '放弃' }],
           });
           if (res !== 'yes') break;
@@ -2536,7 +2710,7 @@
       // 反馈：获得伤害来源一张牌
       if (!target.flags.noSkills && target.skills.includes('fankui') && source && source.alive && this.ownCardsOf(source).length > 0) {
         const res = await this.ask(target, {
-          type: 'chooseOption', player: target, reason: '是否发动【反馈】获得伤害来源的一张牌？',
+          type: 'chooseOption', player: target, reason: '是否发动【反馈】获得伤害来源的一张牌？', otherSeat: source.seat,
           options: [{ id: 'yes', label: '发动' }, { id: 'no', label: '放弃' }],
         });
         if (res === 'yes') {
@@ -2553,24 +2727,29 @@
       }
       // 刚烈（夏侯惇 Po）：判定红色→伤害来源 1 点；黑色→弃置其一张牌
       if (!target.flags.noSkills && target.skills.includes('j_ganglie') && source && source.alive) {
-        const res = await this.ask(target, {
-          type: 'chooseOption', player: target, reason: '是否发动【刚烈】？',
-          options: [{ id: 'yes', label: '发动' }, { id: 'no', label: '放弃' }],
-        });
-        if (res === 'yes') {
-          const j = await this.judge(target, '刚烈');
-          if (j.card.color === 'red') {
-            this.announceSkill(target, '刚烈', `：判定为红色，对 ${this.nameOf(source)} 造成 1 点伤害`);
-            await this.damage({ source: target, target: source, amount: 1, reason: '刚烈' });
-          } else {
-            const equipBefore = Object.values(source.equips).filter(Boolean);
-            const handBefore = source.hand.length;
-            // 刚烈（界）：「弃置其一张牌」只含手牌+装备，判定区的牌不属于此范围
-            const c = await this.pickCardFrom(source, target, { zones: ['hand', 'equip'], reason: '刚烈：弃置其一张牌' });
-            if (c) {
-              this.toDiscard([c]);
-              if (equipBefore.indexOf(c) < 0) await this.afterLoseCards(source, [c], source.hand.length === handBefore - 1);
-              this.announceSkill(target, '刚烈', `：判定为 ${this.cardText(j.card)}，弃置 ${this.nameOf(source)} 一张牌`);
+        // 每受到 1 点伤害各可发动一次
+        const points = Math.max(1, Number(amount) || 1);
+        for (let i = 0; i < points && target.alive && source.alive && !target.flags.noSkills; i++) {
+          const res = await this.ask(target, {
+            type: 'chooseOption', player: target, reason: '是否发动【刚烈】？', otherSeat: source.seat,
+            options: [{ id: 'yes', label: '发动' }, { id: 'no', label: '放弃' }],
+          });
+          if (res !== 'yes') break;
+          {
+            const j = await this.judge(target, '刚烈');
+            if (j.card.color === 'red') {
+              this.announceSkill(target, '刚烈', `：判定为红色，对 ${this.nameOf(source)} 造成 1 点伤害`);
+              await this.damage({ source: target, target: source, amount: 1, reason: '刚烈' });
+            } else {
+              const equipBefore = Object.values(source.equips).filter(Boolean);
+              const handBefore = source.hand.length;
+              // 刚烈（界）：「弃置其一张牌」只含手牌+装备，判定区的牌不属于此范围
+              const c = await this.pickCardFrom(source, target, { zones: ['hand', 'equip'], reason: '刚烈：弃置其一张牌' });
+              if (c) {
+                this.toDiscard([c]);
+                if (equipBefore.indexOf(c) < 0) await this.afterLoseCards(source, [c], source.hand.length === handBefore - 1);
+                this.announceSkill(target, '刚烈', `：判定为 ${this.cardText(j.card)}，弃置 ${this.nameOf(source)} 一张牌`);
+              }
             }
           }
         }
@@ -2578,7 +2757,7 @@
       // 刚烈
       if (!target.flags.noSkills && target.skills.includes('ganglie') && source && source.alive) {
         const res = await this.ask(target, {
-          type: 'chooseOption', player: target, reason: '是否发动【刚烈】？',
+          type: 'chooseOption', player: target, reason: '是否发动【刚烈】？', otherSeat: source.seat,
           options: [{ id: 'yes', label: '发动' }, { id: 'no', label: '放弃' }],
         });
         if (res === 'yes') {
@@ -2592,7 +2771,7 @@
               const sel = await this.ask(source, { type: 'chooseCards', player: source, reason: '刚烈：弃置两张手牌', cards: source.hand.slice(), min: 2, max: 2, from: 'hand' });
               const moved = this.removeFromHand(source, (sel || []).slice(0, 2).map((c) => c.id));
               this.toDiscard(moved);
-              this.afterLoseCards(source, moved, true);
+              await this.afterLoseCards(source, moved, true);
               this.announceSkill(target, '刚烈', `：${this.nameOf(source)} 弃置两张手牌`);
             } else {
               this.announceSkill(target, '刚烈', `：判定为 ${this.cardText(j.card)}，${this.nameOf(source)} 受到 1 点伤害`);
@@ -2613,7 +2792,7 @@
           });
           if (res !== 'yes') break;
           const drawn = this.drawCards(target, 2, '遗计');
-          const sel = await this.ask(target, { type: 'chooseCards', player: target, reason: '遗计：选择至多两张牌交给其他角色', cards: drawn, min: 0, max: Math.min(2, drawn.length) });
+          const sel = await this.ask(target, { type: 'chooseCards', player: target, reason: '遗计：选择至多两张牌交给其他角色', cards: target.hand.slice(), min: 0, max: Math.min(2, target.hand.length) });
           const chosen = (sel || []).slice(0, 2).map((x) => this.findCard(target, x.id)).filter(Boolean);
           if (chosen.length) {
             const others = this.alivePlayers.filter((q) => q.seat !== target.seat).map((q) => q.seat);
@@ -2642,12 +2821,14 @@
         const points = Math.max(1, Number(amount) || 1);
         for (let i = 0; i < points && target.alive; i++) {
           const res = await this.ask(target, {
-            type: 'chooseOption', player: target, reason: '是否发动【遗计】摸两张牌并分配给任意角色？',
+            type: 'chooseOption', player: target, reason: '是否发动【遗计】观看牌堆顶两张牌并分配给任意角色？',
             options: [{ id: 'yes', label: '发动' }, { id: 'no', label: '放弃' }],
           });
           if (res !== 'yes') break;
-          const drawn = this.drawCards(target, 2, '遗计');
-          await this.distributeCards(target, drawn, '遗计：分配这两张牌');
+          const seen = []; // 只是观看：分给别人不算失去手牌（不触发连营 / 屯田），留给自己的才是获得
+          for (let k = 0; k < 2; k++) { if (this.deck.length === 0) this.reshuffle(); if (this.deck.length) seen.push(this.deck.pop()); }
+          if (!seen.length) break;
+          await this.distributeCards(target, seen, '遗计：分配这两张牌');
           this.announceSkill(target, '遗计');
           this.emit();
         }
@@ -2658,6 +2839,7 @@
 
     async dying(p, source) {
       if (!p.alive || p.hp > 0) return;
+      p.flags.buquSafe = false; // 每次濒死都要重新翻「不屈」牌，上一次的豁免不能沿用
       // 完杀：锁定技，持有者回合内有其他角色进入濒死状态时播一次（每次濒死事件只播一次）
       {
         const cur = this.players[this.currentSeat];
@@ -2667,7 +2849,7 @@
       }
       await this.fireHook('dying', p, source);
       // 涅槃（限定技）：只有实际发动才消耗，选择“不发动”不消耗
-      if (p.skills.includes('niepan') && !p.once.niepan) {
+      if (!p.flags.noSkills && p.skills.includes('niepan') && !p.once.niepan) {
         const r = await this.askOption(p, '是否发动【涅槃】？弃置所有牌，复原武将牌，摸三张牌，回复至 3 点体力', ['yes', 'no'], ['发动涅槃', '不发动']);
         if (r === 'yes') {
           p.once.niepan = true;
@@ -2763,12 +2945,14 @@
       p.revealed = true;
       p.deathTurn = this.turnCount;
       this.log(`${this.nameOf(p)} 阵亡（身份：${this.roleName(p.role)}）`, 'death');
+      // 先推事件再判胜负：决胜的阵亡也要有阵亡语音
+      this.recent.push({ kind: 'death', seat: p.seat });
+      if (this.recent.length > 200) this.recent.shift();
       // 官方 FAQ：阵亡时若已满足游戏结束条件，死亡技能（如武魂）不能再发动
       this.checkWin();
       if (this.over) { this.emit(); return; }
       await this.skillTrigger('onDeath', p, { killer: source, dead: p });
-      for (const q of this.alivePlayers) { if (q.seat !== p.seat && q.skills.includes('xingshang')) await this.skillXingshang(q, p); }
-      this.recent.push({ kind: 'death', seat: p.seat });
+      for (const q of this.alivePlayers) { if (q.seat !== p.seat && !q.flags.noSkills && q.skills.includes('xingshang')) await this.skillXingshang(q, p); }
       this.emit();
       // 奖惩（单挑无奖惩）
       if (this.mode !== '1v1' && !this.teamMode && !this.ddzMode && source && source.alive && source.seat !== p.seat) {
@@ -2787,7 +2971,12 @@
         }
       }
       // 阵亡时弃置所有牌（地契离装销毁，不进弃牌堆）
-      const allRest = [...p.hand, ...Object.values(p.equips).filter(Boolean), ...p.judges];
+      // 武将牌上的牌（不屈牌、谦逊扣置的手牌、田）同样置入弃牌堆
+      const onGeneral = [];
+      for (const k of ['buqu', 'exile', 'tian']) {
+        if (p.marks && Array.isArray(p.marks[k])) { onGeneral.push(...p.marks[k]); p.marks[k] = []; }
+      }
+      const allRest = [...p.hand, ...Object.values(p.equips).filter(Boolean), ...p.judges, ...onGeneral];
       p.hand = []; p.judges = [];
       for (const k of Object.keys(p.equips)) p.equips[k] = null;
       const diqi = allRest.filter((c) => c && c.name === 'diqi');
@@ -2886,7 +3075,7 @@
       // 义从（公孙瓒）：你计算与其他角色的距离-1；若你的体力值不大于 2，其他角色计算与你的距离+1
       if (from.skills.includes('yicong')) d -= 1;
       if (to.skills.includes('yicong') && to.hp <= 2) d += 1;
-      if (from.skills.includes('tuntian')) d -= (from.marks.tian || 0);
+      if (from.skills.includes('tuntian')) d -= this.tianOf(from).length;
       return Math.max(1, d);
     }
 
@@ -2940,6 +3129,11 @@
         for (const k of Object.keys(p.equips || {})) if (p.equips[k] && p.equips[k].id === id) p.equips[k] = null;
       }
     }
+    // 地契离开防具栏一律销毁：不进弃牌堆，也不能被任何角色获得
+    destroyDiqi(card) {
+      this.destroyCard(card);
+      this.log('【地契】离开防具栏，销毁', 'info');
+    }
     // 炸弹：底价加倍，不超过上限
     doubleDdzBase() {
       const before = this.ddzMultiplier || 1;
@@ -2959,6 +3153,7 @@
         q.hand = q.hand.filter((x) => x !== c);
         this.toDiscard([c]);
         this.announceSkill(q, '聚众', `弃置 ${this.cardText(c)}`);
+        await this.afterLoseCards(q, [c], true);
         this.emit();
         return q;
       }
@@ -2999,6 +3194,7 @@
     // ---------------- 获得/失去牌 ----------------
     gainSpecific(p, card, log = false) {
       if (!card) return;
+      card = this.physOf(card);
       this.discardPile = this.discardPile.filter((c) => c.id !== card.id);
       this.table = this.table.filter((c) => c.id !== card.id);
       p.hand.push(card);
@@ -3007,9 +3203,18 @@
     }
 
     afterCardGain(p, cards) {
-      // 获得牌后的异步技能钩子（清俭等）；保持 afterCardGain 同步语义，调用方无需 await。
-      // 同一同步批次的多次获得合并为一次钩子（避免“逐张”导致清俭重复询问/只看到一张）。
+      // 获得牌后的技能钩子（清俭等）先入队，由主流程在下一个等待点（flushHooks）结算；
+      // 保持 afterCardGain 同步语义，调用方无需 await。
+      // 结算前的多次获得合并为一次钩子（避免“逐张”导致清俭重复询问/只看到一张）。
       if (!p || !p.alive || !cards || !cards.length) return;
+      // 牌重新到手：清掉它上次离开该角色时留下的区域登记（判定区移出不会消费登记）
+      for (const c of cards) if (c) this.takeLostZone(p, c.id);
+      const diqi = cards.find((c) => c && c.name === 'diqi');
+      if (diqi) {
+        this.destroyDiqi(diqi);
+        cards = cards.filter((c) => c !== diqi);
+        if (!cards.length) return;
+      }
       // 防御：个别技能直接 hand.push 判定牌（判定牌此前已被 judge 放入弃牌堆/展示区）；
       // 以“已进手牌”为准清理同一 id 的陈旧副本，避免同一实体牌在弃牌堆与手牌同时存在、
       // 洗牌后变成两张相同 id 的牌（后续弃牌请求会误带他人牌）。
@@ -3020,12 +3225,13 @@
           this.table = (this.table || []).filter((x) => !x || x.id !== c.id);
         }
       }
+      if (this._dealing) return; // 分发起始手牌 / 手气卡重摸不是「获得牌」
       if (!p._gainBatch) {
         Object.defineProperty(p, '_gainBatch', { value: [], configurable: true, writable: true, enumerable: false });
-        Promise.resolve().then(() => {
+        this.queueHook(async () => {
           const batch = p._gainBatch || [];
           p._gainBatch = null;
-          if (batch.length) this.afterCardGainHook(p, batch).catch((e) => console.error(e));
+          if (batch.length) await this.afterCardGainHook(p, batch);
         });
       }
       for (const c of cards) if (c) p._gainBatch.push(c);
@@ -3036,37 +3242,92 @@
     // 没传 fromEquip 时按旧行为兜底推断（fromHand===false 或装备牌型 → 视为装备区），
     // 避免 90+ 个旧调用点一次性改签名时静默丢钩子。
     afterLoseCards(p, cards, fromHand, fromJudge, fromEquip) {
-      if (!p.alive) return;
+      if (!p.alive) return this.hookBarrier();
       cards = (cards || []).filter(Boolean);
-      if (!cards.length) return;
+      if (!cards.length) return this.hookBarrier();
       // 判定区里的牌不是「失去手牌/装备」：不触发连营/枭姬/屯田等钩子（巧变移判定牌同理）
-      if (fromJudge) return;
+      if (fromJudge) return this.hookBarrier();
       let equipZone;
       if (fromEquip === true) equipZone = true;
       else if (fromEquip === false) equipZone = false;
       else if (fromHand === false) equipZone = true;
       else equipZone = !fromHand && cards.some((c) => c && c.type === 'equip');
+      // 逐张确定来源区域：移出时登记过的以登记为准（removeAnyCard / pickCardFrom），
+      // 否则按调用方传入的区域。混合批次（制衡、贯石斧、悲歌等）因此能各走各的钩子。
+      const lostHand = [], lostEquip = [];
+      for (const c of cards) {
+        const z = this.takeLostZone(p, c.id) || (equipZone ? 'equip' : 'hand');
+        if (z === 'judge') continue;
+        (z === 'equip' ? lostEquip : lostHand).push(c);
+      }
+      if (!lostHand.length && !lostEquip.length) return this.hookBarrier();
       // 连营：失去最后一张手牌（按区域判断，不能用「牌是不是装备牌型」代理）
-      const lostHand = fromHand === true || (fromHand == null && !equipZone);
-      if (!p.flags.noSkills && p.skills.includes('lianying') && p.hand.length === 0 && lostHand) {
+      if (!p.flags.noSkills && p.skills.includes('lianying') && p.hand.length === 0 && lostHand.length) {
         this.drawCards(p, 1, '连营');
         this.announceSkill(p, '连营', `摸一张牌`);
       }
       // 白银狮子：只有从装备区失去才回血（手牌里打出/弃置装备牌不算）
-      if (equipZone && cards.some((c) => c.name === 'baiyinshizi') && p.alive && p.hp < p.maxHp) {
-        this.recover(p, 1, null, '白银狮子');
+      if (lostEquip.some((c) => c.name === 'baiyinshizi') && p.hp < p.maxHp) {
+        this.queueHook(() => this.recover(p, 1, null, '白银狮子'));
       }
-      this.afterLoseCardsHook(p, cards, fromHand).catch((e) => console.error(e));
+      // 「是否回合外」等条件按失去牌的这一刻判断，不能等到结算时再看
+      const lostSeat = this.currentSeat;
+      this.queueHook(() => this.afterLoseCardsHook(p, lostHand.concat(lostEquip), lostHand, lostSeat));
       // 枭姬：失去装备区的牌
-      const lostEquip = equipZone ? cards.filter((c) => c && c.type === 'equip') : [];
       if (!p.flags.noSkills && p.skills.includes('xiaoji') && lostEquip.length > 0 && !this._xiaojiBusy) {
         this._xiaojiBusy = true;
         this.drawCards(p, 2 * lostEquip.length, '枭姬');
         this.announceSkill(p, '枭姬', `摸牌`);
         this._xiaojiBusy = false;
       }
+      return this.hookBarrier();
     }
 
+    // ---------------- 失去 / 获得牌的钩子队列 ----------------
+    // 屯田判定、界连营、清俭等会发起询问。过去它们是没人等待的 Promise，与主流程并发，
+    // 两个询问会互相覆盖（界面只有一个待答槽），轻则漏发动、丢判定牌，重则对局卡死。
+    // 现在只入队、不立即执行，由主流程逐个结算：
+    //   ① await afterLoseCards(...)；② 下一次 ask() 之前；③ 出牌 / 技能 / 伤害 / 阶段结束时。
+    // 主流程此时必然停在等待上，所以任何时刻最多只有一个未完成的询问。
+    queueHook(fn) {
+      if (!this._hookQueue) this._hookQueue = [];
+      this._hookQueue.push(fn);
+    }
+    async flushHooks() {
+      while (this._hookQueue && this._hookQueue.length) {
+        // 整批取走再逐个执行：执行中新入队的（嵌套）先结算完，再轮到本批剩余的
+        const batch = this._hookQueue;
+        this._hookQueue = [];
+        for (const fn of batch) {
+          if (this.over) { this._hookQueue = []; return; }
+          await fn();
+        }
+      }
+    }
+    // 惰性等待：只有真正 await 时才开始结算，没写 await 的调用点不会产生并发
+    hookBarrier() {
+      return { then: (ok, fail) => this.flushHooks().then(ok, fail) };
+    }
+
+    // 取牌答案是否指向一张确实可取的牌
+    validPick(target, choices, res) {
+      if (!res) return false;
+      if (res.zone === 'hand') return choices.some((x) => x.zone === 'hand') && target.hand.length > 0;
+      if (res.zone === 'equip') return choices.some((x) => x.zone === 'equip' && x.slot === res.slot) && !!target.equips[res.slot];
+      if (res.zone === 'judge') {
+        const id = res.cardId != null ? res.cardId : (res.card && res.card.id);
+        return choices.some((x) => x.zone === 'judge' && x.card.id === id);
+      }
+      return false;
+    }
+    // 必须取牌却没有有效答案时的兜底：优先随机一张手牌，否则第一张可取的牌（尽量避开【奇才】保护的防具）
+    autoPick(target, chooser, choices, opts) {
+      if (!target.alive || !chooser.alive) return null;
+      if (choices.some((x) => x.zone === 'hand') && target.hand.length) return { zone: 'hand', index: this.rand(target.hand.length) };
+      const guarded = (x) => x.zone === 'equip' && x.slot === 'armor' && target.skills.includes('j_qicai') && /弃置/.test(opts.reason || '');
+      const c = choices.find((x) => !guarded(x)) || choices[0];
+      return c ? { zone: c.zone, slot: c.slot, cardId: c.card && c.card.id } : null;
+    }
     // 从目标处选一张牌（顺手/过拆/反馈/精囊）
     async pickCardFrom(target, chooser, opts = {}) {
       // 已阵亡角色既不能作为取牌目标，也不能再主动选牌
@@ -3078,29 +3339,34 @@
         if (zones.includes('equip') && target.equips[k]) choices.push({ zone: 'equip', slot: k, card: target.equips[k] });
       }
       if (zones.includes('judge')) {
-        for (const c of target.judges) choices.push({ zone: 'judge', card: c });
+        for (const c of target.judges) if (!opts.judgeFilter || opts.judgeFilter(c)) choices.push({ zone: 'judge', card: c });
       }
       if (!choices.length) return null;
       // 统一走 chooseCardFrom：只有手牌时也由同一个弹窗显示牌背；
       // 回答可带 { zone:'hand', index }，直接取该位置，省掉第二次 chooseHiddenCard。
-      const res = await this.ask(chooser, {
+      // must：必须取一张（过河拆桥 / 顺手牵羊），界面据此隐藏「取消」
+      let res = await this.ask(chooser, {
         type: 'chooseCardFrom', player: chooser, target, choices,
-        reason: opts.reason || '选择一张牌',
+        reason: opts.reason || '选择一张牌', must: !!opts.must,
       });
+      if (opts.must && !this.validPick(target, choices, res)) res = this.autoPick(target, chooser, choices, opts);
       if (!res) return null;
       if (res.zone === 'hand') {
         if (!target.hand.length) return null;
-        const idx = (Number.isInteger(res.index) && res.index >= 0 && res.index < target.hand.length)
+        let idx = (Number.isInteger(res.index) && res.index >= 0 && res.index < target.hand.length)
           ? res.index
           : await this.ask(chooser, {
             type: 'chooseHiddenCard', player: chooser, target,
-            count: target.hand.length, reason: opts.reason || '选择一张手牌',
+            count: target.hand.length, reason: opts.reason || '选择一张手牌', must: !!opts.must,
           });
+        if (opts.must && !(Number.isInteger(idx) && idx >= 0 && idx < target.hand.length)) idx = this.rand(target.hand.length);
         if (idx == null || idx < 0 || idx >= target.hand.length) return null;
         const c = target.hand.splice(idx, 1)[0];
+        this.markLostZone(target, c.id, 'hand');
         this.recent.push({ kind: 'handReveal', seat: target.seat, card: { name: c.name, suit: c.suit, rank: c.rank, color: c.color }, reason: opts.reason || '选择手牌' });
         if (this.recent.length > 200) this.recent.shift();
         this.emit();
+        this._lastPickZone = 'hand';
         return c;
       }
       if (res.zone === 'equip') {
@@ -3113,18 +3379,23 @@
         if (!c) return null;
         target.equips[res.slot] = null;
         if (c.name === 'diqi') { this.destroyCard(c); this.log('【地契】离开防具栏，销毁', 'info'); return null; }
-        this.afterLoseCards(target, [c], false, false, true);
+        await this.afterLoseCards(target, [c], false, false, true);
+        this._lastPickZone = 'equip';
         return c;
       }
       if (res.zone === 'judge') {
         const c = target.judges.find((x) => x.id === (res.cardId != null ? res.cardId : (res.card && res.card.id)));
-        if (!c) return null;
+        if (!c || (opts.judgeFilter && !opts.judgeFilter(c))) return null;
         target.judges = target.judges.filter((x) => x.id !== c.id);
-        return c;
+        this.markLostZone(target, c.id, 'judge');
+        this._lastPickZone = 'judge';
+        // 巧变在判定区之间移动：保留「乐/兵」牌面；其余情况离开判定区即还原实体牌
+        return opts.keepDelayed ? c : this.physOf(c);
       }
       return null;
     }
 
+    // 把不属于任何区域的牌（如遗计观看的牌堆顶）分给存活角色；没分配或对象无效的归 giver
     async distributeCards(giver, cards, reason) {
       if (!cards.length) return;
       const res = await this.ask(giver, {
@@ -3133,25 +3404,18 @@
         cards: cards.slice(), candidates: this.players.filter((p) => p.alive).map((p) => p.seat),
       });
       const plan = Array.isArray(res) ? res : [];
-      const used = new Set();
-      const lost = [];
-      for (const item of plan) {
-        const c = cards.find((x) => x.id === item.cardId);
-        if (!c || used.has(c.id)) continue;
-        used.add(c.id);
-        const to = this.players[item.seat];
-        if (!to || !to.alive) continue; // 死者不能获得牌
-        giver.hand = giver.hand.filter((x) => x.id !== c.id);
-        to.hand.push(c);
-        lost.push(c);
-        this.afterCardGain(to, [c]);
-      }
-      if (lost.length) await this.afterLoseCards(giver, lost, true);
+      const gains = new Map();
       for (const c of cards) {
-        if (!used.has(c.id)) {
-          giver.hand = giver.hand.filter((x) => x.id !== c.id);
-          giver.hand.push(c);
-        }
+        const item = plan.find((x) => x && x.cardId === c.id);
+        const q = item && this.players[item.seat];
+        const to = q && q.alive ? q : giver;
+        if (!gains.has(to)) gains.set(to, []);
+        gains.get(to).push(c);
+      }
+      for (const [to, got] of gains) {
+        to.hand.push(...got);
+        this.afterCardGain(to, got);
+        this.log(`${this.nameOf(to)} 获得 ${got.length} 张牌`, 'info');
       }
       this.emit();
     }

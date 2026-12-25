@@ -53,9 +53,21 @@
     return r;
   };
 
+  // 斗地主地主双将：第二武将在 initGeneral 之后才并入，补发「暴怒」
+  const origDdzPickSecond = proto.ddzPickSecondGeneral;
+  proto.ddzPickSecondGeneral = async function (lord) {
+    const r = await origDdzPickSecond.apply(this, arguments);
+    if (lord && lord.skills.includes('shen_kuangbao') && !(lord.flags && lord.flags.shenBaonuInit)) {
+      lord.flags = lord.flags || {};
+      lord.flags.shenBaonuInit = true;
+      addBaonu(this, lord, 2);
+    }
+    return r;
+  };
+
   // ================= 归心（主动）：受到 1 点伤害后，获得每名其他角色区域里一张牌，然后翻面 =================
   async function doGuixin(game, p) {
-    const others = livePlayers(game).filter((q) => q.seat !== p.seat && game.allCardsOf(q).length);
+    const others = game.aliveOrder(p.seat, true).filter((q) => q.seat !== p.seat && game.allCardsOf(q).length); // 从使用者下家起按座次
     let gained = 0;
     for (const q of others) {
       if (!q.alive) continue;
@@ -129,7 +141,7 @@
       p.skills.push('wushuang');
       p.flags.shenWuqianWushuang = true;
     }
-    // 该角色的防具无效直到回合结束：标记 + 在防具结算点临时隐藏装备区里的防具
+    // 该角色的防具无效直到回合结束：只打标记，由 armorOf 在防具结算点读取
     t.flags = t.flags || {};
     t.flags.armorDisabledTurn = game.turnCount;
     game.announceSkill(p, '无前', `：弃置 2 枚「暴怒」（剩余 ${p.marks[MARKS]}），本回合拥有【无双】，${game.nameOf(t)} 的防具无效`);
@@ -168,58 +180,8 @@
     }
   };
 
-  // —— 防具无效：在引擎读 equips.armor 的三处结算前临时隐藏，结算后放回 ——
-  // 不能走「摘下装备」方案：那会触发枭姬/白银狮子等失去装备钩子，与官方「防具无效」不符。
-  function hideArmorOf(game, q, stashed) {
-    if (!q || !q.alive || !q.flags || q.flags.armorDisabledTurn !== game.turnCount) return;
-    if (!q.equips || !q.equips.armor || q._armorStash) return; // 嵌套调用时已隐藏
-    q._armorStash = q.equips.armor;
-    q.equips.armor = null;
-    stashed.push(q);
-  }
-  function restoreArmor(stashed) {
-    for (const q of stashed) {
-      if (q._armorStash) { q.equips.armor = q._armorStash; q._armorStash = null; }
-    }
-  }
-
-  // 杀：仁王盾/藤甲判定 + 八卦阵询问（askForShan）
-  const origResolveSlash = proto.resolveSlash;
-  proto.resolveSlash = async function (p, vc, targets) {
-    const stashed = [];
-    for (const q of (targets || [])) hideArmorOf(this, q, stashed);
-    try {
-      return await origResolveSlash.apply(this, arguments);
-    } finally {
-      restoreArmor(stashed);
-    }
-  };
-
-  // 南蛮/万箭：藤甲免疫
-  if (typeof proto.resolveAOE === 'function') {
-    const origResolveAOE = proto.resolveAOE;
-    proto.resolveAOE = async function (p, vc, targets) {
-      const stashed = [];
-      for (const q of (targets || [])) hideArmorOf(this, q, stashed);
-      try {
-        return await origResolveAOE.apply(this, arguments);
-      } finally {
-        restoreArmor(stashed);
-      }
-    };
-  }
-
-  // 伤害：藤甲火焰 +1、白银狮子伤害至多 1
-  const origDamage = proto.damage;
-  proto.damage = async function (opts) {
-    const stashed = [];
-    hideArmorOf(this, opts && opts.target, stashed);
-    try {
-      return await origDamage.apply(this, arguments);
-    } finally {
-      restoreArmor(stashed);
-    }
-  };
+  // 「防具无效」由引擎 armorOf(q) 读取 flags.armorDisabledTurn 判断；牌始终留在装备区，
+  // 寒冰剑 / 过拆仍可选到它，流离转移后的目标也按同一口径处理。
 
   // ================= 神愤（主动，出牌阶段限一次）=================
   // 官方：弃置 6 枚「暴怒」，对所有其他角色各造成 1 点伤害，
@@ -263,7 +225,7 @@
     p.used.shen_shenfen = true;
     game.announceSkill(p, '神愤', `：弃置 6 枚「暴怒」（剩余 ${p.marks[MARKS]}）`);
     game.emit();
-    const others = livePlayers(game).filter((q) => q.seat !== p.seat).slice();
+    const others = game.aliveOrder(p.seat); // 从下家起按座次结算
     // 1) 对所有其他角色各造成 1 点伤害
     for (const q of others) {
       if (game.over || !p.alive) return;
