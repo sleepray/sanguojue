@@ -2,9 +2,9 @@
 
 离线单机三国杀：原生 HTML/CSS/JS Web 版本体 + Android WebView 壳。
 
-- **当前版本：1.1.3（2026-12-24）**，分支 `main`
-- 发布：<https://github.com/sleepray/sanguojue/releases/tag/v1.1.3>
-- 下载：[`sgs-offline-1.1.3-v31.apk`](https://github.com/sleepray/sanguojue/releases/download/v1.1.3/sgs-offline-1.1.3-v31.apk)
+- **当前版本：1.1.4（2026-12-25）**，分支 `main`
+- 发布：<https://github.com/sleepray/sanguojue/releases/tag/v1.1.4>
+- 下载：[`sgs-offline-1.1.4-v32.apk`](https://github.com/sleepray/sanguojue/releases/download/v1.1.4/sgs-offline-1.1.4-v32.apk)
 
 ## 特性
 
@@ -14,9 +14,9 @@
 - 标准 57 名武将 + 可选扩展/变体包；标准 108 张与标准 + 军争 160 张牌堆
 - 自动存档 + 3 个手动槽位、「继续游戏 / 读取存档」、旧版存档迁移
 - AI 不读取未公开身份/他人手牌/牌堆顺序；有公开行为阵营推断
-- 手机横屏 HUD、v7 主菜单、座位外挂装备栏、手牌横向滑动、技能列上下滑动、暂停/后台冻结
+- 手机横屏 HUD、新首页（可选武将立绘）、座位外挂装备栏、手牌横向滑动、技能列上下滑动、暂停/后台冻结
 
-版本变更见 [`sgs-offline/docs/1.1.3-发版说明.md`](sgs-offline/docs/1.1.3-发版说明.md)。
+版本变更见 [`sgs-offline/docs/1.1.4-发版说明.md`](sgs-offline/docs/1.1.4-发版说明.md)。
 
 ## 目录
 
@@ -42,22 +42,23 @@ cd sgs-offline-apk
 # 输出 sgs-offline-apk/artifacts/sgs-offline.apk
 ```
 
-1.1.3 发布包：versionCode 31 / versionName 1.1.3，144,155,542 B，SHA-256 `f6ef580f687e2ee9db947cd6893e955ea8d947f3906d3577559954df43eb949a`。详见 [`docs/1.1.3-发版说明.md`](sgs-offline/docs/1.1.3-发版说明.md)。
+1.1.4 发布包：versionCode 32 / versionName 1.1.4，144,251,819 B，SHA-256 `8553cecab2899f94c64d1f3eef850bd91b5a906c9e02f106376da8f0d2ebd353`。详见 [`docs/1.1.4-发版说明.md`](sgs-offline/docs/1.1.4-发版说明.md)。
 
 ## 验证
 
 ```bash
 cd sgs-offline
-node tools/audit_rules.js       # 383/383，skip=0
-node tools/audit_dual.js        # 84/84
+node tools/audit_rules.js       # 434/434，skip=0
+node tools/audit_dual.js        # 88/88
 node tools/qa_e2e.js            # 77/77
 node tools/verify_data.js       # ALL PASS
-node tools/layout_check.js      # 9 视口 P0=0、P1=2（均为 1.1.2 已有）
+node tools/layout_check.js      # 9 视口 P0=0、P1=10（8 条已知误报、2 条旧版已有）
 node tools/audit_fallback.js --games=300  # 2400/2400，自然兜底 0
 ```
 
 ## 文档
 
+- [`sgs-offline/docs/1.1.4-发版说明.md`](sgs-offline/docs/1.1.4-发版说明.md)
 - [`sgs-offline/docs/1.1.3-发版说明.md`](sgs-offline/docs/1.1.3-发版说明.md)
 - [`sgs-offline/docs/1.1.2-发版说明.md`](sgs-offline/docs/1.1.2-发版说明.md)
 - [`sgs-offline/docs/1.1.1-发版说明.md`](sgs-offline/docs/1.1.1-发版说明.md)
