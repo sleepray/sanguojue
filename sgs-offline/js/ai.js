@@ -35,9 +35,12 @@
   // 难度参数：normal 为调优主目标；easy 削弱，hard 略增强。
   // 注意：8p 单将的 easy 在 AI 构造时映射为 normal（不分档），这里的 easy 参数只作用于 5p 与 8p 双将。
   const LEVELS = {
-    easy: { name: 'easy', threshold: 1.1, jitter: 0.8, shaRespond: 1, shanRespond: 1, peachFriend: 1, wuxie: 1, pindian: 'random', trackThreat: false },
-    normal: { name: 'normal', threshold: 0.8, jitter: 0, shaRespond: 1, shanRespond: 1, peachFriend: 1, wuxie: 1, pindian: 'high', trackThreat: true },
-    hard: { name: 'hard', threshold: 0.7, jitter: 0, shaRespond: 1, shanRespond: 1, peachFriend: 1, wuxie: 1, pindian: 'high', trackThreat: true },
+    // jitter：评分抖动（越大越容易选错）；wuxie/peachFriend/shaRespond：该出时真的会出的概率；
+    // miss：每次出牌时漏看最好那一手的概率；
+    // plan：是否按「先摸、再拆、再装备、后出杀」安排先后；threat：对强力武将的重视程度；deduce：排除法推身份
+    easy: { name: 'easy', threshold: 1.1, jitter: 8, miss: 0.5, shaRespond: 0.85, shanRespond: 0.88, peachFriend: 0.85, wuxie: 0.5, pindian: 'random', trackThreat: false, threat: 0, plan: false, deduce: false },
+    normal: { name: 'normal', threshold: 0.8, jitter: 4, miss: 0.35, shaRespond: 1, shanRespond: 1, peachFriend: 1, wuxie: 0.8, pindian: 'high', trackThreat: true, threat: 0.6, plan: true, deduce: true },
+    hard: { name: 'hard', threshold: 0.7, jitter: 0, miss: 0, shaRespond: 1, shanRespond: 1, peachFriend: 1, wuxie: 1, pindian: 'high', trackThreat: true, threat: 1, plan: true, deduce: true },
   };
 
   // 任务 3b：AI 私有打法风格。只按 seed + 座位 + 自身角色确定性抽取，不写回玩家数据/存档；
@@ -111,12 +114,13 @@
     // 强度参数：只允许这里不同。
     mode: {
       // loyalDamageMax：对推断忠臣补刀的血线上限（0 = 不补刀，只用控制牌）。
+      // 单将自 2026-12-25 起与双将相同（用户决定，取代 2026-11-27 的「单将不补刀」）。
       // rebelDamage：反贼领先时是否允许对已判定反贼补刀（单将人数少，需要更主动）。
       single: {
         lordControl: ['bingliang'],
         loyalControl: ['lebu', 'bingliang', 'guohe', 'shunshou'],
         rebelControl: ['lebu', 'bingliang', 'guohe', 'shunshou'],
-        loyalDamageMax: 0,
+        loyalDamageMax: 3, // 2026-12-25 用户决定：单将也可以补刀
         rebelDamage: true,
       },
       dual: {
@@ -137,7 +141,28 @@
   }
 
   const valueOf = (c) => c ? (c.type === 'equip' ? (EQUIP_VALUE[c.name] || 4) : (CARD_VALUE[c.name] || 3)) : 0;
+  const SHA_NAMES = ['sha', 'huosha', 'leisha'];
+  const isSha = (c) => !!c && SHA_NAMES.indexOf(c.name) >= 0;
+  const equipsOf = (q) => Object.values((q && q.equips) || {}).filter(Boolean);
+  // 出牌先后：先摸牌、再拆顺、再装备、再控制、群体锦囊、酒、杀，最后处理余牌。
+  // 分数只决定「值不值得用」和「对谁用」，先后由这里决定，避免先出杀后拆牌、出完杀才装武器。
+  const TIER = {
+    wuzhong: 95, tiesuo: 60, shunshou: 88, guohe: 86, jiedao: 84, lebu: 74, bingliang: 73,
+    wanjian: 66, nanman: 65, juedou: 58, huogong: 62, jiu: 52, sha: 50, huosha: 50, leisha: 50,
+    tao: 40, taoyuan: 42, wugu: 30,
+  };
+  const EQUIP_TIER = 80;
+  const SKILL_TIER = {
+    kurou: 94, j_kurou: 94, gongxin: 92, shen_gongxin: 92, j_yanxi: 93, jianyan: 93, j_yijue: 90, j_choufa: 90,
+    jixi: 87, tianyi: 82, quhu: 78, fanjian: 77, j_fanjian: 77, lijian: 76, j_shidu: 89, j_guose: 75, j_chuli: 72,
+    luanji: 67, luanwu: 64, shen_shenfen: 70, shen_yeyan: 71, shen_wuqian: 56, tiaoxin: 79, qiangxi: 57,
+    shizhan: 55, zhangba: 49, jijiang: 51, qingnang: 45, jieyin: 44, j_jieyin: 44, zhijian: 83, zhiba: 43,
+    dimeng: 85, j_sanchen: 20, rende: 18, j_rende: 47, zhiheng: 10, j_zhiheng: 10, fangquan: 97, shensu2: 5,
+  };
   const byId = (arr, id) => (arr || []).find((c) => c && c.id === id) || null;
+
+  // 地主第二武将里明显拖后腿的 id（随机搭配自对弈 6800 局，胜率比平均低 25 个百分点以上）
+  const DDZ_SECOND_BAD = [11, 18, 28, 45, 49, 201];
 
   class AI {
     constructor(game, seat, opts = {}) {
@@ -349,7 +374,37 @@
       const t = this.inferThreshold();
       if (sc >= t) return 'friend';
       if (sc <= -t) return 'enemy';
-      return 'neutral';
+      return this.deduced(seat) || 'neutral';
+    }
+    // 排除法：只用公开人数 + 自己已形成的判断。某一方人数已经认满，剩下没表态的就是另一方。
+    // 5p 内奸另有一套规则（推断忠臣必须有公开证据），不走排除法；简单难度不用。
+    deduced(seat) {
+      const me = this.p, g = this.game;
+      if (!this.level.deduce || me.role === 'renegade') return null;
+      if (!g.modeDef || !g.modeDef.roles || g.players.length !== g.modeDef.roles.length) return null;
+      const c = this.publicCounts();
+      if (!c) return null;
+      const t = this.inferThreshold();
+      let foes = 0, pals = 0, hidden = 0;
+      for (const q of this.alive) {
+        if (q.seat === me.seat || q.seat === g.lordSeat || this.knownRole(q)) continue;
+        hidden++;
+        const sc = (this.infer && this.infer.scores[q.seat]) || 0;
+        if (sc >= t) pals++;
+        else if (sc <= -t) foes++;
+      }
+      if (hidden < 2) return null;
+      if (me.role === 'rebel') {
+        // 反贼：另外几名反贼都认出来了 → 其余是忠臣/内奸；忠臣和内奸都认出来了 → 其余是同伙
+        if (pals >= c.rebels - 1) return 'enemy';
+        if (foes >= c.loyal + c.renegade) return 'friend';
+        return null;
+      }
+      const loyalLeft = c.loyal - (me.role === 'loyalist' ? 1 : 0);
+      if (foes >= c.rebels + c.renegade) return 'friend';
+      // 主忠：忠臣都认出来了 → 其余是反贼/内奸。内奸会装忠臣，所以要多认一人才敢下手
+      if (c.rebels > 0 && pals >= loyalLeft + (c.renegade ? 1 : 0)) return 'enemy';
+      return null;
     }
     // ---------------- 5p 内奸：公开信息实力估算 / 推断忠臣（B6） ----------------
     renMode() { return this.game.dualMode ? 'dual' : 'single'; }
@@ -545,6 +600,21 @@
         const isHarm = harmful.indexOf(ev.card) >= 0;
         const isHelp = helpful.indexOf(ev.card) >= 0;
         if (!isHarm && !isHelp) return;
+        // 过河拆桥/顺手牵羊指向判定区有乐/兵的人：可能是在帮忙，等公开结果（dismantle 事件）再判断
+        if (ev.card === 'guohe' || ev.card === 'shunshou') {
+          const t0 = this.game.players[ev.targets[0]];
+          if (ev.judgeAtUse) return;
+          if (t0 && ev.judgeAtUse == null && t0.judges.some((c) => HARM_JUDGE.includes(c.name))) return;
+        }
+        // 南蛮/万箭会波及所有人，不是冲着谁去的，只作弱证据
+        const aoe = ev.card === 'nanman' || ev.card === 'wanjian' || ev.card === 'taoyuan' || ev.card === 'wugu';
+        if (aoe) {
+          if (ev.targets.indexOf(this.game.lordSeat) >= 0 && isHarm) {
+            const lord = this.game.players[this.game.lordSeat];
+            if (ev.seat !== this.game.lordSeat && ev.seat !== this.seat) this.noteInference(ev.seat, -(lord && lord.hp <= 2 ? 1.2 : 0.5) * this.campViewOf('lord'));
+          }
+          return;
+        }
         for (const t of ev.targets) evaluate(ev.seat, t, isHarm ? 1 : -1);
         // 反贼清空后，对非主公/非敌人的伤害行为只可能来自内奸（公开规则可推）
         if (isHarm && this.p.role !== 'renegade' && this.p.role !== 'rebel' && ev.seat !== this.seat) {
@@ -558,6 +628,10 @@
             }
           }
         }
+        return;
+      }
+      if (ev.kind === 'dismantle') {
+        if (ev.judgeBefore) evaluate(ev.seat, ev.target, ev.zone === 'judge' ? -1 : 1);
         return;
       }
       if (ev.kind === 'rescue' && ev.phase === 'save') {
@@ -655,12 +729,13 @@
 
     threatOf(q) {
       if (!q) return 0;
-      if (!this.level.trackThreat) return 0;
+      const w = this.level.threat || 0;
+      if (!w) return 0;
       let t = GENERAL_THREAT[q.general ? q.general.name : ''] || 0;
       if (q.hp >= 3) t += 0.5;
       if (q.hand.length >= 4) t += 0.5;
       if (q.seat === this.game.lordSeat) t += 1;
-      return t;
+      return t * w;
     }
 
     // 通用目标评分：身份关系 + 残血 + 手牌 + 威胁度；distance 作为同分时的排序参考
@@ -709,6 +784,15 @@
     // ---------------- 选将 ----------------
     chooseGeneral(req) {
       const cands = req.candidates || [];
+      // 地主第二武将只贡献技能，体力不计入：随机挑，只避开拖后腿的（以前几乎总选 8 血董卓，只多了【崩坏】）
+      if (this.game.ddzMode && this.p.role === 'landlord') {
+        let at = 0, top = -1e9;
+        cands.forEach((g, i) => {
+          const s = this.game.rng() * 3 - (DDZ_SECOND_BAD.includes(g.id) ? 6 : 0);
+          if (s > top) { top = s; at = i; }
+        });
+        return { index: at };
+      }
       let best = 0, bs = -1e9;
       for (let i = 0; i < cands.length; i++) {
         const g = cands[i];
@@ -728,20 +812,144 @@
       // B9：出牌阶段开始时清理已离场的“自己放的判定牌”记录（此刻本回合新放的牌还没产生）
       this.pruneOwnJudge();
       const actions = req.actions || [];
+      this._playActions = actions;
       const ranked = [];
       for (const a of actions) {
         if (a.kind === 'end') continue;
         let s = this.scoreAction(a);
         if (s <= 0) continue;
         if (this.level.jitter) s += (this.rnd() - 0.5) * this.level.jitter;
-        if (s > this.level.threshold) ranked.push({ a, s });
+        if (s > this.level.threshold) ranked.push({ a, s, t: this.level.plan ? Math.max(this.actionTier(a), this.p.role === 'rebel' && s >= 30 ? 85.5 : 0) : 0 }); // 反贼 ≥30 分只有「多半能斩主公」：排到支援牌前面，只让位给拆 / 顺
       }
-      ranked.sort((x, y) => y.s - x.s);
+      ranked.sort((x, y) => (y.t - x.t) || (y.s - x.s));
+      // 难度：漏看最好的一手，换成次好的。只有一手可选、濒危回血、能收人头（分值含击杀奖励）时不漏，
+      // 否则会出现「有牌却直接结束」「放走能斩的主公」这种明显的傻事
+      if (this.level.miss && ranked.length > 1 && !(ranked[0].a.as === 'tao' && this.p.hp <= 1) &&
+        !ranked.some((x) => x.s >= 14) && this.chance(this.level.miss)) ranked.shift();
       for (const item of ranked) {
         const built = this.materialize(item.a);
         if (this.actionFeasible(item.a, built)) { this.noteOwnJudgePlacement(built); return built; }
       }
       return { kind: 'end' };
+    }
+
+    // 出牌先后档位（只排序，不影响值不值得用）
+    actionTier(a) {
+      const p = this.p;
+      if (a.kind === 'skill') {
+        if (a.skill === 'guhuo') {
+          const plan = this.guhuoPlan();
+          return plan ? (TIER[plan.as] == null ? 35 : TIER[plan.as]) + 0.5 : 0;
+        }
+        return SKILL_TIER[a.skill] == null ? 35 : SKILL_TIER[a.skill];
+      }
+      const as = a.as;
+      if (CARDS[as] && CARDS[as].type === 'equip') return EQUIP_TIER;
+      if (as === 'tao' && p.hp <= 1) return 90; // 濒危先回血，再做会挨打的事
+      if (a.skill === 'lianhuan' && !this.shouldChain()) return 28; // 草花牌先按本来用途用，剩下的再重铸
+      if (a.skill === 'qixi') {
+        const c = byId(p.hand, (a.subcards || [])[0]);
+        // 奇袭：没用的黑牌先拆；【杀】和能装的装备等本来用途用完再转化
+        return c && !isSha(c) && c.type !== 'equip' ? 86 : 47;
+      }
+      if (as === 'tiesuo' && !this.shouldChain()) return 94; // 重铸摸牌
+      return TIER[as] == null ? 35 : TIER[as];
+    }
+
+    // ---------------- 公开信息估算 ----------------
+    // 对方打出【闪】的概率：只用手牌张数、装备和技能，不看手牌内容
+    dodgeRate(q, opts = {}) {
+      const p = this.p, g = this.game;
+      const h = q.hand.length;
+      if (q.flags && q.flags.noHand) return 0;
+      const silenced = q.flags && q.flags.noSkills;
+      const has = (id) => !silenced && q.skills.includes(id);
+      let per = 0.24;
+      if (has('qingguo')) per = 0.58;
+      else if (has('longdan') || has('j_longdan')) per = 0.45;
+      let miss = Math.pow(1 - per, h);
+      const weapon = p.equips.weapon;
+      const ignoreArmor = opts.slash && weapon && weapon.name === 'qinggang';
+      const armor = q.equips.armor;
+      if (!ignoreArmor && ((armor && armor.name === 'bagua') || (!armor && has('bazhen')))) miss *= 0.5;
+      if (opts.slash) {
+        if (p.skills.includes('tieji') || p.skills.includes('j_tieji')) miss = miss + (1 - miss) * 0.5;
+        if (p.skills.includes('liegong') && (h >= p.hp || h <= g.attackRange(p))) miss = 1;
+        if (p.skills.includes('j_liegong') && p.hand.length > h) miss = 1; // 出【杀】后手牌还要 ≥ 对方
+        if (p.skills.includes('wushuang')) miss = 1 - (1 - miss) * (1 - miss) * 0.6;
+        if (has('liuli') && (h + equipsOf(q).length) > 0) miss *= 0.55;
+        if (has('leiji') && h > 0) miss *= 0.75;
+        if (has('xiangle')) miss *= 0.7;
+      }
+      return 1 - miss;
+    }
+    // 本次【杀】命中的伤害
+    slashDamage(q, nature, extraJiu) {
+      const p = this.p;
+      let d = 1 + (p.drank ? 1 : 0) + (p.damageBonus || 0) + (extraJiu ? 1 : 0) + (p.jiuExtraDamage || 0);
+      if (p.skills.includes('j_liegong') && p.hp <= q.hp) d += 1;
+      const w = p.equips.weapon;
+      if (p.flags && p.flags.luoyiBonus && p.skills.includes('j_luoyi')) d += 1;
+      if (w && w.name === 'gudingdao' && q.hand.length === 0) d += 1;
+      const armor = q.equips.armor;
+      if (nature === 'fire' && armor && armor.name === 'tengjia' && !(w && w.name === 'qinggang')) d += 1;
+      if (armor && armor.name === 'baiyinshizi' && !(w && w.name === 'qinggang')) d = Math.min(1, d);
+      return d;
+    }
+    // 未公开身份者是敌人的先验概率（只用公开人数）
+    enemyPrior() {
+      const c = this.publicCounts();
+      if (!c) return 0.5;
+      const me = this.p;
+      let en = 0, all = 0;
+      const left = { lord: 0, loyalist: c.loyal, rebel: c.rebels, renegade: c.renegade };
+      if (left[me.role] > 0) left[me.role] -= 1;
+      for (const q of this.alive) {
+        const kr = q.seat === me.seat ? null : this.knownRole(q);
+        if (kr && kr !== 'lord' && left[kr] > 0) left[kr] -= 1;
+      }
+      all = left.loyalist + left.rebel + left.renegade;
+      if (!all) return 0;
+      if (me.role === 'rebel') en = left.loyalist + left.renegade * 0.5;
+      else if (me.role === 'renegade') en = left.rebel;
+      else en = left.rebel + left.renegade * 0.5;
+      return en / all;
+    }
+    // 击杀收益：反贼 → 摸三张；主公（反贼方）→ 直接获胜
+    killBonus(q) {
+      if (q.seat === this.game.lordSeat && this.p.role === 'rebel') return 40;
+      if (this.game.mode === '1v1' || this.game.ddzMode) return 30;
+      if (this.game.teamMode) return 14;
+      const role = this.knownRole(q);
+      if (role === 'rebel' || (!role && this.p.role !== 'rebel')) return 14;
+      return 9;
+    }
+    // 一张牌留在手里的价值：转化、弃置、交出时的代价
+    holdValue(c) {
+      const p = this.p;
+      if (!c) return 0;
+      const same = (fn) => p.hand.filter((x) => fn(x)).length;
+      if (c.name === 'tao') return p.hp <= 2 ? 14 : 11;
+      if (c.name === 'shan') { const n = same((x) => x.name === 'shan'); return n <= 1 ? 8.5 : (n === 2 ? 5.5 : 2.5); }
+      if (isSha(c)) {
+        const n = same(isSha);
+        const multi = p.skills.includes('paoxiao') || p.skills.includes('j_paoxiao') || (p.equips.weapon && p.equips.weapon.name === 'zhugeliannu');
+        return (n <= 1 ? 5 : (n === 2 ? 3.4 : 2.2)) + (multi ? 1.5 : 0) + (c.name === 'sha' ? 0 : 0.4);
+      }
+      if (c.name === 'jiu') return p.hp <= 1 ? 9 : 4.6;
+      if (c.name === 'wuxie') return 7;
+      if (c.name === 'shandian') return 1;
+      if (c.type === 'equip') {
+        const cur = p.equips[c.subtype];
+        if (cur && cur.id === c.id) return (EQUIP_VALUE[c.name] || 4) + 1.5; // 已装备
+        if (!cur) return EQUIP_VALUE[c.name] || 4;
+        return (EQUIP_VALUE[c.name] || 4) > (EQUIP_VALUE[cur.name] || 4) ? 3.5 : 1.2;
+      }
+      return CARD_VALUE[c.name] || 3;
+    }
+    // 从低到高：最舍得给出去的牌在前
+    cheapest(cards) {
+      return (cards || this.p.hand).slice().sort((x, y) => (this.holdValue(x) - this.holdValue(y)) || (x.id - y.id));
     }
 
     // 动作是否真的可执行（防止引擎早退 → 空转循环）
@@ -794,15 +1002,15 @@
       switch (as) {
         case 'wuzhong': return 12;
         case 'tao': return this.scoreTao();
-        case 'jiu': return this.scoreJiu();
+        case 'jiu': return this.scoreJiu() - this.conversionCost(a, card0);
         case 'nanman': return this.scoreAoe('nanman', color);
         case 'wanjian': return this.scoreAoe('wanjian', color);
         case 'taoyuan': return this.scoreTaoyuan();
         case 'wugu': return this.scoreWugu();
-        case 'tiesuo': return this.shouldChain() ? 5 : 4; // 无链时重铸摸牌
+        case 'tiesuo': return (this.shouldChain() ? 5 : 4) - this.conversionCost(a, card0); // 无链时重铸摸牌
         case 'shandian': return 0;                          // 自伤风险高，普通难度不主动放
         case 'jiedao': return this.scoreJiedao(cands);
-        case 'huogong': return this.scoreHuogong(cands);
+        case 'huogong': { const v = this.scoreHuogong(cands, card0); return v > 0 ? v - this.conversionCost(a, card0) : 0; }
         case 'lebu': case 'bingliang': case 'guohe': case 'shunshou': case 'juedou':
         case 'sha': case 'huosha': case 'leisha': {
           if (!cands.length) return 0;
@@ -811,13 +1019,21 @@
             const v = this.targetValue(q, as, { card: card0, color, nature, a });
             if (v > best) best = v;
           }
-          return best;
+          return best > 0 ? best - this.conversionCost(a, card0) : best;
         }
         default: break;
       }
       // 装备
       if (CARDS[as] && CARDS[as].type === 'equip') return this.scoreEquip(card0);
       return 0;
+    }
+    // 把一张牌当别的牌用：扣掉这张牌本来的价值，避免拿【桃】当【杀】、拿好装备当【过河拆桥】
+    conversionCost(a, card) {
+      if (!a.skill || !card) return isSha(card) && card.name !== 'sha' ? 0.2 : 0;
+      if (a.skill === 'zhuque') return -0.5;
+      // 重铸是一换一、奇袭是一换一：只扣高出普通牌的那部分
+      if (a.skill === 'lianhuan' || a.skill === 'qixi') return Math.max(0, this.holdValue(card) - 5) * 0.9;
+      return Math.max(0, this.holdValue(card) - 3) * 0.9;
     }
 
     // 单目标价值（正数才考虑）
@@ -924,32 +1140,32 @@
           if (armor.name === 'renwang' && color === 'black') return -100;
           if (armor.name === 'tengjia' && nature === 'normal') return -100;
         }
-        let v = 9 + this.threatOf(q);
-        if (q.hand.length === 0) v += 6;
-        else if (q.hand.length === 1) v += 1.5;
-        if (q.hp <= 1) v += 9;
-        v += (q.maxHp - q.hp) * 0.8;
+        // 期望：命中率 × 伤害，加击杀收益；血少、没牌的敌人优先
+        const hit = 1 - this.dodgeRate(q, { slash: true });
+        const dmg = this.slashDamage(q, nature);
+        let v = 5 + this.threatOf(q) + hit * (4 + 3 * dmg);
+        if (q.hp <= dmg) v += hit * this.killBonus(q) * 0.7;
+        v += (q.maxHp - q.hp) * 0.8 + Math.max(0, 4 - q.hp) * 0.7;
         v += q.seat === this.game.lordSeat ? 4 : 0;
-        if (p.skills.includes('wushuang')) v += 3;
-        if (p.drank) { v += 3; if (q.hp <= 2) v += 5; }
-        if (armor && armor.name === 'bagua') v -= 2;
-        if (q.skills.includes('bazhen')) v -= 2;
-        if (armor && armor.name === 'tengjia' && nature === 'fire') v += 4;
-        if (q.equips.weapon && q.equips.weapon.name === 'gudingdao' && p.hand.length === 0) v += 2;
-        if (p.skills.includes('liegong') && q.hand.length <= g.attackRange(p)) v += 1.5;
+        if (q.skills.includes('ganglie') || q.skills.includes('j_ganglie')) v -= p.hp <= 1 ? 6 : 1.5;
+        if ((q.skills.includes('leiji')) && q.hand.length >= 2) v -= 3;
+        if (q.skills.includes('tianxiang') && q.hand.length >= 2) v -= 2;
+        if (q.skills.includes('xiangle') && !this.pickBasicForXiangle()) return -100;
         v += this.rebelFocusBonus(q) + campDamageBonus + renStyleBonus;
         return v;
       }
       if (as === 'juedou') {
         if (!enemy) return -100;
         if (q.skills.includes('kongcheng') && q.hand.length === 0) return -100;
-        let v = 6 + this.threatOf(q);
-        if (q.hand.length === 0) v += 7;
-        else if (q.hand.length === 1) v += 3;
-        if (q.hp <= 1) v += 6;
-        v += (q.maxHp - q.hp) * 1.2;
-        if (q.skills.includes('wushuang')) v -= 4; // 对方需要两张杀
-        if (!this.shaLikeCount()) v -= 5;
+        // 决斗：比较双方可打出的【杀】；大概率打输且自己血少时不发起
+        const mine = Math.max(0, this.shaLikeCount() - (isSha(ctx.card) ? 1 : 0)) + (p.skills.includes('wushuang') ? 0.6 : 0);
+        const theirs = q.hand.length * (q.skills.includes('wusheng') || q.skills.includes('longdan') ? 0.45 : 0.27) * (q.skills.includes('wushuang') ? 2 : 1);
+        const win = Math.max(0.08, Math.min(0.97, 0.62 + (mine - theirs) * 0.3 + (q.hand.length === 0 ? 0.4 : 0)));
+        const dmg = 1 + (p.damageBonus || 0);
+        let v = 3 + this.threatOf(q) + win * (5 + 3 * dmg) - (1 - win) * (p.hp <= 1 ? 30 : (p.hp === 2 ? 11 : 7));
+        if (q.hp <= dmg) v += win * this.killBonus(q) * 0.7;
+        v += (q.maxHp - q.hp) * 0.8;
+        if (q.seat === this.game.lordSeat) v += 2;
         v += this.rebelFocusBonus(q) + campDamageBonus + renStyleBonus;
         return v;
       }
@@ -966,6 +1182,15 @@
           if (q.hand.length) v += 1;
           if (gain) v += 2;
           if (hasBadJudge) v -= 3;
+          // 接下来要杀的人：先拆掉最后的手牌 / 防具
+          if (g.inAttackRange(p, q) && this.shaLikeCount() && g.canUseSlash(p)) {
+            if (q.hand.length === 1) v += 3;
+            if (q.hp <= 2) v += 2;
+            if (q.equips.armor) v += 1;
+          }
+          if (q.seat === g.lordSeat) v += 1;
+          if (q.skills.includes('lianying') && q.hand.length === 1 && !equipVal) v -= 4;
+          if (q.skills.includes('xiaoji') && !q.hand.length) v -= 4;
           return v;
         }
         if (friend && q.judges.some((c) => HARM_JUDGE.includes(c.name) && !this.keepOwnJudge(c))) {
@@ -978,14 +1203,20 @@
       const campControl = (g.mode === '8p' && (p.role === 'lord' || p.role === 'loyalist' || p.role === 'renegade')) ? 10 : 0;
       if (as === 'lebu') {
         if (!enemy) return -100;
-        let v = 9 + this.threatOf(q) + (q.hand.length ? 1 : 0) + campControl;
+        // 手牌越多，跳过出牌越疼；有人能替他拆/快死的人不值得
+        let v = 7 + this.threatOf(q) + Math.min(4, q.hand.length * 0.9) + campControl;
+        if (q.flipped) v -= 5;
+        if (q.skills.includes('guanxing') || q.skills.includes('j_guanxing') || q.skills.includes('guicai') || q.skills.includes('guidao')) v -= 3;
+        if (q.skills.includes('jizhi') || q.skills.includes('kurou') || q.skills.includes('paoxiao') || q.skills.includes('zhiheng') || q.skills.includes('lijian')) v += 1.5;
         if (q.seat === this.game.lordSeat) v += 4;
         if (q.hp <= 1) v -= 3; // 快死的人不用乐
         return v;
       }
       if (as === 'bingliang') {
         if (!enemy) return -100;
-        return 7 + this.threatOf(q) + (q.hand.length >= 3 ? 2 : 0) + (q.seat === this.game.lordSeat ? 3 : 0) + campControl;
+        return 7 + this.threatOf(q) + (q.hand.length <= 1 ? 2 : 0) + (q.hp <= 1 ? -2 : 0) + (q.flipped ? -5 : 0) +
+          (q.skills.includes('tuxi') || q.skills.includes('guanxing') ? -1.5 : 0) + (q.skills.includes('yingzi') || q.skills.includes('haoshi') ? 1.5 : 0) +
+          (q.seat === this.game.lordSeat ? 3 : 0) + campControl;
       }
       if (as === 'tiesuo') {
         if (!enemy || q.chained) return -100;
@@ -993,8 +1224,8 @@
       }
       if (as === 'huogong') {
         if (!enemy || !q.hand.length) return -100;
-        let v = 5 + (q.equips.armor && q.equips.armor.name === 'tengjia' ? 4 : 0);
-        if (q.hp <= 1) v += 5;
+        let v = 5 + (q.equips.armor && q.equips.armor.name === 'tengjia' ? 4 : 0) + (q.maxHp - q.hp) * 0.6 + this.threatOf(q);
+        if (q.hp <= 1) v += 9;
         v += campDamageBonus + renStyleBonus;
         return v;
       }
@@ -1003,10 +1234,22 @@
 
     scoreEquip(c) {
       if (!c || c.type !== 'equip' || !c.subtype) return 0;
-      const cur = this.p.equips[c.subtype];
-      let s = (EQUIP_VALUE[c.name] || 4) - (cur ? (EQUIP_VALUE[cur.name] || 4) : 0) + 3;
-      if (!cur) s += 2;
-      return Math.max(0, s);
+      const p = this.p;
+      const cur = p.equips[c.subtype];
+      const val = (x) => {
+        let v = EQUIP_VALUE[x.name] || 4;
+        if (x.name === 'zhugeliannu') v = this.shaLikeCount() >= 2 && !p.skills.includes('paoxiao') ? 10 : 5;
+        if (x.name === 'bagua' && p.skills.includes('bazhen')) v = 2;
+        if (x.name === 'baiyinshizi') v = 5;
+        if (x.name === 'qinglong' || x.name === 'zhangba' || x.name === 'fangtian') v = Math.min(v, 6.5);
+        return v;
+      };
+      // 卧龙的【八阵】只在没有防具时生效
+      if (c.subtype === 'armor' && !cur && p.skills.includes('bazhen') && !['renwang', 'baiyinshizi'].includes(c.name)) return 0;
+      if (!cur) return val(c) + 5;
+      const gain = val(c) - val(cur);
+      if (p.skills.includes('xiaoji')) return 6 + gain; // 枭姬：换装摸两张
+      return gain > 0 ? gain + 3 : 0;
     }
 
     scoreTao() {
@@ -1024,13 +1267,33 @@
     }
 
     scoreJiu() {
-      const p = this.p;
+      const p = this.p, g = this.game;
       if (p.drank) return 0;
-      if (!this.alive.some((q) => q.seat !== p.seat && this.isEnemy(q))) return 0;
-      if (!this.shaLikeCount()) return 0;
-      if (!this.game.canUseSlash(p)) return 0;
-      const lethal = this.alive.some((q) => q.seat !== p.seat && this.isEnemy(q) && q.hp <= 2 && this.game.inAttackRange(p, q));
-      return lethal ? 13 : 6;
+      if (!this.shaLikeCount() || !g.canUseSlash(p)) return 0;
+      // 只有这张【杀】真能打出去、且加伤有意义时才喝；否则留着濒死自救
+      let best = 0;
+      const shas = p.hand.filter((c) => isSha(c));
+      for (const q of this.alive) {
+        if (q.seat === p.seat || !this.isEnemy(q)) continue;
+        if (!g.inAttackRange(p, q)) continue;
+        if (q.skills.includes('kongcheng') && !q.hand.length) continue;
+        const armor = q.equips.armor;
+        const usable = shas.some((c) => {
+          if (!armor || (p.equips.weapon && p.equips.weapon.name === 'qinggang')) return true;
+          if (armor.name === 'renwang' && c.color === 'black') return false;
+          if (armor.name === 'tengjia' && c.name === 'sha') return false;
+          return armor.name !== 'baiyinshizi';
+        }) || (!shas.length && !armor);
+        if (!usable) continue;
+        const hit = 1 - this.dodgeRate(q, { slash: true });
+        const dmg = this.slashDamage(q, 'normal');
+        let v = 0;
+        if (q.hp === dmg + 1) v = 16 * hit;                       // 多这 1 点正好打死
+        else if (q.hp > dmg) v = 9 * hit - (p.hp <= 1 ? 6 : 2);
+        if (p.hand.length > p.hp + 1) v += 2.5;                   // 反正要弃牌
+        if (v > best) best = v;
+      }
+      return best >= 4.5 ? best : 0;
     }
 
     scoreAoe(asName, color) {
@@ -1054,22 +1317,25 @@
         }
       }
       let s = 0, enemies = 0;
+      const prior = this.enemyPrior();
       for (const q of g.alivePlayers) {
         if (q.seat === p.seat) continue;
         if (this.aoeImmune(q, asName, color)) continue;
         const rel = this.relation(q);
-        const hand = q.hand.length;
-        // 手牌越多越可能打出闪/杀；八卦/八阵提高闪的成功率
-        let dodge = hand === 0 ? 0 : Math.min(0.72, 0.2 * hand);
-        if (asName === 'wanjian' && ((q.equips.armor && q.equips.armor.name === 'bagua') || q.skills.includes('bazhen'))) {
-          dodge = Math.max(dodge, 0.5);
+        let dodge;
+        if (asName === 'wanjian') dodge = this.dodgeRate(q);
+        else {
+          const per = q.skills.includes('wusheng') || q.skills.includes('longdan') ? 0.5 : 0.28;
+          dodge = 1 - Math.pow(1 - per, q.hand.length);
         }
         const hit = 1 - dodge;
-        // 8p 目标多，AOE 的敌方收益更高；友方惩罚适当降低（仍明显为负）
-        const friendScale = this.game.mode === '8p' ? 0.6 : 1;
-        const enemyScale = this.game.mode === '8p' ? 1.1 : 1;
-        if (rel === 'enemy') { enemies++; s += (6 + (q.hp <= 1 ? 6 : 0) + (q.seat === this.game.lordSeat ? 2 : 0)) * hit * enemyScale; }
-        else if (rel === 'friend') s -= (9 + (q.hp <= 1 ? 12 : 0) + (q.seat === this.lordSeat() ? 8 : 0)) * hit * friendScale;
+        const lord = q.seat === g.lordSeat;
+        const gain = (6 + (q.hp <= 1 ? 3 + this.killBonus(q) * 0.5 : 0) + (lord ? 2 : 0)) * hit;
+        const loss = (7.5 + (q.hp <= 1 ? 12 : 0) + (lord ? 6 + (q.hp <= 2 ? 8 : 0) : 0)) * hit;
+        if (rel === 'enemy') { enemies++; s += gain; }
+        else if (rel === 'friend') s -= loss;
+        // 身份不明：按公开人数估算是敌是友的概率
+        else if (g.mode === '5p' || g.mode === '8p') s += (prior * gain - (1 - prior) * loss * 0.8) * 0.6;
       }
       if (!enemies) return 0;
       return s > 0 ? s : 0;
@@ -1102,20 +1368,21 @@
       const minOther = Math.min(...others.map((q) => q.hand.length));
       return p.hand.length <= minOther ? 3 : 0;
     }
-    scoreHuogong(cands) {
+    scoreHuogong(cands, card0) {
       const p = this.p;
       const enemies = cands.filter((q) => this.isEnemy(q) && q.alive && q.hand.length);
       if (!enemies.length) return 0;
+      // 能舍得弃的花色才算数：不为 1 点伤害弃【桃】
       const suits = new Set();
-      for (const c of p.hand) if (!(c.name === 'huogong')) suits.add(c.suit);
-      // 目标展示的是随机手牌，期望命中率 ≈ 已有花色数 / 4
+      for (const c of p.hand) if (c !== card0 && c.name !== 'tao') suits.add(this.cardSuit(c));
       const hit = Math.min(1, suits.size / 4);
       if (hit < 0.5) return 0;
       let best = 0;
       for (const q of enemies) {
-        let v = 4 + hit * 8 + this.threatOf(q);
-        if (q.hp <= 1) v += 5;
-        if (q.equips.armor && q.equips.armor.name === 'tengjia') v += 4;
+        const tj = q.equips.armor && q.equips.armor.name === 'tengjia';
+        const dmg = 1 + (tj ? 1 : 0);
+        let v = hit * (4 + 4 * dmg) + this.threatOf(q);
+        if (q.hp <= dmg) v += hit * this.killBonus(q) * 0.7;
         if (v > best) best = v;
       }
       return best;
@@ -1184,41 +1451,38 @@
           return 0;
         }
         case 'rende': {
-          if (hand.length < 2 || !friends.length) return 0;
-          if (p.hp < p.maxHp && hand.length >= 3) return 10;
+          if (!hand.length || !friends.length) return 0;
+          const need2 = p.hp < p.maxHp && !((p.givenRende || 0) >= 2);
+          if (need2 && hand.length >= 2 - (p.givenRende || 0)) return 10;
+          // 超过手牌上限的部分与其弃掉不如给队友
+          if (hand.length > p.hp) return 7;
           const needy = friends.some((q) => q.hand.length === 0 || (q.seat === this.lordSeat() && q.hand.length <= 1));
-          if (needy && hand.length >= 3) return 5;
-          return 0;
+          return needy && hand.length >= 3 ? 5 : 0;
         }
-        case 'zhiheng': {
-          const shan = hand.filter((c) => c.name === 'shan').length;
-          let seenShan = 0;
-          const bad = hand.filter((c) => {
-            if (valueOf(c) <= 4) return true;
-            if (c.name === 'shan' && ++seenShan > Math.max(1, shan - 1)) return true;
-            return false;
-          });
-          return bad.length >= 2 ? 8 : 0;
-        }
+        case 'zhiheng': return this.zhihengBadCards().length ? 8 : 0;
         case 'kurou': {
+          // 苦肉：血换牌。手里有桃/酒兜底或血厚时多卖；有连弩时更值得
           if (p.hp <= 1) return 0;
-          if (p.hp >= 3) return 7;
-          return hand.length <= 2 ? 5 : 0;
+          const heal = hand.filter((c) => c.name === 'tao').length;
+          const crossbow = (p.equips.weapon && p.equips.weapon.name === 'zhugeliannu') || p.skills.includes('paoxiao');
+          if (p.hp >= 3) return hand.length <= p.hp + 2 || crossbow ? 7 : 0;
+          return heal || crossbow || hand.length <= 1 ? 5 : 0;
         }
         case 'qingnang': {
           if (!hand.length) return 0;
           const wounded = cands.filter((q) => q.hp < q.maxHp && (q.seat === p.seat || this.isFriend(q)));
           if (!wounded.length) return 0;
-          return wounded.some((q) => q.hp <= 1 || q.seat === this.lordSeat()) ? 10 : 6;
+          const cost = this.holdValue(this.cheapest(hand)[0]);
+          return (wounded.some((q) => q.hp <= 1 || q.seat === this.lordSeat()) ? 12 : 9) - cost * 0.5;
         }
         case 'fanjian': {
           if (!hand.length || !enemies.length) return 0;
-          return 8;
+          return enemies.some((q) => q.hp <= 1) ? 11 : 8 - this.holdValue(this.cheapest(hand)[0]) * 0.4;
         }
+        case 'dimeng': return this.dimengPlan(cands) ? 7 : 0;
         case 'lijian': {
           if (!hand.length) return 0;
-          const males = cands.filter((q) => this.isEnemy(q) && q.gender === 'male');
-          return males.length >= 2 ? 11 : 0;
+          return this.lijianPair(cands) ? 11 : 0;
         }
         case 'jieyin': {
           if (hand.length < 2) return 0;
@@ -1237,16 +1501,23 @@
           if (!enemies.length) return 0;
           const canWeapon = !!p.equips.weapon;
           if (p.hp <= 1 && !canWeapon) return 0;
-          if (enemies.some((q) => q.hp <= 1)) return 10;
-          return p.hp > 2 ? 7 : 4;
+          if (enemies.some((q) => q.hp <= 1)) return 12;
+          if (canWeapon) return 7;
+          return p.hp > 2 ? 7 : (hand.some((c) => c.name === 'tao') ? 4 : 0);
         }
         case 'quhu': {
-          if (!hand.length || p.hp <= 1 || !enemies.length) return 0;
-          return 8;
+          if (!hand.length || p.hp <= 1) return 0;
+          // 驱虎：拿大点数的牌去拼；赢了还要有敌人在被拼者攻击范围内
+          const top = Math.max(...hand.map((c) => (c.name === 'tao' ? 0 : c.rank)));
+          if (top < 9) return 0;
+          return this.quhuTarget(cands) ? 8 : 0;
         }
         case 'tianyi': {
-          if (!hand.length || !enemies.length) return 0;
-          return 8;
+          // 天义：有【杀】要打、拿得出大点数才拼；拼输本回合不能出杀
+          if (hand.length < 2 || !this.shaLikeCount()) return 0;
+          const top = Math.max(...hand.filter((c) => !isSha(c) || this.shaLikeCount() > 1).map((c) => (c.name === 'tao' ? 0 : c.rank)), 0);
+          if (top < 10 || !this.alive.some((q) => this.isEnemy(q))) return 0;
+          return cands.some((q) => !this.isFriend(q) && q.hand.length) ? 8 : 0;
         }
         case 'luanji': {
           const group = this.bestSuitGroup(p.hand);
@@ -1261,8 +1532,10 @@
           return 6;
         }
         case 'fangquan': {
-          if (!friends.length || p.hand.length > 1) return 0;
-          return p.hand.length === 0 ? 8 : 7;
+          // 放权：结束阶段要弃一张手牌，空手发动等于白跳出牌；自己牌少且队友更能打时才让
+          if (!friends.length || !p.hand.length || p.hand.length > 2) return 0;
+          const useful = p.hand.some((c) => c.name === 'wuzhong' || (c.name === 'tao' && p.hp < p.maxHp));
+          return !useful && friends.some((q) => q.hand.length >= 2 && !q.flipped) ? 7 : 0;
         }
         case 'zhijian': {
           const eq = hand.filter((c) => c.type === 'equip' && c.subtype);
@@ -1272,10 +1545,13 @@
         }
         case 'luanwu': {
           const others = this.alive.filter((q) => q.seat !== p.seat);
-          const en = others.filter((q) => this.isEnemy(q)).length;
-          const fr = others.filter((q) => this.isFriend(q)).length;
-          if (!en || en < fr) return 0;
-          return 12;
+          let v = 0;
+          for (const q of others) {
+            const w = q.hand.length ? 1 : 1.6;
+            if (this.isEnemy(q)) v += w * (q.hp <= 1 ? 3 : 1);
+            else if (this.isFriend(q)) v -= w * (q.hp <= 1 ? 4 : (q.seat === g.lordSeat ? 1.8 : 1.1));
+          }
+          return v >= 2 ? 6 + v : 0;
         }
         case 'jixi': return 7;
         case 'shensu2': {
@@ -1389,7 +1665,13 @@
           const spades = hand.filter((c) => this.cardSuit(c) === 'spade').length;
           return 4 + n * 1.5 + Math.min(spades, n) * 1.5; // 黑桃弃牌可摸回，近似免费
         }
-        case 'guhuo': return 0; // 普通难度不赌蛊惑
+        case 'guhuo': { const plan = this.guhuoPlan(); return plan ? plan.v : 0; }
+        case 'huangtian': {
+          // 黄天：主公是自己人时，把多余的【闪】/【闪电】交给主公
+          const lord = g.lord;
+          if (!lord || !this.isFriend(lord)) return 0;
+          return hand.some((c) => c.name === 'shandian') || hand.filter((c) => c.name === 'shan').length >= 2 ? 3 : 0;
+        }
         // ---------------- 第二轮：4 个主动技 ----------------
         case 'j_shidu': {
           if (!hand.length || !enemies.length) return 0;
@@ -1461,6 +1743,78 @@
       return picked.map((x) => x.q.seat);
     }
 
+    // 驱虎对象：手牌少、攻击范围内有敌人可打的非友方
+    quhuTarget(cands) {
+      const g = this.game;
+      let best = null, bs = 0;
+      for (const q of cands) {
+        if (this.isFriend(q) || !q.hand.length) continue;
+        const hit = this.alive.filter((x) => x.seat !== q.seat && x.seat !== this.seat && this.isEnemy(x) && g.inAttackRange(q, x));
+        if (!hit.length) continue;
+        const v = 10 - q.hand.length + (this.isEnemy(q) ? 2 : 0) + (hit.some((x) => x.hp <= 1) ? 5 : 0);
+        if (v > bs) { bs = v; best = q; }
+      }
+      return best;
+    }
+    // 蛊惑：扣置真牌、声明真名。被质疑时质疑者掉血（红桃仍生效），没人质疑就照常结算；
+    // 偶尔拿没用的牌谎称【无中生有】，让对手不能一律不质疑。返回 {id, as, v}
+    guhuoPlan() {
+      const p = this.p;
+      const doubters = this.alive.filter((q) => q.seat !== p.seat && !this.isFriend(q)).length;
+      const pass = Math.pow(0.7, doubters);
+      let best = null;
+      for (const a of this._playActions || []) {
+        if (a.kind !== 'card' || a.skill || !(a.subcards || []).length) continue;
+        const def = CARDS[a.as];
+        const c = byId(p.hand, a.subcards[0]);
+        if (!def || !c || c.name !== a.as || !(def.type === 'basic' || def.type === 'trick') || a.as === 'jiedao' || a.as === 'tiesuo') continue;
+        const s = this.scoreAction(a);
+        if (s <= this.level.threshold) continue;
+        const v = s * (c.suit === 'heart' ? 1 : pass) + 3 * 0.3 * doubters;
+        if (v > s && (!best || v > best.v)) best = { id: c.id, as: a.as, v: v + 0.1 };
+      }
+      if (best) return best;
+      if (doubters <= 2) {
+        const junk = this.cheapest(p.hand)[0];
+        // 用牌 id 与回合数做确定性抽样，约三成机会虚张声势（只取决于自己的牌，对手看不到）
+        if (junk && this.holdValue(junk) <= 2.5 && (junk.id * 7 + this.game.turnCount * 3) % 10 < 3) return { id: junk.id, as: 'wuzhong', v: 2 };
+      }
+      return null;
+    }
+    // 离间：两名敌方男性互斗；只有一名敌人时，让他输给手牌多的中立者。返回 [发起者, 先出杀者]
+    lijianPair(cands) {
+      const males = cands.filter((q) => q.gender === 'male');
+      let best = null, bs = 4;
+      for (const victim of males) {
+        if (!this.isEnemy(victim) || (victim.skills.includes('kongcheng') && !victim.hand.length)) continue;
+        for (const src of males) {
+          if (src === victim || this.isFriend(src)) continue;
+          const both = this.isEnemy(src);
+          let v = (both ? 8 : 4) + this.scoreTarget(victim) * 0.12 - victim.hand.length * (both ? 0.5 : 1.2);
+          if (victim.hp <= 1) v += 5;
+          if (!both && src.hand.length <= victim.hand.length) v -= 3;
+          if (v > bs) { bs = v; best = [src.seat, victim.seat]; }
+        }
+      }
+      return best;
+    }
+    // 缔盟：让手牌少的队友（含自己不可）与手牌多的敌人交换，代价是弃掉差额
+    dimengPlan(cands) {
+      let best = null, bs = 1.5;
+      const own = this.p.hand.length + equipsOf(this.p).length;
+      for (const f of cands) {
+        if (!this.isFriend(f)) continue;
+        for (const e of cands) {
+          if (!this.isEnemy(e)) continue;
+          const diff = e.hand.length - f.hand.length;
+          if (diff <= 0 || diff > own) continue;
+          const cost = this.cheapest(this.p.hand).slice(0, diff).reduce((x, c) => x + this.holdValue(c), 0) / 5 + Math.max(0, diff - this.p.hand.length) * 2;
+          const v = diff * 2 - cost;
+          if (v > bs) { bs = v; best = [f.seat, e.seat]; }
+        }
+      }
+      return best;
+    }
     pickJiedaoPair(cands) {
       const g = this.game, p = this.p;
       let best = null, bs = -1;
@@ -1496,7 +1850,7 @@
     selectSkillCards(a) {
       const p = this.p;
       const hand = p.hand.slice();
-      const low = () => hand.slice().sort((x, y) => valueOf(x) - valueOf(y));
+      const low = () => this.cheapest(hand);
       const min = a.needsCards ? a.needsCards.min || 0 : 0;
       const out = (arr) => arr.slice(0, Math.max(min, Math.min(a.needsCards ? (a.needsCards.max == null ? min : a.needsCards.max) : 0, arr.length))).map((c) => c.id);
       switch (a.skill) {
@@ -1506,14 +1860,13 @@
           return low().slice(0, n).map((c) => c.id);
         }
         case 'zhiheng': {
-          const shan = hand.filter((c) => c.name === 'shan').length;
-          let seen = 0;
-          const bad = hand.filter((c) => {
-            if (valueOf(c) <= 4) return true;
-            if (c.name === 'shan' && ++seen > Math.max(1, shan - 1)) return true;
-            return false;
-          });
+          const bad = this.zhihengBadCards();
           return (bad.length ? bad : low().slice(0, 1)).map((c) => c.id);
+        }
+        case 'guhuo': { const plan = this.guhuoPlan(); return plan ? [plan.id] : low().slice(0, 1).map((c) => c.id); }
+        case 'huangtian': {
+          const c = hand.find((x) => x.name === 'shandian') || hand.find((x) => x.name === 'shan');
+          return c ? [c.id] : [];
         }
         case 'qingnang': case 'fanjian': case 'lijian':
           return low().slice(0, 1).map((c) => c.id);
@@ -1581,12 +1934,9 @@
           return e.length ? [e[0].q.seat] : [];
         }
         case 'lijian': {
-          const males = cands.filter((q) => this.isEnemy(q) && q.gender === 'male')
-            .sort((x, y) => y.hand.length - x.hand.length);
-          if (males.length < 2) return [];
-          // 第二个目标先响应【杀】：把手牌少的放第二，更可能打不出杀
-          return [males[0].seat, males[males.length - 1].seat];
+          return this.lijianPair(cands) || [];
         }
+        case 'dimeng': return this.dimengPlan(cands) || [];
         case 'j_rende': {
           const given = (p.flags && p.flags.rendeGiven) || {};
           const f = cands.filter((q) => this.isFriend(q) && q.seat !== p.seat && !given[q.seat]);
@@ -1639,8 +1989,9 @@
           const t = this.rankTargets(cands.filter((q) => this.isEnemy(q)), (q) => this.scoreTarget(q) + (q.hp <= 1 ? 20 : 0));
           return t.length ? [t[0].q.seat] : [];
         }
-        case 'quhu': case 'tianyi': {
-          const e = cands.filter((q) => this.isEnemy(q))
+        case 'quhu': { const t = this.quhuTarget(cands); return t ? [t.seat] : []; }
+        case 'tianyi': {
+          const e = cands.filter((q) => !this.isFriend(q) && q.hand.length)
             .sort((x, y) => (x.hand.length - y.hand.length) || (this.scoreTarget(y) - this.scoreTarget(x)));
           return e.length ? [e[0].seat] : [];
         }
@@ -1650,7 +2001,7 @@
         }
         case 'fangquan': {
           const f = cands.filter((q) => this.isFriend(q) && q.seat !== p.seat)
-            .sort((x, y) => (y.hand.length - x.hand.length) || (this.scoreTarget(y) - this.scoreTarget(x)));
+            .sort((x, y) => ((x.flipped ? 1 : 0) - (y.flipped ? 1 : 0)) || (y.hand.length - x.hand.length) || (this.threatOf(y) - this.threatOf(x)));
           return f.length ? [f[0].seat] : [];
         }
         case 'zhijian': {
@@ -1720,10 +2071,25 @@
     }
 
     chooseShaResponse(req) {
-      const p = this.p;
+      const p = this.p, g = this.game;
       const opts = req.options || [];
       if (!opts.length) return null;
+      const reason = req.reason || '';
       if (!req.mustUse && this.level.shaRespond < 1 && p.hp > 1 && !this.chance(this.level.shaRespond)) return null;
+      const foe = req.opponent != null ? g.players[req.opponent] : null;
+      // 激将/护驾类代打：只帮自己人；自己血少时留一张防身
+      if (/激将/.test(reason)) {
+        const lord = g.lord;
+        if (!lord || !this.isFriend(lord)) return null;
+        return this.pickResponseCard(opts);
+      }
+      // 借刀/挑衅/乱武：要对某人真的使用【杀】，不对自己人动手
+      if (/借刀杀人|挑衅|乱武/.test(reason) && foe && this.isFriend(foe)) {
+        if (/乱武/.test(reason)) return p.hp <= 1 && foe.hp > 1 ? this.pickResponseCard(opts) : null;
+        return null;
+      }
+      // 决斗：对方是自己人就不还手（自己要死时除外）
+      if (/决斗/.test(reason) && foe && this.isFriend(foe) && p.hp > 1) return null;
       return this.pickResponseCard(opts);
     }
 
@@ -1747,6 +2113,8 @@
       if (rel === 'enemy') return null;
       if (dying.seat === this.lordSeat()) return this.pickResponseCard(opts);
       if (rel === 'friend') {
+        // 缺口太大、自己的桃不够救时不白送
+        if (1 - dying.hp > taoCount && taoCount > 0 && dying.hp <= -1) return null;
         if (p.hp <= 1 && taoCount <= 1) return null;
         if (this.level.peachFriend < 1 && !this.chance(this.level.peachFriend)) return null;
         return this.pickResponseCard(opts);
@@ -1757,32 +2125,70 @@
     chooseWuxie(req) {
       const g = this.game, p = this.p;
       const card = req.card;
-      if (!card) return null;
+      if (!card || !(req.options || []).length) return null;
       const target = g.players[req.targetSeat];
       if (!target) return null;
-      const harmful = ['juedou', 'guohe', 'shunshou', 'lebu', 'bingliang', 'nanman', 'wanjian', 'huogong', 'jiedao', 'shandian'];
-      const beneficial = ['wuzhong', 'taoyuan', 'wugu'];
       const friend = target.seat === p.seat || this.isFriend(target);
       const enemy = this.isEnemy(target);
-      let want = false;
-      if (harmful.includes(card.name)) {
-        // 已生效 → 友方要抵消；已被抵消 → 敌方要反抵消
-        want = friend ? !req.negated : (enemy ? !!req.negated : false);
-      } else if (beneficial.includes(card.name)) {
-        want = friend ? !!req.negated : (enemy ? !req.negated : false);
-      } else {
-        return null;
-      }
+      if (!friend && !enemy) return null;
+      const harmful = ['juedou', 'guohe', 'shunshou', 'lebu', 'bingliang', 'nanman', 'wanjian', 'huogong', 'jiedao', 'shandian'];
+      const beneficial = ['wuzhong', 'taoyuan', 'wugu'];
+      let harm = harmful.includes(card.name);
+      if (!harm && !beneficial.includes(card.name)) return null;
+      // 拆/顺判定区有乐/兵的角色：多半是在帮他，友方不拦
+      const helped = (card.name === 'guohe' || card.name === 'shunshou') && target.judges.some((c) => HARM_JUDGE.includes(c.name));
+      if (helped && friend) return null;
+      const want = harm ? (friend ? !req.negated : !!req.negated) : (friend ? !!req.negated : !req.negated);
       if (!want) return null;
       // 暗忠：主公血线安全时不为锦囊出无懈暴露自己（濒死救主/桃不受影响）
-      if (this.style === 'loyal_hidden' && target.seat === this.game.lordSeat) {
-        const lord = this.game.players[this.game.lordSeat];
+      if (this.style === 'loyal_hidden' && target.seat === g.lordSeat) {
+        const lord = g.players[g.lordSeat];
         if (lord && lord.hp >= 4) return null;
       }
       if (this.level.wuxie < 1 && !this.chance(this.level.wuxie)) return null;
-      // 【过河拆桥】对空手无装备的敌人收益低，不浪费无懈
-      if (card.name === 'guohe' && target.hand.length <= 1 && !Object.values(target.equips).some(Boolean) && !target.judges.length) return null;
-      return this.pickResponseCard(req.options || []);
+      const stake = this.wuxieStake(card, target);
+      const cnt = p.hand.filter((c) => c.name === 'wuxie').length;
+      const need = cnt >= 2 || req.options.some((o) => o.skill) ? 3 : 4.5;
+      if (stake < need) return null;
+      const pick = this.pickResponseCard(req.options);
+      const pc = pick && g.findCard(p, pick.cardId);
+      // 看破：别拿保命/关键黑牌去挡小事
+      if (pc && pick.skill && this.holdValue(pc) - 2 > stake) return null;
+      return pick;
+    }
+    // 这张锦囊对目标生效的分量（越大越值得出无懈）
+    wuxieStake(card, q) {
+      const p = this.p, g = this.game;
+      const self = q.seat === p.seat;
+      const lord = q.seat === g.lordSeat && g.mode !== '1v1' && !g.teamMode && !g.ddzMode;
+      const crit = q.hp <= 1 ? 8 : (q.hp === 2 ? 2.5 : 0);
+      const bonus = (self ? 1 : 0) + (lord ? 1.5 : 0);
+      const eqVal = equipsOf(q).reduce((s, c) => Math.max(s, EQUIP_VALUE[c.name] || 4), 0);
+      switch (card.name) {
+        case 'lebu': return (self ? (p.hand.length >= 3 ? 7 : 5) : 3.2 + Math.min(4, q.hand.length)) + bonus;
+        case 'bingliang': return (q.hand.length <= 1 ? 6 : 4.6) + bonus;
+        case 'wuzhong': return 5;
+        case 'shandian': return q.hp <= 3 ? 5 : 2;
+        case 'guohe': return (eqVal >= 7 ? 3.6 : 2.2) + (q.hand.length === 1 && q.hp <= 1 ? 3 : 0) + bonus * 0.6;
+        case 'shunshou': return (eqVal >= 7 ? 4.4 : 3.2) + (q.hand.length === 1 && q.hp <= 1 ? 3 : 0) + bonus * 0.6;
+        case 'jiedao': return 2.5;
+        case 'wugu': return 1;
+        case 'taoyuan': return q.hp < q.maxHp ? (q.hp <= 1 ? 5.5 : 2.5) : 0;
+        case 'huogong': return 2.4 + crit + (q.equips.armor && q.equips.armor.name === 'tengjia' ? 2 : 0) + bonus * 0.5;
+        case 'juedou': {
+          if (self && this.shaLikeCount() >= 2) return 2.5;
+          return 4 + crit + bonus;
+        }
+        case 'nanman': case 'wanjian': {
+          if (self) {
+            const can = card.name === 'nanman' ? this.shaLikeCount() : this.shanCount();
+            if (can) return 1;
+            return 4.2 + crit + bonus;
+          }
+          return (q.hand.length ? 2 : 3.5) + crit + bonus;
+        }
+        default: return 3;
+      }
     }
 
     chooseDiscardEquip(opts) {
@@ -1796,7 +2202,9 @@
       const p = this.p, g = this.game;
       const scored = opts.map((o) => {
         const c = g.findCard(p, o.cardId);
-        return { o, v: valueOf(c) - (o.skill ? 1.5 : 0) };
+        const asIs = c && (c.name === o.as || (isSha(c) && isSha({ name: o.as })));
+        // 用本来就是这种用途的牌最划算；转化牌按留手价值计
+        return { o, v: asIs ? Math.min(3, this.holdValue(c)) + (c.name === 'tao' ? 1 : 0) : this.holdValue(c) };
       }).sort((a, b) => a.v - b.v);
       return scored[0] ? { cardId: scored[0].o.cardId, as: scored[0].o.as, skill: scored[0].o.skill } : null;
     }
@@ -1826,7 +2234,7 @@
       if (/闪电/.test(reason)) return !(suit === 'spade' && rank >= 2 && rank <= 9);
       if (/铁骑/.test(reason)) return suit === 'heart' || suit === 'diamond';
       if (/八卦阵|八阵/.test(reason)) return suit === 'heart' || suit === 'diamond';
-      if (/雷击/.test(reason)) return suit === 'spade';
+      if (/雷击/.test(reason)) return suit !== 'spade'; // 由目标判定，黑桃受伤
       if (/刚烈/.test(reason)) return suit !== 'heart';
       if (/暴虐/.test(reason)) return suit === 'spade';
       if (/屯田/.test(reason)) return suit !== 'heart';
@@ -1870,13 +2278,15 @@
     // 制衡（界）可弃的“坏牌”：低价值 + 多余闪
     zhihengBadCards() {
       const hand = this.p.hand;
-      const shan = hand.filter((c) => c.name === 'shan').length;
-      let seen = 0;
-      return hand.filter((c) => {
-        if (valueOf(c) <= 4) return true;
-        if (c.name === 'shan' && ++seen > Math.max(1, shan - 1)) return true;
-        return false;
-      });
+      // 制衡放在出牌最后：此时留在手里的多是用不出去的牌，只保留防御核心
+      const keep = new Set();
+      const shan = hand.filter((c) => c.name === 'shan');
+      const wuxie = hand.filter((c) => c.name === 'wuxie');
+      hand.forEach((c) => { if (c.name === 'tao') keep.add(c.id); });
+      shan.slice(0, 2).forEach((c) => keep.add(c.id));
+      wuxie.slice(0, 1).forEach((c) => keep.add(c.id));
+      if (this.p.hp <= 2) hand.filter((c) => c.name === 'jiu').slice(0, 1).forEach((c) => keep.add(c.id));
+      return hand.filter((c) => !keep.has(c.id));
     }
 
     // 荐言受益人：自己（男性）优先，否则友方男性
@@ -1902,36 +2312,38 @@
 
     // 弃牌时“保留价值”：优先弃多余闪/桃、重复装备，尽量保住进攻牌
     discardKeepValue(c) {
-      const p = this.p;
-      const hand = p.hand;
-      let v = valueOf(c);
-      // 8p：主公方抗 4 反贼集火，保 2 闪；反贼搏命，保 2 杀。5p 保持通用攻守平衡。
-      const defensive = this.game.mode === '8p' && (p.role === 'lord' || p.role === 'loyalist' || p.role === 'renegade');
-      if (c.name === 'shan') {
-        const n = hand.filter((x) => x.name === 'shan').length;
-        if (defensive) { if (n <= 2) v += 4; else v -= 4; }
-        else if (n <= 1) v += 3;
-        else if (n === 2) v += 0;
-        else v -= 4;
-      } else if (['sha', 'huosha', 'leisha'].includes(c.name)) {
-        const n = hand.filter((x) => ['sha', 'huosha', 'leisha'].includes(x.name)).length;
-        if (defensive) { if (n <= 1) v += 3; else v -= 3; }
-        else if (n <= 2) v += 4;
-        else if (n === 3) v += 1;
-        else v -= 2;
-        if (!this.game.legalTargetsFor(p, 'sha', null).length) v -= 2;
-      } else if (c.name === 'tao') {
-        const n = hand.filter((x) => x.name === 'tao').length;
-        if (n <= 2) v += 4;
-        else v -= 4;
+      const p = this.p, hand = p.hand;
+      const same = (fn) => hand.filter(fn).length;
+      const dang = p.hp <= 2 ? 1.5 : 0;
+      const red = this.cardSuit(c) === 'heart' || this.cardSuit(c) === 'diamond';
+      let v;
+      if (c.name === 'tao') v = 15 - Math.max(0, same((x) => x.name === 'tao') - 3) * 2;
+      else if (c.name === 'shan') { const n = same((x) => x.name === 'shan'); v = (n <= 1 ? 10.5 : (n === 2 ? 8 : 4)) + dang; }
+      else if (c.name === 'jiu') v = p.hp <= 2 ? 9.5 : 5.5;
+      else if (c.name === 'wuxie') v = 8.2;
+      else if (isSha(c)) {
+        const n = same(isSha);
+        v = n <= 1 ? 7 : (n === 2 ? 5 : 3);
+        if (p.skills.includes('paoxiao') || (p.equips.weapon && p.equips.weapon.name === 'zhugeliannu')) v += 1.5;
+        if (!this.game.legalTargetsFor(p, 'sha', null).length) v -= 1;
       } else if (c.type === 'equip') {
         const cur = p.equips[c.subtype];
-        if (cur) v -= (EQUIP_VALUE[cur.name] || 4) >= (EQUIP_VALUE[c.name] || 4) ? 5 : 2;
-      } else if (c.name === 'wuxie') {
-        v += 1;
-      } else if (c.name === 'wugu' || c.name === 'taoyuan') {
-        if (this.alive.length <= 3) v -= 3; // 残局群体锦囊收益低
-      }
+        v = cur ? ((EQUIP_VALUE[c.name] || 4) > (EQUIP_VALUE[cur.name] || 4) ? 4 : 1) : 5;
+        if (p.skills.includes('xiaoji')) v += 3;
+      } else if (c.name === 'wuzhong') v = 9;
+      else if (c.name === 'shunshou' || c.name === 'lebu') v = 7;
+      else if (c.name === 'guohe' || c.name === 'juedou' || c.name === 'bingliang') v = 6;
+      else if (c.name === 'shandian') v = 0.5;
+      else if (c.name === 'wugu' || c.name === 'taoyuan' || c.name === 'jiedao') v = 3;
+      else v = 4.5;
+      // 能转化成防御/救命牌的，按转化后的价值保底
+      if (p.skills.includes('qingguo') && !red) v = Math.max(v, 8);
+      if (p.skills.includes('jijiu') && red) v = Math.max(v, 11);
+      if (p.skills.includes('longdan') && (isSha(c) || c.name === 'shan')) v = Math.max(v, 7.5);
+      if (p.skills.includes('kanpo') && !red) v = Math.max(v, 7);
+      if ((p.skills.includes('guidao') || p.skills.includes('leiji')) && this.cardSuit(c) === 'spade') v += 2;
+      if (p.skills.includes('tianxiang') && this.cardSuit(c) === 'heart') v = Math.max(v, 9);
+      if (p.skills.includes('wusheng') && red) v += 1;
       return v;
     }
 
@@ -1990,8 +2402,8 @@
       if (/弃置|弃牌|交给|好施|缔盟|悲歌|天香|放权|刚烈|贯石斧|享乐|流离/.test(reason) && req.min > 0) n = min;
       const isDiscardPhase = /^弃牌阶段/.test(reason);
       const sorted = cards.slice().sort((a, b) => {
-        const va = isDiscardPhase ? this.discardKeepValue(a) : valueOf(a);
-        const vb = isDiscardPhase ? this.discardKeepValue(b) : valueOf(b);
+        const va = isDiscardPhase ? this.discardKeepValue(a) : this.holdValue(a);
+        const vb = isDiscardPhase ? this.discardKeepValue(b) : this.holdValue(b);
         return va - vb || a.id - b.id;
       });
       return sorted.slice(0, n).map((c) => c.id);
@@ -2056,6 +2468,37 @@
         return pick.map((x) => x.q.seat);
       }
 
+      if (/英魂/.test(reason)) {
+        const lost = p.maxHp - p.hp;
+        const f = this.rankTargets(cands.filter((q) => this.isFriend(q)), (q) => (lost >= 2 ? 6 : 3) - q.hand.length + (q.seat === g.lordSeat ? 1 : 0));
+        const e = this.rankTargets(cands.filter((q) => this.isEnemy(q)), (q) => Math.min(lost, q.hand.length + 1) * 2 + this.threatOf(q));
+        const pick = f.length ? f[0] : (lost >= 2 && e.length ? e[0] : null);
+        const t = pick ? pick.q : this.rankTargets(cands, (q) => -q.hand.length)[0].q;
+        this._yinghunFoe = !this.isFriend(t);
+        return [t.seat];
+      }
+      const gm = /^蛊惑：为【(.+?)】选择目标/.exec(reason);
+      if (gm) {
+        const as = Object.keys(CARDS).find((k) => CARDS[k].name === gm[1]) || 'sha';
+        return [this.rankTargets(cands, (q) => this.targetValue(q, as, { nature: CARDS[as].nature || 'normal' }))[0].q.seat];
+      }
+      if (/放逐/.test(reason)) {
+        // 放逐：让翻面的自己人翻回来，或让敌人翻面；已翻面的敌人不要再翻
+        const v = (q) => {
+          if (this.isFriend(q)) return q.flipped ? 14 : -20;
+          if (this.isEnemy(q)) return (q.flipped ? -12 : 8) + this.threatOf(q) + q.hand.length * 0.4 + (q.seat === g.lordSeat ? 2 : 0);
+          return q.flipped ? -8 : -2;
+        };
+        return [this.rankTargets(cands, v)[0].q.seat];
+      }
+      if (/^神速/.test(reason)) {
+        return [this.rankTargets(cands, (q) => this.targetValue(q, 'sha', { nature: 'normal' }))[0].q.seat];
+      }
+      if (/突袭|巧变：选择至多/.test(reason)) {
+        const e = this.rankTargets(cands.filter((q) => !this.isFriend(q)), (q) => (this.isEnemy(q) ? 20 : 0) + this.threatOf(q) + (q.hand.length === 1 ? 3 : 0) - q.hand.length * 0.1);
+        const pick = e.slice(0, max).map((x) => x.q.seat);
+        if (pick.length >= min) return pick;
+      }
       const wantEnemy = /驱虎|雷击|伤害|转移|流离|天香|杀的目标|挑衅|决斗|乱武|蛊惑|放逐|巧变/.test(reason);
       const wantFriend = !wantEnemy && /回复|交给|仁德|青囊|结姻|放权|直谏|节命|英魂|好施|遗计|补至|回血/.test(reason);
 
@@ -2134,6 +2577,10 @@
         const rob = /抢地主/.test(reason);
         return score >= (rob ? 8 : 6) ? ids[0] : ids[1];
       }
+      if (/【蛊惑】：声明一张牌/.test(reason)) {
+        const plan = this.guhuoPlan();
+        return plan && has(plan.as) ? plan.as : (has('wuzhong') ? 'wuzhong' : ids[0]);
+      }
       // 蛊惑质疑：默认相信友方、怀疑敌方
       if (/质疑/.test(reason)) return this.shouldDoubt(reason) ? 'yes' : 'no';
 
@@ -2200,6 +2647,8 @@
       if (/【攻心】：展示/.test(reason) && has('discard') && has('top')) return 'discard';
       // 荐言：声明基本牌（牌堆里最多、最通用）
       if (/【荐言】：请声明/.test(reason)) return has('basic') ? 'basic' : ids[0];
+      // 诛害：对方是自己人就不砍
+      if (/【诛害】/.test(reason) && req.otherSeat != null) return this.isFriend(this.game.players[req.otherSeat]) ? 'no' : 'yes';
       // 变体回合内触发技：默认发动（免费收益）
       if (/【(?:替身|勤学|潜心|利驭|连营|诛害)/.test(reason) && (has('yes') || has('no'))) return 'yes';
       // 多选一
@@ -2212,7 +2661,7 @@
       if (has('discard') && has('damage')) return (p.hp >= 3 || p.hand.length >= 4) ? 'discard' : 'damage';
       if (has('discard') && has('skip')) return this.pickBasicForXiangle() ? 'discard' : 'skip';
       // 英魂：摸 X 弃 1 或摸 1 弃 X，X>=2 时前者净赚
-      if (/英魂/.test(reason) && has('draw') && has('discard')) return 'draw';
+      if (/英魂/.test(reason) && has('draw') && has('discard')) return this._yinghunFoe ? 'discard' : 'draw';
       if (has('discard') && has('draw')) return p.hand.length ? 'discard' : 'draw';
       if (has('draw') && has('play') && has('no')) return 'no';
 
@@ -2222,10 +2671,22 @@
 
     optionYesNo(reason, req) {
       const g = this.game, p = this.p;
-      // 神速：跳过判定+摸牌换一刀，只在能斩杀时值得
+      // 神速：①少摸两张换一刀，同时躲开乐/兵；②弃一张装备换一刀，出牌阶段没事可做时用
       if (/神速/.test(reason)) {
-        const targets = g.legalTargetsFor(p, 'sha', null).map((s2) => g.players[s2]).filter(Boolean);
-        return targets.some((q) => this.isEnemy(q) && q.hp <= 1);
+        const targets = g.legalTargetsFor(p, 'sha', null).map((s2) => g.players[s2]).filter((q) => q && this.isEnemy(q) &&
+          this.targetValue(q, 'sha', { nature: 'normal' }) > 0);
+        if (!targets.length) return false;
+        const hitOf = (q) => 1 - this.dodgeRate(q, { slash: true });
+        const kill = targets.some((q) => q.hp <= 1 && hitOf(q) >= 0.45);
+        const judge = (n) => p.judges.some((c) => c.name === n);
+        if (/①/.test(reason)) {
+          if (kill || judge('bingliang')) return true;
+          if (judge('lebu')) return p.hand.length >= 2;
+          return p.hand.length >= p.hp && targets.some((q) => hitOf(q) >= 0.75);
+        }
+        const useful = p.hand.filter((c) => c.name === 'wuzhong' || c.name === 'shunshou' || (c.type === 'equip' && !p.equips[c.subtype]) || (c.name === 'tao' && p.hp < p.maxHp)).length;
+        if (p.skip && p.skip.play) return true; // 已中乐：出牌阶段本来就没了
+        return kill || (!useful && !this.shaLikeCount() && p.hand.length <= p.hp);
       }
       // 悲歌：判定对友方有利才弃牌
       if (/悲歌/.test(reason)) {
@@ -2245,10 +2706,36 @@
       // 变体触发/觉醒技：默认发动
       if (/替身|勤学|潜心|利驭|连营|诛害/.test(reason)) return true;
       // 免费/纯收益
-      if (/铁骑|烈弓|猛进|麒麟弓|八卦阵|八阵|天香|刚烈|遗计|奸雄|反馈|洛神|双雄|行殇|雷击|涅槃|固政/.test(reason)) return true;
-      if (/青龙偃月刀/.test(reason)) return true;
-      if (/贯石斧/.test(reason)) return p.hand.length >= 5;
-      if (/寒冰剑/.test(reason)) return p.hand.length >= 6 && p.hp >= 3;
+      const other = req.otherSeat != null ? g.players[req.otherSeat] : null;
+      // 反馈/刚烈：对方是自己人就不反咬
+      if (/反馈|刚烈/.test(reason)) return !(other && this.isFriend(other));
+      if (/巧变/.test(reason)) return this.qiaobianWorth(reason);
+      if (/流离/.test(reason)) {
+        // 流离必须转给别人：范围内只有自己人时不转；手里有闪也不必弃牌
+        const seats = this.alive.filter((q) => q.seat !== p.seat && q.seat !== req.otherSeat && g.inAttackRange(p, q));
+        if (!seats.some((q) => !this.isFriend(q))) return false;
+        return seats.some((q) => this.isEnemy(q)) || p.hp <= 2 || !this.shanCount();
+      }
+      if (/雷击/.test(reason)) return this.alive.some((q) => q.seat !== p.seat && !this.isFriend(q));
+      if (/双雄/.test(reason)) return p.hand.length >= 2 && this.alive.some((q) => q.seat !== p.seat && this.isEnemy(q));
+      if (/铁骑|烈弓|猛进|麒麟弓|八卦阵|八阵|天香|遗计|奸雄|洛神|行殇|涅槃|固政/.test(reason)) return true;
+      // 烈刃：拼点要换出一张手牌，只对敌人、且有 9 点以上的牌时发动
+      if (/烈刃/.test(reason)) return !!(other && !this.isFriend(other)) && p.hand.some((c) => c.rank >= 9);
+      if (/制霸/.test(reason)) return true;
+      if (/青龙偃月刀/.test(reason)) return !(other && this.isFriend(other));
+      if (/贯石斧/.test(reason)) {
+        if (other && this.isFriend(other)) return false;
+        const pool = [...p.hand, ...equipsOf(p).filter((c) => c.name !== 'guanshi')];
+        const cost = pool.map((c) => this.holdValue(c)).sort((a, b) => a - b).slice(0, 2).reduce((a, b) => a + b, 0);
+        const kill = other && other.hp <= 1;
+        return kill ? cost < 24 : cost <= 8;
+      }
+      if (/寒冰剑/.test(reason)) {
+        // 打得死就打死；血厚且牌少而精（装备好）时才换成拆两张
+        if (!other || other.hp <= 1 || p.drank) return false;
+        const eq = equipsOf(other).filter((c) => (EQUIP_VALUE[c.name] || 4) >= 6).length;
+        return other.hp >= 3 && g.ownCardsOf(other).length >= 2 && (eq >= 1 || other.hand.length === 2);
+      }
       if (/颂威/.test(reason)) {
         const lord = g.lord;
         return !!lord && this.isFriend(lord);
@@ -2260,22 +2747,40 @@
       if (/节命/.test(reason)) {
         return this.alive.some((q) => q.hand.length < Math.min(q.maxHp, 5) && (q.seat === p.seat || this.isFriend(q)));
       }
-      if (/放逐/.test(reason)) return this.alive.some((q) => q.seat !== p.seat && this.isEnemy(q));
+      if (/放逐/.test(reason)) return this.alive.some((q) => q.seat !== p.seat && ((this.isEnemy(q) && !q.flipped) || (this.isFriend(q) && q.flipped)));
       if (/好施/.test(reason)) return p.hand.length <= 2;
       if (/再起/.test(reason)) return p.maxHp - p.hp >= 2;
-      if (/据守/.test(reason)) return p.hp <= 2 && p.hand.length <= 2;
+      // 据守：摸三张但空一回合。牌少或血少时防守更划算
+      if (/据守/.test(reason)) return p.hand.length <= 1 || (p.hp <= 2 && p.hand.length <= 3);
       if (/崩坏/.test(reason)) return p.hp <= 2; // 少掉血，选择降体力上限
       if (/英魂/.test(reason)) {
         const lost = p.maxHp - p.hp;
-        return lost >= 2 || this.alive.some((q) => q.seat !== p.seat && this.isFriend(q) && q.hand.length === 0);
+        return this.alive.some((q) => q.seat !== p.seat && (this.isFriend(q) || (lost >= 2 && this.isEnemy(q) && q.hand.length)));
       }
-      if (/裸衣/.test(reason)) return p.hand.some((c) => ['sha', 'huosha', 'leisha'].includes(c.name));
+      if (/裸衣/.test(reason)) {
+        // 少摸一张换 +1 伤害：手里有【杀】/【决斗】且打得到敌人
+        const canHit = this.alive.some((q) => q.seat !== p.seat && this.isEnemy(q) && g.inAttackRange(p, q) && this.dodgeRate(q, { slash: true }) < 0.7);
+        const duel = p.hand.some((c) => c.name === 'juedou') && this.alive.some((q) => q.seat !== p.seat && this.isEnemy(q));
+        if (/亮出牌堆顶|跳过摸牌/.test(reason)) return canHit || duel || p.hand.length <= 2;
+        return (canHit && p.hand.some(isSha)) || duel;
+      }
       if (/突袭/.test(reason)) return this.alive.some((q) => q.seat !== p.seat && this.isEnemy(q) && q.hand.length > 0);
       if (/克己/.test(reason)) return true;
       if (/激昂/.test(reason)) return true;
       return true;
     }
 
+    // 巧变：有乐/兵/闪电时跳过对应阶段；摸牌阶段能从两名敌人手里各拿一张；平时不白弃牌
+    qiaobianWorth(reason) {
+      const p = this.p;
+      const judge = (n) => p.judges.some((c) => c.name === n);
+      const cost = p.hand.length ? this.holdValue(this.cheapest(p.hand)[0]) : 99;
+      if (/判定/.test(reason)) return (judge('lebu') && p.hand.length >= 2) || judge('bingliang') || (judge('shandian') && p.hp <= 3);
+      if (/摸牌/.test(reason)) return cost <= 6 && this.alive.filter((q) => q.seat !== p.seat && this.isEnemy(q) && q.hand.length).length >= 2;
+      if (/出牌/.test(reason)) return false;
+      if (/弃牌/.test(reason)) return p.hand.length - Math.max(0, p.hp) >= 2;
+      return false;
+    }
     pickBasicForXiangle() {
       const basics = this.p.hand.filter((c) => c.type === 'basic');
       if (!basics.length) return false;
@@ -2288,7 +2793,8 @@
         const nm = this.game.nameOf(q);
         if (nm && reason.includes(nm)) {
           if (q.seat === this.p.seat) return false;
-          return this.isEnemy(q) ? this.chance(0.5) : false;
+          // 质疑错了要掉血：血少时更谨慎
+          return this.isEnemy(q) ? this.chance(this.p.hp <= 1 ? 0.08 : (this.p.hp === 2 ? 0.2 : 0.35)) : false;
         }
       }
       return this.chance(0.4);
@@ -2314,9 +2820,21 @@
 
       if (target && !friend) {
         // 敌方：优先拆高价值装备；不要拆掉敌人判定区的乐/兵粮
+        const me = this.p;
+        const slash = g.phase === 'play' && g.currentSeat === me.seat && this.shaLikeCount() && g.canUseSlash(me) && g.inAttackRange(me, target);
+        const worth = (c) => {
+          let v = c && c.card ? (EQUIP_VALUE[c.card.name] || 4) : 0;
+          if (c && c.slot === 'armor' && slash && !(me.equips.weapon && me.equips.weapon.name === 'qinggang')) v += 3; // 马上要杀他：先拆防具
+          if (c && c.card && c.card.name === 'baiyinshizi' && target.hp < target.maxHp) v -= 4; // 失去白银狮子会回血
+          if (target.skills.includes('xiaoji')) v -= 6;
+          return v;
+        };
+        // 手牌越少越疼：最后一两张多半是保命牌
+        let handV = hands.length ? (target.hand.length === 1 ? 7 : (target.hand.length === 2 ? 6 : 5)) + (slash && target.hp <= 2 ? 2 : 0) : -1;
+        if (hands.length && target.skills.includes('lianying') && target.hand.length === 1) handV = 1;
         if (eqs.length) {
-          const best = eqs.slice().sort((a, b) => (EQUIP_VALUE[b.card && b.card.name] || 0) - (EQUIP_VALUE[a.card && a.card.name] || 0))[0];
-          if (best) return { zone: 'equip', slot: best.slot };
+          const best = eqs.slice().sort((a, b) => worth(b) - worth(a))[0];
+          if (best && worth(best) >= handV) return { zone: 'equip', slot: best.slot };
         }
         if (hands.length) return { zone: 'hand' };
         if (judges.length && judges[0].card) return { zone: 'judge', cardId: judges[0].card.id };
@@ -2338,16 +2856,72 @@
     }
 
     arrange(req) {
-      const cards = (req.cards || []).slice();
-      const sorted = cards.slice().sort((a, b) => valueOf(b) - valueOf(a) || a.id - b.id);
-      const topN = Math.min(2, sorted.length);
-      return { top: sorted.slice(0, topN), bottom: sorted.slice(topN) };
+      const g = this.game, p = this.p;
+      let rest = (req.cards || []).slice();
+      const top = [];
+      const need = (c) => this.starValue(c);
+      const own = g.phase === 'start' && g.currentSeat === p.seat;
+      let skipDraw = false;
+      if (own) {
+        // 判定区按放入顺序逐张判定：给每张找一张最便宜的「好判定牌」
+        for (const jc of p.judges || []) {
+          const good = rest.filter((c) => {
+            const su = this.cardSuit(c);
+            if (jc.name === 'lebu') return su === 'heart';
+            if (jc.name === 'bingliang') return su === 'club';
+            if (jc.name === 'shandian') return !(su === 'spade' && c.rank >= 2 && c.rank <= 9);
+            return true;
+          }).sort((a, b) => need(a) - need(b) || a.id - b.id);
+          if (good.length) { top.push(good[0]); rest = rest.filter((c) => c !== good[0]); }
+          else {
+            if (jc.name === 'bingliang') skipDraw = true;
+            // 没有好牌可用：放最差的一张去判定，别浪费好牌
+            const worst = rest.slice().sort((a, b) => need(a) - need(b) || a.id - b.id)[0];
+            if (worst) { top.push(worst); rest = rest.filter((c) => c !== worst); }
+          }
+        }
+      }
+      const drawN = skipDraw ? 0 : 2 + (p.skills.includes('yingzi') || p.skills.includes('j_yingzi') ? 1 : 0);
+      rest.sort((a, b) => need(b) - need(a) || a.id - b.id);
+      const mine = rest.splice(0, drawN);
+      // 自己要摸的牌都很差：沉底换未知牌
+      for (const c of mine) (need(c) >= 4.2 ? top : rest).push(c);
+      const drew = mine.filter((c) => top.includes(c)).length === drawN;
+      // 剩下的会被下家摸到/判到：下家是自己人且留的是好牌才放顶，否则沉底
+      if (drew && rest.length) {
+        const next = g.players[g.nextAliveSeat(p.seat)];
+        if (next && this.isFriend(next)) {
+          const lebu = next.judges.some((c) => c.name === 'lebu');
+          const keep = rest.filter((c) => (lebu ? this.cardSuit(c) === 'heart' : need(c) >= 6));
+          top.push(...keep);
+          rest = rest.filter((c) => !keep.includes(c));
+        } else if (next && this.isEnemy(next) && next.judges.some((c) => c.name === 'lebu')) {
+          const bad = rest.filter((c) => c.suit !== 'heart' && need(c) < 6).slice(0, 1);
+          top.push(...bad);
+          rest = rest.filter((c) => !bad.includes(c));
+        }
+      }
+      return { top, bottom: rest };
+    }
+    // 观星/五谷时一张牌对自己的吸引力：缺什么补什么
+    starValue(c) {
+      const p = this.p;
+      let v = valueOf(c);
+      const n = (fn) => p.hand.filter(fn).length;
+      if (c.name === 'tao') v = p.hp < p.maxHp ? 11 : 9;
+      else if (c.name === 'shan') v = n((x) => x.name === 'shan') ? 5 : 8;
+      else if (isSha(c)) v = n(isSha) ? 4 : 6.5;
+      else if (c.type === 'equip') {
+        const cur = p.equips[c.subtype];
+        v = cur ? ((EQUIP_VALUE[c.name] || 4) > (EQUIP_VALUE[cur.name] || 4) ? 4 : 2) : (EQUIP_VALUE[c.name] || 4);
+      } else if (c.name === 'shandian') v = 1;
+      return v;
     }
 
     pickFrom(req) {
       const cards = (req.cards || []).slice();
       if (!cards.length) return null;
-      const sorted = cards.slice().sort((a, b) => valueOf(b) - valueOf(a) || a.id - b.id);
+      const sorted = cards.slice().sort((a, b) => this.starValue(b) - this.starValue(a) || a.id - b.id);
       return sorted[0].id;
     }
 
