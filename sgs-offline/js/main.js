@@ -1272,6 +1272,7 @@
         if (!d) return false;
         // 存档面板最上层，先关闭
         if (savesPanelMode) { closeSavesPanel(); return true; }
+        if (global.SGS_HERO && global.SGS_HERO.close()) return true;
         // 「更多」菜单最上层，先关闭
         const mm = d.getElementById('more-menu');
         if (mm && mm.classList.contains('is-open')) {

@@ -318,11 +318,13 @@
      提示气泡
      ============================================================ */
   let suppressTipUntil = 0;
+  let hoverTipTarget = null; // 悬停弹出的说明属于哪个元素；点击 / 长按弹出的不记
   function showTip(text, target, force) {
     if (!tooltipEl || !text || !target) return;
     // 刚发动技能/点装备格发起动作时，重绘会触发一次 hover，不应自动弹说明；
     // 显式操作（点 ⓘ、长按、点装备格查看）不受抑制。
     if (!force && Date.now() < suppressTipUntil) return;
+    hoverTipTarget = force ? null : target;
     tooltipEl.textContent = text;
     tooltipEl.classList.add('is-on');
     const r = target.getBoundingClientRect();
@@ -337,7 +339,7 @@
     if (top + h > window.innerHeight - 10) top = Math.max(10, r.top - h - 9);
     tooltipEl.style.top = top + 'px';
   }
-  function hideTip() { if (tooltipEl) tooltipEl.classList.remove('is-on'); }
+  function hideTip() { hoverTipTarget = null; if (tooltipEl) tooltipEl.classList.remove('is-on'); }
 
   /* ---------- 武将详情：长按 550ms / 右键 ---------- */
   function closeGeneralInfo() {
@@ -935,7 +937,11 @@
     document.addEventListener('mouseover', function (e) {
       if (touchPointer) return;
       const t = e.target.closest ? e.target.closest('[data-tip]') : null;
-      if (!t) return;
+      if (!t) {
+        // 鼠标底下的元素重画后不会再收到 mouseout：移到没有说明的地方时补收一次
+        if (hoverTipTarget) hideTip();
+        return;
+      }
       // 选牌/选目标时，座位上的武将介绍不得弹出
       const seat = t.closest && t.closest('.seat');
       if (seat && (sel.action || tablePick) && !t.closest('.eq-bar')) { hideTip(); return; }
@@ -993,6 +999,7 @@
   function overlayKey(esc) {
     const saves = document.querySelector('#saves-panel.is-open');
     if (saves) { if (esc) { const b = saves.querySelector('#saves-close'); if (b) b.click(); } return true; }
+    if (esc && global.SGS_HERO && global.SGS_HERO.close()) return true;
     if (fatalError) return true;
     if (confirmOpen) { if (esc) { const b = els.modalRoot.querySelector('[data-c="0"]'); if (b) b.click(); } return true; }
     // 暂停遮罩只能点「继续游戏」解除（与返回键一致）

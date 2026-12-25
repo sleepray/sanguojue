@@ -116,13 +116,27 @@
               <div class="seg seg-sm b5-join" id="seg-mute" role="group" aria-label="声音"><button class="seg-btn is-on" data-mute="off">开启</button><button class="seg-btn" data-mute="on">静音</button></div>
             </div>
             <div class="b5-group" id="row-heroes">
-              <div class="b5-label">立绘<small>可多选</small></div>
-              <div class="b5-heroes" id="seg-heroes" role="group" aria-label="首页立绘"></div>
+              <div class="b5-label">立绘</div>
+              <button class="b5-hero-open" id="btn-heroes"><span id="hero-summary">推荐 13 位随机</span><i>选择 ›</i></button>
             </div>
           </div>
         </details>
 
         <p class="menu-note b5-note" id="menu-note"></p>
+      </div>
+
+      <div class="b5-heropage" id="hero-page" aria-label="选择首页立绘">
+        <div class="b5-herobar">
+          <b>首页立绘</b>
+          <div class="seg seg-sm b5-join" id="hero-tabs" role="group" aria-label="势力"></div>
+          <div class="b5-packs" id="hero-random" role="group" aria-label="随机范围"></div>
+        </div>
+        <div class="b5-heroes" id="seg-heroes" role="group" aria-label="首页立绘"></div>
+        <div class="b5-herofoot">
+          <button class="b5-hero-back" id="btn-hero-back">‹ 返回</button>
+          <span id="hero-done-sub"></span>
+          <button class="b5-hero-done" id="btn-hero-done">完成</button>
+        </div>
       </div>
 
       <aside class="b5-actions">
@@ -466,6 +480,7 @@
 <script src="js/audio.js" onerror="void 0"></script>
 <script src="js/ui.js"></script>
 <script src="js/main.js"></script>
+<script src="js/hero.js"></script>
 <script>
 (function () {
   var KEY = 'sgs.menu.b5';
@@ -531,77 +546,7 @@
     btn.disabled = !has;
     if (sub) sub.textContent = has ? '查看全部槽位' : '暂无存档';
   }
-  /* 首页右侧立绘：在选中的武将里随机一位，一位都没选就是全部随机。
-     每项是 [武将 id, 竖向取景 %]（横屏只露出上半身） */
-  var HEROES = [[15, 10], [2, 8], [9, 6], [20, 4], [52, 4], [1, 4], [12, 4], [13, 8], [21, 4], [46, 14], [441, 4], [443, 6], [445, 10]];
-  function heroPicks() {
-    var a = (SGS_UI.readSettings() || {}).heroes;
-    return HEROES.filter(function (h) { return Array.isArray(a) && a.indexOf(h[0]) >= 0; });
-  }
-  function showHero(h) {
-    var el = $('#menu-hero');
-    if (!el || !h) return;
-    var src = 'assets/big/' + ('00' + h[0]).slice(-3) + '.png', img = new Image();
-    el.dataset.hero = h[0];
-    img.onload = function () {
-      if (el.dataset.hero !== String(h[0])) return; // 连点几位时只认最后一位
-      el.style.backgroundImage = 'url(' + src + ')';
-      el.style.backgroundPosition = '50% ' + h[1] + '%';
-      el.classList.add('is-on');
-    };
-    img.src = src;
-  }
-  function pickHero() {
-    var picks = heroPicks(), list = picks.length ? picks : HEROES;
-    var m = /[?&]hero=(\d+)/.exec(location.search);
-    showHero((m && HEROES.filter(function (x) { return x[0] === +m[1]; })[0]) || list[Math.floor(Math.random() * list.length)]);
-  }
-  function markHeroes() {
-    var on = heroPicks().map(function (h) { return String(h[0]); });
-    $$('#seg-heroes .hero-tile').forEach(function (b) {
-      var v = b.dataset.hero, sel = v === 'all' ? !on.length : on.indexOf(v) >= 0;
-      b.classList.toggle('is-on', sel);
-      b.setAttribute('aria-pressed', sel ? 'true' : 'false');
-    });
-  }
-  function buildHeroes() {
-    var box = $('#seg-heroes');
-    if (!box) return;
-    [['all', '全部随机']].concat(HEROES.map(function (h) {
-      return [h[0], SGS_DATA.GENERALS.filter(function (g) { return g.id === h[0]; })[0].name];
-    })).forEach(function (x) {
-      var b = document.createElement('button');
-      b.className = 'hero-tile'; b.dataset.hero = x[0];
-      var t = document.createElement('span');
-      t.textContent = x[1];
-      if (x[0] !== 'all') {
-        // 小图用座位立绘，点了右侧就换成同一位的大图
-        var im = document.createElement('img');
-        im.src = 'assets/seat/' + ('00' + x[0]).slice(-3) + '.png'; im.alt = ''; im.draggable = false;
-        im.style.objectPosition = ((SGS_DATA.FOCUS || {})[x[0]] || 50) + '% 13%';
-        b.appendChild(im);
-      }
-      b.appendChild(t);
-      box.appendChild(b);
-    });
-    box.addEventListener('click', function (e) {
-      var b = e.target.closest('.hero-tile');
-      if (!b) return;
-      var id = +b.dataset.hero, ids = heroPicks().map(function (h) { return h[0]; });
-      if (b.dataset.hero === 'all') ids = [];
-      else if (ids.indexOf(id) >= 0) ids = ids.filter(function (x) { return x !== id; });
-      else ids.push(id);
-      SGS_UI.writeSettings({ heroes: ids });
-      markHeroes();
-      // 选中谁就立刻看到谁；取消或改回全部时，当前这位不在名单里才换
-      if (ids.indexOf(id) >= 0) showHero(HEROES.filter(function (h) { return h[0] === id; })[0]);
-      else if (ids.length && ids.indexOf(+$('#menu-hero').dataset.hero) < 0) pickHero();
-    });
-    markHeroes();
-  }
   function boot() {
-    buildHeroes();
-    pickHero();
     if (!applySaved()) {
       var m = $('#seg-mode [data-mode="5p"]'); if (m && !m.classList.contains('is-on')) m.click();
       var d = $('#seg-deck [data-deck="standard"]'); if (d && !d.classList.contains('is-on')) d.click();
