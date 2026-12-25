@@ -152,6 +152,26 @@ const audioRefs = new Set();
   } else if (Array.isArray(v)) v.forEach(walk);
   else if (v && typeof v === 'object') Object.values(v).forEach(walk);
 })(audioIdx);
+// 每名武将只用一套皮肤的录音（不同皮肤是不同演员）；旧命名文件来源不明，不得再引用
+{
+  const mixed = [], old = [], badDeath = [];
+  for (const [gid, m] of Object.entries(audioIdx.generalSkills || {})) {
+    const files = [].concat(...Object.values(m));
+    const skins = new Set(files.map((f) => (/_(\d+)(?:skill|dead)/.exec(f) || [])[1] || '旧'));
+    if (skins.size > 1 && !['14', '108'].includes(gid)) mixed.push(gid); // 陆逊、SP 赵云的官方默认录音跨两个文件号
+    if (skins.has('旧')) old.push(gid);
+    if (JSON.stringify((audioIdx.generals[gid] || {}).death || []) !== JSON.stringify(m.death || [])) badDeath.push(gid);
+  }
+  // 官方默认录音（配置里 b=-1）：1～25 号技能多为 2skill 文件；1skill 标的是 -2，用户真机听出不是官方语音
+  const notDef = Object.keys(audioIdx.generalSkills || {}).filter((g) => +g <= 25 && +g !== 14 &&
+    [].concat(...Object.values(audioIdx.generalSkills[g])).some((f) => !/_2(?:skill|dead)/.test(f)));
+  ok(!notDef.length, '1～25 号用官方默认录音' + (notDef.length ? '；不是默认：' + notDef.join('、') : ''));
+  ok(!mixed.length, '每名武将只用一套皮肤的语音' + (mixed.length ? '；混用：' + mixed.join('、') : ''));
+  ok(!old.length, '不引用来源不明的旧录音' + (old.length ? '；' + old.join('、') : ''));
+  ok(!badDeath.length, '阵亡语音两处索引一致' + (badDeath.length ? '；' + badDeath.join('、') : ''));
+  const jsIdx = JSON.parse(fs.readFileSync(path.join(base, 'assets', 'audio_index.js'), 'utf8').replace(/^[^{]*/, '').replace(/;\s*$/, ''));
+  ok(JSON.stringify(jsIdx) === JSON.stringify(audioIdx), 'audio_index.js 与 .json 内容一致');
+}
 const audioFiles = fs.readdirSync(audioDir).filter((f) => /\.mp3$/i.test(f));
 const legacyAudio = /^general_\d+_(?:\d+)?(?:skill\d+|death\d+|dead\d+)(?:_[12])?(?:~\d+)?\.mp3$/;
 const unrefAudio = audioFiles.filter((f) => !audioRefs.has(f));

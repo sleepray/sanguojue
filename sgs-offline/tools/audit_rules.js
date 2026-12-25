@@ -36,6 +36,7 @@ function game(specs, opt = {}) {
   g._asks = []; g._damages = [];
   g.handler = async () => null;
   g.ask = async (p, req) => {
+    if (g.flushHooks) await g.flushHooks(); // 与 Game.ask 一致：询问前先结算待处理钩子
     req.player = p; req._askerAlive = p.alive; g._asks.push(req);
     g.pendingRequest = req; // 与 Game.ask 一致，便于断言“人类收到的 pending request”
     let r;
@@ -266,13 +267,13 @@ function lastRescueSave(g) {
   {
     const g = game([{ name: '邓艾', skills: ['tuntian'] }, { name: '甲', skills: [] }, { name: '乙', skills: [] }, { name: '丙', skills: [] }, { name: '丁', skills: [] }]);
     const d0 = g.distance(g.players[0], g.players[3]);
-    g.players[0].marks.tian = 3;
+    g.players[0].marks.tian = [C('sha', 'spade', 2), C('sha', 'club', 3), C('sha', 'club', 4)];
     const d3 = g.distance(g.players[0], g.players[3]);
     g.currentSeat = 0; // 邓艾自己的回合
     g.deck = [C('sha', 'spade', 7)];
-    const before = g.players[0].marks.tian;
+    const before = g.players[0].marks.tian.length;
     await g.afterLoseCardsHook(g.players[0], [C('shan', 'heart', 2)]);
-    const inTurnGain = g.players[0].marks.tian - before;
+    const inTurnGain = g.players[0].marks.tian.length - before;
     t('T9', '屯田距离与回合外', d3 === Math.max(1, d0 - 3) && inTurnGain === 0, '3田后距离应2→1（实际' + d0 + '→' + d3 + '）；自己回合失去牌不应得田（实际+' + inTurnGain + '）');
   }
   // T10 丈八蛇矛
@@ -339,10 +340,10 @@ function lastRescueSave(g) {
     const p = g.players[0];
     const armor = C('baiyinshizi', 'club', 1);
     p.equips.armor = armor;
-    p.equips.armor = null; g.toDiscard([armor]); g.afterLoseCards(p, [armor]);
+    p.equips.armor = null; g.toDiscard([armor]); await g.afterLoseCards(p, [armor]);
     const afterLose = p.hp;
     const armor2 = C('baiyinshizi', 'club', 1); p.equips.armor = armor2;
-    g.installEquip(p, C('bagua', 'spade', 2));
+    await g.installEquip(p, C('bagua', 'spade', 2));
     t('T16', '白银狮子失去回血', afterLose === 3, '官方：失去此牌回复1点。实际被弃置后hp=' + afterLose + '（应3）；替换装备时才回血=' + p.hp);
   }
   // T17 洛神判定可被鬼才改判
@@ -411,11 +412,12 @@ function lastRescueSave(g) {
     p.hand = [C('sha', 'spade', 7), C('sha', 'club', 8), C('sha', 'heart', 9), C('sha', 'diamond', 10), C('sha', 'spade', 11), C('sha', 'club', 12)];
     g.handler = async (pl, req) => { if (req.type === 'response' && req.options && req.options.length) return { cardId: req.options[0].cardId }; return 'no'; };
     await g.askForSha(p, { reason: 'test' });
-    const slashCount = p.slashCount;
+    const marked = p.flags.usedSha === true && p.slashCount === 0; // 打出【杀】只影响克己，不占使用次数
     let kejiAsked = false;
     g.handler = async (pl, req) => { if (/克己/.test(req.reason || '')) { kejiAsked = true; return 'yes'; } return null; };
     await g.phaseDiscard(p);
-    t('T22', '克己响应杀', slashCount === 1 && kejiAsked === false, '官方：使用或打出过杀即不可克己。实际打出杀后slashCount=' + slashCount + '（应1），仍询问克己=' + kejiAsked + '（应false）');
+    const skipped = g.logs.some((l) => /克己/.test(l.text || ''));
+    t('T22', '克己响应杀', marked && kejiAsked === false && !skipped, '官方：使用或打出过杀即不可克己。打出标记=' + marked + '（应true），仍跳过弃牌=' + skipped + '（应false）');
   }
   // T23 连营只应因失去手牌
   {
@@ -834,6 +836,7 @@ function lastRescueSave(g) {
     const g = game([{ name: '黄忠', skills: ['liegong'] }, { name: '乙', skills: [] }]);
     const p = g.players[0], q = g.players[1];
     for (let i = 0; i < 4; i++) q.hand.push(C('shan', 'heart', 2));
+    g.phase = 'play'; // 烈弓只在自己的出牌阶段发动
     let shanAsked = false;
     g.handler = async (pl, req) => {
       if (pl.seat === 0 && req.type === 'chooseOption' && /烈弓/.test(req.reason || '')) return 'yes';
@@ -1251,30 +1254,44 @@ function lastRescueSave(g) {
       '失败牌在不屈区=' + onMark + '（应false），进弃牌堆=' + inDiscard + '（应true），不屈牌数=' + p.marks.buqu.length + '（应1）');
   }
 
-  // T81 欢乐33：六号位起手 5 张，其他位置 4 张
+  // T81/T82 按「行动位次」断言：复核14 起 2v2/3v3 全座位随机先手，座位 0 不再等于一号位。
+  // T81 欢乐33：六号位（最后行动者）起手 5 张，其他位置 4 张
   {
-    const g = new SGS.Game({ mode: '3v3', seed: 7, humanSeat: -1, onUpdate() {} });
-    g.agents = Array.from({ length: 6 }, (_, i) => new SGS.AI(g, i, { speed: 0 }));
-    g.runLoop = async () => {}; // 只走 setup/draft/发牌
-    await g.start();
-    const hands = g.players.map((p) => p.hand.length);
-    t('T81', '欢乐33六号位起手5张', hands[5] === 5 && hands.slice(0, 5).every((n) => n === 4),
-      '起手手牌=' + JSON.stringify(hands) + '（应前五位4、六号位5）');
+    const rows = [], seen = new Set();
+    let ok = true;
+    for (let i = 0; i < 24; i++) {
+      const g = new SGS.Game({ mode: '3v3', seed: 7 + i, humanSeat: -1, onUpdate() {} });
+      g.agents = Array.from({ length: 6 }, (_, k) => new SGS.AI(g, k, { speed: 0 }));
+      g.runLoop = async () => {}; // 只走 setup/draft/发牌
+      await g.start();
+      const start = g.currentSeat, last = (start + 5) % 6;
+      seen.add(start);
+      const hands = g.players.map((p) => p.hand.length);
+      if (!hands.every((n, s) => n === (s === last ? 5 : 4))) { ok = false; rows.push('先手' + start + ' 起手' + JSON.stringify(hands)); }
+    }
+    t('T81', '欢乐33六号位起手5张', ok && seen.size === 6,
+      '24 局先手座位=' + [...seen].sort().join() + '（应覆盖0-5），不符的局=' + (rows.slice(0, 3).join('；') || '无') + '（末位应5、其余4）');
   }
 
-  // T82 欢乐33：首轮一号位摸 1 张，其他位置摸 2 张
+  // T82 欢乐33：首轮一号位（先手者）摸 1 张，其他位置摸 2 张；先手者第二轮起正常摸 2 张
   {
-    const g = game([{ seat: 0 }, { seat: 1 }, { seat: 2 }, { seat: 3 }, { seat: 4 }, { seat: 5 }], { mode: '3v3' });
-    g.deck = Array.from({ length: 12 }, () => C('sha', 'spade', 7));
-    g.turnCount = 1;
-    const b0 = g.players[0].hand.length;
-    await g.phaseDraw(g.players[0]);
-    const d0 = g.players[0].hand.length - b0;
-    g.turnCount = 2;
-    const b1 = g.players[1].hand.length;
-    await g.phaseDraw(g.players[1]);
-    const d1 = g.players[1].hand.length - b1;
-    t('T82', '欢乐33首轮摸牌', d0 === 1 && d1 === 2, '首轮一号位摸=' + d0 + '（应1），其他位置摸=' + d1 + '（应2）');
+    const rows = [];
+    let ok = true;
+    for (const start of [0, 3]) {
+      const g = game([{ seat: 0 }, { seat: 1 }, { seat: 2 }, { seat: 3 }, { seat: 4 }, { seat: 5 }], { mode: '3v3' });
+      g.deck = Array.from({ length: 20 }, () => C('sha', 'spade', 7));
+      const got = [];
+      for (let k = 0; k < 7; k++) {
+        const p = g.players[(start + k) % 6];
+        g.turnCount = k + 1; g.currentSeat = p.seat;
+        const b = p.hand.length;
+        await g.phaseDraw(p);
+        got.push(p.hand.length - b);
+      }
+      if (got.join() !== '1,2,2,2,2,2,2') ok = false;
+      rows.push('先手座位' + start + '：' + got.join());
+    }
+    t('T82', '欢乐33首轮摸牌', ok, rows.join('；') + '（都应 1,2,2,2,2,2,2）');
   }
 
   // T83 欢乐33：双方阵营随机一方先手
@@ -1372,7 +1389,7 @@ function lastRescueSave(g) {
     const g = game([{ name: '邓艾', skills: ['tuntian', 'zaoxian'], hp: 4, maxHp: 4 }, { name: '甲', skills: [] }, { name: '乙', skills: [] }]);
     const p = g.players[0];
     g.players[1].hand = [C('sha', 'heart', 2)];
-    p.marks.tian = 3;
+    p.marks.tian = [C('sha', 'spade', 2), C('sha', 'club', 3), C('sha', 'club', 4)];
     g.handler = async () => null;
     await g.skillPhaseStart(p);
     const gained = p.skills.includes('jixi');
@@ -1437,7 +1454,7 @@ function lastRescueSave(g) {
   {
     const g = game([{ name: '邓艾', skills: ['tuntian', 'zaoxian'], hp: 4, maxHp: 4 }, { name: '甲', hp: 4 }, { name: '乙', hp: 4 }]);
     const p = g.players[0];
-    p.marks.tian = 3;
+    p.marks.tian = [C('sha', 'spade', 2), C('sha', 'club', 3), C('sha', 'club', 4)];
     const spy = spyLoseMaxHp(g);
     g.handler = async () => null;
     await g.skillPhaseStart(p);
@@ -1536,8 +1553,8 @@ function lastRescueSave(g) {
     g.handler = async (pl, req) => { if (req.type === 'chooseOption') { asked++; return asked === 1 ? 'call' : 'rob'; } return null; };
     await g.ddzAuction();
     const lord = g.players.find((p) => p.role === 'landlord');
-    t('T90', '斗地主叫抢倍率', g.ddzMultiplier === 4 && !!lord && lord.maxHp === lord.general.hp + 2 && lord.hand.length === 6,
-      '叫+两次抢后倍率=' + g.ddzMultiplier + '（应4），地主 maxHp=' + (lord && lord.maxHp) + '（应' + (lord && lord.general ? lord.general.hp + 2 : '?') + '：第一武将体力+2），起手=' + (lord && lord.hand.length) + '（应6）');
+    t('T90', '斗地主叫抢倍率', g.ddzMultiplier === 4 && !!lord && lord.maxHp === 4 && lord.hand.length === 6,
+      '叫+两次抢后倍率=' + g.ddzMultiplier + '（应4），地主 maxHp=' + (lord && lord.maxHp) + '（应4），起手=' + (lord && lord.hand.length) + '（应6）');
   }
 
 
@@ -2055,15 +2072,15 @@ function lastRescueSave(g) {
 
 
   // ================= 第八批：斗地主模式级规则 =================
-  // T121 地主初始体力 = 第一武将体力 + 2（为平衡偏离官方固定 4）
+  // T121 地主初始体力固定 4（官方，1.1.4 起恢复）
   {
     const g = game([{ name: 'P0', role: 'farmer', skills: [], maxHp: 3 }, { name: 'P1', role: 'farmer', skills: [] }, { name: 'P2', role: 'farmer', skills: [] }], { mode: 'ddz' });
     g.deck = [C('sha', 'spade', 2), C('sha', 'club', 3)];
     g.handler = async (pl, req) => { if (req.type === 'chooseOption') return (pl.seat === 0 && req.options.some((o) => o.id === 'call')) ? 'call' : 'pass'; return null; };
     await g.ddzAuction();
     const lord = g.players.find((p) => p.role === 'landlord');
-    t('T121', '地主初始体力=第一武将+2', !!lord && lord.seat === 0 && lord.maxHp === 5 && lord.hp === 5,
-      '地主座位=' + (lord && lord.seat) + '，maxHp=' + (lord && lord.maxHp) + '（应5：3体力+2），hp=' + (lord && lord.hp) + '（应5）');
+    t('T121', '地主初始体力固定 4', !!lord && lord.seat === 0 && lord.maxHp === 4 && lord.hp === 4,
+      '地主座位=' + (lord && lord.seat) + '，maxHp=' + (lord && lord.maxHp) + '（应4），hp=' + (lord && lord.hp) + '（应4）');
   }
 
   // T122 场次倍率上限：基础场2 / 高级场4 / 练兵场2
@@ -2187,8 +2204,8 @@ function lastRescueSave(g) {
     const skills = lord.skills || [];
     const uniq = new Set(skills).size === skills.length;
     const merged = ['yiji', 'tiandu'].every((s2) => skills.includes(s2)) && skills.includes('qingguo') && skills.includes('luoshen');
-    t('T128', '地主双将技能合并', !!lord.secondGeneral && lord.secondGeneral.name === '郭嘉' && lord.general.name === '甄姬' && lord.gender === 'female' && lord.maxHp === lord.general.hp + 2 && merged && uniq && names.indexOf('甄姬') < 0,
-      '第二将=' + (lord.secondGeneral && lord.secondGeneral.name) + '，仍显示第一将=' + lord.general.name + '，性别=' + lord.gender + '，maxHp=' + lord.maxHp + '（应' + (lord.general.hp + 2) + '），技能=' + JSON.stringify(skills) + '，候选已排除甄姬=' + (names.indexOf('甄姬') < 0) + '，无重复=' + uniq);
+    t('T128', '地主双将技能合并', !!lord.secondGeneral && lord.secondGeneral.name === '郭嘉' && lord.general.name === '甄姬' && lord.gender === 'female' && lord.maxHp === 4 && merged && uniq && names.indexOf('甄姬') < 0,
+      '第二将=' + (lord.secondGeneral && lord.secondGeneral.name) + '，仍显示第一将=' + lord.general.name + '，性别=' + lord.gender + '，maxHp=' + lord.maxHp + '（应4），技能=' + JSON.stringify(skills) + '，候选已排除甄姬=' + (names.indexOf('甄姬') < 0) + '，无重复=' + uniq);
   }
 
   // T129 AI 地主自动选第二将
@@ -2210,8 +2227,8 @@ function lastRescueSave(g) {
     g2.restore(snap);
     const lord2 = g2.players.find((p) => p.role === 'landlord');
     const sameSkills = JSON.stringify([...(lord2.skills || [])].sort()) === JSON.stringify([...(lord.skills || [])].sort());
-    t('T130', '双将存档恢复', !!lord2.secondGeneral && lord2.secondGeneral.name === '郭嘉' && lord2.general.name === '甄姬' && lord2.maxHp === lord2.general.hp + 2 && lord2.gender === 'female' && sameSkills,
-      'restore 后 secondGeneral=' + (lord2.secondGeneral && lord2.secondGeneral.name) + '，第一将=' + lord2.general.name + '，maxHp=' + lord2.maxHp + '（应' + (lord2.general.hp + 2) + '），技能一致=' + sameSkills);
+    t('T130', '双将存档恢复', !!lord2.secondGeneral && lord2.secondGeneral.name === '郭嘉' && lord2.general.name === '甄姬' && lord2.maxHp === 4 && lord2.gender === 'female' && sameSkills,
+      'restore 后 secondGeneral=' + (lord2.secondGeneral && lord2.secondGeneral.name) + '，第一将=' + lord2.general.name + '，maxHp=' + lord2.maxHp + '（应4），技能一致=' + sameSkills);
   }
 
   // T131 非斗地主模式不受影响（无 secondGeneral）
@@ -2618,7 +2635,7 @@ function lastRescueSave(g) {
       return null;
     };
     await g.damage({ source: x, target: t1, amount: 1, card: sha });
-    const awake = x.skills.includes('jianyan') && !x.skills.includes('qianxin') && x.maxHp === 3 && dive === 1;
+    const awake = x.skills.includes('jianyan') && !x.skills.includes('qianxin') && x.maxHp === 3 && dive === 0; // 觉醒技强制，不询问
     // 荐言：牌堆顶（数组尾部）放一张基本牌
     const basic = C('sha', 'diamond', 6);
     g.deck = [C('guohe', 'spade', 3), basic];
@@ -3101,9 +3118,9 @@ function lastRescueSave(g) {
       `顺手可选隔位=${noDist}，弃防具被防止=${prevented}`);
   }
 
-  // T180 救援（孙权 Po）：吴势力角色回合内回复可改为主公回复并摸牌
+  // T180 救援（孙权 Po）：吴势力角色回合内回复可改为主公回复并摸牌（须真的能回复，满体力不触发）
   {
-    const g = game([{ name: '孙权', role: 'lord', kingdom: '吴', skills: ['j_jiuyuan'], hp: 3, maxHp: 4 }, { name: '周瑜', kingdom: '吴', skills: [], hp: 3, maxHp: 3 }]);
+    const g = game([{ name: '孙权', role: 'lord', kingdom: '吴', skills: ['j_jiuyuan'], hp: 3, maxHp: 4 }, { name: '周瑜', kingdom: '吴', skills: [], hp: 3, maxHp: 4 }]);
     const lord = g.players[0], ally = g.players[1];
     g.currentSeat = 1;
     g.deck = [C('sha', 'spade', 1)];
@@ -3230,9 +3247,9 @@ function lastRescueSave(g) {
       return null;
     };
     await g.useSkillAction(p, { skill: 'j_chuli', cards: [], targets: [1, 2] });
-    const ok = g.players[1].hand.length === 0 && g.players[2].hand.length === 0 && p.hand.length === 1 && p.used.j_chuli === true;
+    const ok = g.players[1].hand.length === 0 && g.players[2].hand.length === 0 && p.hand.length === 2 && p.used.j_chuli === true; // 自己共弃 1 张（黑桃，补 1 张）
     t('T186', '除疠多势力弃牌', ok,
-      `甲/乙手牌=${g.players[1].hand.length}/${g.players[2].hand.length}（应0/0），华佗手牌=${p.hand.length}（应1，黑桃补牌）`);
+      `甲/乙手牌=${g.players[1].hand.length}/${g.players[2].hand.length}（应0/0），华佗手牌=${p.hand.length}（应2：只弃1张，黑桃补1张）`);
   }
 
   // T187 利驭（吕布 Po）：获得装备后由目标指定角色决斗
@@ -3978,13 +3995,15 @@ function lastRescueSave(g) {
       if (req.type === 'chooseOption') return 'yes';
       return null;
     };
-    await g.skillDrawPhase(p);
+    g.players[2].hand = [C('sha', 'club', 8)]; // 手牌最少的只剩夏侯惇，避免并列
+    await g.phaseDraw(p);
     await new Promise((r) => setTimeout(r, 30));
     const qjAsks = g._asks.filter((r) => r.type === 'chooseOption' && /清俭/.test(r.reason || '')).length;
     t('T230', '好施交牌触发清俭获得钩子', g.logs.some((l) => /清俭/.test(l.text)) && qjAsks === 1, '清俭日志=' + g.logs.some((l) => /清俭/.test(l.text)) + '，清俭询问=' + qjAsks + '（应1）');
   }
 
-  // T231 基础遗计经 distributeCards 交出最后手牌应触发连营
+  // T231 基础遗计是「观看牌堆顶两张再交给」（官方规则集 3.0），看的牌不是手牌，全分给别人不触发连营
+  // （旧用例按「先摸再给」断言会触发；界遗计才是先摸两张，见 T229）
   {
     const g = game([{ name: '郭嘉', skills: ['yiji', 'lianying'], hp: 4 }, { name: '甲' }]);
     const p = g.players[0], q = g.players[1];
@@ -3995,7 +4014,7 @@ function lastRescueSave(g) {
       return null;
     };
     await g.damage({ source: q, target: p, amount: 1 });
-    t('T231', '连营-基础遗计交出最后手牌', p.hand.length === 1 && g.logs.some((l) => /连营/.test(l.text)), '郭嘉手牌=' + p.hand.length + '（应1）');
+    t('T231', '基础遗计分牌给别人不触发连营', p.hand.length === 0 && q.hand.length === 2 && !g.logs.some((l) => /连营/.test(l.text)), '郭嘉手牌=' + p.hand.length + '（应0），对方=' + q.hand.length + '（应2）');
   }
 
   // T235 过河拆桥让邓艾失去最后手牌应触发屯田（回合外失去牌）
@@ -4013,7 +4032,7 @@ function lastRescueSave(g) {
     const vc = { id: 7003, name: 'guohe', type: 'trick', suit: 'spade', rank: 3, color: 'black', cards: [] };
     await g.resolveDismantle(p, vc, q, false);
     for (let i = 0; i < 30 && !q.marks.tian; i++) await new Promise((r) => setTimeout(r, 20));
-    t('T235', '过拆丢最后手牌触发屯田', q.marks.tian === 1 && g.logs.some((l) => /屯田/.test(l.text)), '田=' + (q.marks.tian || 0) + '（应1），屯田日志=' + g.logs.some((l) => /屯田/.test(l.text)));
+    t('T235', '过拆丢最后手牌触发屯田', !!q.marks.tian && q.marks.tian.length === 1 && g.logs.some((l) => /屯田/.test(l.text)), '田=' + (q.marks.tian || []).length + '（应1），屯田日志=' + g.logs.some((l) => /屯田/.test(l.text)));
   }
 
   // ================= 第二轮规则口径（手牌/装备离开必须钩；判定区不钩；置入装备不算获得） =================
@@ -4212,6 +4231,7 @@ function lastRescueSave(g) {
     q.hand = [C('sha', 'spade', 3), C('shan', 'club', 4)];
     g.deck = [C('tao', 'heart', 5)];
     g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /烈刃/.test(req.reason || '')) return 'yes';
       if (req.type === 'chooseCards') return pl === p ? [p.hand.find((c) => c.rank === 12).id] : [q.hand[0].id];
       if (req.type === 'chooseCardFrom') return { zone: 'hand' };
       if (req.type === 'chooseHiddenCard') return 0;
@@ -4303,7 +4323,7 @@ function lastRescueSave(g) {
     p.hand = [C('sha', 'spade', 7), C('shan', 'heart', 2), C('tao', 'diamond', 3)];
     p.equips = { weapon: C('qinggang', 'spade', 6), armor: C('bagua', 'club', 2), offhorse: C('chitu', 'heart', 5), defhorse: C('dilu', 'club', 5) };
     p.judges = [C('lebu', 'spade', 3), C('bingliang', 'club', 4)];
-    p.marks = { buqu: 2, tian: 1, jue: 1, choufaType: 'sha', sanchenCount: 2, huashen: { id: 7, name: '化身' }, exile: 1 };
+    p.marks = { buqu: 2, tian: [C('sha', 'club', 6)], jue: 1, choufaType: 'sha', sanchenCount: 2, huashen: { id: 7, name: '化身' }, exile: 1 };
     p.chained = true; p.flipped = true; p.revealed = true; p.duelFirstDraw = true;
     g.players[1].hand = [C('wuzhong', 'heart', 7)];
     g.players[2].hand = [];
@@ -5398,7 +5418,7 @@ function lastRescueSave(g) {
     const b2 = C('baiyinshizi', 'club', 2);
     p2.equips.armor = b2;
     p2.equips.armor = null;
-    g2.afterLoseCards(p2, [b2], false, false, true);
+    await g2.afterLoseCards(p2, [b2], false, false, true);
     t('T289', '白银狮子只在装备区失去时回血', hpAfterHand === 3 && p2.hp === 4,
       '官方：失去装备区里的白银狮子回 1。实际手牌打出后 hp=' + hpAfterHand + '（应3），装备区失去后 hp=' + p2.hp + '（应4）');
   }
@@ -5439,15 +5459,16 @@ function lastRescueSave(g) {
       '官方：使用普通锦囊摸一张，无懈是普通锦囊。实际手牌=' + g.players[0].hand.length + '（应1）');
   }
 
-  // T293 流离转移后不继承铁骑的「不能使用【闪】」
+  // T293 流离（成为目标时）先于铁骑（指定目标后）：铁骑只对转移后的目标询问一次，不发动则新目标可以【闪】
   {
     const g = game([{ name: '马超', skills: ['tieji'] }, { name: '大乔', skills: ['liuli'] }, { name: '丙', skills: [] }]);
     const sha = C('sha', 'spade', 7), cost = C('shan', 'diamond', 2), s3 = C('shan', 'club', 9);
     g.players[0].hand = [sha]; g.players[1].hand = [cost]; g.players[2].hand = [s3];
     g.deck = [C('tao', 'heart', 5)];
-    let askedNew = false;
+    let askedNew = false, order = '';
     g.handler = async (who, req) => {
-      if (req && req.type === 'chooseOption' && /铁骑|流离|发动/.test(req.reason || '')) return 'yes';
+      if (req && req.type === 'chooseOption' && /流离/.test(req.reason || '')) { order += '流离'; return 'yes'; }
+      if (req && req.type === 'chooseOption' && /铁骑/.test(req.reason || '')) { order += '铁骑'; return 'no'; }
       if (req && req.type === 'chooseCards' && /流离/.test(req.reason || '')) return [cost];
       if (req && req.type === 'chooseTargets' && /流离/.test(req.reason || '')) return [2];
       if (req && req.need === 'shan') {
@@ -5457,8 +5478,8 @@ function lastRescueSave(g) {
       return null;
     };
     await g.resolveSlash(g.players[0], { id: sha.id, name: 'sha', type: 'basic', nature: 'normal', suit: 'spade', rank: 7, color: 'black', cards: [sha] }, [g.players[1]]);
-    t('T293', '流离转移不继承铁骑禁闪', askedNew && g.players[2].hp === 4,
-      '官方：铁骑只作用于被指定的原目标。实际新目标被问闪=' + askedNew + '，hp=' + g.players[2].hp + '（应4）');
+    t('T293', '流离先于铁骑，铁骑只问最终目标', order === '流离铁骑' && askedNew && g.players[2].hp === 4,
+      '询问顺序=' + order + '（应流离铁骑），新目标被问闪=' + askedNew + '，hp=' + g.players[2].hp + '（应4）');
   }
 
   // T294 界陆逊【谦逊】扣置手牌＝失去手牌，应触发【连营】
@@ -5770,6 +5791,7 @@ function lastRescueSave(g) {
     lord.once.hunzi = true;
     const c1 = g.makeCard('sha', 'spade', 3, 9201);
     user.hand = [c1];
+    lord.hand = [g.makeCard('shan', 'heart', 3, 9202)]; // 拼点双方都要有手牌，否则没有入口
     let pindianAsked = 0, refused = false;
     g.handler = async (pl, req) => {
       if (req.type === 'chooseOption' && /制霸/.test(req.reason || '')) { refused = true; return 'yes'; }
@@ -6423,6 +6445,481 @@ function lastRescueSave(g) {
     g.setPaused(false);
     await pr;
     t('T332', 'AI 思考途中暂停会停住，恢复后继续', held && done, '暂停中已行动=' + !held + ' 恢复后完成=' + done);
+  }
+
+  // ============ 引擎排查修复（2026-12-25）T333 起 ============
+  // R()：与 buildDeck 一致的真牌（没有 nature 字段）；X()：只带技能的角色
+  const R = (name, suit, rank) => { const c = C(name, suit, rank); delete c.nature; return c; };
+  const X = (...skills) => ({ name: '甲乙丙丁戊己'[X.n++ % 6] + X.n, skills });
+  X.n = 0;
+  const at = (g, id) => {
+    const o = []; const hit = (c) => c && c.id === id;
+    if (g.deck.some(hit)) o.push('牌堆');
+    g.discardPile.filter(hit).forEach(() => o.push('弃牌堆'));
+    g.players.forEach((p) => {
+      if (p.hand.some(hit)) o.push(p.seat + '手牌');
+      if (Object.values(p.equips).some(hit)) o.push(p.seat + '装备');
+      if (p.judges.some(hit)) o.push(p.seat + '判定区');
+      if (Array.isArray(p.marks && p.marks.tian) && p.marks.tian.some(hit)) o.push(p.seat + '田');
+    });
+    return o.join('+') || '无';
+  };
+  // 常用应答：选项类一律「是」，响应类打第一张，选牌取前 min 张，选目标取第一个
+  const auto = (over) => async (p, r) => {
+    const v = over && over(p, r);
+    if (v !== undefined) return v;
+    if (r.type === 'chooseOption') return (r.options.find((o) => o.id === 'yes') || r.options[0]).id;
+    if (r.type === 'response') return r.options && r.options[0] ? r.options[0] : null;
+    if (r.type === 'chooseCards') return (r.cards || []).slice(0, r.min);
+    if (r.type === 'chooseTargets') return r.candidates.slice(0, r.min);
+    if (r.type === 'chooseCardFrom') return r.choices[0].zone === 'hand' ? { zone: 'hand', index: 0 } : Object.assign({ cardId: r.choices[0].card.id }, r.choices[0]);
+    return null;
+  };
+  const asCard = (cards, as, targets, skill) => ({ kind: 'card', subcards: cards.map((c) => c.id), as, skill: skill || null, targets });
+  // 真实 Game.ask + 复刻界面「只有一个待答槽」：后来的询问会顶掉前一个，被顶掉的永远得不到回答
+  const singleSlot = (g, answers) => {
+    delete g.ask;
+    const st = { lost: [], pending: 0, overlap: 0 };
+    const wait = (n) => new Promise((r) => setTimeout(r, n));
+    g.agents = g.players.map((p) => ({
+      slot: null,
+      decide(req) {
+        if (st.pending > 0) st.overlap++;
+        st.pending++;
+        return new Promise((res) => {
+          if (this.slot) st.lost.push(this.slot.reason);
+          const me = this.slot = { reason: req.reason };
+          setTimeout(async () => { if (this.slot !== me) return; this.slot = null; st.pending--; res(await answers(p, req)); }, 5);
+        });
+      },
+    }));
+    st.run = (pr, ms) => Promise.race([pr.then(() => true), wait(ms).then(() => false)]);
+    return st;
+  };
+
+  // T333 屯田判定的改判询问不能被「出牌阶段」顶掉（真人司马懿过拆邓艾）
+  {
+    const g = game([X('guicai'), X('tuntian')]);
+    const gc = R('guohe', 'spade', 3); const j = R('sha', 'club', 9);
+    g.players[0].hand = [gc, R('shan', 'heart', 9)]; g.players[1].hand = [R('shan', 'heart', 5)];
+    g.deck = [R('tao', 'heart', 1), j];
+    let n = 0;
+    const st = singleSlot(g, auto((p, r) => (r.type === 'play' ? (n++ ? { kind: 'end' } : asCard([gc], 'guohe', [1])) : r.need === 'guicai' ? { cardId: null } : undefined)));
+    const done = await st.run(g.phasePlay(g.players[0]), 800);
+    t('T333', '屯田判定（含鬼才询问）等待完成后才回到出牌', done && !st.lost.length && !st.overlap && g.tianOf(g.players[1]).length === 1 && at(g, j.id) === '1田',
+      `出牌阶段结束=${done}，被顶掉的询问=${st.lost.length}（应0），重叠=${st.overlap}（应0），田=${g.tianOf(g.players[1]).length}（应1），判定牌在${at(g, j.id)}`);
+  }
+  // T334 多名改判者时对局不能卡死
+  {
+    const g = game([X('guidao'), X('guicai'), X('tuntian')]);
+    const gc = R('guohe', 'spade', 3);
+    g.currentSeat = 1;
+    g.players[0].hand = [R('sha', 'spade', 4)]; g.players[1].hand = [gc, R('shan', 'heart', 9)]; g.players[2].hand = [R('shan', 'heart', 5)];
+    g.deck = [R('tao', 'heart', 1), R('sha', 'club', 9)];
+    let n = 0;
+    const st = singleSlot(g, auto((p, r) => (r.type === 'play' ? (n++ ? { kind: 'end' } : asCard([gc], 'guohe', [2])) : /guicai|guidao/.test(r.need || '') ? { cardId: null } : undefined)));
+    const done = await st.run(g.phasePlay(g.players[1]), 800);
+    t('T334', '过拆邓艾且有两名改判者时不卡死', done && !st.lost.length && !st.overlap, `出牌阶段结束=${done}，被顶掉=${st.lost.length}，重叠=${st.overlap}`);
+  }
+  // T335 清俭先结算完，再计算出牌阶段可用的牌
+  {
+    const g = game([X('j_qingjian'), X()]);
+    const w = R('qinglong', 'spade', 5); const jd = R('shunshou', 'spade', 3);
+    g.phase = 'play'; g.players[0].hand = [jd]; g.players[1].equips.weapon = w;
+    let n = 0;
+    const st = singleSlot(g, auto((p, r) => {
+      if (r.type === 'play') {
+        if (n++ === 0) return asCard([jd], 'shunshou', [1]);
+        const a = r.actions.find((x) => x.subcards && x.subcards[0] === w.id);
+        return a ? asCard([w], 'qinglong', []) : { kind: 'end' };
+      }
+      return r.type === 'chooseCards' ? [w] : undefined;
+    }));
+    const done = await st.run(g.phasePlay(g.players[0]), 800);
+    t('T335', '清俭结算完才继续出牌，同一张牌不会出现在两处', done && !st.overlap && at(g, w.id) === '1手牌', `青龙在 ${at(g, w.id)}（应只在1手牌），重叠=${st.overlap}`);
+  }
+  // T336 发起始手牌不触发清俭
+  {
+    const g = game([X('j_qingjian'), X()]);
+    g.mode = '1v1'; g.runLoop = async () => {}; g.mulliganPhase = async () => {};
+    await g.beginPlay(); await new Promise((r) => setTimeout(r, 5)); if (g.flushHooks) await g.flushHooks();
+    const n = g._asks.filter((r) => /清俭/.test(r.reason || '')).length;
+    t('T336', '分发起始手牌不触发清俭', g.players[0].hand.length > 0 && n === 0, `起始手牌=${g.players[0].hand.length}，清俭询问=${n}（应0）`);
+  }
+  // T337 转化的延时锦囊离开判定区后还原实体牌
+  {
+    const g = game([X('guose'), X(), X()]);
+    const a = R('shan', 'diamond', 5), b = R('shan', 'diamond', 6), sh = R('shunshou', 'spade', 3);
+    g.players[0].hand = [a, b]; g.players[2].hand = [sh]; g.players[2].skills = ['qicai'];
+    g.handler = auto((p, r) => (r.type === 'chooseCardFrom' ? { zone: 'judge', cardId: a.id } : r.type === 'response' ? null : undefined));
+    await g.useCardAction(g.players[0], asCard([a], 'lebu', [1], 'guose'));
+    const asLebu = g.players[1].judges[0].name === 'lebu';
+    await g.useCardAction(g.players[2], asCard([sh], 'shunshou', [1]));
+    const got = g.players[2].hand.find((c) => c.id === a.id);
+    await g.useCardAction(g.players[0], asCard([b], 'lebu', [1], 'guose'));
+    g.deck = [R('sha', 'spade', 1)]; g.currentSeat = 1;
+    await g.phaseJudge(g.players[1]);
+    const dis = g.discardPile.find((c) => c.id === b.id);
+    t('T337', '国色的【乐】被顺走 / 判定后还原为原牌', asLebu && got && got.name === 'shan' && dis && dis.name === 'shan',
+      `顺到=${got && got.name}（应shan），弃牌堆=${dis && dis.name}（应shan）`);
+  }
+  // T338 / T339 / T340 奸雄拿走实体牌后不能再进弃牌堆
+  {
+    const a = R('tiesuo', 'club', 12), b = R('wuxie', 'diamond', 12);
+    const g = game([X(), X('jianxiong')]);
+    g.players[0].hand = [a, b]; g.players[0].equips.weapon = R('zhangba', 'spade', 12);
+    g.handler = auto();
+    await g.useSkillAction(g.players[0], { kind: 'skill', skill: 'zhangba', cards: [a.id, b.id], targets: [1] });
+    t('T338', '丈八出杀被奸雄：两张牌只在曹操手里', at(g, a.id) === '1手牌' && at(g, b.id) === '1手牌', `${at(g, a.id)}；${at(g, b.id)}`);
+  }
+  {
+    const s1 = R('sha', 'spade', 7), s2 = R('sha', 'spade', 8);
+    const g = game([X(), X('jianxiong')]);
+    g.players[0].hand = [s1, s2]; g.players[0].equips.weapon = R('qinglong', 'spade', 5); g.players[1].hand = [R('shan', 'heart', 2), R('tao', 'heart', 3)];
+    let dodged = 0;
+    g.handler = auto((p, r) => (r.need === 'shan' ? (dodged++ ? null : r.options[0]) : undefined));
+    await g.useCardAction(g.players[0], asCard([s1], 'sha', [1]));
+    t('T339', '青龙追加的【杀】被奸雄：只在曹操手里', at(g, s2.id) === '1手牌', at(g, s2.id));
+  }
+  {
+    const x = R('shan', 'heart', 2);
+    const g = game([X('guhuo'), X('jianxiong')]);
+    g.players[0].hand = [x];
+    g.handler = auto((p, r) => (/声明一张牌/.test(r.reason || '') ? 'juedou' : /质疑/.test(r.reason || '') ? 'no' : undefined));
+    await g.useSkillAction(g.players[0], { kind: 'skill', skill: 'guhuo', cards: [x.id], targets: [] });
+    t('T340', '蛊惑声明的【决斗】被奸雄：只在曹操手里', at(g, x.id) === '1手牌', at(g, x.id));
+  }
+  // T341 蛊惑只能扣置手牌
+  {
+    const g = game([X(), X('guhuo')]); const w = R('zhangba', 'spade', 12);
+    g.players[1].equips.weapon = w; g.handler = auto((p, r) => (/质疑/.test(r.reason || '') ? 'no' : undefined));
+    const r = await g.askForSha(g.players[1], { reason: '决斗' });
+    t('T341', '装备区的牌不能蛊惑响应【杀】', !r && at(g, w.id) === '1装备', `打出=${!!r}（应false），丈八在 ${at(g, w.id)}`);
+  }
+  // T342 制霸需双方有手牌，且不能拿到上一次的拼点牌
+  {
+    const g = game([Object.assign(X('zhiba'), { role: 'lord', kingdom: '吴' }), Object.assign(X(), { kingdom: '吴' }), Object.assign(X(), { kingdom: '吴' })]);
+    const a = R('sha', 'spade', 13);
+    g.players[0].hand = [R('sha', 'club', 1)]; g.players[1].hand = [a]; g.handler = auto();
+    await g.useSkillAction(g.players[1], { kind: 'skill', skill: 'zhiba', cards: [], targets: [0] });
+    g.discardPile = []; g.players[1].hand = [a]; g.players[0].hand = [];
+    const offer = g.buildPlayActions(g.players[2]).some((x) => x.skill === 'zhiba');
+    await g.useSkillAction(g.players[2], { kind: 'skill', skill: 'zhiba', cards: [], targets: [0] });
+    t('T342', '没有手牌不能发动制霸', !offer && g.players[0].hand.length === 0 && at(g, a.id) === '1手牌', `入口=${offer}（应false），孙策凭空得牌=${g.players[0].hand.length}（应0）`);
+  }
+  // T343 不屈：重复点数时不沿用上一次的豁免
+  {
+    const g = game([X(), X('buqu')]); const z = g.players[1]; z.hp = 1;
+    g.deck = [R('sha', 'club', 5), R('sha', 'spade', 5)];
+    await g.damage({ source: g.players[0], target: z, amount: 1 }); const first = z.alive;
+    await g.damage({ source: g.players[0], target: z, amount: 1 });
+    t('T343', '不屈翻到重复点数且无人救 → 阵亡', first && !z.alive, `第一次后存活=${first}，第二次后存活=${z.alive}（应false）`);
+  }
+  // T344 放权额外回合后从原回合角色的下家继续
+  {
+    const g = game([X(), X(), X(), X(), X()]); const order = []; let n = 0;
+    g.takeTurn = async function () { order.push(this.currentSeat); if (n++ === 0) this.extraTurnSeat = 3; if (n >= 5) this.over = true; };
+    await g.runLoop();
+    t('T344', '放权额外回合不跳过中间角色', order.join() === '0,3,1,2,3', order.join('→') + '（应0→3→1→2→3）');
+  }
+  // T345 丈八计入次数限制；一红一黑为无色
+  {
+    const g = game([X(), X()]); const p = g.players[0];
+    p.equips.weapon = R('zhangba', 'spade', 12); p.hand = [R('shan', 'heart', 2), R('sha', 'spade', 7), R('sha', 'spade', 8), R('sha', 'spade', 9)];
+    g.players[1].equips.armor = R('renwang', 'club', 2); g.players[1].hp = 4; g.handler = auto();
+    const [a, b] = [p.hand[1], p.hand[0]];
+    await g.useSkillAction(p, { kind: 'skill', skill: 'zhangba', cards: [a.id, b.id], targets: [1] });
+    const hit = g.players[1].hp === 3;
+    const again = g.buildPlayActions(p).some((x) => x.skill === 'zhangba');
+    t('T345', '丈八：红+黑为无色【杀】，且受次数限制', hit && !again, `穿过仁王盾=${hit}（应true），用过后仍可再用=${again}（应false）`);
+  }
+  // T346 蛊惑声明【杀】【酒】同样受次数限制
+  {
+    const g = game([X('guhuo'), X()]); const p = g.players[0]; const jiu = R('jiu', 'spade', 3), sha = R('sha', 'spade', 7);
+    p.hand = [jiu, sha, R('shan', 'heart', 2)]; let names = [];
+    g.handler = auto((q, r) => { if (/声明一张牌/.test(r.reason || '')) { names = r.options.map((o) => o.id); return 'wuzhong'; } if (/质疑/.test(r.reason || '')) return 'no'; return r.type === 'response' ? null : undefined; });
+    await g.useCardAction(p, asCard([jiu], 'jiu', [])); await g.useCardAction(p, asCard([sha], 'sha', [1]));
+    await g.useSkillAction(p, { kind: 'skill', skill: 'guhuo', cards: [p.hand[0].id], targets: [] });
+    const bad = ['sha', 'huosha', 'leisha', 'jiu'].filter((x) => names.includes(x));
+    t('T346', '蛊惑不能突破【杀】【酒】的次数限制', names.length > 0 && !bad.length, `仍可声明：${bad.join('、') || '无'}（应无）`);
+  }
+  // T347 酒每回合限一次
+  {
+    const g = game([X('paoxiao'), X()]); const p = g.players[0]; const j1 = R('jiu', 'spade', 3), s = R('sha', 'spade', 7);
+    p.hand = [j1, s, R('jiu', 'club', 9)]; g.handler = auto((q, r) => (r.type === 'response' ? null : undefined));
+    await g.useCardAction(p, asCard([j1], 'jiu', [])); await g.useCardAction(p, asCard([s], 'sha', [1]));
+    const again = g.buildPlayActions(p).some((x) => x.as === 'jiu');
+    t('T347', '【酒】被【杀】消耗后本回合不能再用', !again, `仍可用酒=${again}（应false）`);
+  }
+  // T348 决斗中打出【杀】不占使用次数，但克己不再跳过弃牌
+  {
+    const g = game([X('keji'), X()]); const p = g.players[0]; const d = R('juedou', 'spade', 1);
+    p.hand = [d, R('sha', 'spade', 7), R('sha', 'spade', 8)]; g.players[1].hand = [R('sha', 'club', 7)];
+    g.handler = auto(); await g.useCardAction(p, asCard([d], 'juedou', [1]));
+    const can = g.buildPlayActions(p).some((x) => x.as === 'sha');
+    p.hp = 0; p.alive = true; await g.phaseDiscard(p);
+    const asked = g._asks.some((r) => /弃牌阶段/.test(r.reason || ''));
+    t('T348', '决斗打出的【杀】不占次数，克己仍失效', can && asked, `仍可使用【杀】=${can}（应true），需要弃牌=${asked}（应true）`);
+  }
+  // T349 / T350 神速①：无距离限制；不占出牌阶段的次数
+  {
+    const g = game([X('shensu'), X(), X(), X(), X()]); const p = g.players[0]; let cand = [];
+    p.hand = [R('sha', 'spade', 7)];
+    g.handler = auto((q, r) => (/神速/.test(r.reason || '') && r.type === 'chooseTargets' ? (cand = r.candidates, [2]) : r.type === 'response' ? null : undefined));
+    await g.phaseJudge(p);
+    t('T349', '神速①可选攻击范围外的角色', cand.join() === '1,2,3,4', `候选=${cand}（应1,2,3,4）`);
+    const can = g.buildPlayActions(p).some((x) => x.as === 'sha');
+    t('T350', '神速①后出牌阶段仍可使用【杀】', can, `可用【杀】=${can}（应true）`);
+  }
+  // T351 方天画戟 / 天义对火杀、雷杀同样生效
+  {
+    const g = game([X('tianyi'), X(), X(), X()]); const p = g.players[0];
+    p.hand = [R('huosha', 'heart', 4)]; p.equips.weapon = R('fangtian', 'diamond', 12);
+    const a = g.buildPlayActions(p).find((x) => x.as === 'huosha');
+    p.equips.weapon = null; p.hand.push(R('leisha', 'spade', 4)); p.flags.tianyiWin = true;
+    const b = g.buildPlayActions(p).find((x) => x.as === 'leisha');
+    t('T351', '方天/天义的额外目标适用于火杀、雷杀', a.maxTargets === 3 && b.maxTargets === 2, `方天火杀=${a.maxTargets}（应3），天义雷杀=${b.maxTargets}（应2）`);
+  }
+  // T352 裸衣 / 酒只在本回合有效（含中途阵亡以外的正常结束）
+  {
+    const g = game([X(), X()]); const p = g.players[0];
+    g.phaseStart = g.phaseJudge = g.phaseDraw = g.phaseDiscard = async () => {};
+    const j = R('jiu', 'spade', 3); p.hand = [j];
+    g.phasePlay = async (q) => { q.damageBonus = 1; await g.useCardAction(q, asCard([j], 'jiu', [])); };
+    await g.takeTurn(); g.currentSeat = 1;
+    const jd = R('jiedao', 'club', 12); g.players[1].hand = [jd]; p.hand = [R('sha', 'spade', 7)]; p.equips.weapon = R('zhangba', 'spade', 12);
+    g.players.push(P({ name: '丙', skills: [] }, 2)); g.handler = auto((q, r) => (r.need === 'shan' ? null : r.need === 'wuxie' ? null : undefined));
+    await g.useCardAction(g.players[1], asCard([jd], 'jiedao', [0, 2]));
+    t('T352', '裸衣与【酒】的增伤不带到回合外', g.players[2].hp === 3, `回合外被借刀出杀伤害=${4 - g.players[2].hp}（应1）`);
+  }
+  // T353 / T354 狂骨
+  {
+    const g = game([X('kuanggu'), X()]); g.players[0].hp = 1;
+    await g.damage({ source: g.players[0], target: g.players[1], amount: 2 });
+    t('T353', '狂骨：每造成 1 点伤害回复 1 点', g.players[0].hp === 3, `体力 1→${g.players[0].hp}（应3）`);
+    const g2 = game([X(), X(), X(), X('kuanggu'), X(), X()]); const w = g2.players[3]; w.hp = 1; g2.players[2].hp = 1;
+    await g2.damage({ source: w, target: g2.players[2], amount: 1 });
+    t('T354', '狂骨：杀死相邻角色也回复（距离按扣减体力前计算）', w.hp === 2 && !g2.players[2].alive, `体力 1→${w.hp}（应2）`);
+  }
+  // T355 青釭剑无视藤甲的火伤与白银狮子
+  {
+    const mk = async (armor, name, drank) => {
+      const g = game([X(), X()]); const s = R(name, 'heart', 4); g.players[0].hand = [s]; g.players[0].drank = drank;
+      g.players[0].equips.weapon = R('qinggang', 'spade', 6); g.players[1].equips.armor = R(armor, 'club', 1);
+      g.handler = auto((q, r) => (r.type === 'response' ? null : undefined));
+      await g.useCardAction(g.players[0], asCard([s], name, [1])); return 4 - g.players[1].hp;
+    };
+    const a = await mk('tengjia', 'huosha', 0), b = await mk('baiyinshizi', 'sha', 1);
+    t('T355', '青釭剑无视防具的增减伤', a === 1 && b === 2, `火杀打藤甲=${a}（应1），酒杀打白银狮子=${b}（应2）`);
+  }
+  // T356 / T357 青龙追加：保留属性；空城不能被追加
+  {
+    const s1 = R('huosha', 'heart', 4), s2 = R('huosha', 'heart', 7); const g = game([X(), X()]);
+    g.players[0].hand = [s1, s2]; g.players[0].equips.weapon = R('qinglong', 'spade', 5);
+    g.players[1].hand = [R('shan', 'heart', 2)]; g.players[1].equips.armor = R('tengjia', 'spade', 2); g.handler = auto();
+    await g.useCardAction(g.players[0], asCard([s1], 'huosha', [1]));
+    t('T356', '青龙追加的火杀仍是火焰伤害', g.players[1].hp === 2, `藤甲受到=${4 - g.players[1].hp}（应2）`);
+    const g2 = game([X(), X('kongcheng')]); const k1 = R('sha', 'spade', 7);
+    g2.players[0].hand = [k1, R('sha', 'spade', 8)]; g2.players[0].equips.weapon = R('qinglong', 'spade', 5); g2.players[1].hand = [R('shan', 'heart', 2)]; g2.handler = auto();
+    await g2.useCardAction(g2.players[0], asCard([k1], 'sha', [1]));
+    t('T357', '空城角色打出最后一张【闪】后不能被青龙追加', g2.players[1].hp === 4, `体力=${g2.players[1].hp}（应4）`);
+  }
+  // T358 / T359 雷击由目标判定；改判后的牌按判定者的红颜视为花色
+  {
+    const g = game([X('leiji'), X('hongyan')]); const s = R('shan', 'heart', 2); g.players[0].hand = [s]; g.deck = [R('sha', 'spade', 7)]; g.handler = auto();
+    await g.askForShan(g.players[0], { source: g.players[1], reason: 'x' });
+    t('T358', '雷击由目标角色判定（红颜视黑桃为红桃）', g.players[1].hp === 4, `小乔体力=${g.players[1].hp}（应4）`);
+    const g2 = game([X('hongyan'), X('guicai')]); g2.players[0].judges = [Object.assign(R('lebu', 'spade', 6))]; g2.players[1].hand = [R('sha', 'spade', 9)]; g2.deck = [R('sha', 'club', 7)];
+    g2.handler = auto((p, r) => (r.need === 'guicai' ? { cardId: r.options[0].cardId } : r.type === 'response' ? null : undefined));
+    await g2.phaseJudge(g2.players[0]);
+    t('T359', '鬼才改判成黑桃，红颜仍视为红桃', !g2.players[0].skip.play, `跳过出牌=${!!g2.players[0].skip.play}（应false）`);
+  }
+  // T360 翻面：背面朝上的翻回正面
+  {
+    const g = game([X('fangzhu'), X()]); g.players[1].flipped = true; g.players[0].hp = 3; g.handler = auto();
+    await g.damage({ source: g.players[1], target: g.players[0], amount: 1 });
+    const a = g.players[1].flipped;
+    const g2 = game([X('jushou')]); g2.players[0].flipped = true; g2.handler = auto(); await g2.phaseEnd(g2.players[0]);
+    const g3 = game([X('beige'), X(), X()]); g3.players[0].hand = [R('shan', 'heart', 3)]; g3.players[1].flipped = true; g3.deck = [R('sha', 'spade', 7)];
+    const s = R('sha', 'club', 7); g3.players[1].hand = [s]; g3.currentSeat = 1; g3.handler = auto((p, r) => (r.type === 'response' ? null : undefined));
+    await g3.useCardAction(g3.players[1], asCard([s], 'sha', [2]));
+    t('T360', '放逐/据守/悲歌对背面朝上者：翻回正面', !a && !g2.players[0].flipped && !g3.players[1].flipped, `放逐后=${a} 据守后=${g2.players[0].flipped} 悲歌后=${g3.players[1].flipped}（均应false）`);
+  }
+  // T361 挑衅 / 乱武 / 激将使用的【杀】保留颜色与属性
+  {
+    const g = game([X('tiaoxin'), X()]); g.players[0].equips.armor = R('renwang', 'club', 2); g.players[1].hand = [R('sha', 'spade', 7)]; g.handler = auto((p, r) => (r.need === 'shan' ? null : undefined));
+    await g.useSkillAction(g.players[0], { kind: 'skill', skill: 'tiaoxin', cards: [], targets: [1] });
+    const g2 = game([X('luanwu'), X(), Object.assign(X(), {})]); g2.players[1].hand = [R('huosha', 'heart', 4)]; g2.players[2].hand = [R('shan', 'heart', 4)]; g2.players[2].equips.armor = R('tengjia', 'spade', 2);
+    g2.handler = auto((p, r) => (r.need === 'shan' ? null : r.type === 'chooseTargets' ? [r.candidates.includes(2) ? 2 : r.candidates[0]] : undefined));
+    await g2.useSkillAction(g2.players[0], { kind: 'skill', skill: 'luanwu', cards: [], targets: [] });
+    const fire = g2._damages.find((d) => d.target === g2.players[2].name);
+    const g3 = game([Object.assign(X('jijiang'), { role: 'lord', kingdom: '蜀' }), X(), Object.assign(X(), { kingdom: '蜀' })]); g3.players[2].hand = [R('sha', 'spade', 9)]; g3.players[1].equips.armor = R('renwang', 'club', 2); g3.handler = auto((p, r) => (r.need === 'shan' ? null : undefined));
+    await g3.useSkillAction(g3.players[0], { kind: 'skill', skill: 'jijiang', cards: [], targets: [1] });
+    t('T361', '挑衅/激将的黑杀被仁王盾挡住，乱武的火杀仍是火杀', g.players[0].hp === 4 && !!fire && g2.players[2].hp <= 2 && g3.players[1].hp === 4, `挑衅后=${g.players[0].hp}（应4），藤甲剩=${g2.players[2].hp}（应≤2），激将后=${g3.players[1].hp}（应4）`);
+  }
+  // T362 借刀的【杀】可被奸雄获得
+  {
+    const s = R('sha', 'spade', 7), j = R('jiedao', 'club', 12); const g = game([X(), X(), X('jianxiong')]);
+    g.players[0].hand = [j]; g.players[1].hand = [s]; g.players[1].equips.weapon = R('zhangba', 'spade', 12); g.handler = auto((p, r) => (r.need === 'shan' ? null : undefined));
+    await g.useCardAction(g.players[0], asCard([j], 'jiedao', [1, 2]));
+    t('T362', '奸雄可获得借刀使用的【杀】', at(g, s.id) === '2手牌', at(g, s.id));
+  }
+  // T363 驱虎 / 天义需双方有手牌
+  {
+    const g = game([X('quhu', 'tianyi'), X(), X()]); g.players[0].hp = 2; g.players[0].hand = [R('sha', 'spade', 7)]; g.players[2].hand = [R('sha', 'spade', 8)];
+    const f = (k) => ((g.buildPlayActions(g.players[0]).find((x) => x.skill === k) || {}).targetCandidates || []).join();
+    const a = f('quhu'), b = f('tianyi'); g.players[0].hand = []; const c = f('quhu') + f('tianyi');
+    t('T363', '拼点技能只能选有手牌的角色，自己也须有手牌', a === '2' && b === '2' && c === '', `驱虎候选=${a}，天义候选=${b}（应2），自己无手牌时=${c || '无入口'}`);
+  }
+  // T364 手牌里的装备牌被弃：不触发枭姬 / 白银狮子
+  {
+    const g = game([X('jieyin', 'xiaoji'), X()]); const p = g.players[0]; g.players[1].hp = 2; p.hand = [R('renwang', 'club', 2), R('bagua', 'spade', 2)]; g.deck = [1, 2, 3, 4, 5].map((i) => R('shan', 'heart', i));
+    await g.useSkillAction(p, { kind: 'skill', skill: 'jieyin', cards: p.hand.map((c) => c.id), targets: [1] });
+    const g2 = game([X('zhiheng'), X()]); const q = g2.players[0]; q.hp = 1; const b = R('baiyinshizi', 'club', 1), w = R('zhangba', 'spade', 12); q.hand = [b]; q.equips.weapon = w; g2.deck = [1, 2, 3].map((i) => R('shan', 'heart', i));
+    await g2.useSkillAction(q, { kind: 'skill', skill: 'zhiheng', cards: [b.id, w.id], targets: [], anyCards: true });
+    const g3 = game([X('lijian'), X(), X()]); const d = g3.players[0]; d.hp = 1; const b3 = R('baiyinshizi', 'club', 1); d.hand = [b3]; g3.handler = auto((p2, r) => (r.type === 'response' ? null : undefined));
+    await g3.useSkillAction(d, { kind: 'skill', skill: 'lijian', cards: [b3.id], targets: [1, 2] });
+    t('T364', '弃手牌里的装备不触发枭姬/白银狮子', p.hand.length === 0 && q.hp === 1 && d.hp === 1, `结姻后手牌=${p.hand.length}（应0），制衡后体力=${q.hp}（应1），离间后体力=${d.hp}（应1）`);
+  }
+  // T365 / T366 连营：手牌里的装备也算手牌；使用最后一张手牌时立即触发
+  {
+    const g = game([X(), X('lianying')]); const s = R('sha', 'spade', 7); g.players[0].hand = [s]; g.players[0].gender = 'female'; g.players[0].equips.weapon = R('cixiong', 'spade', 2); g.players[1].hand = [R('renwang', 'club', 2)]; g.deck = [R('shan', 'heart', 1)];
+    g.handler = auto((p, r) => (r.type === 'chooseOption' && /雌雄/.test(r.reason) ? 'discard' : r.type === 'response' ? null : undefined));
+    await g.useCardAction(g.players[0], asCard([s], 'sha', [1]));
+    t('T365', '弃掉最后一张手牌（装备牌）触发连营', g.players[1].hand.length === 1, `手牌=${g.players[1].hand.length}（应1）`);
+    const g2 = game([X('lianying'), X()]); const w = R('wuzhong', 'heart', 7); g2.players[0].hand = [w]; g2.deck = [1, 2, 3, 4].map((i) => R('shan', 'heart', i));
+    await g2.useCardAction(g2.players[0], asCard([w], 'wuzhong', [0]));
+    t('T366', '用最后一张手牌【无中生有】：连营 1 + 无中 2', g2.players[0].hand.length === 3, `手牌=${g2.players[0].hand.length}（应3）`);
+  }
+  // T367 武将牌上的牌在阵亡时进弃牌堆
+  {
+    const g = game([X(), X('buqu')]); const z = g.players[1]; const a = R('sha', 'spade', 3), b = R('sha', 'club', 4);
+    z.marks.buqu = [a]; z.marks.exile = [b]; z.hp = 0; z.maxHp = 1; g.deck = [R('sha', 'heart', 3)];
+    await g.loseHp(z, 1, '测试');
+    t('T367', '周泰阵亡后不屈牌进弃牌堆', !z.alive && at(g, a.id) === '弃牌堆' && at(g, b.id) === '弃牌堆', `${at(g, a.id)}；${at(g, b.id)}`);
+  }
+  // T368 / T369 / T370 判定区
+  {
+    const l = R('shandian', 'spade', 1); const g = game([X(), X('weimu'), X()]); g.players[0].judges = [l]; g.deck = [R('sha', 'heart', 1)];
+    await g.phaseJudge(g.players[0]);
+    const one = at(g, l.id); const l2 = R('shandian', 'spade', 1); const g2 = game([X(), X('weimu')]); g2.players[0].judges = [l2]; g2.deck = [R('sha', 'heart', 1)];
+    await g2.phaseJudge(g2.players[0]);
+    t('T368', '黑色【闪电】跳过帷幕；无合法角色时留在原处', one === '2判定区' && at(g2, l2.id) === '0判定区', `${one}（应2判定区）；${at(g2, l2.id)}（应0判定区）`);
+    const g3 = game([X(), X()]); const lb = R('lebu', 'spade', 6), bl = R('bingliang', 'club', 4); g3.players[0].judges = [lb, bl]; g3.deck = [R('sha', 'heart', 1), R('sha', 'club', 1)];
+    await g3.phaseJudge(g3.players[0]);
+    t('T369', '后置入判定区的延时锦囊先判定', !g3.players[0].skip.play && !g3.players[0].skip.draw, `先判兵粮得♣、后判乐得♥：跳过摸牌=${!!g3.players[0].skip.draw} 跳过出牌=${!!g3.players[0].skip.play}（均应false）`);
+    const g4 = game([X('qiaobian'), X(), X()]); const a = R('lebu', 'spade', 6), b = R('lebu', 'heart', 6), c = R('shan', 'heart', 2);
+    g4.players[0].hand = [c]; g4.players[1].judges = [a]; g4.players[2].judges = [b]; let i = 0;
+    g4.handler = auto((p, r) => (r.type === 'play' ? { kind: 'end' } : r.type === 'chooseTargets' ? (i++ ? [2] : [1]) : r.type === 'chooseCardFrom' ? { zone: 'judge', cardId: a.id } : undefined));
+    await g4.phasePlay(g4.players[0]);
+    t('T370', '巧变不能把【乐】移给已有【乐】的角色', g4.players[2].judges.length === 1 && at(g4, a.id) === '1判定区', `丙判定区=${g4.players[2].judges.length} 张（应1）`);
+  }
+  // T371 急袭不能对谦逊角色使用
+  {
+    const g = game([X('jixi'), X('qianxun')]); g.players[0].marks.tian = [R('sha', 'club', 9)]; g.players[1].hand = [R('sha', 'spade', 7)];
+    const offer = g.buildPlayActions(g.players[0]).some((x) => x.skill === 'jixi');
+    t('T371', '急袭（当【顺手牵羊】）不能指定谦逊角色', !offer, `入口=${offer}（应false）`);
+  }
+  // T372 行殇不含判定区
+  {
+    const g = game([X('xingshang'), X()]); const l = R('lebu', 'spade', 6), h = R('sha', 'spade', 7); g.players[1].judges = [l]; g.players[1].hand = [h]; g.players[1].hp = 1; g.handler = auto((p, r) => (r.type === 'response' ? null : undefined));
+    await g.damage({ source: null, target: g.players[1], amount: 1 });
+    t('T372', '行殇只获得手牌与装备', at(g, h.id) === '0手牌' && at(g, l.id) === '弃牌堆', `手牌在${at(g, h.id)}，乐在${at(g, l.id)}（应弃牌堆）`);
+  }
+  // T373 界烈弓的伤害 +1 不残留到下一张【杀】
+  {
+    const g = game([X('j_liegong'), X(), X()]); const s1 = R('sha', 'spade', 7), s2 = R('sha', 'spade', 8); g.players[0].hand = [s1]; g.players[2].hand = [s2]; g.players[1].hand = [R('shan', 'heart', 2), R('sha', 'heart', 3), R('sha', 'heart', 4)];
+    let k = 0; g.handler = auto((p, r) => (r.need === 'shan' ? (k++ ? null : r.options[0]) : undefined));
+    await g.useCardAction(g.players[0], asCard([s1], 'sha', [1])); g.currentSeat = 2;
+    await g.useCardAction(g.players[2], asCard([s2], 'sha', [1]));
+    t('T373', '界烈弓增伤被闪后不残留', g.players[1].hp === 3, `下一张别人的【杀】伤害=${4 - g.players[1].hp}（应1）`);
+  }
+  // T374 界谦逊移出的手牌：当前回合角色中途阵亡也归还
+  {
+    const g = game([X(), X('j_qianxun')]); const h = R('shan', 'heart', 5); g.players[1].marks.exile = [h];
+    g.phaseStart = g.phaseJudge = g.phaseDraw = async () => {}; g.phasePlay = async (p) => { await g.kill(p, null); };
+    await g.takeTurn();
+    t('T374', '谦逊手牌在回合角色阵亡后归还', at(g, h.id) === '1手牌', at(g, h.id));
+  }
+  // T375 洗牌不丢弃牌堆里剩余的牌（荐言找不到类型时会提前洗牌）
+  {
+    const g = game([X('jianyan'), X()]); const left = R('guohe', 'spade', 4), basic = R('sha', 'club', 2); g.deck = [left]; g.discardPile = [basic];
+    g.handler = auto((p, r) => (/声明/.test(r.reason || '') ? 'basic' : undefined));
+    await g.useSkillAction(g.players[0], { kind: 'skill', skill: 'jianyan', cards: [], targets: [0] });
+    t('T375', '牌堆未空时洗牌，剩余的牌不丢失', at(g, left.id) === '牌堆' && at(g, basic.id) === '0手牌', `剩余牌在${at(g, left.id)}（应牌堆）`);
+  }
+  // T376 / T377 供 AI 使用的公开信息
+  {
+    const g = game([X('mengjin'), X('fankui', 'ganglie', 'liuli'), X()]); const s = R('sha', 'spade', 7); g.players[0].hand = [s, R('tao', 'heart', 1)]; g.players[1].hand = [R('shan', 'heart', 2), R('tao', 'club', 2)]; g.players[0].equips.weapon = R('qinglong', 'spade', 5); g.players[0].hand.push(R('sha', 'club', 8));
+    g.handler = auto((p, r) => (/流离/.test(r.reason || '') ? 'no' : /猛进/.test(r.reason || '') ? 'no' : undefined)); g.deck = [R('sha', 'club', 3)];
+    await g.useCardAction(g.players[0], asCard([s], 'sha', [1])); await g.damage({ source: g.players[0], target: g.players[1], amount: 1 });
+    const seat = (re) => (g._asks.find((r) => r.type === 'chooseOption' && re.test(r.reason || '')) || {}).otherSeat;
+    const got = [seat(/流离/), seat(/猛进/), seat(/青龙/), seat(/是否发动【反馈】/), seat(/是否发动【刚烈】/)];
+    t('T376', '询问带对方座位号 otherSeat', got.join() === '0,1,1,0,0', `流离/猛进/青龙/反馈/刚烈=${got}（应0,1,1,0,0）`);
+    const g2 = game([X(), X()]); const gc = R('guohe', 'spade', 3); g2.players[0].hand = [gc]; g2.players[1].judges = [R('lebu', 'spade', 6)]; g2.players[1].hand = [R('shan', 'heart', 2)];
+    g2.recent = []; g2.handler = auto((p, r) => (r.type === 'chooseCardFrom' ? { zone: 'judge', cardId: g2.players[1].judges[0].id } : r.type === 'response' ? null : undefined));
+    await g2.useCardAction(g2.players[0], asCard([gc], 'guohe', [1]));
+    const use = g2.recent.find((e) => e.kind === 'use'), dis = g2.recent.find((e) => e.kind === 'dismantle');
+    t('T377', '拆/顺事件带取牌区域与判定区状态', !!use && use.judgeAtUse === true && !!dis && dis.seat === 0 && dis.target === 1 && dis.zone === 'judge' && dis.judgeBefore === true, JSON.stringify(dis || null) + ' judgeAtUse=' + (use && use.judgeAtUse));
+  }
+
+  // T378 拆/顺必须取一张：答案为空或无效时自动取牌，不能白用；反馈等「可以」类不受影响
+  {
+    const mk = async (as, setup, answer) => {
+      const g = game([X(), X()]); const k = R(as, 'spade', 3); g.players[0].hand = [k]; setup(g.players[1]);
+      g.handler = auto((p, r) => (r.type === 'chooseCardFrom' || r.type === 'chooseHiddenCard' ? answer : r.type === 'response' ? null : undefined));
+      await g.useCardAction(g.players[0], asCard([k], as, [1]));
+      return g;
+    };
+    const h = R('shan', 'heart', 2), w = R('zhangba', 'spade', 12), lb = R('lebu', 'spade', 6);
+    const g1 = await mk('guohe', (q) => { q.hand = [h]; q.equips.weapon = w; }, null);
+    const g2 = await mk('shunshou', (q) => { q.equips.weapon = w; }, { zone: 'hand', index: 0 });
+    const g3 = await mk('guohe', (q) => { q.judges = [lb]; }, { zone: 'judge', cardId: -99 });
+    const req = g1._asks.find((r) => r.type === 'chooseCardFrom');
+    const g4 = game([X(), X('fankui')]); g4.players[0].hand = [R('sha', 'club', 3)];
+    g4.handler = auto((p, r) => (r.type === 'chooseCardFrom' ? null : undefined));
+    await g4.damage({ source: g4.players[0], target: g4.players[1], amount: 1 });
+    const fk = g4._asks.find((r) => r.type === 'chooseCardFrom');
+    t('T378', '拆/顺取牌必须选一张，取消时自动取牌', req.must === true && at(g1, h.id) === '弃牌堆' && at(g1, w.id) === '1装备' && at(g2, w.id) === '0手牌' && at(g3, lb.id) === '弃牌堆' && !!fk && !fk.must && g4.players[0].hand.length === 1,
+      `must=${req.must}，过拆取消→手牌${at(g1, h.id)}，顺手无效→武器${at(g2, w.id)}，判定区→${at(g3, lb.id)}，反馈must=${!!(fk && fk.must)}（应false）`);
+  }
+  // T379 双雄 + 天妒：判定牌只获得一次；红颜 + 双雄：获得的是原花色的实体牌
+  {
+    const c = R('sha', 'club', 10); const g = game([X('tiandu', 'shuangxiong'), X()]); g.deck = [c]; g.handler = auto();
+    await g.phaseDraw(g.players[0]);
+    const s = R('sha', 'spade', 9); const g2 = game([X('hongyan', 'shuangxiong'), X()]); g2.deck = [s]; g2.handler = auto();
+    await g2.phaseDraw(g2.players[0]); const got = g2.players[0].hand[0];
+    t('T379', '双雄获得判定牌不重复、不改花色', g.players[0].hand.length === 1 && at(g, c.id) === '0手牌' && got && got.suit === 'spade' && at(g2, s.id) === '0手牌',
+      `天妒双雄手牌=${g.players[0].hand.length}（应1），红颜双雄得到花色=${got && got.suit}（应spade），位置=${at(g2, s.id)}`);
+  }
+
+  // T380 延时锦囊在无懈询问期间已被弃置（涯角）：不能重复进弃牌堆
+  {
+    const lb = R('lebu', 'spade', 6), wx = R('wuxie', 'club', 12), top = R('sha', 'club', 9);
+    const g = game([X(), X('j_yajiao')]); g.players[0].judges = [lb]; g.players[1].hand = [wx]; g.deck = [top];
+    g.handler = auto((p, r) => (r.type === 'chooseTargets' ? [r.candidates[0]] : r.type === 'chooseCardFrom' ? { zone: 'judge', cardId: lb.id } : undefined));
+    await g.phaseJudge(g.players[0]);
+    t('T380', '判定牌在无懈询问期间被涯角弃置：只进弃牌堆一次', g._asks.some((r) => /涯角/.test(r.reason || '')) && at(g, lb.id) === '弃牌堆', at(g, lb.id));
+  }
+
+  // T381 最后一名角色阵亡（对局随即结束）也要有阵亡事件，否则没有阵亡语音；每人只推一次
+  {
+    const g = game([X(), X()], { mode: '1v1' }); g.players[0].role = 'loyalist'; g.players[1].role = 'rebel';
+    g.checkWin = () => { g.over = true; };
+    await g.kill(g.players[1], g.players[0]);
+    const n = g.recent.filter((e) => e.kind === 'death' && e.seat === 1).length;
+    t('T381', '决胜的阵亡也推 death 事件且只推一次', g.over && n === 1, `over=${g.over}，death 事件=${n}（应1）`);
+  }
+
+  // T382 突袭拿两个人的牌：一次发动只报一条，否则语音播两遍
+  for (const id of ['tuxi', 'j_tuxi'].filter((k) => D.SKILLS[k])) {
+    const g = game([X(id), X(), X()]); const p = g.players[0];
+    g.players[1].hand = [R('sha', 'spade', 7)]; g.players[2].hand = [R('shan', 'heart', 2)];
+    g.deck = [R('tao', 'heart', 3), R('tao', 'heart', 4)];
+    g.handler = auto((pl, q) => (q.type === 'chooseOption' ? ((q.options.find((o) => o.id === 'yes' || o.id === '2') || q.options[0]).id) : q.type === 'chooseTargets' ? [1, 2] : undefined));
+    await g.phaseDraw(p);
+    const n = g.logs.filter((l) => l.type === 'skill' && /发动【突袭】/.test(l.text)).length;
+    t('T382' + id, '突袭两个目标只报一次发动', n === 1 && !g.players[1].hand.length && !g.players[2].hand.length, `发动战报=${n}（应1），手牌=${p.hand.length}`);
   }
 
   const pass = results.filter((r) => r.pass).length;

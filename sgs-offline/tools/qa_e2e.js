@@ -723,7 +723,7 @@ function archiveFailShots(runLog) {
    *       elementFromPoint，至少一点命中的是元素自身或其子节点才算「真的露在屏幕上」。
    *       被祖先 overflow 裁掉（792 选牌读秒只露出 1px）或被座位立绘压住（铁索弧低于座位）
    *       都取不到命中，直接判 FAIL；采样点在元素自身矩形内而不是「裁剪框交集」，
-   *       这样 position:fixed 逃出祖先 overflow 的选目标 pick-bar 不会被误判。
+   *       这样 position:fixed 逃出祖先 overflow 的选目标提示条不会被误判。
    *    选择器可写成字符串，或 { sel, hit:'line' }（SVG 线：沿线长度取 11 点，至少 1 点最上层元素
    *    落在 #aim-layer 内才算可见，不再用 hit:false 绕过可见性）。
    * 3) 对照组开关（仅测试，不改正常口径）：
@@ -1101,7 +1101,7 @@ function archiveFailShots(runLog) {
       frame: frame,
       background_hidden: bgHidden,
       background_reason: bgHidden ? foreground.map(function (f) { return f.kind; }).join(',') : '',
-      topbar: null, action_bar: null, pick_bar: null, modal: null, panels: [], overlays: [],
+      topbar: null, action_bar: null, modal: null, panels: [], overlays: [],
       seats: { count: 0, alive: 0, list: [] }, me: null, identity_beads: [],
       menu: null, select: null, result: null, hand_timer: '', orbit_timer: '',
       aim: null, chain_paths: 0, flow_cards: 0, flow_float: 0,
@@ -1204,15 +1204,6 @@ function archiveFailShots(runLog) {
             rect: { l: Math.round(barRect.l), t: Math.round(barRect.t), r: Math.round(barRect.r), b: Math.round(barRect.b) },
           };
           if (!out.action_bar.title && !out.action_bar.sub && !out.action_bar.buttons.length) out.action_bar = null;
-        }
-        const pb = q('#pick-bar');
-        if (pb && styleVisible(pb)) {
-          out.pick_bar = {
-            text: tx(pb.querySelector('.pick-bar-text'), 160),
-            count: tx(pb.querySelector('.pick-bar-count'), 40),
-            buttons: txs('#pick-bar button, #pick-bar .pick-btn', 8),
-          };
-          if (!out.pick_bar.text && !out.pick_bar.count && !out.pick_bar.buttons.length) out.pick_bar = null;
         }
         out.hand_timer = tx(q('#hand-timer'), 60);
         out.orbit_timer = tx(q('#orbit-timer'), 60);
@@ -2432,7 +2423,6 @@ function archiveFailShots(runLog) {
         out.push({ where: name, text: el.textContent.replace(/\s+/g, ' ').trim(), warn: el.classList.contains('is-warn') });
       };
       Array.prototype.forEach.call(document.querySelectorAll('#action-bar .bar-btn'), (b, i) => add(b, 'bar' + i));
-      Array.prototype.forEach.call(document.querySelectorAll('#pick-bar [data-pick]'), (b) => add(b, 'pick-' + b.dataset.pick));
       add(document.querySelector('#hand-timer'), 'hand');
       add(document.querySelector('#tb-count'), 'tb');
       add(document.querySelector('#orbit-timer'), 'orbit');
@@ -2591,6 +2581,21 @@ function archiveFailShots(runLog) {
     return { present: false, st };
   }
 
+  // 技能询问可能在弹窗，也可能在手牌上方的操作条：选「不发动」那一项。
+  // 弹窗里它排最后；操作条里它在左侧、不是主按钮。
+  async function declineOption() {
+    const where = await cdp.eval(() => {
+      const n = document.querySelectorAll('#modal-root .option-btn').length;
+      if (n) return { sel: '#modal-root .option-btn', i: n - 1 };
+      const bar = '#action-bar [data-act="option"]';
+      return document.querySelector(bar) ? { sel: document.querySelector(bar + ':not(.is-primary)') ? bar + ':not(.is-primary)' : bar, i: 0 } : null;
+    });
+    if (!where) return false;
+    await sleep(270); // 操作条刚出现的 250ms 内不认点击（防误触）
+    await cdp.click(where.sel, where.i).catch(() => {});
+    return true;
+  }
+
   // 选将确认后的统一开局入口：手气卡可用则点“保留手牌”，关闭时直接等牌桌。
   // 其它开局询问（观星/洛神等）不在此代答，保持各用例自己的清理逻辑。
   async function enterGameAfterSelect(opts = {}) {
@@ -2665,6 +2670,8 @@ function archiveFailShots(runLog) {
       row.causeKind = cls.kind;
       row.evidence = cls.evidence;
       try { await shot('qa_fail_' + id.toLowerCase() + '.png', row); } catch (e2) { /* ignore */ }
+      // 用例中途失败时窗口可能停在小尺寸，先还原，免得后面的用例连带失败
+      try { await setQaViewport(1600, 900); } catch (e3) { /* ignore */ }
       log('[FAIL_CAUSE] ' + id + ' :: ' + row.cause + ' | evidence=' + truncate(JSON.stringify(row.evidence), 300));
       // 日志文件:行号（这一行在本次运行日志里的行号），报告可直接引用
       row.logRef = path.relative(ROOT, RUN_LOG).split(path.sep).join('/') + ':' + runLogLines;
@@ -2724,7 +2731,7 @@ function archiveFailShots(runLog) {
       return 'play:no-button';
     }
     if (p.type === 'chooseOption') {
-      await cdp.click('#modal-root .option-btn', 1);
+      await declineOption();
       return 'chooseOption:last';
     }
     if (p.type === 'chooseCards') {
@@ -2733,15 +2740,21 @@ function archiveFailShots(runLog) {
         const sel = n > 1 ? '.pick-card:not(.is-picked)' : '.pick-card';
         await cdp.click(sel, 0).catch(() => {});
       }
-      await cdp.click('[data-m="confirm"]').catch(() => {});
+      if (await cdp.eval(() => !!document.querySelector('#modal-root [data-m="confirm"]'))) await cdp.click('[data-m="confirm"]').catch(() => {});
+      else { // 选自己的牌在手牌处完成
+        for (const c of (p.cards || []).slice(0, n)) await cdp.click('.hand-card[data-cid="' + c.id + '"]').catch(() => {});
+        await cdp.click('[data-act="pick-confirm"]').catch(() => {});
+      }
       return 'chooseCards:' + n;
     }
     if (p.type === 'chooseTargets') {
       const n = p.min || 0;
-      for (let i = 0; i < n; i++) {
-        await cdp.click('.seat-pick:not(.is-picked)', 0).catch(() => {});
+      if (await cdp.eval(() => !!document.querySelector('#action-bar [data-act="target-cancel"]'))) {
+        await cdp.click('#action-bar [data-act="target-cancel"]').catch(() => {});
+        return 'chooseTargets:cancel';
       }
-      await cdp.click('[data-m="confirm"]').catch(() => {});
+      for (let i = 0; i < n; i++) await cdp.click('#seats .seat-targetable', 0).catch(() => {});
+      await cdp.click('#action-bar [data-act="target-confirm"]').catch(() => {});
       return 'chooseTargets:' + n;
     }
     if (p.type === 'chooseCardFrom') {
@@ -3207,8 +3220,8 @@ function archiveFailShots(runLog) {
         window.__qaFlowOrigSetTimeout = window.setTimeout;
         window.setTimeout = function (fn, d) {
           let nd = d;
-          if (window.__QA_FLOW_SLOW_MS && typeof d === 'number' && d >= 700 && d <= 900 &&
-              document.querySelectorAll('#flow-layer .flow-card').length > 0) nd = Math.max(d, window.__QA_FLOW_SLOW_MS);
+          if (window.__QA_FLOW_SLOW_MS && typeof d === 'number' && d >= 480 && d <= 900 &&
+              document.querySelectorAll('#flow-layer .flow-card').length > 0) nd = window.__QA_FLOW_SLOW_MS + (d >= 700 ? 220 : 0); // 480ms 起是到位淡出，700ms 起是移除
           return window.__qaFlowOrigSetTimeout.call(window, fn, nd);
         };
       }
@@ -3999,10 +4012,9 @@ function archiveFailShots(runLog) {
       await ensure8pGame();
       // 随机武将可能带观星/洛神等开局询问；先清掉弹窗，保证设置按钮不被 modal 挡住
       for (let i = 0; i < 8; i++) {
-        const has = await cdp.eval(() => !!document.querySelector('#modal-root .modal'));
+        const has = await cdp.eval(() => !!document.querySelector('#modal-root .modal, #action-bar [data-act="option"]'));
         if (!has) break;
-        const n = await cdp.eval(() => document.querySelectorAll('#modal-root .option-btn').length);
-        if (n > 0) await cdp.click('#modal-root .option-btn', n - 1);
+        await declineOption();
         await sleep(180);
       }
       await clickMenu('#btn-settings');
@@ -4307,7 +4319,7 @@ function archiveFailShots(runLog) {
       '展开「更多」菜单 → 点击“投降”，读取文案/按钮并截图',
       '点击“取消”回到对局',
       '再次点击“投降”并确认',
-    ], '弹窗文案“确定投降？本局将判负。”；确认框持续到用户点击；取消后仍在对局；确认后进入结算', 'P0', async (row) => {
+    ], '演示局弹窗文案“结束这局演示？”（正常对局的判负文案由 T54 断言）；确认框持续到用户点击；取消后仍在对局；确认后进入结算', 'P0', async (row) => {
       // 确定性窗口：注入人类出牌请求（不依赖自然对局窗口；确认框与引擎无关）
       await startFrozenDemo8p();
       await cdp.eval(() => {
@@ -4348,12 +4360,12 @@ function archiveFailShots(runLog) {
         };
       });
       assert(dlg.present, '点击“投降”后确认框未出现（待处理请求期间）');
-      assert(dlg.reason.indexOf('确定投降') >= 0, '投降确认文案异常：' + dlg.reason);
-      assert(dlg.buttons.indexOf('取消') >= 0 && dlg.buttons.indexOf('投降') >= 0, '投降确认按钮异常：' + dlg.buttons.join('/'));
+      assert(dlg.reason.indexOf('结束这局演示') >= 0 && dlg.reason.indexOf('判负') < 0, '演示局投降确认文案异常：' + dlg.reason);
+      assert(dlg.buttons.indexOf('取消') >= 0 && dlg.buttons.indexOf('结束演示') >= 0, '投降确认按钮异常：' + dlg.buttons.join('/'));
       // B1：先冻结引擎并等上一动作的浮字自然消失（不删节点），保证模态框这一帧干净。
       await freezeForShotAndQuiet('qa_surrender_confirm');
       try {
-        await shot('qa_surrender_confirm.png', row, { expect: '对局内「提示」确认框：正文「确定投降？本局判负。」，按钮「取消」「投降」，背景对局变暗', require: ['#modal-root .modal'] });
+        await shot('qa_surrender_confirm.png', row, { expect: '演示局「提示」确认框：正文「结束这局演示？」，按钮「取消」「结束演示」，背景对局变暗', require: ['#modal-root .modal'] });
       } finally {
         await thawEngineAfterShot('qa_surrender_confirm');
       }
@@ -4760,8 +4772,7 @@ function archiveFailShots(runLog) {
         if (st.over || st.screenActive.result) break;
         if (st.pending && st.pending.type === 'play') break;
         if (st.pending && st.pending.type === 'chooseOption') {
-          const n = await cdp.eval(() => document.querySelectorAll('#modal-root .option-btn').length);
-          if (n > 0) { await cdp.click('#modal-root .option-btn', n - 1); await sleep(200); continue; }
+          if (await declineOption()) { await sleep(200); continue; }
         }
         if (st.pending && st.pending.type === 'chooseCards') {
           const ids = st.pending.cards.slice(0, st.pending.min || 0).map((c) => c.id);
@@ -4797,7 +4808,7 @@ function archiveFailShots(runLog) {
         modal: document.querySelectorAll('#modal-root .modal').length,
       }));
       assert(/弃牌阶段/.test(bar.title), '弃牌提示标题异常：' + JSON.stringify(bar));
-      assertEq(bar.confirm, '弃牌', '弃牌按钮文案');
+      assert(/^弃牌( \d+s)?$/.test(bar.confirm), '弃牌按钮文案异常：' + bar.confirm); // 没选够时读秒也写在按钮里
       assertEq(bar.modal, 0, '手牌弃牌走操作条，不应再叠一层弹窗');
       const ids = disc.pending.cards.slice(0, disc.pending.min).map((c) => c.id);
       assertEq(ids.length, disc.pending.min, '可弃手牌数不足');
@@ -5556,7 +5567,7 @@ function archiveFailShots(runLog) {
       await waitState((s) => s.screenActive.game && s.seats === 1, 10000, 'T53 1v1 牌桌');
       let auto = null;
       const t0 = Date.now();
-      while (Date.now() - t0 < 20000) { auto = await readAuto(); if (auto && auto.snapshot) break; await sleep(200); }
+      while (Date.now() - t0 < 20000) { auto = await readAuto(); if (auto && auto.snapshot && auto.snapshot.mode === '1v1') break; await sleep(200); }
       assert(auto && auto.snapshot, '1v1 未写入自动档');
       assertEq(auto.snapshot.mode, '1v1', '1v1 自动档模式');
       assert(typeof auto.snapshot.rngState === 'number', '1v1 自动档缺少 rngState');
@@ -5652,6 +5663,8 @@ function archiveFailShots(runLog) {
       assertEq(await rawSlot(3), slot3Before, '开新游戏误删手动槽位');
       await clickMenu('#btn-surrender');
       await waitState((s) => s.modalCount > 0, 3000, '投降确认框未出现');
+      const giveUp = await cdp.eval(() => (document.querySelector('#modal-root .modal') || {}).textContent || '');
+      assert(/确定投降/.test(giveUp) && /判负/.test(giveUp), '正常对局投降确认文案异常：' + giveUp);
       await cdp.click('[data-c="1"]');
       await waitState((s) => s.screenActive.result, 10000, '投降后未到结算');
       assert((await rawAuto()) === null, '投降判负后自动档未清除');
@@ -6332,7 +6345,6 @@ function archiveFailShots(runLog) {
         const center = document.querySelector('#table-center');
         const played = Array.prototype.map.call(document.querySelectorAll('#table-center .played-card'), (x) => ({ el: x, rect: rect(x) })).filter((x) => x.rect.w > 0 && x.rect.h > 0);
         const action = document.querySelector('#action-bar');
-        const pick = document.querySelector('#pick-bar');
         const visible = (el) => !!(el && rect(el).w > 0 && rect(el).h > 0);
         const barRect = rect(bar);
         const overlaps = otherRects.filter((x) => area(barRect, x.rect) > 4).map((x) => x.name);
@@ -6371,7 +6383,6 @@ function archiveFailShots(runLog) {
           overlaps: overlaps,
           overlapPlayed: played.some((x) => area(barRect, x.rect) > 4),
           overlapAction: visible(action) && area(barRect, rect(action)) > 4,
-          overlapPick: visible(pick) && area(barRect, rect(pick)) > 4,
           actionHit: hitPts,
           mePanel: { visible: visible(mePanel), slots: slots.length, slotW: slots.length ? rect(slots[0]).w : 0 },
         };
@@ -6400,7 +6411,6 @@ function archiveFailShots(runLog) {
         assertEq(d.overlaps.length, 0, label + '：外挂栏与相邻座位/外挂栏重叠：' + d.overlaps.join(','));
         assert(!d.overlapPlayed, label + '：外挂栏压住中央打出的牌');
         assert(!d.overlapAction, label + '：外挂栏压住动作栏');
-        assert(!d.overlapPick, label + '：外挂栏压住 pick-bar');
         const dirs = ['eq-right', 'eq-left', 'eq-bottom'].filter((c) => d.seatClass.indexOf(c) >= 0);
         assertEq(dirs.length, 1, label + '：方向类数量');
         if (dirs[0] === 'eq-right') assert(d.bar.left >= d.seatRect.right - 2, label + '：eq-right 外挂栏未挂在座位右侧');
@@ -6452,13 +6462,13 @@ function archiveFailShots(runLog) {
       }
     });
 
-    /* ---------- T40 流离选目标：牌桌点选 + 顶部取消/确认，无全屏弹窗 ---------- */
-    await runCase('T40', '流离选目标：牌桌点选 + 顶部取消/确认，无全屏弹窗', [
+    /* ---------- T40 流离选目标：牌桌点选 + 操作条确认，无全屏弹窗 ---------- */
+    await runCase('T40', '流离选目标：牌桌点选 + 操作条确认，无全屏弹窗', [
       '8p 对局中发起 chooseTargets 请求',
-      '检查 #modal-root 无弹窗、#pick-bar 出现',
+      '检查 #modal-root 无弹窗、手牌上方操作条出现',
       '点击座位 1，检查高亮/计数/确认按钮',
       '确认后检查回调；再测取消',
-    ], '#modal-root 无全屏“选择目标”弹窗；#pick-bar 显示 0/1 与取消/确认；点座位后高亮、计数 1/1、确认可用；确认回调 [1]；截图 qa_liuli_table_pick.png', 'P1', async (row) => {
+    ], '#modal-root 无全屏“选择目标”弹窗；操作条显示请求原因与放弃/确认，进度 0/1；点座位后高亮、计数 1/1、确认可用；确认回调 [1]；截图 qa_liuli_table_pick.png', 'P1', async (row) => {
       await startFrozenDemo8p();
       const init = await cdp.eval(() => {
         const g = SGS_UI._state().game;
@@ -6470,9 +6480,9 @@ function archiveFailShots(runLog) {
           type: 'chooseTargets', player: g.players[0], reason: '流离：选择转移目标',
           candidates: [1, 2, 3], min: 1, max: 1,
         }, (a) => { window.__qaPickAns = a; });
-        const bar = document.querySelector('#pick-bar');
-        const ok = bar.querySelector('[data-pick="ok"]');
-        const cancel = bar.querySelector('[data-pick="cancel"]');
+        const bar = document.querySelector('#action-bar');
+        const ok = bar.querySelector('[data-act="target-confirm"]');
+        const cancel = bar.querySelector('[data-act="target-cancel"]');
         const r = bar.getBoundingClientRect();
         return {
           modal: document.querySelectorAll('#modal-root .modal').length,
@@ -6486,19 +6496,19 @@ function archiveFailShots(runLog) {
       });
       assertEq(init.modal, 0, '流离选目标不应出现全屏 modal');
       assertEq(init.mask, 0, '流离选目标不应出现 modal-mask');
-      assert(init.barRect.w > 0 && init.barRect.h > 0, '#pick-bar 不可见');
-      assert(init.barText.indexOf('流离：选择转移目标') >= 0, '#pick-bar 未显示请求原因：' + init.barText);
-      assert(init.barText.indexOf('0 / 1') >= 0, '#pick-bar 初始计数不是 0/1：' + init.barText);
+      assert(init.barRect.w > 0 && init.barRect.h > 0, '操作条 不可见');
+      assert(init.barText.indexOf('流离：选择转移目标') >= 0, '操作条 未显示请求原因：' + init.barText);
+      assert(init.barText.indexOf('0 / 1') >= 0, '操作条 初始计数不是 0/1：' + init.barText);
       assert(init.okDisabled, '未选目标时确认按钮应禁用');
-      assert(init.hasCancel, '#pick-bar 缺少取消按钮');
+      assert(init.hasCancel, '操作条 缺少取消按钮');
       assertEq(init.pending, 'chooseTargets', '待处理请求类型');
       await cdp.click('#seats .seat[data-seat="1"]');
       await sleep(100);
       const picked = await cdp.eval(() => ({
         picked: document.querySelectorAll('#seats .seat-picked').length,
         order: (document.querySelector('#seats .seat[data-seat="1"] .seat-target-order') || {}).textContent || '',
-        barText: document.querySelector('#pick-bar').innerText.replace(/\s+/g, ' ').trim(),
-        okDisabled: document.querySelector('#pick-bar [data-pick="ok"]').disabled,
+        barText: document.querySelector('#action-bar').innerText.replace(/\s+/g, ' ').trim(),
+        okDisabled: document.querySelector('#action-bar [data-act="target-confirm"]').disabled,
       }));
       assertEq(picked.picked, 1, '点选后高亮座位数');
       assertEq(picked.order, '1', '点选后座位目标序号');
@@ -6507,25 +6517,25 @@ function archiveFailShots(runLog) {
       // B1：实局 AI 回合会连续出浮字/飞牌/技能行，先冻结并等瞬态自然清空再拍（不删节点）。
       await freezeForShotAndQuiet('qa_liuli_table_pick');
       try {
-        await shot('qa_liuli_table_pick.png', row, { require: ['#pick-bar .pick-bar-inner'] });
+        await shot('qa_liuli_table_pick.png', row, { require: ['#action-bar [data-act="target-confirm"]', '#action-bar [data-act="target-cancel"]'] });
       } finally {
         await thawEngineAfterShot('qa_liuli_table_pick');
       }
-      await cdp.eval(() => { const b = document.querySelector('#pick-bar [data-pick="ok"]'); if (b) b.click(); });
+      await cdp.eval(() => { const b = document.querySelector('#action-bar [data-act="target-confirm"]'); if (b) b.click(); });
       await sleep(160);
       let retryAns = await cdp.eval(() => window.__qaPickAns);
       if (!Array.isArray(retryAns)) {
-        await cdp.click('#pick-bar [data-pick="ok"]').catch(() => {});
+        await cdp.click('#action-bar [data-act="target-confirm"]').catch(() => {});
         await sleep(180);
       }
       const done = await cdp.eval(() => ({
         ans: window.__qaPickAns,
-        bar: document.querySelector('#pick-bar').innerHTML,
+        bar: document.querySelectorAll('#action-bar [data-act^="target-"]').length,
         modal: document.querySelectorAll('#modal-root .modal').length,
         picked: document.querySelectorAll('#seats .seat-picked').length,
       }));
       assert(Array.isArray(done.ans) && done.ans.length === 1 && done.ans[0] === 1, '确认回调不是 [1]：' + JSON.stringify(done.ans));
-      assertEq(done.bar, '', '确认后 #pick-bar 未清空');
+      assertEq(done.bar, 0, '确认后 操作条 未清空');
       assertEq(done.modal, 0, '确认后仍存在全屏 modal');
       assertEq(done.picked, 0, '确认后座位仍高亮');
       const cancel = await cdp.eval(() => {
@@ -6539,12 +6549,12 @@ function archiveFailShots(runLog) {
       });
       assert(cancel, '取消用例请求失败');
       await cdp.eval(() => { const el = document.querySelector('#seats .seat[data-seat="2"]'); if (el) el.click(); });
-      await cdp.eval(() => { const b = document.querySelector('#pick-bar [data-pick="cancel"]'); if (b) b.click(); });
+      await cdp.eval(() => { const b = document.querySelector('#action-bar [data-act="target-cancel"]'); if (b) b.click(); });
       await sleep(100);
-      const canceled = await cdp.eval(() => ({ ans: window.__qaPickAns, bar: document.querySelector('#pick-bar').innerHTML }));
+      const canceled = await cdp.eval(() => ({ ans: window.__qaPickAns, bar: document.querySelectorAll('#action-bar [data-act^="target-"]').length }));
       assertEq(canceled.ans, null, '取消回调不是 null');
-      assertEq(canceled.bar, '', '取消后 #pick-bar 未清空');
-      return { actual: '无全屏弹窗；#pick-bar 0/1→1/1，座位高亮/序号 1，确认回调 [1]；取消回调 null；截图 qa_liuli_table_pick.png' };
+      assertEq(canceled.bar, 0, '取消后 操作条 未清空');
+      return { actual: '无全屏弹窗；操作条 0/1→1/1，座位高亮/序号 1，确认回调 [1]；取消回调 null；截图 qa_liuli_table_pick.png' };
     });
 
     /* ---------- T41 铁索连环：无方向箭头，目标弧/连线，1.8s 消失 ---------- */
@@ -6926,7 +6936,7 @@ function archiveFailShots(runLog) {
       const comp = (table.generalHp[lordIdx] === 4 ? 1 : 0) + (lordGen2Hp === 4 ? 1 : 0);
       assertEq(table.hands[lordIdx], 6 + comp, '地主初始手牌应为 6+补偿');
       assertEq(table.hands.filter((n) => n === 4).length, 2, '农民初始手牌应为 4 张');
-      assertEq(table.maxHp[lordIdx], table.generalHp[lordIdx] + 2, '地主体力应为首将体力+2');
+      assertEq(table.maxHp[lordIdx], 4, '地主体力应固定为 4');
       assert(table.second[lordIdx], '地主缺少第二武将');
       assertEq(table.armor[lordIdx], 'diqi', '地主防具栏应为地契');
       assertEq(table.second.filter(Boolean).length, 1, '只有地主应有第二武将');
@@ -7077,6 +7087,8 @@ function archiveFailShots(runLog) {
       '判定帧内断言五谷托盘/无懈 reveal 都不在，再截图 qa_judge_card.png',
     ], '判定牌浮层显示 ♥K、结果=判定成功、牌名【八卦阵】；截图为判定浮层可见、无其它中央叠层的独立帧', 'P1', async (row) => {
       await startFrozenPlay8p('T48a 冻结出牌请求');
+      // 判定浮层只停 1500ms：先等浮字 / 飞牌清空，再触发，保证截图时判定牌还在。
+      await clearTransientFlow('qa_judge_card');
       const judge = await cdp.eval(() => {
         const g = SGS_UI._state().game;
         g.logs = [];
@@ -7100,8 +7112,6 @@ function archiveFailShots(runLog) {
       assertEq(judge.name, '八卦阵', '判定牌名');
       // 复核9 V4：判定帧独立，不能叠五谷托盘 / 无懈 reveal
       assert(!judge.wugu && !judge.reveal, 'T48a 判定帧不应叠五谷/无懈：' + JSON.stringify({ wugu: judge.wugu, reveal: judge.reveal }));
-      // A1 夹具：判定浮层 1500ms，先清浮字/飞牌，保证截图时判定牌还在。
-      await clearTransientFlow('qa_judge_card');
       await shot('qa_judge_card.png', row, { allow: ['judge'], require: ['#judge-overlay.is-on', '#judge-name', '#judge-result'] });
       return { actual: '判定 ' + judge.suit + judge.rank + '，' + judge.result + '，牌名=' + judge.name + '（独立帧，无五谷/无懈叠层）' };
     });
@@ -8067,11 +8077,11 @@ function archiveFailShots(runLog) {
     });
 
     /* ---------- T60 chooseCards 弹窗可选装备牌 ---------- */
-    await runCase('T60', 'chooseCards 弹窗可选装备牌（离间/流离/悲歌同路径）', [
+    await runCase('T60', 'chooseCards 直接点装备格选装备牌（离间/流离/悲歌同路径）', [
       '冻结 8p 局，给人类装备麒麟弓，牌池=该装备+2 张手牌',
       '依次注入离间/流离/悲歌三种 reason 的 chooseCards',
-      '真实点击弹窗中的装备牌并确认，校验回调答案',
-    ], '三种 chooseCards 弹窗都列出装备牌（麒麟弓）且可选中；确认后答案含装备牌 id；截图 qa_choosecards_equip.png', 'P1', async (row) => {
+      '断言不弹窗、装备格与候选手牌可点；真实点击装备格并确认，校验回调答案',
+    ], '三种 chooseCards 都不弹窗，装备格（麒麟弓）可点且选中；确认后答案含装备牌 id；截图 qa_choosecards_equip.png', 'P1', async (row) => {
       await startFrozenDemo8p();
       await waitState((s) => s.screenActive.game && s.seats === 7 && s.pending && s.pending.type === 'play' && s.pending.seat === 0, 35000, 'T60 冻结出牌请求');
       const setup = await cdp.eval(() => {
@@ -8095,30 +8105,29 @@ function archiveFailShots(runLog) {
           SGS_UI.request({ type: 'chooseCards', player: me, cards: pool, min: 1, max: 1, reason: reason }, (ans) => window.__qaCCAns.push(ans));
         }, reason, setup.eq);
         await sleep(340);
-        const modal = await cdp.eval(() => ({
-          open: !!document.querySelector('#modal-root .modal'),
-          cards: Array.prototype.map.call(document.querySelectorAll('#modal-root .pick-card'), (b) => ({ id: Number(b.dataset.cid), name: (b.querySelector('.pc-name') || {}).textContent || '' })),
+        const before = await cdp.eval(() => ({
+          modal: !!document.querySelector('#modal-root .modal'),
+          picked: document.querySelectorAll('#me-equips .equip-slot.is-picked').length,
+          ready: !!document.querySelector('#me-equips .equip-slot[data-slot="weapon"].is-ready'),
         }));
-        assert(modal.open, reason + ' 未打开选牌弹窗');
-        const eqCard = modal.cards.find((c) => c.id === setup.eq);
-        assert(!!eqCard, reason + ' 弹窗未列出装备牌：' + JSON.stringify(modal.cards));
-        assertEq(eqCard.name, '麒麟弓', reason + ' 装备牌名');
-        await cdp.click('#modal-root .pick-card[data-cid="' + setup.eq + '"]');
+        assert(!before.modal, reason + ' 可选牌都在自己手牌 / 装备区，不应弹窗盖住牌桌');
+        assert(before.ready, reason + ' 装备格没有显示可选（is-ready）');
+        assertEq(before.picked, 0, reason + ' 未点击时不应已选中');
+        await cdp.click('#me-equips .equip-slot[data-slot="weapon"]');
         await sleep(140);
-        const picked = await cdp.eval(() => document.querySelectorAll('#modal-root .pick-card.is-picked').length);
+        const picked = await cdp.eval(() => document.querySelectorAll('#me-equips .equip-slot[data-slot="weapon"].is-picked').length);
         assertEq(picked, 1, reason + ' 装备牌选中数');
-        // 复核9 V3：弹窗开着、装备牌已选中时截图（旧写法在确认关闭后才截，图里没有弹窗）
         if (reason === reasons[0]) {
           await freezeForShotAndQuiet('qa_choosecards_equip');
-          try { await shot('qa_choosecards_equip.png', row, { expect: 'chooseCards「选择牌」弹窗：【离间】弃置一张牌（手牌或装备区），已选 1/1（装备牌），底部「确认」可点；画面只有离间一类，流离/悲歌不在本帧', require: ['#modal-root .modal', '#modal-root .pick-card.is-picked'] }); } finally { await thawEngineAfterShot('qa_choosecards_equip'); }
+          try { await shot('qa_choosecards_equip.png', row, { expect: '操作条：【离间】弃置一张牌（手牌或装备区），已选 1/1；装备区麒麟弓为选中态，牌桌没有弹窗', require: ['#me-equips .equip-slot.is-picked'] }); } finally { await thawEngineAfterShot('qa_choosecards_equip'); }
         }
-        await cdp.click('#modal-root [data-m="confirm"]');
+        await cdp.click('#action-bar .bar-btn.is-primary:not([disabled])');
         await sleep(240);
         const ans = await cdp.eval(() => (window.__qaCCAns || []).slice());
         assert(ans[0] && ans[0].indexOf(setup.eq) >= 0, reason + ' 答案未含装备牌：' + JSON.stringify(ans));
         answers.push(reason + '→' + JSON.stringify(ans[0]));
       }
-      return { actual: '三类 chooseCards 均可选装备牌：' + answers.join('；') + '；截图在弹窗打开且装备牌选中时' };
+      return { actual: '三类 chooseCards 均可选装备牌：' + answers.join('；') + '；截图为装备格选中时' };
     });
 
     /* ---------- T61 说明浮层行为 ---------- */
@@ -8208,10 +8217,10 @@ function archiveFailShots(runLog) {
     });
 
     /* ---------- T62 读秒只显示一处（四类请求 × 三种视口） ---------- */
-    await runCase('T62', '读秒只显示一处：出牌/响应/选牌/弹窗 × 792×323 / 1280×800 / 1376×1032', [
+    await runCase('T62', '读秒只显示一处：出牌/响应/选牌/选目标 × 792×323 / 1280×800 / 1376×1032', [
       '依次切到 792×323、1280×800、1376×1032，进入冻结 8p',
-      '分别注入出牌（无按钮外主操作）/响应/选牌/弹窗四类请求',
-      '统计可见读秒位置：只允许 1 处；出牌/响应/选牌在按钮内，弹窗在手牌角标',
+      '分别注入出牌（无按钮外主操作）/响应/选牌/选目标四类请求',
+      '统计可见读秒位置：只允许 1 处；出牌/响应/选牌/选目标都在操作条按钮内',
     ], '三种视口 × 四类请求，可见读秒文本恒为 1 处且位置符合“有主按钮→按钮，否则手牌角标”，顶栏/圆环无读秒；截图 qa_countdown_single_792x323.png / qa_countdown_single_1280x800.png', 'P2', async (row) => {
       const VIEWS = [
         { id: '792x323', width: 792, height: 323 },
@@ -8223,8 +8232,8 @@ function archiveFailShots(runLog) {
         { key: '响应', en: 'response', type: 'response', reason: '请打出一张【杀】', where: 'bar', seconds: '45s' },
         // 选牌：操作条上的「确认/需选择」在未选够时是禁用态，读秒按规则退到手牌区角标
         { key: '选牌', en: 'pick', type: 'chooseCards', reason: '请选择一张牌', where: 'handOrBar', seconds: '60s' },
-        // 选目标：确认禁用时读秒落在浮条「取消」上
-        { key: '弹窗', en: 'modal', type: 'chooseTargets', reason: '请选择目标', where: 'pickOrHand', seconds: '60s' },
+        // 选目标：1.1.4 起也在操作条里作答，确认禁用时读秒落在「放弃」上
+        { key: '选目标', en: 'target', type: 'chooseTargets', reason: '请选择目标', where: 'bar', seconds: '60s' },
       ];
       const report = [];
       for (const vp of VIEWS) {
@@ -8247,7 +8256,7 @@ function archiveFailShots(runLog) {
           assertEq(spots.length, 1, vp.id + '/' + c.key + ' 读秒应只显示 1 处：' + JSON.stringify(spots));
           const whereOk = c.where === 'bar' ? spots[0].where.indexOf('bar') === 0
             : (c.where === 'handOrBar' ? (spots[0].where === 'hand' || spots[0].where.indexOf('bar') === 0)
-              : (c.where === 'pickOrHand' ? (spots[0].where.indexOf('pick') === 0 || spots[0].where === 'hand') : spots[0].where === 'hand'));
+              : spots[0].where === 'hand');
           assert(whereOk, vp.id + '/' + c.key + ' 读秒位置错误（期望 ' + c.where + '）：' + JSON.stringify(spots));
           const wantSec = parseInt(String(c.seconds), 10);
           const gotSec = parseInt((String(spots[0].text).match(/\d+/) || ['-1'])[0], 10);
@@ -8255,7 +8264,7 @@ function archiveFailShots(runLog) {
           assert(gotSec === wantSec || (wantSec > 10 && gotSec === wantSec - 1), vp.id + '/' + c.key + ' 读秒应为 ' + c.seconds + '：' + spots[0].text);
           // 复核9 V3：读秒不能只是「DOM 里有」——必须真的看得见（未被祖先裁剪、未被座位/弹层压住）
           await checkShotRequire(vp.id + '/' + c.key + ' 读秒', ['[data-qa-timer]']);
-          // 截图取证：792/1280 各拍出牌/响应/选牌；弹窗读秒在手牌角标，另拍 792 一张
+          // 截图取证：792/1280 各拍出牌/响应/选牌；选目标另拍 792 一张
           if (vp.id === '792x323' || vp.id === '1280x800') {
             const shotName = 'qa_countdown_single_' + vp.id + '_' + c.en + '.png';
             if (c.key === '出牌' || c.key === '响应' || c.key === '选牌') {

@@ -368,6 +368,91 @@ const names = (p) => p.hand.map((c) => c.name + '/' + c.suit + c.rank).join(',')
       '选牌询问=' + costAsked + '（应1），付代价后手牌=' + p.hand.length + '（应1）');
   }
 
+  // ===== 1.1.4：神诸葛亮阵亡 → 狂风/大雾立即消失，「星」进弃牌堆 =====
+  {
+    const g = game([{ name: '神诸葛', skills: ['shen_qixing', 'shen_kuangfeng', 'shen_dawu'], hp: 3, role: 'rebel' }, { name: '甲' }, { name: '乙' }]);
+    const [z, a, b] = g.players;
+    z.marks.stars = [C('sha', 'spade', 7), C('shan', 'heart', 2)];
+    const ids = z.marks.stars.map((c) => c.id);
+    g.turnCount = 3;
+    a.marks.dawu = 1; a.marks.dawuFromSeat = 0; a.marks.dawuFromTurn = 3;
+    b.marks.kuangfeng = 1; b.marks.kuangfengFromSeat = 0; b.marks.kuangfengFromTurn = 3;
+    await g.kill(z, null);
+    t('Y20', '神诸葛亮阵亡：狂风/大雾立即消失', !a.marks.dawu && !b.marks.kuangfeng, '大雾=' + a.marks.dawu + ' 狂风=' + b.marks.kuangfeng + '（都应为空）');
+    const hp = a.hp;
+    await g.damage({ source: b, target: a, amount: 1 });
+    t('Y21', '神诸葛亮阵亡后原大雾角色照常受伤', a.hp === hp - 1, 'hp ' + hp + '→' + a.hp + '（应-1）');
+    t('Y22', '神诸葛亮阵亡：「星」置入弃牌堆', (z.marks.stars || []).length === 0 && ids.every((id) => g.discardPile.filter((c) => c.id === id).length === 1),
+      '残留星=' + (z.marks.stars || []).length + '（应0），弃牌堆含星=' + ids.filter((id) => g.discardPile.some((c) => c.id === id)).length + '（应2）');
+  }
+  {
+    // 两名来源（如双将）：只清阵亡者自己给的标记
+    const g = game([{ name: '神诸葛', skills: ['shen_dawu'], hp: 3 }, { name: '甲' }, { name: '另一神诸葛', skills: ['shen_dawu'] }]);
+    g.turnCount = 3;
+    g.players[1].marks.dawu = 1; g.players[1].marks.dawuFromSeat = 2; g.players[1].marks.dawuFromTurn = 3;
+    await g.kill(g.players[0], null);
+    t('Y23', '阵亡只清除自己来源的标记', g.players[1].marks.dawu === 1, '大雾=' + g.players[1].marks.dawu + '（应1）');
+  }
+  {
+    // 失去技能（断肠）后，自己的下个回合开始仍要清除此前给出的标记
+    const g = game([{ name: '神诸葛', skills: [], hp: 3 }, { name: '甲' }]);
+    g.turnCount = 5;
+    g.players[1].marks.dawu = 1; g.players[1].marks.dawuFromSeat = 0; g.players[1].marks.dawuFromTurn = 3;
+    await g.phaseStart(g.players[0]);
+    t('Y24', '失去技能后标记仍在其下个回合开始时消失', !g.players[1].marks.dawu, '大雾=' + g.players[1].marks.dawu + '（应为空）');
+  }
+
+  // ===== 1.1.4：读回选将阶段存档，七星照常扣置 7 张 =====
+  {
+    const g = new SGS.Game({ mode: '5p', seed: 11, humanSeat: -1, packs: ['标准', '神'], onUpdate() {} });
+    g.pause = async () => {};
+    g.setup();
+    g._draftActive = true; // 模拟读回的选将档：resume() 走 draft → beginPlay，不经过 start()
+    g.draft = async function () { this._draftActive = false; this.players.forEach((p, i) => this.initGeneral(p, D.GENERALS.find((x) => x.id === (i === 1 ? 204 : [1, 1, 2, 3, 4][i])))); };
+    g.runLoop = async () => {};
+    g.agents = g.players.map((_, i) => new SGS.AI(g, i, { speed: 0 }));
+    await g.resume();
+    const z = g.players[1];
+    t('Y25', '读选将档续跑：神诸葛亮有 7 张星', z.skills.includes('shen_qixing') && (z.marks.stars || []).length === 7 && z.hand.length === 4,
+      '星=' + (z.marks.stars || []).length + '（应7），手牌=' + z.hand.length + '（应4）');
+  }
+
+  // ===== 1.1.4：业炎花色不足 4 种时直接回退，不再要求弃 4 张 =====
+  {
+    const g = game([{ name: '神周瑜', skills: ['shen_yeyan'], hp: 4 }, { name: '甲' }]);
+    const [p, q] = g.players;
+    p.hand = [C('sha', 'spade', 7), C('sha', 'club', 7)];
+    let asked = 0;
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption' && /业炎/.test(req.reason || '')) return '2';
+      if (req.type === 'chooseCards' && /业炎/.test(req.reason || '')) { asked += 1; return []; }
+      return null;
+    };
+    await g.shenYeyan(p, { targets: [1] });
+    const fall = g.logs.filter((l) => /无法支付 4 花色/.test(l.text)).length;
+    t('Y26', '业炎花色不足：不弹选牌、只提示一次', asked === 0 && fall === 1 && q.hp === 3 && p.hand.length === 2,
+      '选牌询问=' + asked + '（应0），回退提示=' + fall + '（应1），目标hp=' + q.hp + '（应3），手牌=' + p.hand.length + '（应2）');
+  }
+
+  // ===== 1.1.4：琴音 / 业炎从神周瑜起按行动顺序结算 =====
+  for (const pick of ['lose', 'heal']) {
+    const g = game([{ name: 'P0', hp: 3 }, { name: 'P1', hp: 3 }, { name: '神周瑜', skills: ['shen_qinyin'], hp: 3 }, { name: 'P3', hp: 3 }]);
+    const order = [];
+    const ol = g.loseHp.bind(g), or = g.recover.bind(g);
+    g.loseHp = async (p, ...r) => { order.push(p.seat); return ol(p, ...r); };
+    g.recover = async (p, ...r) => { order.push(p.seat); return or(p, ...r); };
+    g.handler = async (pl, req) => (/琴音/.test(req.reason || '') ? pick : null);
+    await g.shenQinyin(g.players[2]);
+    t('Y27', '琴音（' + (pick === 'lose' ? '失去' : '回复') + '）从神周瑜起按座次结算', order.join() === '2,3,0,1', '顺序=' + order.join() + '（应2,3,0,1）');
+  }
+  {
+    const g = game([{ name: 'P0' }, { name: 'P1' }, { name: '神周瑜', skills: ['shen_yeyan'], hp: 4 }, { name: 'P3' }]);
+    g.handler = async (pl, req) => (/业炎/.test(req.reason || '') ? '1' : null);
+    await g.shenYeyan(g.players[2], { targets: [1, 0, 3] });
+    const order = g._damages.map((d) => d.target).join();
+    t('Y28', '业炎从神周瑜起按座次结算', order === 'P3,P0,P1', '顺序=' + order + '（应P3,P0,P1）');
+  }
+
   const pass = results.filter((r) => r.pass).length;
   const fail = results.length - pass;
   console.log('\nSUMMARY pass=' + pass + ' fail=' + fail + ' total=' + results.length);

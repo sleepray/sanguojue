@@ -38,7 +38,7 @@ function check(name, cond, detail) {
 // 没有主按钮时才在手牌区角标 / 顶栏 / 中央计时。四处都读，取第一个有值的。
 function readCountdown() {
   const list = [].concat(
-    Array.from(document.querySelectorAll('#action-bar .bar-btn, #action-bar .bar-option, #pick-bar [data-pick]')),
+    Array.from(document.querySelectorAll('#action-bar .bar-btn, #action-bar .bar-option')),
     [document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')]
   );
   for (const el of list) {
@@ -52,7 +52,7 @@ function readCountdown() {
 async function countdown(page) {
   return page.evaluate(() => {
     const list = [].concat(
-      Array.from(document.querySelectorAll('#action-bar .bar-btn, #action-bar .bar-option, #pick-bar [data-pick]')),
+      Array.from(document.querySelectorAll('#action-bar .bar-btn, #action-bar .bar-option')),
       [document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')]
     );
     for (const el of list) {
@@ -68,7 +68,7 @@ async function snapshot(page) {
   return page.evaluate(() => {
     const st = window.SGS_UI && window.SGS_UI._state ? window.SGS_UI._state() : null;
     const g = st && st.game;
-    const scan = Array.from(document.querySelectorAll('#action-bar button, #pick-bar button'))
+    const scan = Array.from(document.querySelectorAll('#action-bar button'))
       .filter((b) => /\d+\s*s/.test(b.textContent || ''));
     const el = scan[0] || document.getElementById('tb-count');
     const req = st && st.pending && st.pending.req ? st.pending.req : null;
@@ -126,7 +126,7 @@ async function resume(page) {
 async function runTiming(page, label, expectSecs) {
   // 先等读秒走低，确保「恢复不重置」可判别
   await page.waitForFunction((secs) => {
-    const list = Array.from(document.querySelectorAll('#action-bar button, #pick-bar button'))
+    const list = Array.from(document.querySelectorAll('#action-bar button'))
       .concat([document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')]);
     for (const el of list) {
       if (!el) continue;
@@ -200,7 +200,7 @@ async function openHumanGame(page) {
     return !!(st && st.pending && st.pending.req && st.pending.req.type === 'play');
   }, { timeout: 30000, polling: 100 });
   await page.waitForFunction(() => {
-    const list = Array.from(document.querySelectorAll('#action-bar .bar-btn, #action-bar .bar-option, #pick-bar [data-pick]'))
+    const list = Array.from(document.querySelectorAll('#action-bar .bar-btn, #action-bar .bar-option'))
       .concat([document.getElementById('hand-timer'), document.getElementById('tb-count'), document.getElementById('orbit-timer')]);
     return list.some((el) => el && /\d+\s*s/.test(el.textContent || ''));
   }, { timeout: 10000, polling: 100 });
@@ -246,7 +246,7 @@ async function injectPeachRequest(page) {
     throw e;
   }
   await page.waitForFunction(() => {
-    const list = Array.from(document.querySelectorAll('#action-bar button, #pick-bar button'));
+    const list = Array.from(document.querySelectorAll('#action-bar button'));
     if (list.some((el) => /\d+\s*s/.test(el.textContent || ''))) return true;
     const el = document.getElementById('hand-timer') || document.getElementById('tb-count');
     return !!(el && /\d+\s*s/.test(el.textContent || ''));
@@ -254,7 +254,7 @@ async function injectPeachRequest(page) {
     const dbg = await page.evaluate(() => {
       const st = window.SGS_UI && SGS_UI._state ? SGS_UI._state() : null;
       const req = st && st.pending && st.pending.req;
-      const txt = Array.from(document.querySelectorAll('#action-bar button, #pick-bar button, #hand-timer, #tb-count, #orbit-timer'))
+      const txt = Array.from(document.querySelectorAll('#action-bar button, #hand-timer, #tb-count, #orbit-timer'))
         .map((b) => (b.className || b.id) + '=' + (b.textContent || '').trim()).slice(0, 8);
       return { pending: req ? req.type : null, reason: req ? (req.reason || '') : '', btns: txt, screen: st ? st.screen : null };
     });

@@ -95,6 +95,16 @@ const GEN = (id) => JSON.parse(JSON.stringify(D.GENERALS.find((g) => g.id === id
       `造成后=${afterDeal}（应3），再受到2点后=${afterTake}（应5）`);
   }
 
+  // ===== T4o 归心从使用者的下家开始按座次结算 =====
+  {
+    const g = game([{ name: '甲', skills: [] }, { name: '神曹操', skills: ['shen_guixin'], hp: 3, maxHp: 3 }, { name: '乙', skills: [] }]);
+    const cc = g.players[1];
+    g.players[0].hand = [C('sha', 'spade', 7)]; g.players[2].hand = [C('tao', 'heart', 3)];
+    g.handler = async (p, req) => (req.type === 'chooseOption' && /归心/.test(req.reason || '')) ? 'yes' : null;
+    await g.afterDamage(null, cc, 1, null, 'normal');
+    t('T4o', '归心：从下家开始依次拿牌', cc.hand.map((c) => c.name).join() === 'tao,sha', cc.hand.map((c) => c.name).join());
+  }
+
   // ===== T4 归心：受伤后获得每名其他角色各一张，然后翻面 =====
   {
     const g = game([
@@ -328,6 +338,50 @@ const GEN = (id) => JSON.parse(JSON.stringify(D.GENERALS.find((g) => g.id === id
     try { await g.useSkillAction(lv, { kind: 'skill', skill: 'shen_shenfen' }); } catch (e) { crashed = e; }
     t('T9', '神愤：AI 无应答时兜底弃4张且不崩', !crashed && a.hand.length === 1 && lv.flipped === true,
       crashed ? `异常=${crashed.message}` : `甲手牌=${a.hand.length}（应1）吕布翻面=${lv.flipped}`);
+  }
+
+  // ===== 1.1.4：无前隐藏防具期间目标阵亡，防具照常进弃牌堆 / 可被行殇获得 =====
+  for (const xs of [false, true]) {
+    const g = game([{ name: '神吕布', skills: ['shen_wuqian'], hp: 5 }, { name: '甲', hp: 1 }, { name: '曹丕', skills: xs ? ['xingshang'] : [] }]);
+    const [lv, q, cp] = g.players;
+    const armor = C('tengjia', 'spade', 2), sha = C('sha', 'spade', 7);
+    lv.marks.baonu = 2; lv.hand = [sha]; q.equips.armor = armor;
+    g.handler = async (p, req) => (/行殇/.test(req.reason || '') ? 'yes' : null);
+    await g.useSkillAction(lv, { skill: 'shen_wuqian', targets: [1] });
+    await g.useVirtualCard(lv, [sha], 'sha', null, [q]);
+    const inDis = g.discardPile.filter((c) => c.id === armor.id).length, inCp = cp.hand.filter((c) => c.id === armor.id).length;
+    t(xs ? 'W10' : 'W9', '无前击杀：防具' + (xs ? '由行殇获得' : '进弃牌堆'), !q.alive && !q.equips.armor && (xs ? inCp === 1 && inDis === 0 : inDis === 1),
+      `阵亡=${!q.alive} 死者防具=${q.equips.armor && q.equips.armor.name}（应空）弃牌堆=${inDis} 曹丕手牌=${inCp}`);
+  }
+
+  // ===== 1.1.4：神愤从神吕布下家起按座次结算 =====
+  {
+    const g = game([{ name: 'P0' }, { name: 'P1' }, { name: 'P2' }, { name: '神吕布', skills: ['shen_shenfen'], hp: 5 }, { name: 'P4' }], { currentSeat: 3 });
+    const order = [];
+    const od = g.damage.bind(g);
+    g.damage = async (o) => { order.push(o.target.seat); return od(o); };
+    g.players[3].marks.baonu = 6;
+    await g.useSkillAction(g.players[3], { skill: 'shen_shenfen' });
+    t('W11', '神愤从下家起按座次结算', order.join() === '4,0,1,2', '顺序=' + order.join() + '（应4,0,1,2）');
+  }
+
+  // ===== 1.1.4：斗地主地主第二武将为神吕布，也有 2 枚「暴怒」 =====
+  for (const second of [206, 2]) {
+    const g = new SGS.Game({ mode: 'ddz', seed: 3, humanSeat: -1, packs: ['标准', '神'], onUpdate() {} });
+    g.pause = async () => {};
+    g.setup();
+    g.players.forEach((p, i) => g.initGeneral(p, GEN([1, 4, 5][i])));
+    g.buildDeck();
+    g.ask = async (p, req) => {
+      if (req.type === 'chooseGeneral') return { index: req.candidates.findIndex((x) => x.id === second) };
+      if (req.type === 'chooseOption') return req.options[0].id;
+      return null;
+    };
+    await g.ddzAuction();
+    const lord = g.players.find((p) => p.role === 'landlord');
+    const want = second === 206 ? 2 : 0;
+    t(second === 206 ? 'W12' : 'W13', '地主第二将' + (second === 206 ? '神吕布有 2 枚暴怒' : '非神吕布无暴怒'), lord.secondGeneral.id === second && (lord.marks.baonu || 0) === want,
+      `第二将=${lord.secondGeneral.name} 暴怒=${lord.marks.baonu || 0}（应${want}）`);
   }
 
   const pass = results.filter((r) => r.pass).length;

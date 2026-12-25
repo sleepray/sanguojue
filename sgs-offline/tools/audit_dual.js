@@ -349,7 +349,7 @@ async function d5e() {
   const q = raw.players.find((x) => x.seat === p.seat);
   t('D6 快照含副将', !!(q.secondGeneral && q.secondGeneral.name === '陆逊') && q.maxHp === p.maxHp, JSON.stringify({ g2: q.secondGeneral && q.secondGeneral.name, hp: q.maxHp }));
 }
-// D7 斗地主地主双将体力 = 第一武将体力 + 2（为平衡偏离官方固定 4），地契与手牌补偿保留
+// D7 斗地主地主双将体力固定 4（官方，1.1.4 起恢复），地契与手牌补偿保留
 async function d7() {
   const g = new SGS.Game({ mode: 'ddz', humanSeat: 0, seed: 3, onUpdate() {} });
   g.pause = async () => {};
@@ -373,11 +373,10 @@ async function d7() {
   }));
   await g.ddzAuction();
   const lord = g.players.find((p) => p.role === 'landlord');
-  const base = gen('刘备').hp;
-  t('D7 地主双将体力=第一将+2',
-    !!lord && lord.maxHp === base + 2 && lord.hp === base + 2 && !!lord.secondGeneral && lord.secondGeneral.name === '孙权' &&
+  t('D7 地主双将体力固定 4',
+    !!lord && lord.maxHp === 4 && lord.hp === 4 && !!lord.secondGeneral && lord.secondGeneral.name === '孙权' &&
       !!lord.equips.armor && lord.equips.armor.name === 'diqi' && lord.ddzCompensation === 2,
-    'maxHp=' + (lord && lord.maxHp) + '（应' + (base + 2) + '）第二将=' + (lord && lord.secondGeneral && lord.secondGeneral.name) +
+    'maxHp=' + (lord && lord.maxHp) + '（应4）第二将=' + (lord && lord.secondGeneral && lord.secondGeneral.name) +
       ' 地契=' + (lord && lord.equips.armor && lord.equips.armor.name) + ' 补偿=' + (lord && lord.ddzCompensation));
 }
 // D8 全场同一人物只能出现一次（标准/界/SP/神按人物名合并），5 模式 × 200 次开局
@@ -725,10 +724,34 @@ async function d11() {
     const hand = lord ? lord.hand.length : -1;
     const comp = lord ? lord.ddzCompensation : -1;
     const wantHand = 4 + 2 + c.expectComp;
-    const wantHp = gen(c.first).hp + 2;
+    const wantHp = 4;
     t('D11 地主手牌补偿 ' + c.first + '+' + (c.second || '池空') , !!lord && comp === c.expectComp && hand === wantHand && lord.maxHp === wantHp,
       'comp=' + comp + '（应' + c.expectComp + '）起手=' + hand + '（应' + wantHand + '）maxHp=' + (lord && lord.maxHp) + '（应' + wantHp + '）' +
       ' second=' + (lord && lord.secondGeneral && lord.secondGeneral.name));
+  }
+}
+
+// D13 1.1.4：同一判定牌只能获得一次；觉醒获得已有技能不重复
+async function d13() {
+  for (const td of ['yes', 'no']) {
+    const { g, p } = initPair('2v2', '颜良文丑', '郭嘉');
+    g.players.slice(1).forEach((q) => { g.initGeneral(q, gen('关羽'), gen('张飞')); });
+    const jc = g.makeCard('shandian', 'spade', 1, 9001);
+    g.deck = [jc]; g.discardPile = []; p.hand = []; p.flags = {}; p.skip = {};
+    g.ask = async (pl, req) => (req.type !== 'chooseOption' ? null : (/天妒/.test(req.reason || '') ? td : 'yes'));
+    await g.phaseDraw(p);
+    const n = p.hand.filter((c) => c.id === 9001).length, d = g.discardPile.filter((c) => c.id === 9001).length;
+    t('D13 双雄+天妒（天妒' + (td === 'yes' ? '发动' : '不发动') + '）判定牌只获得一次', n === 1 && d === 0 && p.flags.shuangxiongColor === 'black', '手牌中份数=' + n + '（应1），弃牌堆=' + d + '（应0），双雄颜色=' + p.flags.shuangxiongColor);
+  }
+  for (const mate of ['孙坚', '周瑜']) {
+    const { g, p } = initPair('2v2', '孙策', mate);
+    g.players.slice(1).forEach((q) => { g.initGeneral(q, gen('关羽'), gen('张飞')); });
+    if (!p.skills.includes('hunzi')) p.skills.push('hunzi');
+    p.hp = 1; p.hand = []; p.flags = {}; p.skip = {};
+    g.ask = async () => null;
+    await g.phaseStart(p);
+    const cnt = (s) => p.skills.filter((x) => x === s).length;
+    t('D13 孙策+' + mate + ' 魂姿觉醒技能不重复', cnt('yingzi') === 1 && cnt('yinghun') === 1, '英姿=' + cnt('yingzi') + ' 英魂=' + cnt('yinghun') + '（都应1）');
   }
 }
 
@@ -740,6 +763,7 @@ async function d11() {
   await d9();
   await d10();
   await d11();
+  await d13();
   console.log('\nSUMMARY pass=' + pass + ' fail=' + fail + ' total=' + (pass + fail));
   process.exit(fail ? 1 : 0);
 })().catch((err) => {

@@ -24,14 +24,14 @@ async function startWith(p, wantName) {
 }
 const waitMyPlay = async (p, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const v = await p.evaluate(() => { const s = SGS_UI._state(); const r = s.pending && s.pending.req; return !!(r && r.type === 'play'); }); if (v) return true; await sleep(400); } return false; };
 const expand = async (p) => { await p.evaluate(() => { const m = document.querySelector('.skill-more[data-more-skills]'); if (m) m.click(); }); await sleep(250); };
-const waitPick = async (p, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await p.evaluate(() => !!document.querySelector('#pick-bar [data-pick="ok"]'))) return true; await sleep(250); } return false; };
+const waitPick = async (p, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await p.evaluate(() => !!document.querySelector('#action-bar [data-act="target-confirm"]'))) return true; await sleep(250); } return false; };
 const pickSeats = async (p, n, excludeHuman) => {
   await p.evaluate((cnt, excl) => { const s = SGS_UI._state(); const me = s.game.humanSeat; const els = [...document.querySelectorAll('.seat[data-seat]')].filter((e) => { const q = s.game.players[Number(e.dataset.seat)]; return q && q.alive && (!excl || Number(e.dataset.seat) !== me); }).slice(0, cnt); els.forEach((e) => e.click()); }, n, !!excludeHuman);
   await sleep(300);
-  await p.evaluate(() => { const ok = document.querySelector('#pick-bar [data-pick="ok"]'); if (ok && !ok.disabled) ok.click(); });
+  await p.evaluate(() => { const ok = document.querySelector('#action-bar [data-act="target-confirm"]'); if (ok && !ok.disabled) ok.click(); });
   await sleep(500);
 };
-const waitModal = async (p, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const o = await p.evaluate(() => [...document.querySelectorAll('.modal .option-btn')].map((b) => b.dataset.id)); if (o.length) return o; await sleep(250); } return null; };
+const waitModal = async (p, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const o = await p.evaluate(() => [...document.querySelectorAll('.modal .option-btn, #action-bar [data-act="option"]')].map((b) => b.dataset.id)); if (o.length) return o; await sleep(250); } return null; };
 const useSkill = async (p, id, seats) => {
   await expand(p);
   const ready = await p.evaluate((k) => { const r = document.querySelector('[data-skill="' + k + '"]'); return r ? /is-ready/.test(r.className) : false; }, id);
@@ -111,7 +111,7 @@ const useSkill = async (p, id, seats) => {
         const opts = await waitModal(p, 2500);
         if (!opts) break;
         allocs.push(opts);
-        await p.evaluate(() => { const b = document.querySelector('.modal .option-btn[data-id="1"]'); if (b) b.click(); });
+        await p.evaluate(() => { const b = document.querySelector('.modal .option-btn[data-id="1"], #action-bar [data-act="option"][data-id="1"]'); if (b) b.click(); });
         await sleep(800);
       }
       const fin = await p.evaluate(() => { const s = SGS_UI._state(); const g = s.game; const me = g.players[g.humanSeat]; return { once: !!(me.once && me.once.shen_yeyan), hp: me.hp, log: g.logs.slice(-10).map((l) => l.text).join('|') }; });
@@ -136,10 +136,10 @@ const useSkill = async (p, id, seats) => {
       await sleep(600);
       const kfOpts = await waitModal(p, 10000);
       await p.screenshot({ path: 'out/ui/b9/real_kuangfeng_prompt.png' });
-      if (kfOpts) { await p.evaluate(() => { const b = document.querySelector('.modal .option-btn[data-id="yes"]'); if (b) b.click(); }); await sleep(500); await pickSeats(p, 1, false); }
+      if (kfOpts) { await p.evaluate(() => { const b = document.querySelector('.modal .option-btn[data-id="yes"], #action-bar [data-act="option"][data-id="yes"]'); if (b) b.click(); }); await sleep(500); await pickSeats(p, 1, false); }
       const dwOpts = await waitModal(p, 8000);
       await p.screenshot({ path: 'out/ui/b9/real_dawu_prompt.png' });
-      if (dwOpts) { await p.evaluate(() => { const b = document.querySelector('.modal .option-btn[data-id="2"]'); if (b) b.click(); }); await sleep(500); await pickSeats(p, 2, false); }
+      if (dwOpts) { await p.evaluate(() => { const b = document.querySelector('.modal .option-btn[data-id="2"], #action-bar [data-act="option"][data-id="2"]'); if (b) b.click(); }); await sleep(500); await pickSeats(p, 2, false); }
       await sleep(1000);
       const fin = await p.evaluate(() => { const s = SGS_UI._state(); const g = s.game; const me = g.players[g.humanSeat]; return { stars: (me.marks.stars || []).length, marks: g.players.map((q) => ({ kf: q.marks && q.marks.kuangfeng, dw: q.marks && q.marks.dawu })), log: g.logs.slice(-8).map((l) => l.text).join('|') }; });
       const kf = fin.marks.some((m) => m.kf) && /【狂风】/.test(fin.log);

@@ -5,10 +5,11 @@
  *   1) SGS_BACK() 返回键矩阵：主菜单 / 对局 / 设置 / 更多 / 选牌 / 暂停遮罩 / 结算 / 选将
  *   2) 手动暂停：倒计时冻结、恢复后从剩余时间继续
  *   3) 静音：持久化、静音后切后台再回来不自动有声、解除静音恢复
- *   4) 选目标 pick-bar 内暂停入口（注入 chooseTargets 请求验证 UI 路径）
+ *   4) 技能中途选目标：确认在操作条，顶栏暂停可用（注入 chooseTargets 请求验证 UI 路径）
  *   5) 全局屏幕唯一：主菜单→选将→返回→对局→退出→结算→主菜单，每步可见 .screen 必须恰好 1 个
  *   6) 手牌选中上抬：注入 chooseCards 后点击手牌，上移≥10px、完整在 .hand-wrap padding-box 内、再点回落
  *   7) 说明浮层：启动制衡/点装备格不自动弹；装备格中心不被浮层遮挡；点 ⓘ 显示、pointerdown 先关闭、长按仍显示
+ *  12) 界面走查修复 U01～U27（存档误删、键盘穿透弹层、菜单超高、手牌裁切与可达、文案等），可用 --walk-check 单独跑
  *   8) 读秒只显示一处：出牌/响应/选牌/弹窗四类请求，在 792×323 / 997×448 / 1280×800 / 1376×1032 验证
  *
  * 用法：
@@ -40,6 +41,8 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--float-check') out.floatCheck = true;
     else if (a === '--voice-check') out.voiceCheck = true;
+    else if (a === '--walk-check') out.walkCheck = true;
+    else if (a.indexOf('--walk-only=') === 0) { out.walkCheck = true; out.walkOnly = a.slice('--walk-only='.length); }
     else if (a === '--base-url') out.baseUrl = argv[++i];
     else if (a.indexOf('--base-url=') === 0) out.baseUrl = a.slice('--base-url='.length);
     else if (a === '--chrome') out.chrome = argv[++i];
@@ -260,8 +263,9 @@ async function probeBack(page) {
   await openGame(page);
   const game = await back(page);
   const gameModal = await modalText(page);
-  if (game === true && /退出本局将判负/.test(gameModal)) pass('返回键/对局 = true + 退出确认');
-  else fail('返回键/对局 应 true + 退出确认', `${game} / ${gameModal}`);
+  // openGame 用的 ?screen=game 是自动演示：没有胜负可言，不提「判负」（正常对局的判负提示由「更多→退出」用例覆盖）
+  if (game === true && /结束演示/.test(gameModal) && !/判负/.test(gameModal)) pass('返回键/演示 = true + 结束演示确认');
+  else fail('返回键/演示 应 true + 结束演示确认', `${game} / ${gameModal}`);
   await closeModal(page);
 
   await page.evaluate(() => document.querySelector('#btn-more').click());
@@ -375,7 +379,6 @@ async function countdownSpots(page) {
       out.push({ where: name, text: el.textContent.replace(/\s+/g, ' ').trim(), warn: el.classList.contains('is-warn'), enabled: !el.disabled });
     };
     Array.prototype.forEach.call(document.querySelectorAll('#action-bar .bar-btn'), (b, i) => add(b, 'bar' + i));
-    Array.prototype.forEach.call(document.querySelectorAll('#pick-bar [data-pick]'), (b) => add(b, 'pick-' + b.dataset.pick));
     add(document.querySelector('#hand-timer'), 'hand');
     add(document.querySelector('#tb-count'), 'tb');
     add(document.querySelector('#orbit-timer'), 'orbit');
@@ -549,97 +552,29 @@ async function probeRealTarget(page) {
   }
 }
 
-/* ---------------- 5. pick-bar 暂停入口 ---------------- */
+/* ---------------- 5. 技能中途选目标：操作条 + 顶栏暂停 ---------------- */
 async function probePickPause(page) {
-  // 用真实开局（非 demo freeze），避免 demo 的 freeze('play') 在注入后清掉 tablePick
-  await open(page, '?mode=8p&screen=select&seed=7');
-  // 复核10 U1：先等「等待主公选将」结束、候选卡出现。
-  await waitFor(page, () => page.evaluate(() => document.querySelectorAll('#general-row .general-card').length > 0), 15000, 150);
+  await open(page, '?nofx=1&demo=1&freeze=play&mode=8p&seed=7');
+  await waitFor(page, () => page.evaluate(() => { const p = SGS_UI._state().pending; return !!(p && p.req.type === 'play'); }), 30000);
   await page.evaluate(() => {
-    const c = document.querySelector('.general-card');
-    if (c) c.click();
-    const ok = document.querySelector('#btn-general-confirm');
-    if (ok && !ok.disabled) ok.click();
+    const g = SGS_UI._state().game;
+    SGS_UI.request({ type: 'chooseTargets', player: g.players[g.humanSeat], candidates: g.players.filter((p) => p.alive).map((p) => p.seat), min: 1, max: 1, reason: 'ui_probe 选目标' }, function () {});
   });
-  await waitFor(page, () => page.evaluate(() => {
-    const st = SGS_UI._state();
-    const b = document.querySelector('#btn-pause');
-    return !!b && b.getBoundingClientRect().width >= 44 && st.screen === 'game' && st.game && st.game.started;
-  }), 20000);
-  await sleep(600);
-  const injected = await page.evaluate(() => {
-    const st = SGS_UI._state();
-    const g = st.game;
-    if (!g) return false;
-    const cand = g.players.map((p, i) => i).filter((i) => g.players[i].alive);
-    SGS_UI.request({ type: 'chooseTargets', player: g.players[g.humanSeat], candidates: cand, min: 1, max: 1, reason: 'ui_probe 选目标' }, function () {});
-    return true;
-  });
-  if (!injected) { fail('pick-bar/注入 chooseTargets', '无 game 状态'); return; }
   await sleep(500);
-  let geo = await page.evaluate(() => {
-    const b = document.querySelector('#pick-bar [data-pick="pause"]');
-    if (!b) return null;
-    const r = b.getBoundingClientRect();
-    return { w: Math.round(r.width), h: Math.round(r.height), topbar: getComputedStyle(document.querySelector('#screen-game .topbar')).visibility };
-  });
-  if (!geo) {
-    const dbg = await page.evaluate(() => {
-      const st = SGS_UI._state();
-      return { screen: st.screen, game: !!st.game, pending: st.pending && st.pending.req ? st.pending.req.type : null, body: document.body.className, pick: document.querySelector('#pick-bar').innerHTML.slice(0, 120) };
-    });
-    if (!args.json) console.log('  pick-bar 未渲染，状态：' + JSON.stringify(dbg));
-    // 再注入一次（demo 的冻结请求可能覆盖第一次）
-    await page.evaluate(() => {
-      const st = SGS_UI._state();
-      const g = st.game;
-      if (!g) return;
-      const cand = g.players.map((p, i) => i).filter((i) => g.players[i].alive);
-      SGS_UI.request({ type: 'chooseTargets', player: g.players[g.humanSeat], candidates: cand, min: 1, max: 1, reason: 'ui_probe 选目标' }, function () {});
-    });
-    await sleep(500);
-    geo = await page.evaluate(() => {
-      const b = document.querySelector('#pick-bar [data-pick="pause"]');
-      if (!b) return null;
-      const r = b.getBoundingClientRect();
-      return { w: Math.round(r.width), h: Math.round(r.height), topbar: getComputedStyle(document.querySelector('#screen-game .topbar')).visibility };
-    });
-  }
-  if (geo && geo.w >= 44 && geo.h >= 44) pass('pick-bar/暂停按钮 ≥44×44（注入 chooseTargets）', `${geo.w}x${geo.h} topbar=${geo.topbar}`);
-  else fail('pick-bar/暂停按钮 应 ≥44×44', JSON.stringify(geo));
-  const guards = await page.evaluate(() => {
-    const pb = document.querySelector('#pick-bar').getBoundingClientRect();
-    const seats = [...document.querySelectorAll('#seats .seat')].map((s) => s.getBoundingClientRect());
-    const ok = document.querySelector('#pick-bar [data-pick="ok"]');
-    const topbar = getComputedStyle(document.querySelector('#screen-game .topbar')).visibility;
-    const pauses = [...document.querySelectorAll('#screen-game .tb-btn, #pick-bar [data-pick="pause"]')].filter((b) => {
-      const r = b.getBoundingClientRect(); const st = getComputedStyle(b);
-      return st.visibility !== 'hidden' && st.display !== 'none' && r.width > 1 && r.height > 1 && /暂停/.test(b.textContent);
-    }).length;
+  const st = await page.evaluate(() => {
+    const vis = (b) => { const r = b.getBoundingClientRect(); const c = getComputedStyle(b); return c.visibility !== 'hidden' && c.display !== 'none' && r.width > 1; };
+    const ok = document.querySelector('#action-bar [data-act="target-confirm"]');
     return {
-      pauses,
-      topbar,
-      noSeatOverlap: seats.every((r) => pb.bottom <= r.top + 0.5),
-      confirmDisabled: !!(ok && ok.disabled),
-      targetable: document.querySelectorAll('#seats .seat-targetable').length,
+      bar: !!(ok && vis(ok)), disabled: !!(ok && ok.disabled),
+      topbar: getComputedStyle(document.querySelector('#screen-game .topbar')).visibility,
+      pauses: [...document.querySelectorAll('#screen-game button')].filter((b) => vis(b) && b.textContent.trim() === '暂停').length,
     };
   });
-  if (guards.pauses === 1 && guards.topbar === 'hidden') pass('pick-bar/只保留 1 个暂停入口（顶栏已隐藏）');
-  else fail('pick-bar/应只保留 1 个暂停入口', JSON.stringify(guards));
-  if (guards.noSeatOverlap) pass('pick-bar/不遮挡座位');
-  else fail('pick-bar/不得遮挡座位', JSON.stringify(guards));
-  if (guards.confirmDisabled) pass('pick-bar/0 目标时确认置灰不可点');
-  else fail('pick-bar/0 目标时确认应 disabled', JSON.stringify(guards));
-
-  if (!geo) { fail('pick-bar/暂停按钮 应 ≥44×44', 'pick-bar 未渲染（注入被覆盖）'); return; }
-  await page.evaluate(() => document.querySelector('#pick-bar [data-pick="pause"]').click());
-  await sleep(700);
-  const paused = await page.evaluate(() => ({
-    overlay: document.querySelector('#resume-overlay').classList.contains('is-on'),
-    pick: document.querySelector('#pick-bar').innerText.replace(/\s+/g, ' ').slice(0, 40),
-  }));
-  if (paused.overlay && /暂停/.test(paused.pick)) pass('pick-bar/暂停后遮罩打开且选目标条保留');
-  else fail('pick-bar/暂停后应保留选目标条', JSON.stringify(paused));
+  (st.bar && st.disabled ? pass : fail)('选目标/确认在操作条，未选时置灰', JSON.stringify(st));
+  (st.topbar === 'visible' && st.pauses === 1 ? pass : fail)('选目标/顶栏保留且只有 1 个暂停入口', JSON.stringify(st));
+  await page.click('#btn-pause'); await sleep(500);
+  const paused = await page.evaluate(() => document.querySelector('#resume-overlay').classList.contains('is-on') && !!document.querySelector('#action-bar [data-act="target-confirm"]'));
+  (paused ? pass : fail)('选目标/暂停后仍保留选目标状态', String(paused));
   await page.evaluate(() => document.querySelector('#btn-resume').click());
 }
 
@@ -689,6 +624,8 @@ async function probeScreenUnique(page) {
       await page.evaluate(() => { const b = document.querySelector('#btn-quit'); if (b) b.click(); });
       const quitConfirm = await waitFor(page, () => page.evaluate(() => !!document.querySelector('.modal-mask [data-c="1"]')), 4000);
       if (!quitConfirm) { fail(tag + ' 更多→退出→主菜单', '退出确认未出现'); continue; }
+      const quitText = await modalText(page);
+      if (/退出本局将判负/.test(quitText)) pass(tag + ' 正常对局退出提示判负'); else fail(tag + ' 正常对局退出提示判负', quitText);
       await page.evaluate(() => { const b = document.querySelector('.modal-mask [data-c="1"]'); if (b) b.click(); });
       if (!(await waitScreen(page, 'menu'))) { fail(tag + ' 更多→退出→主菜单', '未回到 menu'); continue; }
       await checkOnlyOneScreen(page, tag + ' 更多→退出→主菜单', 'screen-menu');
@@ -782,14 +719,14 @@ async function probeButtonOrder(page) {
     { key: '选牌条',
       req: () => { const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
         me.hand = [g.makeCard('sha', 'spade', 7, 985001), g.makeCard('tao', 'club', 9, 985002)];
-        return { type: 'chooseCards', player: me, cards: me.hand.slice(), min: 1, max: 2, reason: '选择手牌' }; },
+        return { type: 'chooseCards', player: me, cards: me.hand.slice(), min: 0, max: 2, reason: '选择手牌' }; },
       primary: '#action-bar [data-act="pick-confirm"]', secondary: '#action-bar [data-act="pick-cancel"]' },
-    { key: '选目标浮条',
+    { key: '选目标',
       req: () => { const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
         return { type: 'chooseTargets', player: me, candidates: g.players.filter((q) => q.alive && q.seat !== me.seat).map((q) => q.seat), min: 1, max: 1, reason: '选择目标' }; },
       // 选目标要用 request 才会创建 tablePick（freeze 不建），引擎已冻结所以不会被覆盖
       viaRequest: true,
-      primary: '#pick-bar [data-pick="ok"]', secondary: '#pick-bar [data-pick="cancel"]' },
+      primary: '#action-bar [data-act="target-confirm"]', secondary: '#action-bar [data-act="target-cancel"]' },
     { key: '取牌弹窗',
       req: () => { const st = SGS_UI._state(); const g = st.game; const me = g.players[g.humanSeat];
         const foe = g.players.find((q) => q.alive && q.seat !== g.humanSeat);
@@ -944,7 +881,7 @@ async function probeTipAndCountdown(page) {
         { key: '出牌请求', type: 'play', reason: 'ui_probe 出牌读秒', allow: ['bar'] },
         { key: '响应请求', type: 'response', reason: 'ui_probe 响应读秒', allow: ['bar'] },
         { key: '选牌请求', type: 'chooseCards', reason: 'ui_probe 选牌读秒', allow: ['bar', 'hand'] },
-        { key: '选目标浮条', type: 'chooseTargets', reason: 'ui_probe 选目标读秒', allow: ['pick'] },
+        { key: '选目标', type: 'chooseTargets', reason: 'ui_probe 选目标读秒', allow: ['bar'] },
         { key: '弹窗请求', type: 'chooseCardFrom', reason: 'ui_probe 弹窗读秒', allow: ['hand'] },
       ];
       for (const c of cases) {
@@ -964,7 +901,8 @@ async function probeTipAndCountdown(page) {
         await sleep(700);
         const spots = await countdownSpots(page);
         const whereOk = spots.length === 1 && c.allow.some((w) => (w === 'bar' ? spots[0].where.indexOf('bar') === 0 : spots[0].where.indexOf(w) === 0));
-        const clickable = spots.length === 1 ? spots[0].enabled !== false : false;
+        // 必选的选牌没选够时，读秒写在禁用的主按钮里（不退到手牌角标压牌名）
+        const clickable = spots.length === 1 ? (spots[0].enabled !== false || c.type === 'chooseCards') : false;
         if (whereOk && clickable) pass(tag + ' ' + c.key + '读秒只 1 处且宿主可点', spots[0].where + '=' + spots[0].text);
         else fail(tag + ' ' + c.key + '读秒宿主异常', JSON.stringify(spots));
       }
@@ -1273,6 +1211,25 @@ async function probeResponseVoice(page) {
 
     const cases = [
       {
+        // recent 满 200 条后引擎会删最旧的，长度不再变化；按长度找新事件会从此漏播
+        name: '事件列表满 200 条后仍播卡牌语音', run: async () => {
+          const vt = window.__vt, g = SGS_UI._state().game;
+          vt.reset();
+          const env = vt.prep(1, null, ['rende']), me = env.me, foe = env.foe;
+          for (let i = 0; i < 200; i++) g.recent.push({ kind: 'phase', seat: me.seat });
+          g.emit();
+          const shan = g.makeCard('shan', 'diamond', 2, 991101);
+          me.hand = [shan];
+          g.ask = async () => ({ cardId: shan.id, as: 'shan', skill: null });
+          await g.askForShan(me, { source: foe, card: g.makeCard('sha', 'spade', 7, 991102), reason: '响应【杀】' });
+          while (g.recent.length > 200) g.recent.shift();
+          g.emit();
+          const r = vt.result();
+          r.recent = r.recent.slice(-3);
+          return r;
+        },
+      },
+      {
         name: '普通闪响应杀', run: async () => {
           const vt = window.__vt, g = SGS_UI._state().game;
           vt.reset();
@@ -1373,7 +1330,11 @@ async function probeResponseVoice(page) {
       const cards = r.cards || [];
       const voices = (r.voices || []).filter((v) => v.kind === 'skill');
       const recent = r.recent || [];
-      if (cs.name === '普通闪响应杀') {
+      if (cs.name.indexOf('满 200 条') >= 0) {
+        const n = cards.filter((c) => c.name === 'shan').length;
+        if (n === 1) pass(tag + ' ' + cs.name, 'playCard(shan)=1');
+        else fail(tag + ' ' + cs.name, JSON.stringify({ shanCalls: n, cards, recent }));
+      } else if (cs.name === '普通闪响应杀') {
         const n = cards.filter((c) => c.name === 'shan').length;
         const ev = recent.filter((e) => e.kind === 'respond' && e.card === 'shan' && e.skill === null);
         if (n === 1 && ev.length === 1) pass(tag + ' ' + cs.name, 'playCard(shan)=1, respond=1');
@@ -1622,6 +1583,616 @@ async function probeButtonsAndPick(page) {
   await page.setViewport({ width: args.width, height: args.height, deviceScaleFactor: 1 });
 }
 
+/* ---------------- 12. 1.1.3 之后的界面走查修复（存档 / 键盘 / 菜单 / 手牌 / 文案） ----------------
+ * 单独运行：node tools/ui_probe.js --walk-check [--walk-only=U05,U06]
+ * 每条都用真实点击 / 键盘 / 触摸触发；局面用 game.makeCard 注入固定下来，不依赖随机。 */
+const WALK_VIEWS = [[792, 323], [915, 412], [997, 448], [1067, 480], [1280, 576], [1600, 720], [720, 619], [1280, 800], [1376, 1032]];
+
+async function probeWalk(page) {
+  const only = args.walkOnly ? args.walkOnly.split(',') : null;
+  const ck = (ok, name, detail) => (ok ? pass : fail)(name, typeof detail === 'string' ? detail : JSON.stringify(detail));
+  const run = async (id, title, fn) => {
+    if (only && only.indexOf(id) < 0) return;
+    const tag = '走查/' + id + ' ' + title;
+    try {
+      await page.setViewport({ width: args.width, height: args.height, deviceScaleFactor: 1 });
+      await fn(tag);
+    } catch (e) { fail(tag, e && e.message ? e.message.slice(0, 300) : String(e)); }
+  };
+  const view = (w, h, touch) => page.setViewport({ width: w, height: h, deviceScaleFactor: 1, isMobile: !!touch, hasTouch: !!touch });
+  const ev = (fn, ...a) => page.evaluate(fn, ...a);
+  const click = async (sel) => { await page.waitForSelector(sel, { visible: true, timeout: 8000 }); await page.click(sel); await sleep(200); };
+  const screenIs = (name, ms) => waitFor(page, () => ev((n) => SGS_UI._state().screen === n, name), ms || 30000);
+  const reqIs = (type, ms) => waitFor(page, () => ev((t) => { const p = SGS_UI._state().pending; return !!(p && p.req.type === t); }, type), ms || 60000);
+  const autoRaw = () => ev(() => localStorage.getItem('sgs.save.auto'));
+  const contVisible = () => ev(() => { const b = document.querySelector('#btn-continue'); return !!(b && b.getBoundingClientRect().width > 1); });
+  const clean = async () => { await page.goto(args.baseUrl + '?screen=menu', { waitUntil: 'load' }); await ev(() => localStorage.clear()); };
+  const frozen = async (mode, seed) => {
+    await open(page, '?nofx=1&demo=1&freeze=play&mode=' + (mode || '8p') + '&seed=' + (seed || 91));
+    if (!await reqIs('play', 60000)) throw new Error('冻结出牌请求未就绪');
+  };
+  // 真实开一局单挑，走到自己的出牌阶段
+  const realDuel = async () => {
+    await page.goto(args.baseUrl + '?mode=1v1&screen=select&speed=60&seed=11', { waitUntil: 'load' });
+    if (!await reqIs('chooseGeneral')) throw new Error('未进入选将');
+    await click('.gcard'); await click('#btn-general-confirm');
+    for (let i = 0; i < 300; i++) {
+      const t = await ev(() => { const p = SGS_UI._state().pending; return p ? p.req.type : ''; });
+      if (t === 'play') { await sleep(700); return; }
+      if (t && t !== 'chooseGeneral') await ev(() => SGS_UI.answerPending(null));
+      await sleep(200);
+    }
+    throw new Error('未等到出牌阶段');
+  };
+  const ask = (spec) => ev((s) => {
+    const g = SGS_UI._state().game, me = g.players[g.humanSeat];
+    const foe = g.players.find((q) => q.alive && q.seat !== g.humanSeat);
+    window.__ans = undefined;
+    if (s.hand) me.hand = s.hand.map((n, i) => g.makeCard(n, i % 2 ? 'heart' : 'spade', 2 + (i % 11), 940000 + i));
+    const req = Object.assign({ player: me, reason: '走查' }, s.req);
+    if (s.foeHand) { foe.hand = Array.from({ length: s.foeHand }, (_, i) => g.makeCard('sha', 'spade', 7, 941000 + i)); req.target = foe; req.choices = [{ zone: 'hand', count: s.foeHand }]; }
+    if (s.useHand) req.cards = me.hand.slice();
+    if (s.respond) req.options = me.hand.slice(0, 1).map((c) => ({ cardId: c.id, as: c.name }));
+    if (req.type === 'play') req.actions = g.buildPlayActions(me);
+    SGS_UI.request(req, (a) => { window.__ans = a === null ? 'NULL' : a; });
+    SGS_UI.render(g);
+  }, spec);
+  const answered = () => ev(() => window.__ans !== undefined);
+
+  await run('U01', '看完演示退出不删自动存档', async (tag) => {
+    await clean(); await realDuel();
+    const before = await autoRaw();
+    await page.goto(args.baseUrl + '?screen=menu', { waitUntil: 'load' }); await sleep(500);
+    const had = await contVisible();
+    await click('#btn-demo'); await screenIs('game'); await sleep(1500);
+    await ev(() => window.SGS_BACK()); await sleep(300);
+    const text = await ev(() => (document.querySelector('#modal-root .modal-reason') || {}).textContent || '');
+    await click('#modal-root [data-c="1"]'); await screenIs('menu'); await sleep(300);
+    ck(!!before && had && await autoRaw() === before && await contVisible(), tag, { 开始前有继续: had, 存档不变: await autoRaw() === before });
+    ck(!!text && !/判负/.test(text), tag + '（文案不写判负）', text);
+  });
+
+  await run('U02', '进选将页再返回，旧自动存档还在', async (tag) => {
+    await clean(); await realDuel();
+    const before = await autoRaw();
+    await page.goto(args.baseUrl + '?mode=5p&screen=menu', { waitUntil: 'load' }); await sleep(500);
+    await click('#seg-mode [data-mode="5p"]'); await click('#btn-start');
+    await reqIs('chooseGeneral'); await sleep(500);
+    ck(await autoRaw() === before, tag + '：选将中旧档不变', { 不变: await autoRaw() === before });
+    await click('#btn-select-back'); await screenIs('menu'); await sleep(300);
+    ck(await autoRaw() === before && await contVisible(), tag + '：返回后可继续', { 继续: await contVisible() });
+    // 真正开局后由新局覆盖，且不是选将半途的快照
+    await click('#btn-start'); await reqIs('chooseGeneral'); await sleep(500);
+    for (let i = 0; i < 4 && await ev(() => SGS_UI._state().screen === 'select'); i++) {
+      if (await reqIs('chooseGeneral', 5000)) { await click('.gcard'); await click('#btn-general-confirm'); await sleep(500); }
+    }
+    await waitFor(page, async () => (await autoRaw()) !== before, 40000);
+    const snap = await ev(() => { const d = JSON.parse(localStorage.getItem('sgs.save.auto') || 'null'); return d && { mode: d.mode, draft: !!d.snapshot.draft, general: !!d.snapshot.players[0].general }; });
+    ck(!!snap && snap.mode === '5p' && !snap.draft && snap.general, tag + '：开局后才覆盖', snap);
+  });
+
+  await run('U03', '必选的取牌弹窗不能取消', async (tag) => {
+    await frozen();
+    for (const must of [true, false]) {
+      await ask({ foeHand: 3, req: { type: 'chooseCardFrom', must: must, reason: '过河拆桥：选择弃置一张牌' } }); await sleep(400);
+      const btn = await ev(() => !!document.querySelector('#modal-root [data-m="cancel"]'));
+      await ev(() => window.SGS_BACK()); await page.keyboard.press('Escape'); await sleep(250);
+      const done = await answered();
+      if (must) {
+        ck(!btn && !done, tag + '：must 无取消且 Esc/返回键无效', { btn, done });
+        if (!done) { await click('#modal-root .hidden-card'); await click('#modal-root [data-m="confirm"]'); }
+        ck(await ev(() => !!(window.__ans && window.__ans.zone === 'hand')), tag + '：must 仍可选牌确认', await ev(() => window.__ans || null));
+      } else ck(btn && done, tag + '：没有 must 时行为不变', { btn, done });
+    }
+  });
+
+  await run('U04', '弹层打开时 Esc / Enter 不落到牌桌', async (tag) => {
+    await view(1280, 576); await frozen();
+    const resp = () => ask({ hand: ['shan', 'sha'], respond: true, req: { type: 'response', need: 'shan', reason: '请打出一张【闪】' } });
+    const layers = [
+      ['暂停', () => ev(() => window.SGS_APP_PAUSE(true, { keepAudio: true })), '#resume-overlay.is-on', false, () => ev(() => window.SGS_APP_PAUSE(false))],
+      ['战报', () => ev(() => document.querySelector('#btn-log').click()), '#log-panel.is-open', true],
+      ['设置', () => ev(() => document.querySelector('#btn-settings').click()), '#settings-panel.is-open', true],
+      ['存档面板', () => ev(() => window.SGS_SAVE.openLoadPanel()), '#saves-panel.is-open', true],
+      ['投降确认框', () => ev(() => document.querySelector('#btn-surrender').click()), '#modal-root .modal-confirm', true],
+      ['更多菜单', () => ev(() => document.querySelector('#btn-more').click()), '#more-menu.is-open', true],
+    ];
+    for (const [name, openIt, sel, closes, after] of layers) {
+      await resp(); await sleep(250);
+      await page.click('#hand .hand-card'); await sleep(200); // 选中【闪】，此时 Enter 本可打出
+      await openIt(); await sleep(300);
+      await ev(() => { if (document.activeElement) document.activeElement.blur(); });
+      const shown = await ev((s) => !!document.querySelector(s), sel);
+      await page.keyboard.press('Enter'); await sleep(200);
+      const enterLeak = await answered();
+      await page.keyboard.press('Escape'); await sleep(300);
+      const r = { shown, enterLeak, escLeak: await answered(), 仍打开: await ev((s) => !!document.querySelector(s), sel) };
+      ck(shown && !r.enterLeak && !r.escLeak && r.仍打开 === !closes, tag + '：' + name, r);
+      if (after) await after();
+      await ev(() => { const c = document.querySelector('#modal-root [data-c="0"]'); if (c) c.click(); });
+    }
+    await resp(); await sleep(250); await page.keyboard.press('Escape'); await sleep(200);
+    ck(await answered(), tag + '：没有弹层时 Esc 仍是不响应', {});
+  });
+
+  await run('U05', '主菜单不超高且能滚到最后一行', async (tag) => {
+    for (const [w, h] of WALK_VIEWS) {
+      await view(w, h); await clean(); await page.reload({ waitUntil: 'load' }); await sleep(300);
+      const bad = [];
+      for (const mode of ['5p', '8p', '1v1', '2v2', '3v3', 'ddz']) {
+        const r = await ev(async (m) => {
+          document.querySelector('#seg-mode [data-mode="' + m + '"]').click();
+          const adv = document.querySelector('.b5-adv'), left = document.querySelector('.b5-left');
+          const z = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60)));
+          const out = { m };
+          for (const open of [false, true]) {
+            adv.open = open; left.scrollTop = 0; await z();
+            const logo = document.querySelector('.b5-head .logo').getBoundingClientRect(), start = document.querySelector('#btn-demo').getBoundingClientRect();
+            const last = open ? document.querySelector('.b5-adv-body').lastElementChild : adv.querySelector('summary');
+            last.scrollIntoView({ block: 'nearest' }); await z();
+            const a = last.getBoundingClientRect(), hit = document.elementFromPoint(a.left + 12, a.top + a.height / 2);
+            const ok = logo.top >= -0.5 && start.bottom <= innerHeight + 0.5 && a.top >= -0.5 && a.bottom <= innerHeight + 0.5 && !!hit && last.contains(hit);
+            if (!ok) out[open ? '展开' : '收起'] = { logoTop: Math.round(logo.top), lastBottom: Math.round(a.bottom) };
+          }
+          return out;
+        }, mode);
+        if (Object.keys(r).length > 1) bad.push(r);
+      }
+      ck(!bad.length, tag + '/' + w + 'x' + h, bad.length ? bad : '6 种模式 × 收起/展开均可达');
+    }
+  });
+
+  await run('U06', '手牌选中不裁切、能滚到并点到每一张', async (tag) => {
+    for (const [w, h] of [[792, 323], [915, 412], [1067, 480], [1280, 576], [1280, 800]]) {
+      await view(w, h, w === 1280 && h === 800); await frozen(); // 平板按触摸测，没有鼠标悬停抬牌
+      for (const n of [5, 20, 34]) for (const eq of [0, 1]) {
+        await ev((eq) => {
+          const g = SGS_UI._state().game;
+          g.players.forEach((q, i) => { if (q.seat === g.humanSeat) return; q.equips = { weapon: null, armor: null, horseMinus: null, horsePlus: null }; if (eq) { q.equips.weapon = g.makeCard('qilin', 'heart', 5, 942000 + i); q.equips.armor = g.makeCard('bagua', 'spade', 2, 943000 + i); } });
+        }, eq);
+        await ask({ hand: Array.from({ length: n }, (_, i) => ['sha', 'shan', 'tao'][i % 3]), useHand: true, req: { type: 'chooseCards', min: n, max: n, reason: '弃牌阶段：请弃置手牌' } });
+        await sleep(450);
+        await ev(() => { document.querySelector('.hand-wrap').scrollLeft = 0; }); await sleep(120);
+        const edge = () => ev(() => {
+          const wr = document.querySelector('.hand-wrap'), on = (s) => { const e = document.querySelector(s); return !!(e && e.getBoundingClientRect().width > 1); };
+          const sc = document.querySelector('#screen-game').classList.contains('bar-noshift'), b = document.querySelector('[data-act="pick-confirm"]').getBoundingClientRect(), r = wr.getBoundingClientRect();
+          return { over: wr.scrollWidth - wr.clientWidth > 2, left: on('#hand-more-left'), right: on('#hand-more-right'), noshift: sc, 空: Math.round(b.left - r.right) };
+        });
+        const e0 = await edge();
+        const missed = [], clipped = [];
+        for (let i = 0; i < n; i++) {
+          const pt = await ev(async (i) => {
+            const wr = document.querySelector('.hand-wrap'), el = document.querySelectorAll('#hand .hand-card')[i];
+            const x = parseFloat(el.style.getPropertyValue('--x')) || 0;
+            wr.scrollLeft = x - wr.clientWidth / 2; await new Promise((r) => setTimeout(r, 40));
+            const r = el.getBoundingClientRect();
+            for (const fx of [18, 12, 24, r.width / 2]) for (const fy of [0.35, 0.6]) { const px = r.left + fx, py = r.top + r.height * fy, hit = document.elementFromPoint(px, py); if (hit && el.contains(hit)) return { x: px, y: py }; }
+            return null;
+          }, i);
+          if (pt && w === 1280 && h === 800) await page.touchscreen.tap(pt.x, pt.y);
+          else if (pt) await page.mouse.click(pt.x, pt.y);
+          await sleep(i === 0 ? 350 : (h === 800 ? 330 : 60)); // 连续触摸间隔太短会被当成双击
+          const s = await ev((i) => { const el = document.querySelectorAll('#hand .hand-card')[i], wr = el.closest('.hand-wrap'); const a = el.getBoundingClientRect(), b = wr.getBoundingClientRect(); return { on: el.classList.contains('is-selected'), over: Math.round(Math.max(a.bottom - b.bottom, b.top - a.top) * 10) / 10 }; }, i);
+          if (!pt || !s.on) missed.push(i + 1);
+          if (i === 0 && s.over > 0.5) clipped.push(s.over);
+        }
+        const e1 = await edge();
+        const hintOk = e0.over ? (e0.right && !e0.left && e1.left) : (!e0.right && !e0.left);
+        const spaceOk = !e0.noshift || w < 900 || e0.空 <= 12;
+        ck(!missed.length && !clipped.length && hintOk && spaceOk, tag + '/' + w + 'x' + h + ' ' + n + ' 张' + (eq ? '（座位有装备）' : ''),
+          { 点不到: missed, 裁切px: clipped, 溢出: e0.over, 起点提示: [e0.left, e0.right], 终点提示: [e1.left, e1.right], 兜底: e0.noshift, 与按钮空隙: e0.空 });
+        await ev(() => SGS_UI.answerPending([])); await sleep(120);
+      }
+    }
+  });
+
+  await run('U07', '无懈指示线到期后一定消失', async (tag) => {
+    await frozen();
+    const n0 = await ev(async () => {
+      const g = SGS_UI._state().game, a = g.players[1], b = g.players[2];
+      g.log(g.nameOf(a) + ' 使用【无懈可击】抵消了 【无中生有】（目标：' + g.nameOf(b) + '）', 'wuxie'); SGS_UI.render(g);
+      await new Promise((r) => setTimeout(r, 60));
+      g.recent.push({ kind: 'use', seat: 3, card: 'sha', targets: [4] }); SGS_UI.render(g);
+      await new Promise((r) => setTimeout(r, 80));
+      return document.querySelectorAll('#aim-layer path.is-transient').length;
+    });
+    await sleep(2600);
+    const n1 = await ev(() => document.querySelectorAll('#aim-layer path.is-transient').length);
+    ck(n0 >= 2 && n1 === 0, tag, { 刚画出: n0, '2.6 秒后': n1 });
+  });
+
+  await run('U08', '托管 / 演示时火攻展示牌会自动收起', async (tag) => {
+    await frozen();
+    await ev(() => {
+      SGS_UI.answerPending(null); const g = SGS_UI._state().game;
+      g.recent.push({ kind: 'handReveal', seat: 1, card: { name: 'sha', suit: 'spade', rank: 7, color: 'black' }, reason: '火攻 · 展示手牌', hold: true, duration: 2200 }); SGS_UI.render(g);
+    });
+    await sleep(500); const on = await ev(() => document.querySelector('#hand-reveal').classList.contains('is-on'));
+    await sleep(2600); const still = await ev(() => document.querySelector('#hand-reveal').classList.contains('is-on'));
+    ck(on && !still, tag, { 展示: on, '3.1 秒后仍在': still });
+  });
+
+  await run('U09', '双将：详情里「选择此武将」生效', async (tag) => {
+    for (const [name, q] of [['五选二', '?mode=1v1&screen=select&dual=1&seed=11'], ['主公两步', '?mode=5p&screen=select&dual=1&seed=10']]) {
+      await page.goto(args.baseUrl + q, { waitUntil: 'load' }); await reqIs('chooseGeneral'); await sleep(500);
+      const box = await (await page.$('.gcard:not(.is-dual-disabled)')).boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down(); await sleep(800); await page.mouse.up(); await sleep(200);
+      await click('[data-sd-pick]');
+      const r = await ev(() => ({ 高亮: document.querySelectorAll('.gcard.is-picked').length, 已选: document.querySelector('#select-picked').textContent, 步骤: SGS_UI._state().pending.req.dualStep || '' }));
+      ck(r.高亮 === 1 && !/—/.test(r.已选) && (name !== '主公两步' || r.步骤 === 'main'), tag + '：' + name, r);
+    }
+  });
+
+  await run('U10', '只有自动档时「读取存档」可点', async (tag) => {
+    await clean(); await realDuel();
+    await page.goto(args.baseUrl + '?screen=menu', { waitUntil: 'load' }); await sleep(500);
+    const r = await ev(() => ({ auto: !!localStorage.getItem('sgs.save.auto'), 槽位: [1, 2, 3].some((i) => localStorage.getItem('sgs.save.slot' + i)), 禁用: document.querySelector('#btn-saves').disabled, 文案: document.querySelector('#btn-saves .b5-btn-sub').textContent }));
+    ck(r.auto && !r.槽位 && !r.禁用 && !/暂无/.test(r.文案), tag, r);
+  });
+
+  await run('U11', '看过演示后读档，「再来一局」是正常开局', async (tag) => {
+    await clean(); await realDuel();
+    await ev(() => window.SGS_SAVE.saveSlot(1));
+    await page.goto(args.baseUrl + '?screen=menu', { waitUntil: 'load' }); await sleep(400);
+    await click('#btn-demo'); await screenIs('game'); await sleep(800);
+    await ev(() => window.SGS_BACK()); await click('#modal-root [data-c="1"]'); await screenIs('menu');
+    await ev(() => window.SGS_SAVE.openLoadPanel()); await click('#saves-panel [data-act="load"][data-slot="1"]'); await reqIs('play');
+    await ev(() => document.querySelector('#btn-surrender').click()); await click('#modal-root [data-c="1"]'); await screenIs('result'); await sleep(900);
+    await click('#btn-again');
+    const sel = await waitFor(page, () => ev(() => { const s = SGS_UI._state(); return s.screen === 'select' && !!s.pending; }), 6000);
+    ck(sel, tag, await ev(() => ({ screen: SGS_UI._state().screen, mode: SGS_UI._state().game.mode })));
+  });
+
+  await run('U12', '托管立刻取消，AI 不再替出牌', async (tag) => {
+    await clean(); await realDuel();
+    await ask({ hand: ['wuzhong', 'tao'], req: { type: 'play' } }); await sleep(300);
+    await ev(() => document.querySelector('#btn-trust').click()); await sleep(100); await ev(() => document.querySelector('#btn-trust').click());
+    await sleep(3500);
+    ck(!await answered(), tag, { 被代答: await answered() });
+  });
+
+  await run('U13', '菜单设置只认一份存储', async (tag) => {
+    await clean(); await page.reload({ waitUntil: 'load' }); await sleep(300);
+    await ev(() => { document.querySelector('#seg-mode [data-mode="1v1"]').click(); document.querySelector('#seg-duel-pool [data-duel="all"]').click(); }); await sleep(150);
+    await realDuel();
+    await ev(() => document.querySelector('#btn-settings').click()); await sleep(200); await ev(() => document.querySelector('#set-pace [data-pace="fast"]').click()); await sleep(200);
+    const read = () => ev(() => ({ pace: document.querySelector('#seg-pace .is-on').dataset.pace, 摘要: document.querySelector('.b5-adv-text').textContent, 将池: document.querySelector('#seg-duel-pool .is-on').dataset.duel }));
+    const live = await read();
+    ck(/快/.test(live.摘要), tag + '：对局里改节奏，菜单摘要同步', live);
+    await page.goto(args.baseUrl + '?screen=menu', { waitUntil: 'load' }); await sleep(500);
+    const r = await read();
+    ck(r.pace === 'fast' && /快/.test(r.摘要) && r.将池 === 'all', tag + '：刷新后保持', r);
+    // 旧键里的过期值不得覆盖设置
+    await ev(() => { localStorage.setItem('sgs.menu.b5', JSON.stringify({ mode: '8p', deck: 'full', packs: ['标准'], pace: 'slow', ai: 'hard', duel: 'classic', dual: true, dualGod: false, extras: true })); });
+    const before = await ev(() => localStorage.getItem('sgs.settings.v1'));
+    await page.reload({ waitUntil: 'load' }); await sleep(500);
+    const st = await ev(() => { const s = JSON.parse(localStorage.getItem('sgs.settings.v1')); return { mode: s.mode, cardPack: s.cardPack, packs: s.packs, pace: s.pace, aiLevel: s.aiLevel, duelPool: s.duelPool }; });
+    const b = JSON.parse(before);
+    ck(Object.keys(st).every((k) => JSON.stringify(st[k]) === JSON.stringify(b[k])), tag + '：过期旧键不覆盖模式/牌堆/武将包/AI/将池', st);
+  });
+
+  await run('U14', '触摸点身份珠不弹说明浮层', async (tag) => {
+    await view(915, 412, true); await frozen();
+    await ev(() => SGS_UI.answerPending(null)); await sleep(700);
+    const r = await ev(() => { const g = SGS_UI._state().game, p = g.players.find((q) => !q.isHuman && q.role !== 'lord' && !q.revealed && q.alive); const e = document.querySelector('.seat[data-seat="' + p.seat + '"] .seat-role').getBoundingClientRect(); return { x: e.left + e.width / 2, y: e.top + e.height / 2, seat: p.seat }; });
+    await page.touchscreen.tap(r.x, r.y); await sleep(500);
+    const t = await tooltipState(page);
+    const s = await ev((seat) => ({ 珠: document.querySelector('.seat[data-seat="' + seat + '"] .seat-role').textContent, 说明: document.querySelector('.seat[data-seat="' + seat + '"]').getAttribute('data-tip').split('\n').find((x) => /身份/.test(x)) }), r.seat);
+    ck(!t.on && /忠/.test(s.珠), tag, { 浮层: t.on, ...s });
+    ck(/我的标记/.test(s.说明), tag + '：说明注明是我的标记', s.说明);
+  });
+
+  await run('U15', '斗地主自己的「地主」珠两个字完整', async (tag) => {
+    for (const [w, h] of [[792, 323], [915, 412], [1280, 576], [1280, 800], [1376, 1032]]) {
+      await view(w, h); await frozen('ddz', 7);
+      const r = await ev(() => {
+        const g = SGS_UI._state().game, me = g.players[g.humanSeat]; me.role = 'landlord'; SGS_UI.render(g);
+        const el = document.querySelector('#me-role'), rg = document.createRange(); rg.selectNodeContents(el);
+        const t = rg.getBoundingClientRect(), b = el.getBoundingClientRect(), bw = parseFloat(getComputedStyle(el).borderTopWidth);
+        return { 字: el.textContent, 字高: +t.height.toFixed(1), 内圈: +(b.height - 2 * bw).toFixed(1), 上: +(t.top - b.top).toFixed(1), 下: +(b.bottom - t.bottom).toFixed(1) };
+      });
+      ck(r.字 === '地主' && r.字高 <= r.内圈 + 0.5 && r.上 >= 0 && r.下 >= 0, tag + '/' + w + 'x' + h, r);
+    }
+  });
+
+  await run('U16', '长按再久，松手也不误选', async (tag) => {
+    await view(1280, 576); await frozen();
+    await ask({ hand: ['wuzhong', 'tao'], req: { type: 'play' } }); await sleep(400);
+    const hold = async (sel) => { const b = await (await page.$(sel)).boundingBox(); await page.mouse.move(b.x + b.width / 3, b.y + b.height / 2); await page.mouse.down(); await sleep(2200); const tip = (await tooltipState(page)).on; await page.mouse.up(); await sleep(250); return tip; };
+    const tip = await hold('#hand .hand-card');
+    ck(tip && !await ev(() => !!SGS_UI._state().sel.action), tag + '：手牌', { 说明: tip, 误选: await ev(() => !!SGS_UI._state().sel.action) });
+    await sleep(500); await page.click('#hand .hand-card'); await sleep(200);
+    ck(await ev(() => !!SGS_UI._state().sel.action), tag + '：之后单击仍可选中', {});
+    await ev(() => { const g = SGS_UI._state().game, me = g.players[g.humanSeat], sq = SGS_DATA.GENERALS.find((x) => x.name === '孙权'); me.general = sq; me.secondGeneral = null; me.skills = sq.skills.slice(); me.kingdom = sq.kingdom; });
+    await ask({ hand: ['sha', 'tao'], req: { type: 'play' } }); await sleep(400);
+    const tip2 = await hold('#me-skills .skill-row[data-skill="zhiheng"]');
+    ck(tip2 && !await ev(() => !!SGS_UI._state().sel.action), tag + '：技能', { 说明: tip2, 误发动: await ev(() => !!SGS_UI._state().sel.action) });
+  });
+
+  await run('U17', '顶栏写明还差什么', async (tag) => {
+    for (const [w, h] of [[792, 323], [915, 412], [1280, 576]]) {
+      await view(w, h); await frozen();
+      await ask({ hand: ['sha', 'tao'], req: { type: 'play' } }); await sleep(400); await page.click('#hand .hand-card'); await sleep(300);
+      const read = () => ev(() => { const p = document.querySelector('#tb-prompt'), b = p.getBoundingClientRect(); const others = Array.from(document.querySelectorAll('.topbar .tb-item, .topbar .tb-btn')).filter((e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.left < b.right - 1 && r.right > b.left + 1 && r.top < b.bottom - 1 && r.bottom > b.top + 1; }); return { t: p.textContent, 截断: p.scrollWidth > p.clientWidth + 1, 高: Math.round(b.height), 压住: others.length }; });
+      const a = await read();
+      await ev(() => { const g = SGS_UI._state().game, me = g.players[g.humanSeat], sq = SGS_DATA.GENERALS.find((x) => x.name === '孙权'); me.general = sq; me.secondGeneral = null; me.skills = sq.skills.slice(); });
+      await ask({ hand: ['sha', 'tao', 'shan'], useHand: true, req: { type: 'chooseCards', min: 2, max: 2, reason: '弃牌阶段：请弃置 2 张手牌' } }); await sleep(300);
+      await page.click('#hand .hand-card'); await sleep(250);
+      const c = await read();
+      ck(/杀.*目标 0\/1/.test(a.t) && /已选 1\/2/.test(c.t) && !a.截断 && !c.截断 && a.高 < 30 && !a.压住 && !c.压住, tag + '/' + w + 'x' + h, { 出牌: a, 弃牌: c });
+    }
+  });
+
+  await run('U18', '弃牌读秒在按钮里、按钮文案说人话', async (tag) => {
+    for (const [w, h] of [[792, 323], [915, 412], [1280, 576], [1280, 800]]) {
+      await view(w, h); await frozen();
+      const btns = () => ev(() => Array.from(document.querySelectorAll('#action-bar .bar-btn')).map((b) => b.textContent.trim()));
+      await ask({ hand: ['sha', 'tao', 'shan'], useHand: true, req: { type: 'chooseCards', min: 2, max: 2, reason: '弃牌阶段：请弃置 2 张手牌' } }); await sleep(500);
+      const spots = (await countdownSpots(page)).map((s) => s.where + '=' + s.text), a = await btns();
+      ck(spots.length === 1 && /^bar\d=弃牌 \d+s$/.test(spots[0]) && a.length === 1, tag + '：弃牌/' + w + 'x' + h, { spots, 按钮: a });
+      await ask({ hand: ['sha', 'tao'], useHand: true, req: { type: 'chooseCards', min: 0, max: 1, reason: '火攻：弃置一张手牌' } }); await sleep(300);
+      const b = await btns();
+      await ask({ hand: ['tao'], respond: true, req: { type: 'response', need: 'tao', dyingSeat: 0, reason: '你 濒死，是否使用【桃】？' } }); await sleep(300);
+      const c = await btns();
+      await ask({ hand: ['shan'], respond: true, req: { type: 'response', need: 'shan', reason: '请打出一张【闪】' } }); await sleep(300);
+      const d = await btns();
+      const strip = (l) => l.map((x) => x.replace(/ \d+s$/, '')).join('/');
+      ck(strip(b) === '放弃/弃牌' && strip(c) === '不使用/使用' && strip(d) === '不响应/打出', tag + '：文案/' + w + 'x' + h, [strip(b), strip(c), strip(d)]);
+    }
+    await ev(() => { const g = SGS_UI._state().game; const cards = ['sha', 'tao'].map((n, i) => g.makeCard(n, 'heart', 3 + i, 944000 + i)); SGS_UI.request({ type: 'pickFrom', player: g.players[g.humanSeat], cards, reason: '五谷丰登：选择一张牌' }, () => {}); }); await sleep(300);
+    const hint = await ev(() => document.querySelector('#modal-root .modal-hint').textContent);
+    ck(/确认/.test(hint) && !/立即/.test(hint), tag + '：五谷提示', hint);
+  });
+
+  await run('U19', '主菜单可以静音', async (tag) => {
+    await clean(); await page.reload({ waitUntil: 'load' }); await sleep(300);
+    await click('.b5-adv summary'); await click('#seg-mute [data-mute="on"]');
+    const a = await ev(() => ({ 存储: JSON.parse(localStorage.getItem('sgs.settings.v1')).mute, 音频开: SGS_AUDIO.enabled, 面板: document.querySelector('#set-mute').checked }));
+    await page.reload({ waitUntil: 'load' }); await sleep(300);
+    const on = await ev(() => document.querySelector('#seg-mute .is-on').dataset.mute);
+    ck(a.存储 === true && a.音频开 === false && a.面板 && on === 'on', tag, { ...a, 刷新后: on });
+    await ev(() => { const c = document.querySelector('#set-mute'); c.checked = false; c.dispatchEvent(new Event('change')); });
+    ck(await ev(() => document.querySelector('#seg-mute .is-on').dataset.mute) === 'off', tag + '：与对局设置里的静音同步', {});
+  });
+
+  await run('U20', '触摸叠放的手牌，选中的就是手指下那张', async (tag) => {
+    for (const [w, h] of [[792, 323], [915, 412], [1280, 576], [1280, 800]]) {
+      await view(w, h, true); await frozen();
+      const wrong = [];
+      for (const i of [0, 1, 4, 9, 13]) {
+        await ask({ hand: Array.from({ length: 20 }, (_, k) => (k % 2 ? 'shan' : 'sha')), useHand: true, req: { type: 'chooseCards', min: 1, max: 1, reason: '选一张手牌' } }); await sleep(450);
+        const pt = await ev(async (i) => {
+          const el = document.querySelectorAll('#hand .hand-card')[i], wr = el.closest('.hand-wrap');
+          wr.scrollLeft = (parseFloat(el.style.getPropertyValue('--x')) || 0) - wr.clientWidth / 2; await new Promise((r) => setTimeout(r, 200));
+          const r = el.getBoundingClientRect(), x = r.left + 18, y = r.top + r.height * 0.5; return { x, y, top: el.contains(document.elementFromPoint(x, y)) };
+        }, i);
+        await page.touchscreen.tap(pt.x, pt.y); await sleep(400);
+        const got = await ev(() => Array.from(document.querySelectorAll('#hand .hand-card')).findIndex((e) => e.classList.contains('is-selected')));
+        if (!pt.top || got !== i) wrong.push('点第 ' + (i + 1) + ' 张 → 第 ' + (got + 1) + ' 张');
+      }
+      ck(!wrong.length, tag + '/' + w + 'x' + h, wrong);
+    }
+  });
+
+  // 技能一步步作答：每一步的按钮都在操作条，不换地方、不盖住牌桌
+  const askSpot = () => ev(() => {
+    const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2 && getComputedStyle(e).visibility !== 'hidden'; };
+    const btns = [...document.querySelectorAll('#action-bar button')].filter(vis);
+    const last = btns[btns.length - 1]; const r = last ? last.getBoundingClientRect() : null;
+    const p = SGS_UI._state().pending;
+    return {
+      type: p && p.req.type, modal: !!document.querySelector('#modal-root .modal'), other: [...document.querySelectorAll('#pick-bar button')].filter(vis).length,
+      labels: btns.map((b) => b.textContent.trim().replace(/\s*\d+s$/, '')), right: r && Math.round(r.right), bottom: r && Math.round(r.bottom),
+    };
+  });
+  const startSkill = (name, equips) => ev((name, equips) => {
+    const g = SGS_UI._state().game, me = g.players[g.humanSeat], foe = g.players.find((q) => q.seat !== me.seat && q.alive);
+    const gen = SGS_DATA.GENERALS.find((x) => x.name === name);
+    me.general = gen; me.secondGeneral = null; me.skills = gen.skills.slice(); me.kingdom = gen.kingdom; me.gender = gen.gender; me.maxHp = gen.hp || 3; me.hp = me.maxHp;
+    me.equips = {}; me.judges = []; if (equips) me.equips.weapon = g.makeCard('cixiong', 'spade', 2, 950010);
+    me.hand = [g.makeCard('sha', 'heart', 7, 950001), g.makeCard('tao', 'heart', 9, 950002), g.makeCard('shan', 'diamond', 3, 950003)];
+    // 演示局里自己的座位由电脑代打，这里换回界面应答
+    g.agents[me.seat] = { decide: (r) => new Promise((ok) => SGS_UI.request(r, ok)) };
+    g.paused = false; window.__done = null; SGS_UI.render(g);
+    const run = name === '小乔' ? g.damage({ source: foe, target: me, amount: 1, reason: '走查' })
+      : g.resolveSlash(foe, { id: -77, name: 'sha', type: 'basic', nature: 'normal', suit: 'spade', rank: 7, color: 'black', cards: [] }, [me]);
+    run.then((v) => { window.__done = { v, hp: me.hp }; });
+  }, name, !!equips);
+  const nextAsk = async (type) => { if (!await reqIs(type, 8000)) throw new Error('未出现请求 ' + type + '：' + JSON.stringify(await askSpot())); await sleep(450); return askSpot(); };
+  const barAct = async (act, id) => { await page.click('#action-bar [data-act="' + act + '"]' + (id ? '[data-id="' + id + '"]' : '')); };
+
+  await run('U21', '天香从发动到结算都在同一处操作', async (tag) => {
+    for (const [w, h] of [[792, 323], [915, 412], [1280, 800]]) {
+      await view(w, h); await frozen('8p', 91); await startSkill('小乔');
+      const steps = [await nextAsk('chooseOption')];
+      if (!steps[0].modal) {
+        await barAct('option', 'yes'); steps.push(await nextAsk('chooseCards'));
+        await page.click('#hand .hand-card'); await sleep(250); await barAct('pick-confirm'); steps.push(await nextAsk('chooseTargets'));
+        await ev(() => document.querySelector('#seats .seat.seat-targetable').click()); await sleep(250);
+        if (!steps[2].other) { await barAct('target-confirm'); steps.push(await nextAsk('chooseOption')); await barAct('option', '1'); await sleep(900); }
+      }
+      const same = steps.length === 4 && steps.every((s) => !s.modal && !s.other && Math.abs(s.right - steps[0].right) <= 2 && Math.abs(s.bottom - steps[0].bottom) <= 2);
+      ck(same, tag + '/' + w + 'x' + h, steps);
+      ck(steps[2] && !steps[2].labels.some((t) => /放弃|取消/.test(t)), tag + '（弃牌后选目标不给放弃）/' + w + 'x' + h, steps[2] ? steps[2].labels : '未走到');
+    }
+  });
+
+  await run('U22', '「弃一张牌」有没有装备都在原处选，中途放弃不白丢牌', async (tag) => {
+    for (const [w, h] of [[792, 323], [1067, 480], [1280, 800]]) {
+      await view(w, h); await frozen('8p', 91); await startSkill('大乔', true);
+      const first = await nextAsk('chooseOption');
+      if (first.modal) { ck(false, tag + '/' + w + 'x' + h, first); continue; }
+      await barAct('option', 'yes'); const pick = await nextAsk('chooseCards');
+      await page.click('#me-equips [data-slot="weapon"]'); await sleep(250);
+      const on = await ev(() => document.querySelector('#me-equips [data-slot="weapon"]').classList.contains('is-picked'));
+      await barAct('pick-confirm'); const tgt = await nextAsk('chooseTargets');
+      // 选目标时还没付代价：放弃后装备还在
+      const kept = () => ev(() => { const g = SGS_UI._state().game; return !!g.players[g.humanSeat].equips.weapon; });
+      const before = await kept();
+      await barAct('target-cancel'); await sleep(300);
+      const after = await kept();
+      ck(!pick.modal && on && before && after && !tgt.other && !tgt.modal, tag + '/' + w + 'x' + h, { pick, on, before, after, tgt });
+    }
+  });
+
+  await run('U23', '询问文字完整、不压手牌和座位，按钮点得到', async (tag) => {
+    const long = '是否发动【突袭】？放弃摸牌，改为获得至多两名其他角色的各一张手牌';
+    for (const [w, h] of WALK_VIEWS) {
+      await view(w, h); await frozen('8p', 91);
+      await ask({ req: { type: 'chooseOption', reason: long, options: [{ id: 'yes', label: '发动突袭' }, { id: 'no', label: '正常摸牌' }] } }); await sleep(400);
+      const d = await ev(() => {
+        const hit = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+        const cap = document.querySelector('#action-bar .bar-prompt'), t = document.querySelector('#action-bar .bar-title'), r = cap.getBoundingClientRect();
+        const btns = [...document.querySelectorAll('#action-bar button')];
+        return {
+          capW: Math.round(r.width), capH: Math.round(r.height), cut: t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1,
+          inside: r.left >= 0 && r.right <= innerWidth,
+          hitSeat: [...document.querySelectorAll('#seats .seat')].filter((s) => hit(r, s.getBoundingClientRect())).length,
+          hitHand: hit(r, document.querySelector('.hand-wrap').getBoundingClientRect()),
+          hitBtn: btns.some((b) => hit(r, b.getBoundingClientRect())),
+          reach: btns.length === 2 && btns.every((b) => { const q = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2)); }),
+        };
+      });
+      ck(d.capW > 60 && !d.cut && d.inside && !d.hitSeat && !d.hitHand && !d.hitBtn && d.reach, tag + '/' + w + 'x' + h, d);
+    }
+  });
+
+  await run('U25', '屯在武将牌上的牌和标记看得见、不压别的信息', async (tag) => {
+    for (const [w, h] of WALK_VIEWS) {
+      await view(w, h); await frozen('8p', 91);
+      const d = await ev(async () => {
+        const g = SGS_UI._state().game, P = g.players; let id = 960000;
+        const mk = (n) => Array.from({ length: n }, (_, i) => g.makeCard('sha', ['spade', 'club', 'heart'][i % 3], i + 2, id++));
+        const as = (p, name, marks) => { const x = SGS_DATA.GENERALS.find((z) => (name === 'GOD' ? z.skills.includes('shen_qixing') : z.name === name)); p.general = x; p.secondGeneral = null; p.skills = x.skills.slice(); p.kingdom = x.kingdom; Object.assign(p.marks, marks); };
+        as(P[0], '邓艾', { tian: mk(4) }); as(P[1], '周泰', { buqu: mk(3) }); as(P[3], '邓艾', { tian: mk(12) });
+        Object.assign(P[4].marks, { baonu: 5, kuangfeng: 1, dawu: 1 }); as(P[6], 'GOD', { stars: mk(7), mengyan: 2 });
+        as(P[5], '邓艾', { tian: mk(9), kuangfeng: 1 }); P[5].secondGeneral = SGS_DATA.GENERALS.find((z) => z.name === '周泰'); P[5].skills.push('buqu'); P[5].marks.buqu = mk(2);
+        SGS_UI.render(g); await new Promise((r) => setTimeout(r, 500));
+        const hit = (a, b) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+        const bad = [], text = {};
+        [0, 1, 3, 4, 5, 6].forEach((seat) => {
+          const root = seat ? document.querySelector('#seats .seat[data-seat="' + seat + '"]') : document.querySelector('#me-portrait');
+          const e = root.querySelector('.seat-piles');
+          const r = e ? e.getBoundingClientRect() : { width: 0 };
+          if (!r.width || !e.textContent.trim()) { bad.push(seat + ' 看不见'); return; }
+          text[seat] = e.textContent.trim().slice(0, 14);
+          root.querySelectorAll('.seat-role,.seat-hand,.seat-hp,.seat-name,.seat-kingdom,.pf-name,.pf-role,.pf-kingdom').forEach((x) => { const q = x.getBoundingClientRect(); if (q.width && [...e.children].some((t) => hit(t.getBoundingClientRect(), q))) bad.push(seat + ' 压 ' + x.className); });
+        });
+        return { bad, text };
+      });
+      ck(!d.bad.length && /12/.test(d.text[3] || ''), tag + '/' + w + 'x' + h, d);
+      if (w !== 915) continue;
+      const box = await ev(() => { const r = document.querySelector('#seats .seat[data-seat="3"] .seat-art').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+      await page.mouse.move(box.x, box.y); await page.mouse.down(); await sleep(750); await page.mouse.up(); await sleep(200);
+      // 手机上长按身份未知的敌人先出身份标记，再点「武将详情」
+      const info = await page.$('[data-gi-info]');
+      if (info) { await info.click(); await sleep(200); }
+      const t = await ev(() => (document.querySelector('.general-info-modal') || {}).textContent || '');
+      ck(/田/.test(t) && (t.match(/杀[♠♣♥♦]/g) || []).length >= 12, tag + '：长按能看到每张「田」的花色点数', (t.match(/杀[♠♣♥♦]\w+/g) || []).length + ' 张');
+    }
+  });
+
+  await run('U26', '写「弃一张牌」的主动技可以点装备栏付代价；筹伐只给牌背', async (tag) => {
+    // 按技能找真正拥有它的武将，走真实出牌请求和点击
+    const play = (skill) => ev((skill) => {
+      const g = SGS_UI._state().game, me = g.players[g.humanSeat], gen = [].concat(SGS_DATA.GENERALS, SGS_DATA.NEW_DUEL_GENERALS).find((x) => x.skills.includes(skill));
+      me.general = gen; me.secondGeneral = null; me.skills = gen.skills.slice(); me.kingdom = gen.kingdom; me.gender = gen.gender; me.maxHp = gen.hp || 4; me.hp = me.maxHp; me.used = {}; me.judges = [];
+      me.equips = { weapon: g.makeCard('guanshi', 'diamond', 5, 950010) };
+      me.hand = [g.makeCard('sha', 'spade', 7, 950001), g.makeCard('shan', 'heart', 3, 950003)];
+      g.agents[me.seat] = { decide: (r) => new Promise((ok) => SGS_UI.request(r, ok)) };
+      SGS_UI.cancelPending && SGS_UI.cancelPending(); g.paused = false; g.phase = 'play'; g.currentSeat = me.seat; SGS_UI.render(g); window.__done = null;
+      g.agents[me.seat].decide({ type: 'play', player: me, actions: g.buildPlayActions(me) }).then((a) => { window.__done = a; return a && g.executeAction(me, a); }).then(() => { window.__fin = 1; });
+      return gen.name;
+    }, skill);
+    for (const [w, h] of [[792, 323], [1280, 800]]) for (const skill of ['zhiheng', 'j_zhiheng', 'j_kurou', 'j_guose']) {
+      await view(w, h); await frozen('8p', 91); const name = await play(skill); await sleep(400);
+      await page.click('[data-skill="' + skill + '"]'); await sleep(300);
+      await page.click('#me-equips [data-slot="weapon"]'); await sleep(300);
+      const ok = await page.$('#action-bar .is-primary:not([disabled])'); if (ok) await ok.click(); await sleep(900);
+      // 国色接着选【乐不思蜀】的目标
+      if (skill === 'j_guose') { const s = await page.$('#seats .seat.seat-targetable'); if (s) await s.click(); await sleep(300); const c = await page.$('#action-bar .is-primary:not([disabled])'); if (c) await c.click(); await sleep(900); }
+      const d = await ev(() => { const g = SGS_UI._state().game, me = g.players[g.humanSeat], q = SGS_UI._state().pending; return { act: window.__done, weapon: !!me.equips.weapon, hand: me.hand.length, hp: me.hp, ask: q && q.req.type + '/' + q.req.reason }; });
+      ck(!!d.act && !d.weapon, tag + '：' + name + ' ' + skill + '/' + w + 'x' + h, d);
+    }
+    await view(915, 412); await frozen('8p', 91); await play('j_choufa'); await sleep(400);
+    await page.click('[data-skill="j_choufa"]'); await sleep(300);
+    await ev(() => document.querySelector('#seats .seat.seat-targetable').click()); await sleep(300);
+    const go = await page.$('#action-bar .is-primary:not([disabled])'); if (go) await go.click(); await sleep(900);
+    const c = await ev(() => { const m = document.querySelector('#modal-root .modal'); return { back: m ? m.querySelectorAll('.hidden-card').length : 0, face: m ? m.querySelectorAll('.pick-card').length : -1, text: m && m.textContent.slice(0, 60) }; });
+    ck(c.back > 0 && c.face === 0, tag + '：筹伐', c);
+  });
+
+  await run('U27', '动效：不丢、不落后、不互相压住', async (tag) => {
+    const boot = async (w, h, rm, mode) => {
+      await view(w, h); await frozen(mode || '5p', 91); await sleep(900);
+      await ev((rm) => {
+        document.body.classList.remove('no-anim'); document.body.classList.toggle('reduce-motion', rm); window.__QA_FLOW_PUMP_FORCE = true;
+        const g = window.__g = SGS_UI._state().game;
+        window.__nm = (i) => g.players[i].general.name;
+        window.__wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        window.__say = (t, k) => { g.log(t, k); g.emit(); };
+        window.__op = (n) => { let o = 1; for (; n && n.nodeType === 1; n = n.parentElement) { const c = getComputedStyle(n); if (c.visibility === 'hidden' || c.display === 'none') return 0; o *= +c.opacity; } return o; };
+      }, !!rm);
+    };
+    await boot(915, 412);
+    const draw = await ev(async () => { __say(__nm(1) + ' 摸了 2 张牌', 'draw'); await __wait(500); __say(__nm(2) + ' 摸了 1 张牌', 'draw'); __say(__nm(1) + ' 摸了 3 张牌', 'draw'); await __wait(650); return [...document.querySelectorAll('.flow-float.is-draw')].map((n) => n.textContent).sort(); });
+    ck(JSON.stringify(draw) === '["+1 牌","+5 牌"]', tag + '：两人先后摸牌都有提示，同一人合并计数', draw);
+    await sleep(1500);
+    const hit = await ev(async () => { const el = document.querySelector('.seat[data-seat="1"]'); __g.recent.push({ kind: 'damage', seat: 1 }); __g.emit(); await __wait(300); __g.recent.push({ kind: 'damage', seat: 1 }); __g.emit(); await __wait(60); const a = el.getAnimations().find((x) => x.animationName === 'hitShake'); const t = a ? a.currentTime : -1; await __wait(320); return { t, on: el.classList.contains('seat-hit') }; });
+    ck(hit.t >= 0 && hit.t < 200 && hit.on, tag + '：连续受伤第二下重新晃动', hit);
+    const aim = await ev(async () => { __g.recent.push({ kind: 'use', seat: 1, card: 'jiedao', targets: [2, 3] }); __g.emit(); await __wait(80); return document.querySelectorAll('.aim-layer path.is-transient').length; });
+    ck(aim >= 2, tag + '：电脑用【借刀杀人】有两段指示线', aim);
+    // 连续判定 / 响应：最后一张出现时间与事件时间之差
+    const lag = await ev(async () => { const run = async (id, rank, say) => { const el = document.getElementById(id); const t0 = performance.now(); let at = 0; const it = setInterval(() => { if (!at && el.classList.contains('is-on') && el.querySelector(rank).textContent === '5') at = performance.now() - t0; }, 20); let last = 0; for (const r of [2, 3, 4, 5]) { last = performance.now() - t0; say(r); await __wait(600); } await __wait(1700); clearInterval(it); return at ? Math.round(at - last) : 99999; }; return { judge: await run('judge-overlay', '.judge-rank', (r) => __say(__nm(1) + ' 判定（洛神）：【杀】♠' + r, 'judge')), reveal: await run('reveal-box', '.reveal-rank', (r) => __say(__nm(1) + ' 打出 【闪】♦' + r, 'respond')) }; });
+    ck(lag.judge < 1500 && lag.reveal < 700, tag + '：连续判定/响应的画面不落后太多', lag);
+    await sleep(1200);
+    const jd = await ev(async () => { __say(__nm(1) + ' 判定（闪电）：【杀】♠7', 'judge'); await __wait(200); __g.players[1].hp--; __g.emit(); await __wait(300); const n = document.querySelector('.fx-float.is-damage'); const o = n ? __op(n) : 0; __g.players[1].hp++; return o; });
+    ck(jd > 0.5, tag + '：判定牌还在时也能看到扣血数字', jd);
+    // 技能文字不与阶段大字 / 亮牌 / 濒死提示相压
+    for (const [w, h] of [[792, 323], [915, 412], [1280, 800], [1600, 720]]) {
+      if (process.env.U27_VP && process.env.U27_VP !== w + 'x' + h) continue; // 单独复查某个视口用
+      await boot(w, h, false, '8p');
+      for (const k of ['phase', 'reveal', 'rescue', 'late']) {
+        const r = await ev(async (k) => {
+          const old = __g.phase, sk = () => { __say(__nm(1) + ' 发动【制衡】', 'skill'); __say(__nm(2) + ' 发动【丈八蛇矛】', 'skill'); };
+          if (k !== 'late') sk();
+          if (k === 'phase') { __g.phase = old === 'draw' ? 'discard' : 'draw'; __g.emit(); }
+          if (k === 'reveal' || k === 'late') __say(__nm(2) + ' 打出 【闪】♦2', 'respond');
+          if (k === 'rescue') { __g.recent.push({ kind: 'rescue', phase: 'ask', seat: 1, dyingSeat: 2 }); __g.emit(); }
+          if (k === 'late') { await __wait(150); sk(); }
+          await __wait(420);
+          const box = (s) => [...document.querySelectorAll(s)].filter((n) => __op(n) > 0.4).map((n) => n.getBoundingClientRect());
+          const a = box('.skill-line'), b = box(k === 'phase' ? '#phase-banner.is-on .pb-title' : k === 'rescue' ? '#rescue-banner.is-on' : '#reveal-box.is-on .reveal-card, #reveal-box.is-on .reveal-meta');
+          const hud = box('.topbar, #human-panel, #action-bar:not(:empty), #seats .seat, #seats .seat-equip-list');
+          const x = (p, q) => Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1;
+          const out = { lines: a.length, other: b.length, over: a.filter((p) => b.some((q) => x(p, q))).length, hud: a.filter((p) => hud.some((q) => x(p, q))).length };
+          document.querySelectorAll('.skill-line').forEach((n) => n.remove()); await __wait(800); __g.phase = old; __g.emit(); await __wait(850); return out;
+        }, k);
+        ck(r.lines === 2 && r.other > 0 && !r.over && !r.hud, tag + '：技能文字避让 ' + k + '/' + w + 'x' + h, r);
+      }
+    }
+    await boot(915, 412, true);
+    const rm = await ev(async () => { __say(__nm(1) + ' 发动【制衡】', 'skill'); __say(__nm(2) + ' 摸了 2 张牌', 'draw'); await __wait(400); const o = ['.skill-line', '.flow-float'].map((s) => { const n = document.querySelector(s); return n ? __op(n) : 0; }); document.body.classList.remove('reduce-motion'); return o; });
+    ck(rm.every((o) => o > 0.9), tag + '：减弱动效时技能文字和牌数提示仍看得见', rm);
+  });
+
+  await run('U24', '选目标、发不发动支持 Enter / Esc，且不会连点误答', async (tag) => {
+    await view(1280, 800); await frozen('8p', 91);
+    const req = { type: 'chooseTargets', candidates: [1, 2], min: 1, max: 1, reason: '选目标' };
+    await ask({ req }); await sleep(300); await ev(() => document.querySelector('#seats .seat[data-seat="1"]').click()); await page.keyboard.press('Enter'); await sleep(200);
+    ck(JSON.stringify(await ev(() => window.__ans)) === '[1]', tag + '：Enter 确认目标', await ev(() => window.__ans === undefined ? '无应答' : window.__ans));
+    await frozen('8p', 91); await ask({ req: Object.assign({ must: true }, req) }); await sleep(300); await page.keyboard.press('Escape'); await ev(() => window.SGS_BACK()); await sleep(200);
+    ck(!await answered() && !await ev(() => !!document.querySelector('#modal-root .modal')), tag + '：必须选时 Esc / 返回键不跳过', {});
+    await frozen('8p', 91); const opt = { type: 'chooseOption', reason: '是否发动？', options: [{ id: 'yes', label: '发动' }, { id: 'no', label: '不发动' }] };
+    await ask({ req: opt }); await ev(() => { const b = document.querySelector('#action-bar [data-id="yes"], #modal-root [data-id="yes"]'); b.click(); });
+    ck(!await answered(), tag + '：询问刚出现的瞬间误触不算数', {});
+    await sleep(300); await page.keyboard.press('Escape'); await sleep(150);
+    ck(await ev(() => window.__ans) === 'no', tag + '：Esc 等于不发动', await ev(() => String(window.__ans)));
+  });
+
+  await view(args.width, args.height); await clean();
+}
+
 /* ---------------- main ---------------- */
 (async () => {
   let browser;
@@ -1654,6 +2225,7 @@ async function probeButtonsAndPick(page) {
 
     if (args.floatCheck) { await probeFloat(page); const p = results.filter(r => r.level === 'PASS').length; const f = results.filter(r => r.level === 'FAIL').length; console.log('FLOAT_SUMMARY', JSON.stringify({ PASS: p, FAIL: f, results })); await browser.close(); process.exit(f ? 1 : 0); }
     if (args.voiceCheck) { await probeSkillVoice(page); await probeResponseVoice(page); const p = results.filter(r => r.level === 'PASS').length; const f = results.filter(r => r.level === 'FAIL').length; console.log('VOICE_SUMMARY', JSON.stringify({ PASS: p, FAIL: f, results })); await browser.close(); process.exit(f ? 1 : 0); }
+    if (args.walkCheck) { await probeWalk(page); const p = results.filter(r => r.level === 'PASS').length; const f = results.filter(r => r.level === 'FAIL').length; console.log('WALK_SUMMARY', JSON.stringify({ PASS: p, FAIL: f })); await browser.close(); process.exit(f ? 1 : 0); }
     await probeBack(page);
     await probePause(page);
     await probeMute(page);
@@ -1668,6 +2240,7 @@ async function probeButtonsAndPick(page) {
     await probeSkillVoice(page);
     await probeResponseVoice(page);
     await probeInternalText(page);
+    await probeWalk(page);
 
     const p = results.filter((r) => r.level === 'PASS').length;
     const f = results.filter((r) => r.level === 'FAIL').length;

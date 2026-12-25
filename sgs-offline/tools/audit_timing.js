@@ -47,7 +47,7 @@ function game(specs, opt = {}) {
     }
     return r;
   };
-  g.judge = async () => ({ card: C('sha', 'spade', 7), color: 'black' });
+  g.judge = async () => { const c = C('sha', 'spade', 7); return { card: c, phys: c, gained: false, color: 'black' }; };
   return g;
 }
 const results = [];

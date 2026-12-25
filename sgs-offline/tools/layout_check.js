@@ -2523,6 +2523,9 @@ async function startRealGameForScene(page, mode, dual, seed, _attempt = 0, roleR
       }
       const o = document.querySelectorAll('#modal-root .option-btn');
       if (o.length) { o[o.length - 1].click(); await sleep(120); continue; }
+      // 发不发动这类询问在操作条：点左侧的「不发动」；刚出现的 250ms 内不认点击
+      const bo = document.querySelector('#action-bar [data-act="option"]:not(.is-primary)');
+      if (bo) { await sleep(270); bo.click(); await sleep(120); continue; }
       await sleep(120);
     }
     throw new Error('选将/开局超时');
@@ -2590,6 +2593,9 @@ async function startAnyRealGame(page, mode, dual, seed) {
       }
       const o = document.querySelectorAll('#modal-root .option-btn');
       if (o.length) { o[o.length - 1].click(); await sleep(120); continue; }
+      // 发不发动这类询问在操作条：点左侧的「不发动」；刚出现的 250ms 内不认点击
+      const bo = document.querySelector('#action-bar [data-act="option"]:not(.is-primary)');
+      if (bo) { await sleep(270); bo.click(); await sleep(120); continue; }
       await sleep(120);
     }
     throw new Error('选将/开局超时');
@@ -2919,7 +2925,7 @@ function auditAimState(opts) {
     }
   }
   /* 沿线每 4px 取样：除按钮/横幅/弹窗覆盖点外必须命中本 path。 */
-  const ALLOW = '.action-bar,.skill-banner,.phase-banner,.modal-root,.modal,.toast-root,.toast,.reveal-box,.judge-overlay,.pindian-overlay,.rescue-banner,.hand-reveal,.wugu-tray,#resume-overlay,.card-chooser,.pick-bar,.hand-card:hover,.topbar,#result-wrap';
+  const ALLOW = '.action-bar,.skill-banner,.phase-banner,.modal-root,.modal,.toast-root,.toast,.reveal-box,.judge-overlay,.pindian-overlay,.rescue-banner,.hand-reveal,.wugu-tray,#resume-overlay,.card-chooser,.hand-card:hover,.topbar,#result-wrap';
   let hitSelf = 0, hitMiss = 0, hitAllowed = 0, firstMiss = null;
   linePaths.forEach((p) => {
     const cls = String(p.getAttribute('class') || '');
@@ -3531,7 +3537,7 @@ async function runScene(page, vp, mode, scene, whitelist) {
       function marks(q, which) {
         q.marks = q.marks || {};
         if (which === 'buqu') q.marks.buqu = [{ name: 'buqu' }, { name: 'buqu2' }, { name: 'buqu3' }];
-        if (which === 'tian') q.marks.tian = 3;
+        if (which === 'tian') q.marks.tian = [C('sha', 'spade', 2), C('sha', 'club', 3), C('sha', 'club', 4)];
         if (which === 'huashen') q.marks.huashen = { options: [{ name: '化身1' }, { name: '化身2' }] };
       }
       const top = g.players[3] || g.players[1];
@@ -4012,6 +4018,8 @@ function auditPage(opts) {
       const x = Math.max(0, Math.min(vw - 1, pt[0])), y = Math.max(0, Math.min(vh - 1, pt[1]));
       const top = document.elementFromPoint(x, y);
       if (!top) return;
+      // 操作条的提示文字区故意不拦点击（pointer-events:none，不挡后面的武将），这里只认按钮是否被盖
+      if (e.id === 'action-bar' && !Array.from(e.querySelectorAll('button')).some((b) => { const q = b.getBoundingClientRect(); return x >= q.left && x <= q.right && y >= q.top && y <= q.bottom; })) return;
       const pass = top === e || e.contains(top) || top.contains(e) || (e.matches('.hand-card') && top.closest && (top.closest('.hand') || (e.matches('.hand-card.is-selected') && top.closest('.seats,.table'))));
       if (!pass) add('P1', '遮挡', pathOf(e), `pt${i}=${Math.round(x)},${Math.round(y)} top=${pathOf(top)} z=${zOf(top)}`);
     });
@@ -4216,7 +4224,7 @@ function auditPage(opts) {
   }
   // 1c) 工具控件：手机横屏 <44x44 或 <12px → P1；桌面不强制 44
   if (opts.mobile) {
-    const INTERACTIVE = '.topbar button,.topbar .tb-btn,.tb-btn,.more-menu button,.more-menu [role=button],.more-item,#more-menu button,#more-menu [role=button],.settings-panel button,.settings-panel input[type=range],.settings-panel .switch,.settings-panel .switch-mute,.settings-panel .setting-row,.pick-bar button,#btn-pause';
+    const INTERACTIVE = '.topbar button,.topbar .tb-btn,.tb-btn,.more-menu button,.more-menu [role=button],.more-item,#more-menu button,#more-menu [role=button],.settings-panel button,.settings-panel input[type=range],.settings-panel .switch,.settings-panel .switch-mute,.settings-panel .setting-row button,#btn-pause';
     const seen = new Set();
     Array.from(document.querySelectorAll(INTERACTIVE)).filter(e => visible(e) && inContext(e)).forEach(e => {
       if (seen.has(e)) return; seen.add(e);
@@ -4267,7 +4275,7 @@ function auditPage(opts) {
       });
     });
   }
-  // 1e) 中央 2–4 张出牌：不压座位/外挂栏/动作栏/pick-bar；牌名与点数不重叠
+  // 1e) 中央 2–4 张出牌：不压座位/外挂栏/动作栏；牌名与点数不重叠
   if (opts.scene === 'central4' && !fullOverlayOpen && (opts.mobileLandscape || vw >= 1100)) {
     const played = Array.from(document.querySelectorAll('.played-cards .played-card')).filter(visible);
     const pc = document.querySelector('.played-cards');
@@ -4301,7 +4309,7 @@ function auditPage(opts) {
       if (!(handFace && playedFace) && !(handHC && playedHC)) add('P1', '中央牌未复用手牌牌面组件', '.played-card', `handFace=${!!handFace} playedFace=${!!playedFace} handHC=${handHC} playedHC=${playedHC}`);
       const pr = rect(pc);
       if (pr.left < 0 || pr.right > vw) add('P1', '中央出牌区越界', '.played-cards', `left=${Math.round(pr.left)} right=${Math.round(pr.right)}`);
-      ['.seat', '.seat-attach', '.seat-equip-bar', '.seat-external-equips', '.action-bar', '.pick-bar'].forEach(sel => {
+      ['.seat', '.seat-attach', '.seat-equip-bar', '.seat-external-equips', '.action-bar'].forEach(sel => {
         Array.from(document.querySelectorAll(sel)).filter(visible).forEach(e => { if (intersects(pr, rect(e))) add('P1', '中央出牌区压住区域', '.played-cards', pathOf(e)); });
       });
       played.forEach(card => {
@@ -4422,7 +4430,7 @@ function auditPage(opts) {
       if (r.width < 22) add('P1', '座位手牌角标过窄', pathOf(el), Math.round(r.width) + 'px');
     });
   }
-  // 1h) 外挂装备栏：仅手机横屏/平板 v6；不越界，不压相邻座位/相邻栏/中央牌/动作栏/pick-bar，不盖名字/头像，牌名不截断
+  // 1h) 外挂装备栏：仅手机横屏/平板 v6；不越界，不压相邻座位/相邻栏/中央牌/动作栏，不盖名字/头像，牌名不截断
   if (!fullOverlayOpen && (opts.mobileLandscape || vw >= 1100)) {
     const rails = Array.from(document.querySelectorAll('.seat-equip-list,.seat-rail,.seat-attach,.seat-equip-bar')).filter(visible);
     const railEls = rails.map(e => ({ e, r: rect(e), seat: e.closest('.seat') })).filter(x => x.r.width > 2 && x.r.height > 2);
@@ -4437,7 +4445,7 @@ function auditPage(opts) {
       Array.from(document.querySelectorAll('.seat')).filter(e => e !== x.seat && visible(e)).forEach(seat => {
         if (intersects(r, rect(seat))) add('P1', '外挂栏压相邻座位', pathOf(x.e), pathOf(seat));
       });
-      ['.played-cards', '.action-bar', '.pick-bar'].forEach(sel => {
+      ['.played-cards', '.action-bar'].forEach(sel => {
         Array.from(document.querySelectorAll(sel)).filter(visible).forEach(e => { if (intersects(r, rect(e))) add('P1', '外挂栏压关键区域', pathOf(x.e), pathOf(e)); });
       });
       // 7.4：外挂栏与动作按钮（含 12px×scale 透明热区）上下相邻时至少留 4px；0–4px 贴边也记 P1。
@@ -4534,7 +4542,7 @@ function auditPage(opts) {
   const centers = context === 'overlay' || context === 'modal' || context === 'drawer' ? [] : boxes('.played-cards,.phase-orbit');
   seats.forEach(s => centers.forEach(c => { if (intersects(s.r, c.r)) add('P1', '外框重叠', pathOf(s.e), 'seat∩' + pathOf(c.e) + ' area'); }));
   const hand = context === 'game' ? boxes('.hand,.hand-wrap') : [];
-  const bars = context === 'game' ? boxes('.action-bar,.tb-right,.pick-bar') : [];
+  const bars = context === 'game' ? boxes('.action-bar,.tb-right') : [];
   const liftHand = (el) => el.classList.contains('is-hand-lift') || (el.matches('.hand') && el.closest('.hand-wrap.is-hand-lift'));
   hand.forEach(h => bars.forEach(b => {
     // 上抬预留区与动作栏的空隙重叠是预期（透明、不拦截点击），不记 P1
@@ -4577,7 +4585,7 @@ function auditPage(opts) {
   // 扫描平面：中央出牌区、战报、弹窗、toast、玩家区、座位、判定浮层
   const internalEls = Array.from(document.querySelectorAll(
     '.played-card,.played-cards,#log-body .log-line,#modal-root,.toast,.tip,.judge-overlay,.wugu-tray,.purchase,.reveal-box,.hand-reveal,' +
-    '#human-panel,#seats,.pick-bar,.action-bar,.me-skills,.me-equips,.judge-list'
+    '#human-panel,#seats,.action-bar,.me-skills,.me-equips,.judge-list'
   )).filter(e => visible(e));
   // 紧连写法也要命中（真实 case：「diamondQ」叠在中央牌上）；后面跟小写字母才不算（diamonds/healthy 之类）
   // 紧连写法也要命中（真实 case：「diamondQ」叠在中央牌上）：后面紧跟点数（JQKA2-9）也算命中；
@@ -5187,4 +5195,5 @@ function auditPage(opts) {
   return { issues, beadAudit, railAudit };
 }
 
-main().catch(async e => { console.error('FATAL', e && e.stack || e); process.exit(2); });
+// 跑完主动退出：Chrome 关掉后偶尔有连接没断，node 会一直挂着
+main().then(() => process.exit(process.exitCode || 0), e => { console.error('FATAL', e && e.stack || e); process.exit(2); });

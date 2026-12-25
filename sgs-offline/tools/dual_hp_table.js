@@ -10,7 +10,7 @@
  *   - 主公两步候选：主将 = 主公技武将 ∪ 随机 2 名非主公技武将（跨种子可能覆盖全部非主公）；
  *     副将 = 非主公技武将、不与主将同人物/禁配、不与第一步候选人物重复
  *   - 体力：单将 g.hp（主公 +1）；身份双将 a+b−3（主公 +1）；1v1/2v2/3v3 双将固定 4（双方≤3 为 3）；
- *     斗地主地主 = 第一武将 hp + 2（第二将不改体力），农民单将
+ *     斗地主地主固定 4，农民单将
  *
  * 用法：node tools/dual_hp_table.js [--json=out/dual_hp.json]
  */
@@ -140,7 +140,7 @@ for (const mode of MODES) {
       dualPool: dual ? dual.pool : null,
       dualPairs: dual ? dual.pairs : null,
       dualMax: dual ? dual.max.hp : null,
-      dualMaxPair: dual ? pm(dual.max) : '（地主第二将不改体力：第一武将 ' + single.max.hp + ' + 2）',
+      dualMaxPair: dual ? pm(dual.max) : '（地主固定 4）',
       lordDualMax: dual && dual.lordMax ? dual.lordMax.hp : null,
       lordDualPair: dual && dual.lordMax ? pm(dual.lordMax) : null,
       nonLordDualMax: dual && dual.nonLordMax ? dual.nonLordMax.hp : null,

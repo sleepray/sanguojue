@@ -316,6 +316,68 @@ const suitsOf = (p) => [...new Set(p.hand.map((c) => c.suit))].join(',');
       `甲梦魇=${q.marks.mengyan}（应2），神关羽梦魇=${p.marks.mengyan || 0}（应0）`);
   }
 
+  // ---------- 1.1.4：武神 本体红桃【杀】也走武神动作（未出过杀时也能摸牌） ----------
+  for (const nm of ['sha', 'huosha']) {
+    const g = game([{ name: '神关羽', skills: ['shen_wushen'], hp: 5 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    const card = C(nm, 'heart', 10);
+    p.hand = [card];
+    g.deck = [C('tao', 'club', 3)];
+    const acts = g.buildPlayActions(p).filter((a) => a && a.kind === 'card' && a.subcards[0] === card.id);
+    const act = acts[0];
+    if (act) { act.targets = [1]; await g.executeAction(p, act); }
+    t('武神 本体红桃' + (nm === 'sha' ? '【杀】' : '【火杀】') + '造成伤害后摸牌', acts.length === 1 && act.skill === 'shen_wushen' && act.as === 'sha' && q.hp === 3 && p.hand.length === 1,
+      `动作数=${acts.length}（应1），skill=${act && act.skill}，as=${act && act.as}（应sha），甲hp=${q.hp}（应3），手牌=${p.hand.length}（应1）`);
+  }
+
+  // ---------- 1.1.4：武神 红桃手牌不能再按原牌名响应（闪 / 桃 / 无懈） ----------
+  {
+    const g = game([{ name: '神关羽', skills: ['shen_wushen'], hp: 0, maxHp: 5 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    const hShan = C('shan', 'heart', 2), dShan = C('shan', 'diamond', 2), hTao = C('tao', 'heart', 3), dTao = C('tao', 'diamond', 2);
+    const hWx = C('wuxie', 'heart', 1), sWx = C('wuxie', 'spade', 11);
+    p.hand = [hShan, dShan, hTao, dTao, hWx, sWx];
+    const shan = g.shanOptions(p).map((o) => o.cardId);
+    t('武神 红桃【闪】不能当【闪】', shan.length === 1 && shan[0] === dShan.id, `闪选项=${JSON.stringify(shan)}（应只有方块闪 ${dShan.id}）`);
+    let tao = null, wx = null;
+    g.handler = async (pl, req) => { if (req.need === 'tao') tao = req.options.map((o) => o.cardId); if (req.need === 'wuxie') wx = req.options.map((o) => o.cardId); return null; };
+    await g.askForPeach(p, p);
+    t('武神 红桃【桃】濒死不能当【桃】', !!tao && tao.length === 1 && tao[0] === dTao.id, `桃选项=${JSON.stringify(tao)}（应只有方块桃 ${dTao.id}）`);
+    await g.askWuxie(p, { name: 'guohe', type: 'trick', suit: 'spade', rank: 3 }, q, false);
+    t('武神 红桃【无懈可击】不能当【无懈】', !!wx && wx.length === 1 && wx[0] === sWx.id, `无懈选项=${JSON.stringify(wx)}（应只有黑桃无懈 ${sWx.id}）`);
+    const g2 = game([{ name: '普通', skills: [], hp: 4 }, { name: '甲', hp: 4 }]);
+    g2.players[0].hand = [C('shan', 'heart', 2)];
+    t('武神 对照：无武神者红桃【闪】照常可用', g2.shanOptions(g2.players[0]).length === 1, '闪选项=' + g2.shanOptions(g2.players[0]).length + '（应1）');
+  }
+
+  // ---------- 1.1.4：被【借刀杀人】时用红桃牌出【杀】，造成伤害后也摸牌 ----------
+  for (const nm of ['shan', 'sha']) {
+    const g = game([{ name: '乙', hp: 4 }, { name: '神关羽', skills: ['shen_wushen'], hp: 5 }, { name: '甲', hp: 4 }]);
+    const [u, k, v] = g.players;
+    const h = C(nm, 'heart', 9);
+    k.hand = [h]; k.equips.weapon = C('qinglong', 'spade', 5);
+    g.deck = [C('tao', 'club', 3)];
+    g.handler = async (pl, req) => (pl === k && req.need === 'sha' ? Object.assign({}, req.options.find((o) => o.cardId === h.id)) : null);
+    await g.resolveCollateral(u, { name: 'jiedao', type: 'trick', suit: 'club', rank: 12, color: 'black', cards: [] }, [k, v]);
+    t('武神 借刀用红桃' + (nm === 'sha' ? '【杀】' : '【闪】') + '造成伤害后摸牌', v.hp === 3 && k.hand.length === 1, `甲hp=${v.hp}（应3），神关羽手牌=${k.hand.length}（应1）`);
+  }
+
+  // ---------- 1.1.4：青龙追加的本体红桃【杀】同样是武神【杀】 ----------
+  {
+    const g = game([{ name: '神关羽', skills: ['shen_wushen'], hp: 5 }, { name: '甲', hp: 4 }]);
+    const p = g.players[0], q = g.players[1];
+    const first = C('sha', 'spade', 7), second = C('sha', 'heart', 10), shan = C('shan', 'diamond', 2);
+    p.hand = [first, second]; q.hand = [shan]; p.equips.weapon = C('qinglong', 'spade', 5);
+    g.deck = [C('tao', 'club', 3)];
+    g.handler = async (pl, req) => {
+      if (req.type === 'chooseOption') return 'yes';
+      if (req.need === 'shan' && req.options.length) return Object.assign({}, req.options[0]);
+      return null;
+    };
+    await g.useVirtualCard(p, [first], 'sha', null, [q]);
+    t('武神 青龙追加的本体红桃【杀】也摸牌', q.hp === 3 && p.hand.length === 1, `甲hp=${q.hp}（应3），手牌=${p.hand.length}（应1）`);
+  }
+
   console.log(`\nSUMMARY pass=${pass} fail=${fail} total=${pass + fail}`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('FATAL', e); process.exit(2); });
