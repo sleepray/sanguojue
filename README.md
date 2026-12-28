@@ -42,7 +42,7 @@ cd sgs-offline-apk
 # 输出 sgs-offline-apk/artifacts/sgs-offline.apk
 ```
 
-1.1.4 发布包：versionCode 32 / versionName 1.1.4，144,252,058 B，SHA-256 `880f8b2ea2650e59f1b286952bfe3c0ce5e496706fce43052dcca41765bb8025`。详见 [`docs/1.1.4-发版说明.md`](sgs-offline/docs/1.1.4-发版说明.md)。
+1.1.4 发布包：versionCode 32 / versionName 1.1.4，146,769,818 B，SHA-256 `a42f1d9b7822da0adfb73a87d28eeb46b682e61406f2233c4b02b5bb58e279b5`。详见 [`docs/1.1.4-发版说明.md`](sgs-offline/docs/1.1.4-发版说明.md)。
 
 ## 验证
 
