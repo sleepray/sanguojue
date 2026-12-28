@@ -595,6 +595,10 @@
     qingguo: 'qingguo',     // 444 甄姬 → 21 甄姬 倾国
     lijian: 'lijian',       // 445 貂蝉 → 24 貂蝉 离间
   });
+  // 一个技能借用别的技能来发动、官方又给它单独录了音时：技能 id → { 战报里的技能名: 语音 key }
+  const SKILL_VOICE_PARTS = Object.freeze({
+    j_xijue: Object.freeze({ 突袭: 'j_xijue_tuxi', 骁果: 'j_xijue_xiaoguo' }), // 7000 张虎乐綝
+  });
   // 只读查询：变体技能 id → 原版技能 id；无映射返回空字符串（调用方应保持安静）。
   const skillVoiceBase = (id) => (id && SKILL_VOICE_BASE[id]) || '';
 
@@ -701,5 +705,5 @@ const PACKS = [
   // 首页大立绘（assets/big）的脸部中心 [横 %, 竖 %]，原点左上；首页按它把脸移到空位。
   // 55 张由 tools/focus_detect.swift 识别，其余与 2 张误检（45、442）人工标注。
   const FACE_BIG = {1:[50,22],2:[52,19],3:[53,23],4:[58,24],5:[40,23],6:[51,25],7:[43,15],8:[40,24],9:[49,16],10:[49,21],11:[36,19],12:[50,29],13:[62,20],14:[36,31],15:[68,25],16:[45,23],17:[53,37],18:[51,25],19:[53,31],20:[66,19],21:[73,26],22:[61,19],23:[30,32],24:[42,27],25:[28,27],26:[57,16],27:[50,34],28:[49,40],29:[55,27],30:[61,15],31:[52,30],32:[49,38],33:[52,41],34:[61,15],35:[47,27],36:[31,28],37:[67,26],38:[54,33],39:[42,17],40:[38,29],41:[62,28],42:[57,28],43:[48,34],44:[54,24],45:[43,16],46:[68,27],47:[61,35],48:[55,31],49:[55,30],50:[54,39],51:[48,26],52:[53,15],53:[51,27],54:[53,22],55:[38,45],56:[57,27],57:[53,32],61:[66,20],108:[68,27],201:[64,17],202:[55,21],203:[46,20],204:[44,36],205:[66,27],206:[59,29],299:[47,23],300:[49,35],301:[54,15],302:[48,30],303:[44,25],304:[52,26],305:[53,34],306:[46,24],307:[63,29],308:[48,18],309:[56,27],310:[55,34],311:[58,17],312:[55,23],313:[56,30],314:[38,27],315:[47,17],316:[48,28],318:[58,36],319:[58,32],320:[67,16],440:[64,22],441:[53,16],442:[47,21],443:[56,18],444:[61,27],445:[56,21],446:[40,10]};
-  global.SGS_DATA = { FACE_BIG, SUITS, RANK_CN, CARDS, sourceName, skillVoiceBase, skillVoiceInfo, SKILL_VOICE_BASE, SKILL_VOICE_INFO, generalLabel, prefixOf, DECK_STANDARD, DECK_MANEUVERING, DECK_1V1_BAN, DECK_DDZ, DDZ_MAX_MULTIPLE, DDZ_SCENES, GENERALS, SKILLS, KINGDOM_COLOR, PACKS, PACK_DISPLAY, packDisplayName, DUEL_POOL, GENERAL_GRADATION, EXTRA_GENERALS, GOD_GENERALS, EXTRAS_PACK, isExtrasEnabled, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES, NEW_DUEL_PACK, DUAL_BAN, DUAL_GOD_FORBIDDEN, FOCUS };
+  global.SGS_DATA = { FACE_BIG, SUITS, RANK_CN, CARDS, sourceName, skillVoiceBase, skillVoiceInfo, SKILL_VOICE_BASE, SKILL_VOICE_INFO, SKILL_VOICE_PARTS, generalLabel, prefixOf, DECK_STANDARD, DECK_MANEUVERING, DECK_1V1_BAN, DECK_DDZ, DDZ_MAX_MULTIPLE, DDZ_SCENES, GENERALS, SKILLS, KINGDOM_COLOR, PACKS, PACK_DISPLAY, packDisplayName, DUEL_POOL, GENERAL_GRADATION, EXTRA_GENERALS, GOD_GENERALS, EXTRAS_PACK, isExtrasEnabled, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES, NEW_DUEL_PACK, DUAL_BAN, DUAL_GOD_FORBIDDEN, FOCUS };
 })(typeof window !== 'undefined' ? window : globalThis);

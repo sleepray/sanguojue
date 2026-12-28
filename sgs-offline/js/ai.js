@@ -409,6 +409,21 @@
     // ---------------- 5p 内奸：公开信息实力估算 / 推断忠臣（B6） ----------------
     renMode() { return this.game.dualMode ? 'dual' : 'single'; }
     renParams() { return REN_5P.mode[this.renMode()] || REN_5P.mode.dual; }
+    // 8p 内奸「养反削忠」：只剩 1～2 名反贼、主忠明显领先、主公不危险时，留着反贼、先打忠臣。
+    // 以前一直帮主公清反，反贼清空时多半还剩 2 名忠臣，要一打三（胜率约 5%；没有忠臣时约 45%）。
+    // 只看公开人数和公开实力；始终不碰主公，主公濒死照救。
+    renTurnOnLoyal() {
+      const c = this.publicCounts();
+      if (!c || c.rebels < 1 || c.rebels > 2 || c.loyal < 1) return false;
+      const lord = this.game.players[this.game.lordSeat];
+      return !!lord && lord.alive && lord.hp >= 2 &&
+        this.campStrength('lord') - this.campStrength('rebel') >= REN_5P.leadMargin;
+    }
+    // 存活的反贼都已认出来：剩下没表态的就是忠臣
+    renFoundRebels() {
+      const c = this.publicCounts();
+      return !!c && this.alive.filter((q) => q.seat !== this.seat && q.seat !== this.game.lordSeat && this.inferred(q.seat) === 'enemy').length >= c.rebels;
+    }
     // 单名角色的公开实力：存活 + 体力 + 手牌数 + 装备数（主公额外加权）。
     publicWeight(q) {
       if (!q || !q.alive) return 0;
@@ -698,8 +713,8 @@
           if (aliveRebels > lordCamp && lordHp <= 2) return 'enemy';
           return 'neutral';
         }
-        // 8p 保持原逻辑：反贼未清空前必须压反（4v3，不压反主公被集火）
-        if (this.game.mode === '8p') return 'enemy';
+        // 8p：默认压反（4v3，不压反主公被集火），主忠快赢时留着反贼先削忠臣
+        if (this.game.mode === '8p') return this.renTurnOnLoyal() ? 'neutral' : 'enemy';
         if (aliveRebels > lordCamp) return 'enemy';
         return 'neutral';
       }
@@ -712,10 +727,11 @@
           if (aliveRebels > lordCamp && lordHp <= 2) return 'enemy';
           return 'neutral';
         }
-        if (this.game.mode === '8p') return 'enemy';
+        if (this.game.mode === '8p') return this.renTurnOnLoyal() ? 'neutral' : 'enemy';
         if (aliveRebels > lordCamp) return 'enemy';
         return 'neutral';
       }
+      if (this.game.mode === '8p' && this.renTurnOnLoyal() && (inf === 'friend' || this.renFoundRebels())) return 'enemy';
       if (inf === 'friend') {
         // 5p 统一规则（B6）：推断忠臣只作为控制目标（targetValue 单独加权），不当作伤害敌人。
         if (this.game.mode === '5p' && aliveRebels > 0 && aliveCount > 2) return 'neutral';

@@ -53,8 +53,9 @@ def load_generals():
 const fs=require('fs'); global.window=global;
 new Function('window', fs.readFileSync(process.argv[1],'utf8'))(global);
 const D=global.SGS_DATA;
-console.log(JSON.stringify(D.GENERALS.map(g=>({id:g.id,name:g.name,gender:g.gender,
-  skills:g.skills.map(k=>({key:k,cn:(D.SKILLS[k]&&D.SKILLS[k].name)||k}))}))));
+const parts=k=>Object.entries((D.SKILL_VOICE_PARTS||{})[k]||{}).map(([cn,key])=>({key,cn}));
+console.log(JSON.stringify(D.GENERALS.concat(D.NEW_DUEL_GENERALS||[]).map(g=>({id:g.id,name:g.name,gender:g.gender,
+  skills:[].concat(...g.skills.map(k=>[{key:k,cn:(D.SKILLS[k]&&D.SKILLS[k].name)||k}].concat(parts(k))))}))));
 """
     out = subprocess.run(["node", "-e", js, DATA_JS],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)

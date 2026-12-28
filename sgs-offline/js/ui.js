@@ -182,8 +182,7 @@
       (topOnly ? '' : '<span class="card-corner cc-br" style="color:' + color + '">' + s.cn + '<b>' + esc(rank) + '</b></span>');
   }
   function seatImg(id) { return 'assets/seat/' + String(id).padStart(3, '0') + '.png'; }
-  // 新 1V1 晋将（7000 段）安装包里没有大立绘，直接用座位图，避免每次都请求不存在的文件
-  function bigImg(id) { if (Number(id) >= 7000) return seatImg(id); return 'assets/big/' + String(id).padStart(3, '0') + '.png'; }
+  function bigImg(id) { return 'assets/big/' + String(id).padStart(3, '0') + '.png'; }
   // 分屏立绘横向焦点（0～100，默认 50）：保证左/右半张都能看到脸
   function artFocus(gen) {
     const v = gen && D.FOCUS ? D.FOCUS[gen.id] : null;
@@ -4567,6 +4566,7 @@
       '<div class="bar-sub">' + esc(selTip) + '</div></div></div>' +
       // 按钮顺序统一：次要/放弃在左，主操作在右（与选牌条、弹窗、结算一致）
       '<div class="bar-btns">' + optionBtns +
+      (req.canMute ? '<button class="bar-btn" data-act="resp-mute">本回合不问</button>' : '') +
       '<button class="bar-btn is-danger" data-act="resp-pass">' + (rescue ? '不使用' : '不响应') + '</button>' +
       '<button class="bar-btn is-primary" data-act="resp-confirm"' + (respSel ? '' : ' disabled') + '>' + (rescue ? '使用' : '打出') + '</button></div>';
   }
@@ -4654,6 +4654,7 @@
     }
     if (act === 'resp-confirm') { submitResponse(); return; }
     if (act === 'resp-pass') { resolveAnswer(null); return; }
+    if (act === 'resp-mute') { toast('本回合不再询问，对你使用的锦囊仍会问'); resolveAnswer({ mute: true }); return; }
     if (act === 'pick-confirm') { confirmHandPick(); return; }
     if (act === 'pick-cancel') { cancelHandPick(); return; }
     if (act === 'target-confirm') { confirmTargets(); return; }
@@ -6613,7 +6614,8 @@
       // 同名技能可能有多个 id（如 luoshen / j_luoshen），必须按 owner 实际技能 id 选
       const nm = /^(.+?)\s*发动【/.exec(lg.text || '');
       const ownerName = nm ? nm[1].trim() : '';
-      let owner = ownerName ? g.players.find(function (p) { return displayName(p) === ownerName; }) : null;
+      // 自己的战报写作「你（武将名）」，要用引擎同一个取名函数比对
+      let owner = ownerName ? g.players.find(function (p) { return g.nameOf(p) === ownerName || displayName(p) === ownerName; }) : null;
       if (!owner) {
         owner = g.players.find(function (p) {
           return p.alive && p.skills && p.skills.some(function (id) { return D.SKILLS[id] && D.SKILLS[id].name === skillName; });
@@ -6621,8 +6623,12 @@
       }
       if (!owner || !owner.general) continue;
       const ownKey = (owner.skills || []).find(function (id) { return D.SKILLS[id] && D.SKILLS[id].name === skillName; });
-      if (!ownKey) continue;
-      const vinfo = skillVoiceTarget(owner, ownKey);
+      // 袭爵借用突袭 / 骁果：战报写的是借用的技能名，按技能表找到专属录音
+      const parts = D.SKILL_VOICE_PARTS || {};
+      const viaKey = ownKey ? null : (owner.skills || []).find(function (id) { return parts[id] && parts[id][skillName]; });
+      if (!ownKey && !viaKey) continue;
+      const vinfo = skillVoiceTarget(owner, ownKey || viaKey);
+      if (vinfo && viaKey) vinfo.skillKey = parts[viaKey][skillName];
       if (!vinfo) continue;
       sfx('playGeneral', vinfo.generalId, 'skill', vinfo.skillKey);
     }

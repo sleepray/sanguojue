@@ -1117,7 +1117,9 @@
       "name": "华雄",
       "skill": [
         "general/general_446_1skill1_1.mp3",
-        "general/general_446_1skill1_2.mp3"
+        "general/general_446_1skill1_2.mp3",
+        "general/general_446_1skill2_1.mp3",
+        "general/general_446_1skill2_2.mp3"
       ],
       "death": [
         "general/general_446_1dead01.mp3"
@@ -1255,6 +1257,82 @@
       ],
       "death": [
         "general/general_061_1dead01.mp3"
+      ]
+    },
+    "7000": {
+      "name": "张虎乐綝",
+      "skill": [
+        "general/general_7000_1skill1_1.mp3",
+        "general/general_7000_1skill1_2.mp3",
+        "general/general_7000_1skill2_1.mp3",
+        "general/general_7000_1skill2_2.mp3",
+        "general/general_7000_1skill3_1.mp3",
+        "general/general_7000_1skill3_2.mp3"
+      ],
+      "death": [
+        "general/general_7000_1dead01.mp3"
+      ]
+    },
+    "7001": {
+      "name": "夏侯徽",
+      "skill": [
+        "general/general_7001_1skill3_1.mp3",
+        "general/general_7001_1skill3_2.mp3"
+      ],
+      "death": [
+        "general/general_7001_1dead01.mp3"
+      ]
+    },
+    "7002": {
+      "name": "司马师",
+      "skill": [
+        "general/general_7002_1skill2_1.mp3",
+        "general/general_7002_1skill2_2.mp3",
+        "general/general_7002_1skill4_1.mp3",
+        "general/general_7002_1skill4_2.mp3"
+      ],
+      "death": [
+        "general/general_7002_1dead01.mp3"
+      ]
+    },
+    "7004": {
+      "name": "司马昭",
+      "skill": [
+        "general/general_7004_1skill2_1.mp3",
+        "general/general_7004_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_7004_1dead01.mp3"
+      ]
+    },
+    "7005": {
+      "name": "王元姬",
+      "skill": [
+        "general/general_7005_1skill2_1.mp3",
+        "general/general_7005_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_7005_1dead01.mp3"
+      ]
+    },
+    "7006": {
+      "name": "杜预",
+      "skill": [
+        "general/general_7006_1skill1_1.mp3",
+        "general/general_7006_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_7006_1dead01.mp3"
+      ]
+    },
+    "7007": {
+      "name": "张春华",
+      "skill": [
+        "general/general_7007_1skill1_1.mp3",
+        "general/general_7007_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_7007_1dead01.mp3"
       ]
     }
   },
@@ -2675,6 +2753,10 @@
         "general/general_446_1skill1_1.mp3",
         "general/general_446_1skill1_2.mp3"
       ],
+      "shizhan": [
+        "general/general_446_1skill2_1.mp3",
+        "general/general_446_1skill2_2.mp3"
+      ],
       "death": [
         "general/general_446_1dead01.mp3"
       ]
@@ -2785,6 +2867,81 @@
       ],
       "death": [
         "general/general_061_1dead01.mp3"
+      ]
+    },
+    "7000": {
+      "j_xijue": [
+        "general/general_7000_1skill1_1.mp3",
+        "general/general_7000_1skill1_2.mp3"
+      ],
+      "j_xijue_tuxi": [
+        "general/general_7000_1skill2_1.mp3",
+        "general/general_7000_1skill2_2.mp3"
+      ],
+      "j_xijue_xiaoguo": [
+        "general/general_7000_1skill3_1.mp3",
+        "general/general_7000_1skill3_2.mp3"
+      ],
+      "death": [
+        "general/general_7000_1dead01.mp3"
+      ]
+    },
+    "7001": {
+      "j_shidu": [
+        "general/general_7001_1skill3_1.mp3",
+        "general/general_7001_1skill3_2.mp3"
+      ],
+      "death": [
+        "general/general_7001_1dead01.mp3"
+      ]
+    },
+    "7002": {
+      "j_yimie": [
+        "general/general_7002_1skill2_1.mp3",
+        "general/general_7002_1skill2_2.mp3"
+      ],
+      "j_tairan": [
+        "general/general_7002_1skill4_1.mp3",
+        "general/general_7002_1skill4_2.mp3"
+      ],
+      "death": [
+        "general/general_7002_1dead01.mp3"
+      ]
+    },
+    "7004": {
+      "j_choufa": [
+        "general/general_7004_1skill2_1.mp3",
+        "general/general_7004_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_7004_1dead01.mp3"
+      ]
+    },
+    "7005": {
+      "j_yanxi": [
+        "general/general_7005_1skill2_1.mp3",
+        "general/general_7005_1skill2_2.mp3"
+      ],
+      "death": [
+        "general/general_7005_1dead01.mp3"
+      ]
+    },
+    "7006": {
+      "j_sanchen": [
+        "general/general_7006_1skill1_1.mp3",
+        "general/general_7006_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_7006_1dead01.mp3"
+      ]
+    },
+    "7007": {
+      "j_huishi": [
+        "general/general_7007_1skill1_1.mp3",
+        "general/general_7007_1skill1_2.mp3"
+      ],
+      "death": [
+        "general/general_7007_1dead01.mp3"
       ]
     }
   }

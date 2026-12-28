@@ -171,6 +171,15 @@ const audioRefs = new Set();
   ok(!mixed.length, '每名武将只用一套皮肤的语音' + (mixed.length ? '；混用：' + mixed.join('、') : ''));
   ok(!old.length, '不引用来源不明的旧录音' + (old.length ? '；' + old.join('、') : ''));
   ok(!badDeath.length, '阵亡语音两处索引一致' + (badDeath.length ? '；' + badDeath.join('、') : ''));
+  // 界华雄与新 1V1 晋将：每个技能（含袭爵借用的突袭 / 骁果）都要有官方录音，晋将要有大立绘
+  const lack = [];
+  D.GENERALS.filter((g) => g.id === 446).concat(D.NEW_DUEL_GENERALS || []).forEach((g) => {
+    const m = (audioIdx.generalSkills || {})[g.id] || {};
+    g.skills.concat(...g.skills.map((s) => Object.values((D.SKILL_VOICE_PARTS || {})[s] || {})), 'death')
+      .forEach((k) => { if (!(m[k] || []).length) lack.push(g.name + ':' + k); });
+    if (!fs.existsSync(path.join(base, 'assets', 'big', g.id + '.png'))) lack.push(g.name + ':大立绘');
+  });
+  ok(!lack.length && !!(D.SKILL_VOICE_PARTS || {}).j_xijue, '界华雄与晋将语音、立绘齐全' + (lack.length ? '；缺：' + lack.join('、') : ''));
   const jsIdx = JSON.parse(fs.readFileSync(path.join(base, 'assets', 'audio_index.js'), 'utf8').replace(/^[^{]*/, '').replace(/;\s*$/, ''));
   ok(JSON.stringify(jsIdx) === JSON.stringify(audioIdx), 'audio_index.js 与 .json 内容一致');
 }

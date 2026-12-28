@@ -6924,6 +6924,28 @@ function lastRescueSave(g) {
     t('T382' + id, '突袭两个目标只报一次发动', n === 1 && !g.players[1].hand.length && !g.players[2].hand.length, `发动战报=${n}（应1），手牌=${p.hand.length}`);
   }
 
+  // T383 「本回合不再问」：只收起用转化牌（蛊惑 / 看破）的无懈询问；真无懈、对自己生效、自己的锦囊被抵消都照常问；下回合恢复
+  for (const sk of ['guhuo', 'kanpo']) {
+    const g = game([X(sk), X(), X()]); const [me, a, b] = g.players;
+    me.isHuman = true; g.turnCount = 5; me.hand = [R('sha', 'spade', 7)];
+    let n = 0; g.handler = (pl, q) => { if (q.need === 'wuxie' && pl === me) { n++; return { mute: true }; } return null; };
+    const ask = async (src, tgt, neg) => { const k = n; await g.askWuxie(me, R('guohe', 'spade', 3), tgt, !!neg, src); return n - k; };
+    const first = await ask(a, b), again = await ask(b, a), self = await ask(a, me), mine = await ask(me, a, true);
+    me.hand.push(R('wuxie', 'spade', 11)); const real = await ask(a, b); me.hand.pop();
+    g.turnCount = 6; const next = await ask(a, b);
+    t('T383' + sk, '本回合不再问转化无懈', first === 1 && again === 0 && self === 1 && mine === 1 && real === 1 && next === 1,
+      `首次=${first} 再次=${again}(应0) 对自己=${self} 自己的牌被抵消=${mine} 有真无懈=${real} 下回合=${next}（其余应1）`);
+  }
+
+  // T384 夷灭发动要报技能名（否则没有语音和横幅）；不发动不报
+  for (const yes of [true, false]) {
+    const g = game([X('j_yimie'), X()]); const [p, q] = g.players; p.hp = p.maxHp = 3; q.hp = q.maxHp = 4;
+    g.handler = auto((pl, r) => (/夷灭/.test(r.reason || '') ? (yes ? 'yes' : 'no') : undefined));
+    await g.damage({ source: p, target: q, amount: 1 });
+    const n = g.logs.filter((l) => l.type === 'skill' && /发动【夷灭】/.test(l.text)).length;
+    t('T384' + (yes ? 'a' : 'b'), '夷灭' + (yes ? '发动报一次' : '不发动不报'), n === (yes ? 1 : 0), `战报=${n}`);
+  }
+
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);
   const total = results.length + skips.length;

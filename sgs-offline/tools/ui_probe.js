@@ -9,7 +9,7 @@
  *   5) 全局屏幕唯一：主菜单→选将→返回→对局→退出→结算→主菜单，每步可见 .screen 必须恰好 1 个
  *   6) 手牌选中上抬：注入 chooseCards 后点击手牌，上移≥10px、完整在 .hand-wrap padding-box 内、再点回落
  *   7) 说明浮层：启动制衡/点装备格不自动弹；装备格中心不被浮层遮挡；点 ⓘ 显示、pointerdown 先关闭、长按仍显示
- *  12) 界面走查修复 U01～U31（存档误删、键盘穿透弹层、菜单超高、手牌裁切与可达、文案等），可用 --walk-check 单独跑
+ *  12) 界面走查修复 U01～U32（存档误删、键盘穿透弹层、菜单超高、手牌裁切与可达、文案等），可用 --walk-check 单独跑
  *   8) 读秒只显示一处：出牌/响应/选牌/弹窗四类请求，在 792×323 / 997×448 / 1280×800 / 1376×1032 验证
  *
  * 用法：
@@ -1040,6 +1040,11 @@ async function probeSkillVoice(page) {
       // 31/205/61 若 audio_index 已补条目则补断言（X5b 工作区已有条目）
       { name: '周泰不屈（31 条目）', gen: 31, second: null, skills: ['buqu'], skill: 'buqu', recent: null, want: { id: 31, key: 'buqu' } },
       { name: '神曹操归心（205 条目）', gen: 205, second: null, skills: ['shen_guixin'], skill: 'shen_guixin', recent: null, want: { id: 205, key: 'shen_guixin' } },
+      // 袭爵借用突袭 / 骁果，官方另录了音；战报写的是借用的技能名
+      { name: '张虎乐綝袭爵借突袭', gen: 7000, second: null, skills: ['j_xijue'], skill: '突袭', recent: null, want: { id: 7000, key: 'j_xijue_tuxi' } },
+      { name: '张虎乐綝袭爵借骁果', gen: 7000, second: null, skills: ['j_xijue'], skill: '骁果', recent: null, want: { id: 7000, key: 'j_xijue_xiaoguo' } },
+      { name: '司马师夷灭', gen: 7002, second: null, skills: ['j_yimie', 'j_tairan'], skill: 'j_yimie', recent: null, want: { id: 7002, key: 'j_yimie' } },
+      { name: '界华雄势斩', gen: 446, second: null, skills: ['j_yaowu', 'shizhan'], skill: 'shizhan', recent: null, want: { id: 446, key: 'shizhan' } },
       { name: '界黄忠烈弓（61 条目）', gen: 61, second: null, skills: ['j_liegong'], skill: 'j_liegong', recent: null, want: { id: 61, key: 'j_liegong' } },
     ];
     for (const cs of cases) {
@@ -1048,7 +1053,7 @@ async function probeSkillVoice(page) {
       if (!g1 || (cs.second && !g2)) { fail(tag + ' ' + cs.name, '武将数据缺失 ' + cs.gen + '/' + cs.second); continue; }
       const got = await page.evaluate((arg) => {
         const st = SGS_UI._state(), g = st.game, me = g.players[g.humanSeat];
-        const all = SGS_DATA.GENERALS.concat(SGS_DATA.EXTRA_GENERALS || [], SGS_DATA.GOD_GENERALS || []);
+        const all = SGS_DATA.GENERALS.concat(SGS_DATA.EXTRA_GENERALS || [], SGS_DATA.GOD_GENERALS || [], SGS_DATA.NEW_DUEL_GENERALS || []);
         const find = (id) => all.find((x) => x.id === id) || null;
         me.general = find(arg.gen);
         me.secondGeneral = arg.second ? find(arg.second) : null;
@@ -1315,6 +1320,7 @@ async function probeResponseVoice(page) {
         name: '缺语音 key 的转化打出（7004 司马昭 筹伐）', run: async () => {
           const vt = window.__vt, g = SGS_UI._state().game;
           vt.reset();
+          delete window.SGS_AUDIO_INDEX.generalSkills['7004'].j_choufa; // 只在本测试页里拿掉录音，验证缺录音时退回卡牌语音
           const env = vt.prep(7004, null, ['j_choufa']), me = env.me;
           me.marks.choufaType = 'basic';
           const trick = g.makeCard('juedou', 'spade', 7, 991009);
@@ -1946,6 +1952,30 @@ async function probeWalk(page) {
       if (red) { await page.click('.pick-card:not(.is-off)'); await sleep(120); const c = await look(); await page.click('.modal [data-m="confirm"]'); await sleep(150); end = c.选中 === 1 && await ev(() => Array.isArray(window.__u31) && window.__u31.length === 1); }
       else { await page.click('.modal [data-m="cancel"]'); await sleep(150); end = a.按钮.includes('看完了') && await ev(() => window.__u31 !== undefined && !document.querySelector('.modal .pick-card')); }
       ck(a.牌 === n && a.灰 === n - red && b.选中 === 0 && end && !a.出屏, tag + '/' + w + 'x' + h + '/' + n + (red ? '张有红桃' : '张无红桃'), { a, 点灰牌后选中: b.选中, 结束: end });
+    }
+  });
+
+  await run('U32', '只能用转化牌出无懈时有「本回合不问」，有真无懈时没有', async (tag) => {
+    const dir = path.join(__dirname, '..', 'out', 'ui', 'latest'); fs.mkdirSync(dir, { recursive: true });
+    for (const [w, h] of [[792, 323], [915, 412], [720, 619], [1280, 800], [1376, 1032]]) for (const canMute of [true, false]) {
+      await view(w, h); await frozen(); await sleep(300);
+      await ev((canMute) => {
+        const g = SGS_UI._state().game, me = g.players[g.humanSeat]; window.__u32 = undefined;
+        me.general = SGS_DATA.GENERALS.find((x) => x.name === '于吉'); me.secondGeneral = null; me.skills = me.general.skills.slice();
+        me.hand = [g.makeCard(canMute ? 'sha' : 'wuxie', 'spade', 7, 9800), g.makeCard('tao', 'heart', 3, 9801)];
+        const options = me.hand.map((c) => ({ cardId: c.id, as: 'wuxie', skill: c.name === 'wuxie' ? null : 'guhuo' }));
+        SGS_UI.request({ type: 'response', need: 'wuxie', player: me, reason: '【过河拆桥】 对 卧龙诸葛亮 即将生效，是否使用【无懈可击】？', options, canMute, targetSeat: 1 }, (r) => { window.__u32 = r === null ? 'null' : r; });
+      }, canMute);
+      await sleep(450);
+      const a = await ev(() => {
+        const bar = document.querySelector('#action-bar'), bs = Array.from(bar.querySelectorAll('button')), rs = bs.map((b) => b.getBoundingClientRect()), t = bar.querySelector('.bar-title');
+        return { 按钮: bs.map((b) => b.textContent.trim().replace(/[（(\s]*\d+.*$/, '')), 出屏: rs.some((r) => r.left < 0 || r.right > innerWidth || r.bottom > innerHeight), 相压: rs.some((r, i) => i && rs[i - 1].right > r.left + 0.5 && Math.abs(rs[i - 1].top - r.top) < 4),
+          压座位: (() => { const r = bar.querySelector('.bar-prompt').getBoundingClientRect(); return Array.from(document.querySelectorAll('#seats .seat')).some((x) => { const q = x.getBoundingClientRect(); return q.left < r.right - 1 && q.right > r.left + 1 && q.top < r.bottom - 1 && q.bottom > r.top + 1; }) || r.left < 2; })(), 截断: bs.some((b) => b.scrollWidth > b.clientWidth + 1), 点得到: bs.filter((b) => !b.disabled).every((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }), 标题: Math.round(t.getBoundingClientRect().width) };
+      });
+      await page.screenshot({ path: path.join(dir, `U32_wuxie_${w}x${h}_${canMute ? 'mute' : 'real'}.jpg`), type: 'jpeg', quality: 70 });
+      await page.click(canMute ? '#action-bar [data-act="resp-mute"]' : '#action-bar [data-act="resp-pass"]'); await sleep(150);
+      const r = await ev(() => window.__u32);
+      ck(a.按钮.includes('本回合不问') === canMute && !a.出屏 && !a.相压 && !a.压座位 && !a.截断 && a.点得到 && (canMute ? !!(r && r.mute) : r === 'null'), tag + '/' + w + 'x' + h + (canMute ? '/只有转化牌' : '/有真无懈'), { a, r });
     }
   });
 

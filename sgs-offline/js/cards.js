@@ -645,12 +645,12 @@
           // 反无懈阶段仍询问自己（别人无懈你的牌，你可以再反无懈）。
           // 不按“手上是否有无懈”预先跳过：所有 AI 都走同一询问流程，
           // 避免通过“谁没有立刻被问/思考停顿”推断手牌。人类只在有可选项时弹窗。
-          let r = await this.askWuxie(q, card, target, negated);
+          let r = await this.askWuxie(q, card, target, negated, source);
           // 蛊惑：声明【无懈可击】先结算质疑；为假则视为没有响应，可以再次选择
           while (r && r.skill === 'guhuo') {
             const phys = q_find(q, r.cards[0]);
             if (phys && await this.guhuoResponse(q, { cardId: phys.id }, 'wuxie')) { played = { q, r, phys }; break; }
-            r = q.alive ? await this.askWuxie(q, card, target, negated) : null;
+            r = q.alive ? await this.askWuxie(q, card, target, negated, source) : null;
           }
           if (played) break;
           if (r) { played = { q, r }; break; }
@@ -701,7 +701,7 @@
       return q.hand.some((c) => c.name === 'wuxie') || (q.skills.includes('kanpo') && !(q.flags && q.flags.noSkills) && q.hand.some((c) => this.colorOf(q, c) === 'black'));
     },
 
-    async askWuxie(q, card, target, negated) {
+    async askWuxie(q, card, target, negated, source) {
       if (q.flags && q.flags.noHand) return null; // 义绝（黑）：不能使用或打出手牌
       const opts = [];
       for (const c of q.hand) {
@@ -710,12 +710,16 @@
         else if (q.isHuman && this.canSkill(q, 'guhuo')) opts.push({ cardId: c.id, as: 'wuxie', skill: 'guhuo' }); // 电脑不用蛊惑虚报【无懈可击】
       }
       if (!opts.length && q.isHuman) return null;
+      // 只能拿蛊惑 / 看破转化时，可以选「本回合不再问」。真【无懈可击】、对自己生效的、自己的锦囊被抵消时照常问
+      const canMute = q.isHuman && opts.every((o) => o.skill) && target !== q && !(negated && source === q);
+      if (canMute && q.wuxieMuteTurn === this.turnCount) return null;
       const res = await this.ask(q, {
-        type: 'response', player: q, need: 'wuxie', options: opts,
+        type: 'response', player: q, need: 'wuxie', options: opts, canMute,
         reason: `${this.cardText(card)} 对 ${this.nameOf(target)} ${negated ? '已被抵消' : '即将生效'}，是否使用【无懈可击】？`,
         card, targetSeat: target.seat, negated,
         noDelay: !q.isHuman, // 停顿已由 isNullified 统一做过
       });
+      if (res && res.mute) q.wuxieMuteTurn = this.turnCount;
       if (!res || res.cardId == null) return null;
       return { cards: [res.cardId], as: 'wuxie', skill: res.skill };
     },

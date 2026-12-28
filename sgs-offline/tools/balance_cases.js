@@ -26,6 +26,8 @@
  * 复核4（B9）新增：
  *   B18 领先状态没变时不拆自己放的判定牌；领先状态变了才允许拆回
  *
+ *   B19 8p 内奸只剩 1～2 名反贼且主忠领先时「养反削忠」，主公危险时回头压反
+ *
  * 用例全部通过真实引擎对象 + AI 公开信息接口构造，不注入未公开身份给 AI；
  * 统计口径允许读真实 role，但 AI 代码路径只调用 relation()/targetValue()/choosePeachResponse()。
  */
@@ -394,6 +396,29 @@ function lebuCtx(g) {
     leadNow === 'rebel' && keepChanged === false && !!pickChanged && pickChanged.zone === 'judge',
     `AI 有 keepOwnJudge=${hasApi}；放置时领先=${leadPlaced}（记录=${rec && rec.lead}）；同一状态 keep=${keepSame} 拆价值=${vSame} 取牌=${pickSame && pickSame.zone}；` +
     `领先变为 ${leadNow} keep=${keepChanged} 取牌=${pickChanged && pickChanged.zone}`);
+}
+
+// ---------- B19 8p 内奸「养反削忠」 ----------
+for (const dual of [false, true]) {
+  const g = mkGame('8p', 11, dual);
+  const by = (r) => g.players.filter((p) => p.role === r);
+  const lord = by('lord')[0], ren = by('renegade')[0], loys = by('loyalist'), rebels = by('rebel');
+  g.players.forEach((p) => { p.hp = p.maxHp = 4; p.hand = []; });
+  const ai = new SGS.AI(g, ren.seat, { speed: 0 });
+  ai.ensureStyle(); if (!ai.infer) ai.infer = { scores: {} };
+  rebels.forEach((q) => { ai.infer.scores[q.seat] = -9; });
+  const look = () => ({ 反: ai.relation(rebels[3]), 忠: ai.relation(loys[0]), 主: ai.relation(lord) });
+  const four = look();                                  // 4 名反贼都在：一律压反
+  rebels.slice(0, 2).forEach((q) => { q.alive = false; q.revealed = true; });
+  const two = look();                                   // 剩 2 名、主忠领先：留反贼打忠臣，不碰主公
+  ai.infer.scores[rebels[3].seat] = 0;
+  const unsure = ai.relation(loys[0]);                  // 反贼没认全：不打没表态的人
+  ai.infer.scores[rebels[3].seat] = -9;
+  lord.hp = 1; const danger = look();                   // 主公危险：回头压反
+  t('B19' + (dual ? '双将' : '单将'), '8p 内奸剩两名反贼且主忠领先时先削忠臣，始终不碰主公',
+    four.反 === 'enemy' && four.忠 !== 'enemy' && two.反 === 'neutral' && two.忠 === 'enemy' && unsure !== 'enemy' &&
+    danger.反 === 'enemy' && danger.忠 !== 'enemy' && [four, two, danger].every((x) => x.主 === 'friend'),
+    JSON.stringify({ four, two, unsure, danger }));
 }
 
 // ---------- 汇总 ----------

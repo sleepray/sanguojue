@@ -1086,6 +1086,7 @@
       let bonus;
       if (p.role === 'lord') bonus = 0;
       else if (this.mode === '5p' && p.role === 'rebel') bonus = power > 0 ? power * power * 3 : power * 3;
+      else if (this.mode === '8p' && this.dualMode && p.role === 'rebel') bonus = power * 0.4; // 8p 双将反贼有 4 人、每人两将，照 1.6 选会偏强
       else bonus = power * (this.mode === '5p' ? 0.6 : 1.6);
       s = s * 0.3 + bonus;
       if (p.role === 'renegade') s += 1;
@@ -2400,6 +2401,7 @@
           const r = await this.askOption(source, `【夷灭】：是否失去 1 点体力，令此伤害 +${x}（造成伤害后目标回复 ${x} 点）？`, ['yes', 'no'], ['发动', '放弃']);
           if (r === 'yes') {
             source.flags.yimieTurn = this.turnCount;
+            this.announceSkill(source, '夷灭', `，令此伤害 +${x}`);
             await this.loseHp(source, 1, '夷灭');
             if (source.alive) { amt += x; yimieHeal = x; }
           }

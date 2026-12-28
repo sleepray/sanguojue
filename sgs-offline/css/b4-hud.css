@@ -1080,6 +1080,8 @@
     background: rgba(8, 11, 13, .9); border: 1px solid rgba(216,179,106,.3); border-radius: 6px;
     pointer-events: none;
   }
+  /* 多一个「本回合不问」按钮时收窄问题，别压住左侧座位 */
+  #screen-game #action-bar.has-ask:has([data-act="resp-mute"]) .bar-prompt { max-width: 34vw; }
   #screen-game #action-bar.has-ask .bar-icon,
   #screen-game #action-bar.has-ask .bar-sub { display: none; }
   #screen-game #action-bar.has-ask .bar-title {
