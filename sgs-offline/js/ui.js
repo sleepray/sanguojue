@@ -6081,10 +6081,10 @@
     }
   }
 
-  function pickCardHTML(c, picked) {
+  function pickCardHTML(c, picked, off) {
     const def = cardDef(c.name);
     const s = suitOf(c);
-    return '<button class="pick-card' + (picked ? ' is-picked' : '') + '" data-m="card" data-cid="' + c.id + '" data-tip="' + esc(cardTip(c)) + '">' +
+    return '<button class="pick-card' + (picked ? ' is-picked' : '') + (off ? ' is-off' : '') + '"' + (off ? ' aria-disabled="true"' : ' data-m="card"') + ' data-cid="' + c.id + '" data-tip="' + esc(cardTip(c)) + '">' +
       cardImgTag(c) +
       (s ? '<span class="pc-suit" style="color:' + suitColor(c) + '">' + s.cn + '</span>' : '') +
       '<span class="pc-rank">' + esc(rankCn(c.rank)) + '</span>' +
@@ -6096,9 +6096,15 @@
     const min = req.min || 0;
     const max = req.max == null ? cards.length : req.max;
     const n = m.cards.length;
-    const body = cards.length
-      ? '<div class="cards-grid">' + cards.map(function (c) { return pickCardHTML(c, m.cards.indexOf(c.id) >= 0); }).join('') + '</div>'
+    // view：观看的全部牌（攻心看整手牌），不在 cards 里的只能看、不能选
+    const shown = req.view || cards;
+    const body = shown.length
+      ? '<div class="cards-grid">' + shown.map(function (c) { return pickCardHTML(c, m.cards.indexOf(c.id) >= 0, !cards.some(function (x) { return x.id === c.id; })); }).join('') + '</div>'
       : '<div class="judge-empty">没有可选的牌</div>';
+    if (req.view && !cards.length) {
+      return modalFrame(req, '观看手牌', body, '<span class="modal-hint">没有可以选择的牌</span>' +
+        '<button class="btn btn-primary" data-m="cancel">看完了</button>');
+    }
     const canConfirm = n >= min && n <= max;
     const foot = '<span class="modal-hint">' + (req.from === 'hand' ? '仅手牌' : '可选牌') + ' · 需要 ' + min + (max !== min ? '–' + max : '') + ' 张</span>' +
       '<button class="btn btn-ghost" data-m="cancel"' + (min > 0 ? ' disabled' : '') + '>' + (min > 0 ? '请选择' : '放弃') + '</button>' +

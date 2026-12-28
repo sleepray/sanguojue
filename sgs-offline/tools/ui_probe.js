@@ -9,7 +9,7 @@
  *   5) 全局屏幕唯一：主菜单→选将→返回→对局→退出→结算→主菜单，每步可见 .screen 必须恰好 1 个
  *   6) 手牌选中上抬：注入 chooseCards 后点击手牌，上移≥10px、完整在 .hand-wrap padding-box 内、再点回落
  *   7) 说明浮层：启动制衡/点装备格不自动弹；装备格中心不被浮层遮挡；点 ⓘ 显示、pointerdown 先关闭、长按仍显示
- *  12) 界面走查修复 U01～U27（存档误删、键盘穿透弹层、菜单超高、手牌裁切与可达、文案等），可用 --walk-check 单独跑
+ *  12) 界面走查修复 U01～U31（存档误删、键盘穿透弹层、菜单超高、手牌裁切与可达、文案等），可用 --walk-check 单独跑
  *   8) 读秒只显示一处：出牌/响应/选牌/弹窗四类请求，在 792×323 / 997×448 / 1280×800 / 1376×1032 验证
  *
  * 用法：
@@ -25,6 +25,7 @@
 'use strict';
 
 const fs = require('fs');
+const path = require('path');
 const puppeteer = require('puppeteer-core');
 
 const DEFAULT_CHROME = [
@@ -1924,6 +1925,28 @@ async function probeWalk(page) {
     await ev(() => { const r = document.querySelector('#seats .seat[data-seat="1"] .seat-role'); r.replaceWith(r.cloneNode(true)); });
     await page.mouse.move(3, 3); await sleep(250); const f = (await tooltipState(page)).on;
     ck(e && !f, tag + '：只重画身份珠后移开也收起', { e, f });
+  });
+
+  await run('U31', '攻心能看到全部手牌，只有红桃可点', async (tag) => {
+    const dir = path.join(__dirname, '..', 'out', 'ui', 'latest'); fs.mkdirSync(dir, { recursive: true });
+    for (const [w, h] of [[792, 323], [915, 412], [720, 619], [1280, 800], [1376, 1032]]) for (const [n, red] of [[4, 1], [4, 0], [20, 1]]) {
+      await view(w, h); await frozen(); await sleep(300);
+      await ev((n, red) => {
+        const g = SGS_UI._state().game, me = g.players[g.humanSeat]; window.__u31 = undefined;
+        const view = Array.from({ length: n }, (_, i) => g.makeCard(i ? 'sha' : 'shan', i || !red ? 'club' : 'heart', i % 13 + 1, 9700 + i));
+        const cards = view.filter((c) => c.suit === 'heart');
+        SGS_UI.request({ type: 'chooseCards', player: me, reason: '攻心：可以展示一张红桃牌', cards, view, min: 0, max: cards.length }, (r) => { window.__u31 = r === null ? 'null' : r; });
+      }, n, red);
+      await sleep(400);
+      const look = () => ev(() => { const m = document.querySelector('.modal'), b = m.getBoundingClientRect(); return { 牌: m.querySelectorAll('.pick-card').length, 灰: m.querySelectorAll('.pick-card.is-off').length, 选中: m.querySelectorAll('.pick-card.is-picked').length, 按钮: Array.from(m.querySelectorAll('button')).filter((x) => x.offsetWidth).map((x) => x.textContent.trim()), 出屏: b.top < -1 || b.left < -1 || b.bottom > innerHeight + 1 || b.right > innerWidth + 1 }; });
+      const a = await look();
+      await page.screenshot({ path: path.join(dir, `U31_gongxin_${w}x${h}_${n}_${red ? 'red' : 'none'}.jpg`), type: 'jpeg', quality: 70 });
+      const off = await page.$$('.pick-card.is-off'); await off[0].click(); await sleep(120); const b = await look();
+      let end;
+      if (red) { await page.click('.pick-card:not(.is-off)'); await sleep(120); const c = await look(); await page.click('.modal [data-m="confirm"]'); await sleep(150); end = c.选中 === 1 && await ev(() => Array.isArray(window.__u31) && window.__u31.length === 1); }
+      else { await page.click('.modal [data-m="cancel"]'); await sleep(150); end = a.按钮.includes('看完了') && await ev(() => window.__u31 !== undefined && !document.querySelector('.modal .pick-card')); }
+      ck(a.牌 === n && a.灰 === n - red && b.选中 === 0 && end && !a.出屏, tag + '/' + w + 'x' + h + '/' + n + (red ? '张有红桃' : '张无红桃'), { a, 点灰牌后选中: b.选中, 结束: end });
+    }
   });
 
   await run('U17', '顶栏写明还差什么', async (tag) => {

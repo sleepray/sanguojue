@@ -34,17 +34,17 @@
   // 武将强弱：id → [当反贼, 当主忠]，每 1 点约 3 个百分点胜率；由 tools/general_power.js 生成。
   // 只影响电脑选将的加权随机，每个候选仍都有机会。
   const GENERAL_POWER = {
-    1: [0, -1], 2: [-1, 0], 3: [-2, -2], 4: [-1, -3], 5: [-1, 0], 6: [0, 0], 7: [-1, -1], 8: [-1, 0],
-    9: [-4, -2], 10: [0, 1], 11: [-4, -4], 12: [0, -1], 13: [-2, -2], 14: [-3, -3], 15: [1, 2], 16: [-1, -3],
-    17: [0, 1], 18: [6, 5], 19: [-3, -4], 20: [0, 0], 21: [1, 0], 22: [2, 2], 23: [-1, 0], 24: [5, 4],
-    25: [0, -1], 26: [0, 0], 27: [-2, -1], 28: [-3, -2], 29: [-2, -1], 30: [-3, -3], 31: [0, -1], 32: [0, 0],
-    33: [-3, -2], 34: [-1, -2], 35: [-1, -1], 36: [0, -2], 37: [-1, -2], 38: [-1, -2], 39: [0, 0], 40: [-3, -2],
-    41: [-2, -4], 42: [1, 2], 43: [-3, -4], 44: [0, 0], 45: [-1, -4], 46: [0, 1], 47: [0, 1], 48: [1, 1],
-    49: [3, 0], 50: [0, -1], 51: [4, 3], 52: [0, 2], 53: [-1, 1], 54: [3, 7], 55: [1, 1], 56: [-3, -3],
-    57: [-2, -1], 61: [3, 2], 108: [-1, 1], 299: [-1, -1], 300: [2, 3], 301: [1, 2], 302: [-2, -1], 303: [2, 3],
-    304: [-1, 1], 305: [-3, -2], 306: [0, -1], 307: [-2, -2], 308: [1, 0], 309: [2, 3], 310: [1, -1], 311: [3, 7],
-    312: [1, 0], 313: [2, 1], 314: [3, 2], 315: [1, 2], 316: [1, -1], 318: [1, 0], 319: [4, 3], 320: [1, 1],
-    440: [-3, -2], 441: [-3, -2], 442: [3, 3], 443: [2, 3], 444: [3, 0], 445: [7, 4], 446: [6, 5],
+    1: [-1, -1], 2: [-1, 0], 3: [-2, -2], 4: [-1, -2], 5: [0, 0], 6: [0, 0], 7: [-1, -1], 8: [-2, 0],
+    9: [-4, -2], 10: [0, 0], 11: [-4, -4], 12: [-1, -1], 13: [-2, -2], 14: [-4, -3], 15: [1, 2], 16: [-1, -2],
+    17: [0, 2], 18: [5, 4], 19: [-2, -3], 20: [0, 0], 21: [1, 0], 22: [2, 2], 23: [-1, 0], 24: [5, 4],
+    25: [0, -1], 26: [-1, 0], 27: [-1, -1], 28: [-2, -1], 29: [-2, -1], 30: [-3, -4], 31: [0, -1], 32: [1, 0],
+    33: [-3, -3], 34: [-1, -1], 35: [-1, -1], 36: [0, -2], 37: [-1, -2], 38: [-2, -2], 39: [0, 0], 40: [-3, -3],
+    41: [-2, -4], 42: [1, 3], 43: [-3, -4], 44: [1, 0], 45: [-2, -4], 46: [0, 1], 47: [-1, 1], 48: [1, 0],
+    49: [3, -1], 50: [0, 0], 51: [3, 2], 52: [0, 1], 53: [-1, 2], 54: [4, 7], 55: [1, 1], 56: [-2, -3],
+    57: [-2, -2], 61: [3, 2], 108: [0, 0], 299: [-1, -1], 300: [2, 2], 301: [1, 2], 302: [-2, -1], 303: [2, 2],
+    304: [-1, 0], 305: [-3, -3], 306: [0, 0], 307: [-3, -3], 308: [0, 0], 309: [2, 2], 310: [0, -1], 311: [3, 7],
+    312: [1, 1], 313: [2, 1], 314: [3, 2], 315: [0, 3], 316: [1, 0], 318: [1, 1], 319: [4, 3], 320: [1, 2],
+    440: [-2, -2], 441: [-2, -2], 442: [3, 3], 443: [2, 3], 444: [2, 1], 445: [6, 4], 446: [6, 4],
   };
 
   class Game {
@@ -2247,7 +2247,7 @@
       const before = p.hp;
       p.hp = Math.min(p.maxHp, p.hp + amount);
       const real = p.hp - before;
-      if (real > 0) { p.flags.buquSafe = false; this.log(`${this.nameOf(p)} 回复 ${real} 点体力${reason ? '（' + reason + '）' : ''}`, 'heal'); }
+      if (real > 0) { this.trimBuqu(p); this.log(`${this.nameOf(p)} 回复 ${real} 点体力${reason ? '（' + reason + '）' : ''}`, 'heal'); }
       this.emit();
       return real;
     }
@@ -2293,7 +2293,7 @@
       }
       if (p.hp <= 0) await this.dying(p, null);
       // 失去体力同样会致死：濒死未被救回且无【不屈】豁免时须阵亡
-      if (p.hp <= 0 && p.alive && !p.flags.buquSafe) await this.kill(p, null);
+      if (p.hp <= 0 && p.alive && !this.buquSafe(p)) await this.kill(p, null);
     }
 
     async damage(opts) {
@@ -2422,7 +2422,7 @@
       // 濒死/阵亡结算优先于“受到伤害后”技能：
       // 先求桃（可能被救回），未救回则阵亡；已阵亡角色不得再发动任何技能。
       if (target.hp <= 0 && target.alive) await this.dying(target, source);
-      if (target.hp <= 0 && target.alive && !target.flags.buquSafe) await this.kill(target, source);
+      if (target.hp <= 0 && target.alive && !this.buquSafe(target)) await this.kill(target, source);
       if (yimieHeal > 0 && target.alive && !this.over) await this.recover(target, yimieHeal, source, '夷灭');
       // 此时仍存活（未致死 / 被救回 / 不屈）才结算自身“受到伤害后”技能；
       // 伤害来源与第三方的触发在 afterDamage 内单独处理，不要求目标存活。
@@ -2589,7 +2589,7 @@
                 if (victim && victim.alive) {
                   const vc = { id: -24, name: 'juedou', type: 'trick', subtype: null, nature: 'normal', suit: 'none', rank: 0, color: 'none', cards: [] };
                   this.table.push(vc);
-                  await this.resolveDuel(source, vc, victim);
+                  await this.useAsDuel(source, vc, victim);
                   this.table = this.table.filter((c) => c !== vc);
                 }
               }
@@ -2837,9 +2837,45 @@
       await this.skillTrigger('afterDamage', target, { source, amount, card, nature });
     }
 
+    // ---------------- 不屈（周泰，旧风） ----------------
+    // 官方规则集 3.0：每扣减 1 点体力翻一张「不屈」牌，体力 = 1 - 牌数；回复 1 点体力移去一张。
+    // 重复点数的牌进弃牌堆，缺的每一张都要用一个【桃】补上。
+    buquCount(p) { return p.skills.includes('buqu') && p.marks && Array.isArray(p.marks.buqu) ? p.marks.buqu.length : 0; }
+    buquSafe(p) { return p.hp > 0 || (p.skills.includes('buqu') && this.buquCount(p) >= 1 - p.hp); }
+    flipBuqu(p) {
+      if (!p.skills.includes('buqu')) return false;
+      p.marks = p.marks || {};
+      const pile = p.marks.buqu = Array.isArray(p.marks.buqu) ? p.marks.buqu : [];
+      for (let n = 1 - p.hp - pile.length; n > 0; n--) {
+        if (!this.deck.length) this.reshuffle();
+        const c = this.deck.pop();
+        if (!c) break;
+        const same = pile.some((x) => x.rank === c.rank);
+        this.log(`${this.nameOf(p)} 的「不屈」牌：${this.cardText(c)}${same ? '（点数重复，置入弃牌堆）' : ''}`, 'skill');
+        if (same) this.toDiscard([c]); else pile.push(c);
+      }
+      if (!this.buquSafe(p)) return false;
+      this.log(`${this.nameOf(p)} 因【不屈】暂缓死亡`, 'skill');
+      this.emit();
+      return true;
+    }
+    // 回复体力后移去多出来的「不屈」牌；体力回到 1 点时全部移去
+    trimBuqu(p) {
+      const pile = p.marks && Array.isArray(p.marks.buqu) ? p.marks.buqu : [];
+      const keep = p.hp > 0 ? 0 : 1 - p.hp;
+      if (pile.length > keep) this.toDiscard(pile.splice(keep));
+    }
+    // 失去【不屈】（断肠、更换化身）：移去所有「不屈」牌，体力不足 1 点则进入濒死
+    async loseBuqu(p) {
+      const pile = p.marks && Array.isArray(p.marks.buqu) ? p.marks.buqu : [];
+      if (p.skills.includes('buqu')) return;
+      if (pile.length) this.toDiscard(pile.splice(0));
+      if (p.alive && p.hp <= 0) { await this.dying(p, null); if (p.hp <= 0 && p.alive) await this.kill(p, null); }
+    }
+
     async dying(p, source) {
       if (!p.alive || p.hp > 0) return;
-      p.flags.buquSafe = false; // 每次濒死都要重新翻「不屈」牌，上一次的豁免不能沿用
+      if (this.flipBuqu(p)) return; // 不屈：点数都不同就不进入濒死状态（完杀等濒死时机也不触发）
       // 完杀：锁定技，持有者回合内有其他角色进入濒死状态时播一次（每次濒死事件只播一次）
       {
         const cur = this.players[this.currentSeat];
@@ -2870,38 +2906,15 @@
           return;
         }
       }
-      // 不屈
-      if (p.skills.includes('buqu')) {
-        const existing = p.marks.buqu || [];
-        const ranks = new Set(existing.map((c) => c.rank));
-        let safe = true;
-        while (p.hp <= 0) {
-          if (this.deck.length === 0) this.reshuffle();
-          const c = this.deck.pop(); if (!c) break;
-          // 点数与已有「不屈」牌相同：此牌进弃牌堆，不留在不屈区
-          if (ranks.has(c.rank)) { safe = false; this.toDiscard([c]); break; }
-          existing.push(c);
-          ranks.add(c.rank);
-          if (existing.length >= 13) break;
-          this.log(`${this.nameOf(p)} 的「不屈」牌：${this.cardText(c)}`, 'skill');
-          break;
-        }
-        p.marks.buqu = existing;
-        if (safe && p.hp <= 0) {
-          p.flags.buquSafe = true;
-          this.log(`${this.nameOf(p)} 因【不屈】暂缓死亡`, 'skill');
-          this.emit();
-          return;
-        }
-      }
-      this.log(`${this.nameOf(p)} 进入濒死状态，需要 ${1 - p.hp} 个【桃】`, 'dying');
+      // 不屈翻到重复点数时，每张重复牌用一个【桃】即可脱险，不必回到 1 点体力
+      const needPeach = () => (this.buquSafe(p) ? 0 : 1 - p.hp - this.buquCount(p));
+      this.log(`${this.nameOf(p)} 进入濒死状态，需要 ${needPeach()} 个【桃】`, 'dying');
       this.emit();
       let guard = 0;
-      while (p.hp <= 0 && p.alive && guard++ < 30) {
+      while (needPeach() > 0 && p.alive && guard++ < 30) {
         let saved = false;
         for (const q of this.aliveOrder(this.currentSeat, true)) {
-          if (p.hp > 0) break;
-          const need = 1 - p.hp;
+          if (needPeach() <= 0) break;
           this.recent.push({ kind: 'rescue', seat: q.seat, dyingSeat: p.seat, phase: 'ask' });
           if (this.recent.length > 200) this.recent.shift();
           this.emit();
@@ -2921,6 +2934,7 @@
             // 救援：其他吴势力角色对主公使用【桃】时多回复 1 点
             if (p.skills.includes('jiuyuan') && p.role === 'lord' && q.kingdom === '吴' && q.seat !== p.seat) heal += 1;
             p.hp = Math.min(p.maxHp, p.hp + heal);
+            this.trimBuqu(p);
             this.log(`${this.nameOf(q)} 使用【桃】救起 ${this.nameOf(p)}`, 'heal');
             this.emit();
             // 聚众：桃生效后，使用者摸两张牌
@@ -2933,7 +2947,7 @@
         }
         if (!saved) break;
       }
-      if (p.hp <= 0) {
+      if (needPeach() > 0) {
         this.log(`${this.nameOf(p)} 濒死未被救回`, 'dying');
       }
       this.emit();
@@ -3336,7 +3350,7 @@
       const choices = [];
       if (zones.includes('hand') && target.hand.length) choices.push({ zone: 'hand', count: target.hand.length });
       for (const k of ['weapon', 'armor', 'offhorse', 'defhorse']) {
-        if (zones.includes('equip') && target.equips[k]) choices.push({ zone: 'equip', slot: k, card: target.equips[k] });
+        if (zones.includes('equip') && target.equips[k] && (!opts.equipFilter || opts.equipFilter(target.equips[k]))) choices.push({ zone: 'equip', slot: k, card: target.equips[k] });
       }
       if (zones.includes('judge')) {
         for (const c of target.judges) if (!opts.judgeFilter || opts.judgeFilter(c)) choices.push({ zone: 'judge', card: c });

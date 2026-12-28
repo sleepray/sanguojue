@@ -204,7 +204,7 @@
         if (males.length) push({ kind: 'skill', skill: 'jianyan', label: '荐言：声明牌型或颜色，将牌堆顶第一张符合的牌交给一名男性角色' });
       }
       if (has(p, 'fanjian') && once('fanjian')) {
-        push({ kind: 'skill', skill: 'fanjian', label: '反间：令一名角色选择花色并获得你一张手牌', needsCards: { min: 1, max: 1 }, targetCandidates: this.alivePlayers.filter((q) => q.seat !== p.seat).map((q) => q.seat), minTargets: 1, maxTargets: 1 });
+        push({ kind: 'skill', skill: 'fanjian', label: '反间：令一名角色选择花色并获得你一张手牌', targetCandidates: this.alivePlayers.filter((q) => q.seat !== p.seat).map((q) => q.seat), minTargets: 1, maxTargets: 1 });
       }
       if (has(p, 'j_fanjian') && once('j_fanjian') && p.hand.length) {
         push({ kind: 'skill', skill: 'j_fanjian', label: '反间（界）：交给一名其他角色一张手牌，其弃置同花色或失去 1 点体力', needsCards: { min: 1, max: 1 }, targetCandidates: this.alivePlayers.filter((q) => q.seat !== p.seat).map((q) => q.seat), minTargets: 1, maxTargets: 1 });
@@ -328,7 +328,7 @@
         let ok = false;
         for (let i = 0; i < others.length && !ok; i++) for (let j = i + 1; j < others.length; j++) {
           const diff = Math.abs(others[i].hand.length - others[j].hand.length);
-          if (diff > 0 && diff <= pay) { ok = true; break; }
+          if (diff <= pay && (others[i].hand.length || others[j].hand.length)) { ok = true; break; }
         }
         if (ok) push({ kind: 'skill', skill: 'dimeng', label: '缔盟：弃 X 张牌交换两名其他角色的手牌（X 为手牌数之差）', targetCandidates: others.map((q) => q.seat), minTargets: 2, maxTargets: 2 });
       }
@@ -433,8 +433,8 @@
           this.announceSkill(p, '攻心', `观看 ${this.nameOf(t)} 的手牌${p.isHuman ? '：' + t.hand.map((c) => this.cardText(c)).join('、') : ''}`);
           this.emit();
           const hearts = t.hand.filter((c) => this.suitOf(t, c) === 'heart');
-          if (!hearts.length) return;
-          const sel = await this.ask(p, { type: 'chooseCards', player: p, reason: '攻心：选择一张红桃牌展示', cards: hearts, min: 1, max: 1 });
+          if (!hearts.length && !p.isHuman) return;
+          const sel = await this.ask(p, { type: 'chooseCards', player: p, reason: '攻心：可以展示一张红桃牌', cards: hearts, view: t.hand.slice(), min: 0, max: Math.min(1, hearts.length) });
           const c = sel && sel.length ? this.findCard(t, sel[0].id) : null;
           if (!c) return;
           const opt = await this.askOption(p, `【攻心】：展示 ${this.cardText(c)}，弃置此牌还是置于牌堆顶？`, ['discard', 'top'], ['弃置', '置于牌堆顶']);
@@ -454,7 +454,7 @@
           const vc = { id: -22, name: 'juedou', type: 'trick', subtype: null, nature: 'normal', suit: 'none', rank: 0, color: 'none', cards: [] };
           this.announceSkill(p, '势斩', `，令 ${this.nameOf(t)} 视为对其使用【决斗】`);
           this.table.push(vc);
-          await this.resolveDuel(t, vc, p);
+          await this.useAsDuel(t, vc, p);
           this.table = this.table.filter((c) => c !== vc);
           return;
         }
@@ -642,8 +642,9 @@
           if (!t || !t.alive || t.gender !== 'male') return;
           // 「将一张装备牌置入其装备区」：装备区的牌与手牌里的装备牌都可以
           const slotCn = { weapon: '武器', armor: '防具', offhorse: '坐骑-1', defhorse: '坐骑+1' };
-          const eqs = Object.keys(p.equips).filter((k) => p.equips[k] && p.equips[k].name !== 'diqi').map((k) => ({ id: k, label: slotCn[k] || k, card: p.equips[k] }))
-            .concat(p.hand.filter((c) => c.type === 'equip' && slotCn[c.subtype]).map((c) => ({ id: 'hand:' + c.id, label: `手牌 ${this.cardText(c)}`, card: c })));
+          // 装备只能置入空的装备栏，不能顶替（官方规则集 3.0「置入装备区」）
+          const eqs = Object.keys(p.equips).filter((k) => p.equips[k] && p.equips[k].name !== 'diqi' && !t.equips[k]).map((k) => ({ id: k, label: slotCn[k] || k, card: p.equips[k] }))
+            .concat(p.hand.filter((c) => c.type === 'equip' && slotCn[c.subtype] && !t.equips[c.subtype]).map((c) => ({ id: 'hand:' + c.id, label: `手牌 ${this.cardText(c)}`, card: c })));
           const hasHand = p.hand.length > 0;
           if (!hasHand && !eqs.length) return;
           let mode;
@@ -663,10 +664,7 @@
             const c = this.removeAnyCard(p, picked.card.id);
             if (!c) return;
             const slot = c.subtype;
-            const prev = t.equips[slot];
             t.equips[slot] = c;
-            if (prev) this.toDiscard([prev]);
-            if (prev) await this.afterLoseCards(t, [prev], false, false, true);
             await this.afterLoseCards(p, [c]);
           }
           p.used.j_jieyin = true;
@@ -782,11 +780,12 @@
           return;
         }
         case 'fanjian': {
-          if (!cards.length || !targets[0]) return;
+          if (!p.hand.length || !targets[0]) return;
           p.used.fanjian = true;
           const suit = await this.ask(targets[0], { type: 'chooseOption', player: targets[0], reason: '【反间】：请选择一种花色', options: Object.keys(D.SUITS).map((s2) => ({ id: s2, label: D.SUITS[s2].name })) });
-          const c = cards[0];
-          p.hand = p.hand.filter((x) => x.id !== c.id);
+          // 「该角色获得你的一张手牌」：由目标在看不见牌面的情况下抽取
+          const c = await this.pickCardFrom(p, targets[0], { zones: ['hand'], must: true, reason: '反间：获得其一张手牌' });
+          if (!c) return;
           targets[0].hand.push(c);
           this.afterCardGain(targets[0], [c]);
           await this.afterLoseCards(p, [c], true);
@@ -820,7 +819,7 @@
           this.toDiscard([spent]);
           await this.afterLoseCards(p, [spent]);
           this.announceSkill(p, '离间', `：${this.nameOf(targets[0])} 与 ${this.nameOf(targets[1])} 决斗`);
-          await this.resolveDuel(targets[0], { id: -2, name: 'juedou', type: 'trick', suit: 'none', rank: 0, color: 'none', cards: [] }, targets[1]);
+          await this.useAsDuel(targets[0], { id: -2, name: 'juedou', type: 'trick', suit: 'none', rank: 0, color: 'none', cards: [] }, targets[1]);
           return;
         }
         case 'jieyin': {
@@ -994,10 +993,10 @@
           // 选的两人不满足条件时不算发动；电脑仍标记，避免反复尝试
           if (!p.isHuman) p.used.dimeng = true;
           const diff = Math.abs(targets[0].hand.length - targets[1].hand.length);
-          if (diff === 0) { this.log('两名角色手牌数相同，无需交换', 'info'); return; }
+          if (!targets[0].hand.length && !targets[1].hand.length) { this.log('【缔盟】两名角色都没有手牌，无牌可换', 'info'); return; }
           if (this.selectableCards(p).length < diff) { this.log(`【缔盟】需要弃 ${diff} 张牌，牌不足无法发动`, 'info'); return; }
           const need = diff;
-          const sel = await this.ask(p, { type: 'chooseCards', player: p, reason: `缔盟：弃 ${need} 张牌`, cards: this.selectableCards(p), min: need, max: need });
+          const sel = !need ? [] : await this.ask(p, { type: 'chooseCards', player: p, reason: `缔盟：弃 ${need} 张牌`, cards: this.selectableCards(p), min: need, max: need });
           if (!sel || sel.length < need) return;
           p.used.dimeng = true;
           const paid = sel.map((c) => this.removeAnyCard(p, c.id)).filter(Boolean);
@@ -1096,19 +1095,23 @@
             // 声明的牌同样受出牌阶段使用次数限制
             if (['sha', 'huosha', 'leisha'].includes(n) && !this.canUseSlash(p)) return false;
             if (n === 'jiu' && !this.canUseJiu(p)) return false;
+            // 只能声明此刻能使用的牌：响应牌不行，【桃】要已受伤，单体牌要有合法目标
+            if (['shan', 'wuxie'].includes(n) || d.responseOnly) return false;
+            if (n === 'tao' && p.hp >= p.maxHp) return false;
+            if (['sha', 'huosha', 'leisha', 'juedou', 'guohe', 'shunshou', 'huogong'].includes(n)) return this.legalTargetsFor(p, n, 'guhuo', [phys]).length > 0;
+            if (n === 'jiedao') return this.legalTargetsFor(p, n, 'guhuo', [phys]).some((k) => this.legalSecondTargetsFor(p, n, k).length);
             return true;
           });
           const declared = await this.ask(p, {
             type: 'chooseOption', player: p, reason: '【蛊惑】：声明一张牌',
             options: names.map((n) => ({ id: n, label: CARDS[n].name })),
           });
-          const dn = names.includes(declared) ? declared : 'sha';
+          const dn = declared;
           if (!names.includes(dn)) return;
           const ONE = ['sha', 'huosha', 'leisha', 'juedou', 'guohe', 'shunshou', 'huogong'];
           const AOE = ['nanman', 'wanjian'];
           const GLOBAL = ['taoyuan', 'wugu'];
           const SELF = ['wuzhong', 'tao', 'jiu'];
-          const NOEFFECT = ['shan', 'wuxie'];
           let tgt = [];
           // 帷幕：黑色锦囊不能指定
           const legalFor = (q) => !(q.skills.includes('weimu') && CARDS[dn].type === 'trick' && this.colorOf(p, phys) === 'black');
@@ -1164,12 +1167,6 @@
             }
           }
           if (!resolve) { this.toDiscard([phys]); return; }
-          // 【闪】【无懈可击】属于响应牌，出牌阶段声明后无结算对象
-          if (NOEFFECT.includes(dn)) {
-            this.log(`【${CARDS[dn].name}】只能在响应时使用，本次【蛊惑】不产生效果`, 'info');
-            this.toDiscard([phys]);
-            return;
-          }
           const vc = { id: phys.id, name: dn, type: CARDS[dn].type, suit: this.suitOf(p, phys), rank: phys.rank, color: this.colorOf(p, phys), cards: [phys], skill: 'guhuo', nature: CARDS[dn].nature || 'normal' };
           await this.fireHook('cardUsed', p, vc, tgt ? [tgt] : []);
           if (!p.alive) { this.toDiscard([phys]); return; }
@@ -1289,8 +1286,8 @@
     },
 
     // ================= 阶段开始钩子：神速 / 巧变 =================
-    // 神速①：判定阶段开始时；神速②：摸牌阶段开始时；
-    // 巧变：判定/摸牌/出牌/弃牌阶段开始时（每回合一次）。
+    // 神速①：判定阶段开始时；神速②：摸牌阶段与出牌阶段之间；
+    // 巧变：判定/摸牌/出牌/弃牌阶段开始时，每个阶段各可发动一次。
     async skillPhaseHook(p, phase) {
       // 泰然（司马师）：出牌阶段开始时，失去以此法回复的体力并弃置以此法获得的手牌
       if (phase === 'play' && has(p, 'j_tairan') && p.flags && p.flags.tairan) {
@@ -1324,8 +1321,8 @@
           }
         }
       }
-      // 神速②：摸牌阶段开始时，弃一张装备，视为使用无距离【杀】并跳过出牌阶段
-      if (phase === 'draw' && has(p, 'shensu') && !p.flags.shensu2Used && this.selectableCards(p).some((c) => c.type === 'equip')) {
+      // 神速②：摸牌阶段与出牌阶段之间，弃一张装备，视为使用无距离【杀】并跳过出牌阶段
+      if (phase === 'play' && !p.skip.play && has(p, 'shensu') && !p.flags.shensu2Used && this.selectableCards(p).some((c) => c.type === 'equip')) {
         const cands = this.shensuTargets(p);
         if (cands.length) {
           const r = await this.askOption(p, '【神速②】：是否弃置一张装备牌，视为使用一张无距离限制的【杀】并跳过出牌阶段？', ['yes', 'no'], ['发动', '不发动']);
@@ -1349,15 +1346,15 @@
           }
         }
       }
-      // 巧变：阶段开始时弃一张手牌跳过该阶段（每回合一次）
+      if (!p.alive || this.over || p.skip[phase]) return;
+      // 巧变：阶段开始时弃一张手牌跳过该阶段；原文没有次数限制，不同阶段可各发动一次
       const QIAO = { judge: '判定', draw: '摸牌', play: '出牌', discard: '弃牌' };
-      if (QIAO[phase] && has(p, 'qiaobian') && p.hand.length && !p.flags.qiaobian) {
+      if (QIAO[phase] && has(p, 'qiaobian') && p.hand.length) {
         const r = await this.askOption(p, `【巧变】：是否弃置一张手牌，跳过${QIAO[phase]}阶段？`, ['yes', 'no'], ['发动', '不发动']);
         if (r === 'yes') {
           const sel = await this.ask(p, { type: 'chooseCards', player: p, reason: '巧变：弃置一张手牌', cards: p.hand.slice(), min: 1, max: 1 });
           const c = sel && sel.length ? this.findCard(p, sel[0].id) : null;
           if (c) {
-            p.flags.qiaobian = true;
             p.hand = p.hand.filter((x) => x.id !== c.id);
             this.toDiscard([c]);
             await this.afterLoseCards(p, [c], true);
@@ -1562,13 +1559,14 @@
         this.toDiscard([c]);
         await this.afterLoseCards(q, [c], true);
         this.announceSkill(q, '骁果', `弃置 ${this.cardText(c)}`);
-        const eqs = Object.keys(p.equips).filter((k) => p.equips[k]);
+        // 「弃置一张装备牌」没有限定区域：手牌里的装备牌也可以弃
+        const eqs = this.selectableCards(p).filter((x) => x.type === 'equip');
         const opts = eqs.length ? [{ id: 'equip', label: '弃置一张装备牌，其摸一张' }, { id: 'damage', label: '受到 1 点伤害' }] : [{ id: 'damage', label: '受到 1 点伤害' }];
         const ch = await this.ask(p, { type: 'chooseOption', player: p, reason: '骁果：请选择', options: opts });
         if (ch === 'equip' && eqs.length) {
-          const slot = eqs.length === 1 ? eqs[0] : await this.askOption(p, '骁果：弃置一张装备牌', eqs, eqs.map((k) => this.cardText(p.equips[k])));
-          const card = p.equips[slot];
-          if (card) { p.equips[slot] = null; this.toDiscard([card]); await this.afterLoseCards(p, [card], false, false, true); this.drawCards(q, 1, '骁果'); }
+          const es = eqs.length === 1 ? eqs : await this.ask(p, { type: 'chooseCards', player: p, reason: '骁果：弃置一张装备牌', cards: eqs, min: 1, max: 1 });
+          const card = this.removeAnyCard(p, ((es && es[0]) || eqs[0]).id);
+          if (card) { this.toDiscard([card]); await this.afterLoseCards(p, [card]); this.drawCards(q, 1, '骁果'); }
         } else {
           await this.damage({ source: q, target: p, amount: 1, reason: '骁果' });
         }
@@ -1687,8 +1685,7 @@
           if (!p.alive) break;
           const r = await this.askOption(p, '【新生】：是否随机获得一张新的「化身」牌？', ['yes', 'no'], ['发动', '放弃']);
           if (r !== 'yes') break;
-          const used = new Set(h.options.map((o) => o.general.id));
-          const pool = this.availableGenerals().filter((g) => !used.has(g.id) && g.id !== p.general.id);
+          const pool = this.huashenPool();
           if (!pool.length) break;
           const g = pool[this.rand(pool.length)];
           h.options.push({ general: g, skill: null }); // 具体技能在展示时选择
@@ -1717,8 +1714,10 @@
       // 已阵亡角色不再满足 has()（要求 alive），死亡时技能直接查 p.skills；
       // 这也是复核5 前【断肠】从未触发的原因。
       if (p && p.skills && p.skills.includes('duanchang') && killer && killer.seat !== p.seat) {
+        const hadBuqu = killer.skills.includes('buqu');
         killer.skills = [];
         this.announceSkill(p, '断肠', `，${this.nameOf(killer)} 失去所有技能`);
+        if (hadBuqu) await this.loseBuqu(killer);
       }
     },
 
@@ -1820,25 +1819,26 @@
 
     // 巧变：将一名角色装备区/判定区的一张牌移动到另一名角色的对应区域
     async qiaobianMove(mover) {
-      const srcCands = this.alivePlayers.filter((q) => Object.values(q.equips).some(Boolean) || q.judges.length);
+      // 官方规则集 3.0「置入」：装备只能放进空的装备栏；延时锦囊要求目标对它合法
+      // （没有同名牌，黑色牌不能给【帷幕】，【乐不思蜀】不能给【谦逊】），不检测距离
+      const canTake = (q, x) => (x.type === 'equip' ? !q.equips[x.subtype]
+        : !q.judges.some((y) => y.name === x.name) && !(q.skills.includes('weimu') && x.color === 'black') && !(q.skills.includes('qianxun') && x.name === 'lebu'));
+      const fieldOf = (q) => Object.values(q.equips).filter((x) => x && x.name !== 'diqi').concat(q.judges);
+      const srcCands = this.alivePlayers.filter((q) => fieldOf(q).some((x) => this.alivePlayers.some((r) => r !== q && canTake(r, x))));
       if (!srcCands.length) { this.log('【巧变】：场上没有可移动的牌', 'info'); return; }
       const sel = await this.ask(mover, { type: 'chooseTargets', player: mover, reason: '巧变：选择要移动其场上牌的角色', candidates: srcCands.map((q) => q.seat), min: 1, max: 1 });
       const from = sel && this.players[sel[0]];
       if (!from || !from.alive) { this.log('【巧变】：未选择来源角色', 'info'); return; }
       // 先确定目标区域，避免牌被移出后无处安放
-      const canTake = (q, x) => !q.judges.some((y) => y.name === x.name); // 判定区不能有同名延时锦囊
-      const destCands = this.alivePlayers.filter((q) => q.seat !== from.seat && (Object.values(from.equips).some(Boolean) || from.judges.some((x) => canTake(q, x))));
+      const destCands = this.alivePlayers.filter((q) => q.seat !== from.seat && fieldOf(from).some((x) => canTake(q, x)));
       if (!destCands.length) { this.log('【巧变】：没有其他角色的区域可以安置这张牌', 'info'); return; }
       const dsel = await this.ask(mover, { type: 'chooseTargets', player: mover, reason: '巧变：选择移动到的角色', candidates: destCands.map((q) => q.seat), min: 1, max: 1 });
       const dest = dsel && this.players[dsel[0]];
       if (!dest || !dest.alive || dest.seat === from.seat) { this.log('【巧变】：目标区域不合法，牌留在原处', 'info'); return; }
-      const card = await this.pickCardFrom(from, mover, { zones: ['equip', 'judge'], reason: '巧变：选择要移动的牌', keepDelayed: true, judgeFilter: (x) => canTake(dest, x) });
+      const card = await this.pickCardFrom(from, mover, { zones: ['equip', 'judge'], reason: '巧变：选择要移动的牌', keepDelayed: true, equipFilter: (x) => x.name !== 'diqi' && canTake(dest, x), judgeFilter: (x) => canTake(dest, x) });
       if (!card) return;
       if (card.type === 'equip' && card.subtype) {
-        const slot = card.subtype;
-        const old = dest.equips[slot];
-        dest.equips[slot] = card;
-        if (old) { this.toDiscard([old]); this.log(`${this.nameOf(dest)} 的 ${this.cardText(old)} 被替换弃置`, 'info'); await this.afterLoseCards(dest, [old], false, false, true); }
+        dest.equips[card.subtype] = card;
       } else if (card.type === 'delayed') {
         dest.judges.push(card);
       } else {
@@ -1863,9 +1863,18 @@
     },
 
     // ================= 化身 =================
+    // 官方：化身牌取自「游戏外的武将牌」，场上角色的武将和已有的化身牌都不在内
+    huashenPool() {
+      const used = new Set();
+      for (const q of this.players) {
+        for (const g of [q.general, q.secondGeneral]) if (g) used.add(g.id);
+        for (const o of (q.marks && q.marks.huashen && q.marks.huashen.options) || []) used.add(o.general.id);
+      }
+      return this.availableGenerals().filter((g) => !used.has(g.id));
+    },
     initHuashen(p) {
       if (p.marks.huashen) return;
-      const pool = this.availableGenerals().filter((g) => g.id !== p.general.id);
+      const pool = this.huashenPool();
       const picks = [];
       while (picks.length < 2 && pool.length) picks.push(pool.splice(this.rand(pool.length), 1)[0]);
       // 只建「化身」池，具体获得哪个技能在展示时选择（见 ensureHuashenSkill）
@@ -1916,6 +1925,7 @@
       h.options[idx].skill = null;
       h.options[idx].own = false;
       await this.ensureHuashenSkill(p);
+      if (old && old.skill === 'buqu') await this.loseBuqu(p);
     },
   });
 
@@ -1969,12 +1979,13 @@
     Game.registerHook('cardUsed', async (g, p, vc) => {
       if (!p || !p.alive || (p.flags && p.flags.noSkills) || !vc) return;
       const def = CARDS[vc.name] || {};
-      if (def.type !== 'trick' || def.type === 'delayed') return;
-      if (p.skills.includes('jizhi')) {
+      if (def.type !== 'trick' && def.type !== 'delayed') return;
+      if (p.skills.includes('jizhi') && def.type === 'trick') {
         g.drawCards(p, 1, '集智');
         g.announceSkill(p, '集智', '摸一张牌');
       }
-      if (p.skills.includes('j_jizhi') && !vc.skill) {
+      // 界集智：非转化的「锦囊牌」，含延时锦囊
+      if (p.skills.includes('j_jizhi') && !vc.skill && !vc.virtual) {
         const drawn = g.drawCards(p, 1, '集智');
         g.announceSkill(p, '集智', '摸一张牌');
         if (drawn && drawn[0] && drawn[0].type === 'basic' && p.hand.some((c) => c.id === drawn[0].id)) {

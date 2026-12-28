@@ -256,8 +256,11 @@
           res.push(q.seat);
         }
       } else if (asName === 'huogong') {
-        // 官方规则集 3.0：使用目标「一名有手牌的角色」，包括自己
-        for (const q of [p].concat(others)) if (q.hand.length) res.push(q.seat);
+        // 官方规则集 3.0：使用目标「一名有手牌的角色」，包括自己；使用的牌视为已离开手牌，
+        // 所以最后一张手牌的【火攻】不能选自己
+        const used = new Set((cards || []).map((c) => c.id));
+        if (p.hand.some((c) => !used.has(c.id))) res.push(p.seat);
+        for (const q of others) if (q.hand.length) res.push(q.seat);
       } else if (asName === 'jiedao') {
         for (const q of others) if (q.equips.weapon) res.push(q.seat);
       } else if (asName === 'tiesuo') {
@@ -642,19 +645,28 @@
           // 反无懈阶段仍询问自己（别人无懈你的牌，你可以再反无懈）。
           // 不按“手上是否有无懈”预先跳过：所有 AI 都走同一询问流程，
           // 避免通过“谁没有立刻被问/思考停顿”推断手牌。人类只在有可选项时弹窗。
-          const r = await this.askWuxie(q, card, target, negated);
+          let r = await this.askWuxie(q, card, target, negated);
+          // 蛊惑：声明【无懈可击】先结算质疑；为假则视为没有响应，可以再次选择
+          while (r && r.skill === 'guhuo') {
+            const phys = q_find(q, r.cards[0]);
+            if (phys && await this.guhuoResponse(q, { cardId: phys.id }, 'wuxie')) { played = { q, r, phys }; break; }
+            r = q.alive ? await this.askWuxie(q, card, target, negated) : null;
+          }
+          if (played) break;
           if (r) { played = { q, r }; break; }
         }
         if (!played) break;
         // 打出无懈
-        const pr = played.r.cards.map((id) => q_find(played.q, id)).filter(Boolean);
-        played.q.hand = played.q.hand.filter((c) => !pr.some((x) => x.id === c.id));
-        this.toDiscard(pr);
+        const pr = played.phys ? [played.phys] : played.r.cards.map((id) => q_find(played.q, id)).filter(Boolean);
+        if (!played.phys) { // 蛊惑的牌已在质疑结算时离开手牌
+          played.q.hand = played.q.hand.filter((c) => !pr.some((x) => x.id === c.id));
+          this.toDiscard(pr);
+        }
         // 先记「使用无懈」再触发失去牌/使用牌钩子：连营等后续战报必须排在使用之后，
         // 否则回放出现「先连营、后无懈」的倒序。
         negated = !negated;
         // 技能播报：看破等把黑色手牌当【无懈可击】使用（无懈不走 useVirtualCard/commitResponse）
-        if (played.r.skill) this.announceSkill(played.q, played.r.skill);
+        if (played.r.skill && !played.phys) this.announceSkill(played.q, played.r.skill);
         const wt = target ? `（目标：${this.nameOf(target)}）` : '';
         this.log(`${this.nameOf(played.q)} 使用【无懈可击】${negated ? '抵消' : '反抵消'}了 ${this.cardText(card)}${wt}`, 'wuxie');
         this.recent.push({ kind: 'use', seat: played.q.seat, card: 'wuxie', targets: target ? [target.seat] : [], gender: played.q.gender, skill: played.r.skill || null });
@@ -662,7 +674,7 @@
         this.emit();
         // 打出【无懈可击】也是一次「失去手牌」：必须走失去牌钩子，
         // 否则连营（失去最后手牌）、枭姬（失去装备）、屯田等都不会触发。
-        if (pr.length) await this.afterLoseCards(played.q, pr, true);
+        if (pr.length && !played.phys) await this.afterLoseCards(played.q, pr, true);
         // 统一入口：无懈也是「使用普通锦囊牌」（集智/无谋等在此触发）
         if (pr.length) {
           await this.fireHook('cardUsed', played.q, {
@@ -695,6 +707,7 @@
       for (const c of q.hand) {
         if (c.name === 'wuxie' && !this.lockedAsSha(q, c)) opts.push({ cardId: c.id, as: 'wuxie', skill: null });
         else if (q.skills.includes('kanpo') && !(q.flags && q.flags.noSkills) && this.colorOf(q, c) === 'black') opts.push({ cardId: c.id, as: 'wuxie', skill: 'kanpo' });
+        else if (q.isHuman && this.canSkill(q, 'guhuo')) opts.push({ cardId: c.id, as: 'wuxie', skill: 'guhuo' }); // 电脑不用蛊惑虚报【无懈可击】
       }
       if (!opts.length && q.isHuman) return null;
       const res = await this.ask(q, {
@@ -941,14 +954,27 @@
           if (p.equips.weapon && p.equips.weapon.name === 'qinglong' && p.alive && target.alive && !(target.skills.includes('kongcheng') && target.hand.length === 0) && (qlSha || qlWs || qlWushen || qlLongdan)) {
             const r = await this.askOption(p, '是否发动【青龙偃月刀】对同一目标再使用一张【杀】？', ['yes', 'no'], ['发动', '放弃'], { otherSeat: target.seat });
             if (r === 'yes') {
-              const shaCard = qlSha || qlWs || qlWushen || qlLongdan;
+              let shaCard = qlSha || qlWs || qlWushen || qlLongdan;
+              // 官方只写「使用一张【杀】」：由玩家从所有能当【杀】的手牌里挑；电脑优先用真【杀】
+              if (p.isHuman) {
+                const canWs = this.canSkill(p, 'wusheng') || this.canSkill(p, 'j_wusheng');
+                const canLd = this.canSkill(p, 'longdan') || this.canSkill(p, 'j_longdan');
+                const pool = p.hand.filter((c) => ['sha', 'huosha', 'leisha'].includes(c.name) || this.lockedAsSha(p, c)
+                  || (canWs && this.colorOf(p, c) === 'red') || (canLd && c.name === 'shan'));
+                if (pool.length > 1) {
+                  const sel = await this.ask(p, { type: 'chooseCards', player: p, reason: '青龙偃月刀：选择要使用的【杀】', cards: pool, min: 1, max: 1 });
+                  shaCard = (sel && sel.length && pool.find((c) => c.id === sel[0].id)) || shaCard;
+                }
+              }
               if (shaCard) {
                 const wushenSha = this.lockedAsSha(p, shaCard);
+                const realSha = ['sha', 'huosha', 'leisha'].includes(shaCard.name);
+                const wsSha = !realSha && !wushenSha && this.colorOf(p, shaCard) === 'red' && (this.canSkill(p, 'wusheng') || this.canSkill(p, 'j_wusheng'));
                 p.hand = p.hand.filter((c) => c.id !== shaCard.id);
-                const longdanSha = !!qlLongdan;
+                const longdanSha = !realSha && !wushenSha && !wsSha;
                 const slName = ['sha', 'huosha', 'leisha'].includes(shaCard.name) ? shaCard.name : 'sha';
                 // 属性取自牌名定义：真实牌堆里的牌没有 nature 字段，直接读会把火杀 / 雷杀当成普通【杀】
-                const vc2 = Object.assign({ id: shaCard.id, name: slName, type: 'basic', nature: CARDS[slName].nature || 'normal', skill: wushenSha ? 'shen_wushen' : (longdanSha ? (p.skills.includes('j_longdan') ? 'j_longdan' : 'longdan') : (qlWs ? (p.skills.includes('j_wusheng') ? 'j_wusheng' : 'wusheng') : null)), _noCount: true }, this.slashFace(p, [shaCard]));
+                const vc2 = Object.assign({ id: shaCard.id, name: slName, type: 'basic', nature: CARDS[slName].nature || 'normal', skill: wushenSha ? 'shen_wushen' : (longdanSha ? (p.skills.includes('j_longdan') ? 'j_longdan' : 'longdan') : (wsSha ? (p.skills.includes('j_wusheng') ? 'j_wusheng' : 'wusheng') : null)), _noCount: true }, this.slashFace(p, [shaCard]));
                 vc2._wushen = wushenSha;
                 if (wushenSha) { vc2.name = 'sha'; vc2.nature = 'normal'; } // 红桃【火杀】也只按普通【杀】处理
                 await this.afterLoseCards(p, [shaCard], true);
@@ -1052,6 +1078,14 @@
         const holder = await this.juzhongEnhance(p, 'tao');
         if (holder) { this.drawCards(p, 2, '聚众'); this.announceSkill(holder, '聚众', `令 ${this.nameOf(p)} 摸两张牌`); }
       }
+    },
+
+    // 「视为使用【决斗】」（离间 / 势斩 / 利驭）：同样是使用锦囊牌，先触发集智、无谋等「使用时」技能。
+    // virtual 供「非转化」的界集智排除。
+    async useAsDuel(p, vc, target) {
+      vc.virtual = true;
+      await this.fireHook('cardUsed', p, vc, [target]);
+      if (p.alive && target.alive) await this.resolveDuel(p, vc, target);
     },
 
     async resolveDuel(p, vc, target) {
@@ -1520,6 +1554,7 @@
       this.log(`${this.nameOf(p)} 蛊惑声明的【${CARDS[dn] ? CARDS[dn].name : dn}】生效`, 'skill');
       // 蛊惑按声明的牌名推一次响应语音事件（质疑结算不重复）
       if (need === 'sha') this.markUsedSha(p);
+      if (need === 'wuxie') return true; // 「使用」事件由 isNullified 统一推送
       if (need !== 'tao') this.pushRespondEvent(p, need, 'guhuo'); // 救人语音由 rescue 事件播
       this.emit();
       await this.fireHook('cardPlayed', p, { name: dn, card: phys, skill: 'guhuo', virtual: true, suit: phys.suit, color: phys.color });

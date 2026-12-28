@@ -499,9 +499,9 @@ T('QXue1', '勤学：觉醒技强制；准备/结束阶段均检查；选择摸�
   const a = await run(4, 'draw'), b = await run(2, 'heal'), c = await run(1, 'draw');
   return [[a.maxHp === 3 && a.skills.includes('gongxin') && a.hand.length === 8, '准备阶段 手牌=' + a.hand.length], [b.maxHp === 3 && b.hp === 3, '结束阶段回复 hp=' + b.hp], [c.maxHp === 4, '不足不觉醒']];
 });
-T('GX1', '攻心（勤学获得）：只看手牌；没有红桃则无后续；可置牌堆顶；连营按失去手牌触发', async () => {
+T('GX1', '攻心（勤学获得）：可置牌堆顶；连营按失去手牌触发', async () => {
   const h = tao();
-  const g = game([{ gid: 306, skills: ['gongxin'] }, { gid: 310, hand: [h] }], { rules: [[/【攻心】：展示/, 'top'], [/【连营】/, NO]] });
+  const g = game([{ gid: 306, skills: ['gongxin'] }, { gid: 310, hand: [h] }], { rules: [[/攻心：可以/, (r) => [r.cards[0]]], [/【攻心】：展示/, 'top'], [/【连营】/, NO]] });
   const ok = await act(g, g.players[0], { skill: 'gongxin', targets: [1] });
   return [[ok && g.deck[g.deck.length - 1] === h, '置牌堆顶'], [asked(g, /【连营】/) === 1, '目标失去最后手牌'], [conserve(g), '守恒']];
 });
@@ -1024,11 +1024,11 @@ T('XJue1', '袭爵：标记存 marks.jue=4，存档保持；按本回合伤害�
   const jue = q.marks.jue; const snap = JSON.parse(JSON.stringify(g.snapshot())).players[1].marks.jue;
   return [[jue === 3 && snap === 3, 'jue=' + jue], [!g.players[0].equips.armor && q.hand.length === 1, '弃装备、其摸一'], [conserve(g), '守恒']];
 });
-T('XJue2', '袭爵·骁果：现行口径只弃装备区的装备（手牌里的装备牌能否弃＝待定，规则确认后改此用例）', async () => {
+T('XJue2', '袭爵·骁果：「弃置一张装备牌」不限区域，手牌里的装备牌也能弃', async () => {
   const b = sha(), eq = C('bagua', 'club', 2);
-  const g = game([{ hand: [eq] }, { gid: 7000, hand: [b] }], { mode: '1v1', rules: [[/【袭爵】/, YES], LAST] });
+  const g = game([{ hand: [eq] }, { gid: 7000, hand: [b] }], { mode: '1v1', rules: [[/【袭爵】/, YES], [/骁果：请选择/, 'equip'], LAST] });
   await g.takeTurn();
-  return [[g.players[0].hp === 3 && inHand(g.players[0], eq), 'hp=' + g.players[0].hp], [conserve(g), '守恒']];
+  return [[g.players[0].hp === 4 && !inHand(g.players[0], eq), 'hp=' + g.players[0].hp], [conserve(g), '守恒']];
 });
 T('XJue3', '袭爵·突袭：取消选目标退回「爵」并正常摸牌；失效时骁果不触发', async () => {
   const g = game([{ gid: 7000 }, { hand: [tao(), tao()] }], { mode: '1v1', rules: [[/【袭爵】/, YES], [/选择少摸/, '1'], [/突袭：选择/, null]] });

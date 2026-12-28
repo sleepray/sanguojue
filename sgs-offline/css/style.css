@@ -886,6 +886,9 @@ img { display: block; }
 .pick-card .pc-rank { position: absolute; right: 4px; top: 3px; z-index: 4; font-size: 11px; color: #f2e8d2; padding: 0 3px; border-radius: 3px; background: rgba(0,0,0,.62); text-shadow: 0 1px 3px #000; }
 .pick-card .pc-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 3px 3px; text-align: center; font-size: 11px; background: linear-gradient(180deg, transparent, rgba(0,0,0,.85)); }
 .pick-card:hover { transform: translateY(-4px); border-color: var(--gold-dim); }
+.pick-card.is-off { cursor: default; }
+.pick-card.is-off img { opacity: .5; }
+.pick-card.is-off:hover { transform: none; }
 .pick-card.is-picked { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(216,179,106,.45), 0 8px 20px rgba(0,0,0,.6); transform: translateY(-4px); }
 .pick-card.is-picked::after {
   content: "✓"; position: absolute; right: 4px; top: 4px; width: 18px; height: 18px;

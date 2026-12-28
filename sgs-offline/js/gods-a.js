@@ -317,14 +317,14 @@
       return;
     }
     const hearts = t.hand.filter((c) => this.suitOf(t, c) === 'heart');
-    if (!hearts.length) {
+    if (!hearts.length && !p.isHuman) {
       this.log('【攻心】结算完毕', 'info');
       this.emit();
       return;
     }
     const sel = await this.ask(p, {
-      type: 'chooseCards', player: p, reason: '攻心：选择一张红桃牌展示',
-      cards: hearts.slice(), min: 1, max: 1,
+      type: 'chooseCards', player: p, reason: '攻心：可以展示一张红桃牌',
+      cards: hearts.slice(), view: t.hand.slice(), min: 0, max: Math.min(1, hearts.length),
     });
     const id = sel && sel.length ? (sel[0] && typeof sel[0] === 'object' ? sel[0].id : sel[0]) : null;
     const c = id == null ? null : hearts.find((x) => x.id === id);

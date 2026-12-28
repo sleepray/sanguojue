@@ -2,7 +2,7 @@
  * 全部走真实入口：buildPlayActions → executeAction、phaseXxx / takeTurn、damage、askForShan 等，不直接调用技能函数。
  * 用法：node tools/skill_audit_a.js [用例号]
  *       node tools/skill_audit_a.js --probe=8   每名武将各跑 8 局随机对局（含双将、随机取消、存读档、牌守恒）
- * A 开头是技能时机，Z 开头是「牌的区域」（手牌 / 装备区 / 判定区）。
+ * A 开头是技能时机，Z 开头是「牌的区域」（手牌 / 装备区 / 判定区），R 开头是 2026-12-28 对齐官方规则集的口径（含其他包武将）。
  */
 'use strict';
 const path = require('path');
@@ -282,7 +282,7 @@ T('A23', '英姿摸 3；跳过摸牌不摸', async (id, n) => {
   t(id, n, a === 3 && p.hand.length === 3, `摸=${a} 跳过后=${p.hand.length}`);
 });
 T('A24', '反间：猜错受伤、猜对不受伤、都获得牌、限一次', async (id, n) => {
-  const run = async (s) => { const g = game([{ ids: [12] }, {}], [[/反间/, s]]); const c = C('shan', 'heart', 2); g.players[0].hand = [c, C('sha', 'club', 3)]; await act(g, 0, { skill: 'fanjian' }, [1], [c]); return [g.players[1].hp, g.players[1].hand.length, !!find(g, 0, { skill: 'fanjian' })].join(); };
+  const run = async (s) => { const g = game([{ ids: [12] }, {}], [[/反间.*chooseOption/, s]]); const c = C('shan', 'heart', 2); g.players[0].hand = [c, C('sha', 'club', 3)]; await act(g, 0, { skill: 'fanjian' }, [1], [c]); return [g.players[1].hp, g.players[1].hand.length, !!find(g, 0, { skill: 'fanjian' })].join(); };
   const a = await run('heart'), b = await run('spade');
   t(id, n, a === '4,1,false' && b === '3,1,false', `猜对=${a} 猜错=${b}`);
 });
@@ -583,6 +583,132 @@ T('Z13', '借刀杀人：用装备区的武器当【杀】时，移走后目标�
 
 // ===================== 随机对局探针 =====================
 // 全场只用这 25 名武将，因此没有「武将牌上的牌」，每个回合结束时可以严格核对牌守恒。
+// ===================== R：2026-12-28 用户同意的规则口径（官方规则集 3.0） =====================
+T('R01', '神速②：摸牌之后、出牌阶段之前发动；摸牌阶段被跳过时仍可发动', async (id, n) => {
+  const run = async (skip) => {
+    let at = null;
+    const g = game([{ ids: [28] }, {}], [[/神速②.*是否/, (p) => { at = p.hand.length; return 'yes'; }], [/discardEquip/, resp()]]);
+    const p = g.players[0]; p.hand = [C('bagua', 'spade', 2)]; if (skip) p.skip.draw = true;
+    await g.runPhases(p); return { at, hp: g.players[1].hp, play: p.skip.play, plays: g.asks.filter((a) => a.type === 'play').length };
+  };
+  const a = await run(false), b = await run(true);
+  t(id, n, a.at === 3 && a.hp === 3 && a.play && a.plays === 0 && b.at === 1 && b.hp === 3, `询问时手牌=${a.at}/${b.at}（应3/1） 目标hp=${a.hp}/${b.hp}（应3/3） 出牌请求=${a.plays}（应0）`);
+});
+T('R02', '不屈：扣几点翻几张；回复 1 点移去一张；重复点数每张要一个【桃】', async (id, n) => {
+  const g = game([{ ids: [31], hp: 1 }, {}]); const [p, q] = g.players;
+  top(g, C('sha', 'spade', 5), C('sha', 'heart', 3));
+  await g.damage({ source: q, target: p, amount: 2 }); const a = p.marks.buqu.length, ah = p.hp, live = p.alive;
+  await g.recover(p, 1, p); const b = p.marks.buqu.length, bh = p.hp;
+  await g.recover(p, 1, p); const c = p.marks.buqu.length, ch = p.hp;
+  const g2 = game([{ ids: [31], hp: 1 }, {}], [[/tao/, (x, r) => (x.seat === 0 ? resp()(x, r) : null)]]); const [p2, q2] = g2.players;
+  p2.hand = [C('tao', 'heart', 9), C('tao', 'heart', 10)]; top(g2, C('sha', 'spade', 5), C('sha', 'heart', 5), C('sha', 'heart', 6));
+  await g2.damage({ source: q2, target: p2, amount: 3 }); // 5、5、6：一张重复，用一个【桃】即脱险
+  t(id, n, live && a === 2 && ah === -1 && b === 1 && bh === 0 && c === 0 && ch === 1 && p2.alive && p2.hand.length === 1 && p2.hp === -1 && p2.marks.buqu.length === 2 && !dup(g).length,
+    `翻=${a}（应2） 回1=${b}/${bh}（应1/0） 回2=${c}/${ch}（应0/1） 重复：存活=${p2.alive} 剩桃=${p2.hand.length}（应1） hp=${p2.hp} 创=${p2.marks.buqu.length}`);
+});
+T('R03', '不屈：因断肠失去技能时移去「不屈」牌并进入濒死', async (id, n) => {
+  const g = game([{ ids: [31], hp: 0 }, { ids: [57], hp: 1 }]); const [p, c] = g.players; p.marks.buqu = [C('sha', 'spade', 5)];
+  await g.damage({ source: p, target: c, amount: 1 });
+  t(id, n, !c.alive && !p.alive && !(p.marks.buqu || []).length, `周泰存活=${p.alive}（应false）`);
+});
+T('R04', '蛊惑：能当【无懈可击】使用；满体力不能声明【桃】，出牌阶段不能声明【闪】【无懈可击】', async (id, n) => {
+  const g = game([{ ids: [33] }, {}, {}], [[/是否使用【无懈可击】/, (p, r) => (p.seat === 0 ? resp('guhuo')(p, r) : null)]]);
+  g.players[0].isHuman = true; g.players[0].hand = [C('sha', 'club', 8)]; g.players[1].hand = [C('juedou', 'spade', 1)];
+  g.currentSeat = 1; await act(g, 1, { as: 'juedou' }, [2]);
+  const nul = g.players[2].hp === 4 && !g.players[0].hand.length && !dup(g).length;
+  let ids = null;
+  const g2 = game([{ ids: [33] }, {}], [[/声明一张牌/, (p, r) => { ids = r.options.map((o) => o.id); return 'wuzhong'; }]]); g2.players[0].hand = [C('sha', 'club', 8)];
+  await act(g2, 0, { skill: 'guhuo' }, [], [g2.players[0].hand[0]]); const full = ids;
+  g2.players[0].hp = 1; g2.players[0].hand = [C('sha', 'club', 9)]; await act(g2, 0, { skill: 'guhuo' }, [], [g2.players[0].hand[0]]);
+  t(id, n, nul && !['tao', 'shan', 'wuxie', 'huogong', 'jiedao', 'zhadan'].some((x) => full.includes(x)) && ids.includes('tao'), `无懈生效=${nul} 满血可声明=${full}`);
+});
+T('R05', '蛊惑当【无懈可击】被质疑为假：不抵消，质疑者摸一张', async (id, n) => {
+  const g = game([{ ids: [33] }, {}, {}], [[/是否使用【无懈可击】/, (p, r) => (p.seat === 0 ? resp('guhuo')(p, r) : null)], [/是否质疑/, (p) => (p.seat === 2 ? 'yes' : 'no')]]);
+  g.players[0].isHuman = true; g.players[0].hand = [C('sha', 'club', 8)]; g.players[1].hand = [C('juedou', 'spade', 1)];
+  g.currentSeat = 1; await act(g, 1, { as: 'juedou' }, [2]);
+  t(id, n, g.players[2].hp === 3 && g.players[2].hand.length === 1 && !g.players[0].hand.length, `目标hp=${g.players[2].hp}（应3） 摸牌=${g.players[2].hand.length}（应1）`);
+});
+T('R06', '火攻：最后一张手牌是【火攻】时不能选自己', async (id, n) => {
+  const g = game([{}, {}]); const p = g.players[0]; g.players[1].hand = [C('sha', 'club', 2)];
+  const h = C('huogong', 'heart', 2); p.hand = [h]; const a = find(g, 0, { as: 'huogong' }).targetCandidates.slice();
+  p.hand = [h, C('sha', 'club', 3)]; const b = find(g, 0, { as: 'huogong' }).targetCandidates.slice();
+  t(id, n, a.join() === '1' && b.join() === '0,1', `只剩火攻=${a}（应1） 还有别的牌=${b}（应0,1）`);
+});
+T('R07', '巧变：不能顶替装备；黑色延时锦囊不能移给贾诩，【乐】不能移给标准陆逊', async (id, n) => {
+  const jx = withSkill('weimu'), lx = withSkill('qianxun');
+  const g = game([{ ids: [50] }, {}, {}, { ids: [jx] }, { ids: [lx] }], [[/选择要移动其场上牌/, [1]]]); const pl = g.players;
+  pl[1].equips.weapon = C('qinggang', 'spade', 6); pl[2].equips.weapon = C('qilin', 'heart', 5); pl[1].judges = [delayed('bingliang', 'spade', 10), delayed('lebu', 'heart', 6)];
+  let dest = null, pick = null; g.agents[0].decide = ((old) => async (r) => { if (/移动到的角色/.test(r.reason)) { dest = r.candidates.slice(); return [g.to]; } if (r.type === 'chooseCardFrom') { pick = r.choices.map((c) => c.card.name); return null; } return old(r); })(g.agents[0].decide);
+  const seen = {}; for (const to of [2, 3, 4]) { g.to = to; pick = null; await g.qiaobianMove(pl[0]); seen[to] = (pick || []).join(); }
+  t(id, n, seen[2] === 'bingliang,lebu' && seen[3] === 'qinggang,lebu' && seen[4] === 'qinggang,bingliang' && pl[2].equips.weapon.name === 'qilin', `到已有武器者=${seen[2]} 到贾诩=${seen[3]} 到陆逊=${seen[4]} 候选=${dest}`);
+});
+T('R08', '巧变：一回合内不同阶段可各发动一次', async (id, n) => {
+  const g = game([{ ids: [50] }, {}], [[/巧变】：是否弃置/, 'yes']]); const p = g.players[0]; p.hand = [2, 3, 4, 5, 6].map((r) => C('sha', 'club', r));
+  await g.runPhases(p);
+  t(id, n, p.skip.judge && p.skip.draw && p.skip.play && p.skip.discard && p.hand.length === 1, `跳过=${JSON.stringify(p.skip)} 手牌=${p.hand.length}（应1）`);
+});
+T('R09', '界结姻：只能置入对方的空装备栏', async (id, n) => {
+  let opts = null; const g = game([{ ids: [443], hp: 2 }, {}], [[/弃置一张手牌，或将/, 'equip'], [/要置入其装备区/, (p, r) => { opts = r.options.map((o) => o.id); return opts[0]; }]]); const [p, q] = g.players;
+  p.equips.weapon = C('qinggang', 'spade', 6); p.equips.armor = C('bagua', 'club', 2); p.hand = [C('sha', 'club', 3)]; q.equips.weapon = C('qilin', 'heart', 5);
+  await act(g, 0, { skill: 'j_jieyin' }, [1]);
+  t(id, n, opts && opts.join() === 'armor' && q.equips.weapon.name === 'qilin' && q.equips.armor, `可置入=${opts}（应armor）`);
+});
+T('R10', '青龙偃月刀：由玩家选择追加哪张【杀】', async (id, n) => {
+  const g = game([{}, {}], [[/是否发动【青龙/, 'yes'], [/青龙偃月刀：选择/, (p, r) => [r.cards.find((c) => c.name === 'huosha')]], [/shan/, (p, r) => (g.once ? null : ((g.once = 1), resp()(p, r)))]]); const [p, q] = g.players;
+  p.isHuman = true; const s1 = C('sha', 'club', 3), s2 = C('sha', 'club', 4), h = C('huosha', 'heart', 4); p.hand = [s1, s2, h]; p.equips.weapon = C('qinglong', 'spade', 5); q.hand = [C('shan', 'diamond', 2)];
+  await act(g, 0, { as: 'sha', card: s1 }, [1]);
+  t(id, n, q.hp === 3 && p.hand.length === 1 && p.hand[0].id === s2.id, `剩余手牌=${p.hand.map((c) => c.name)}（应sha）`);
+});
+T('R11', '业炎：可以选自己', async (id, n) => {
+  const g = game([{ ids: [203] }, {}], [[/【业炎】：为/, '1']]); const a = find(g, 0, { skill: 'shen_yeyan' });
+  await act(g, 0, { skill: 'shen_yeyan' }, [0, 1]);
+  t(id, n, a.targetCandidates.includes(0) && g.players[0].hp === 3 && g.players[1].hp === 3, `候选=${a.targetCandidates} hp=${g.players.map((p) => p.hp)}（应3,3）`);
+});
+T('R12', '攻心：观看全部手牌，只有红桃可选；没有红桃时人类玩家也能看到；可以不展示', async (id, n) => {
+  const run = async (sk, ids, hand) => { const g = game([{ ids }, {}], [[/攻心：/, []]]); const [p, q] = g.players; p.isHuman = true; if (!p.skills.includes(sk)) p.skills.push(sk); q.hand = hand; await act(g, 0, { skill: sk }, [1]); const a = g.asks.find((x) => /攻心：/.test(x.reason)); return a && { v: (a.req.view || []).length, c: a.req.cards.length, min: a.req.min, left: q.hand.length }; };
+  const mk = (h) => [C('sha', 'club', 3), C('shan', h, 2)]; const o = [];
+  for (const [sk, ids] of [['shen_gongxin', [202]], ['gongxin', []]]) { o.push(await run(sk, ids, mk('heart')), await run(sk, ids, mk('diamond'))); }
+  t(id, n, o.every((x, i) => x && x.v === 2 && x.min === 0 && x.left === 2 && x.c === (i % 2 ? 0 : 1)), JSON.stringify(o));
+});
+T('R13', '化身 / 新生：不会抽到场上已有的武将', async (id, n) => {
+  let bad = 0; const keep = [56, 1, 2, 3, 4, 5, 6, 7];
+  for (let i = 0; i < 25; i++) {
+    const g = game([{ ids: [56] }, { ids: [1, 5] }, { ids: [2, 6] }, { ids: [3, 7] }, { ids: [4] }], [[/新生/, 'yes']]); g.seed = i; const p = g.players[0];
+    g.availableGenerals = () => D.GENERALS.filter((x) => keep.includes(x.id) || x.id >= 8 && x.id <= 12);
+    for (let k = 0; k < i; k++) g.rand(7);
+    g.initHuashen(p); await g.skillTrigger('afterDamage', p, { source: g.players[1], amount: 3 });
+    bad += p.marks.huashen.options.filter((o) => keep.includes(o.general.id)).length;
+  }
+  t(id, n, bad === 0, `抽到场上武将 ${bad} 次（应0）`);
+});
+T('R14', '离间 / 势斩的「视为使用」【决斗】：触发标准集智、无谋，不触发界集智', async (id, n) => {
+  const run = async (src, ids) => { const g = game([{ ids: [src] }, { ids, gender: 'male' }, {}]); const q = g.players[1]; q.marks.baonu = 2; const c = C('sha', 'club', 3); g.players[0].hand = src === 24 ? [c] : []; await act(g, 0, { skill: src === 24 ? 'lijian' : 'shizhan' }, src === 24 ? [1, 2] : [1], src === 24 ? [c] : []); return { draw: g.gained.filter((x) => x.startsWith('1:')).length, wm: logN(g, /无谋/) }; };
+  const a = await run(24, [7]), b = await run(446, [7]), c = await run(24, [206]), d = await run(24, [441]);
+  t(id, n, a.draw === 1 && b.draw === 1 && c.wm > 0 && d.draw === 0, `离间集智=${a.draw} 势斩集智=${b.draw}（应1/1） 无谋战报=${c.wm} 界集智=${d.draw}（应0）`);
+});
+T('R15', '界集智：使用延时锦囊也摸牌；标准集智不摸', async (id, n) => {
+  const run = async (gid) => { const g = game([{ ids: [gid] }, {}]); const l = C('lebu', 'heart', 6); g.players[0].hand = [l]; await act(g, 0, { as: 'lebu' }, [1]); return g.players[0].hand.length; };
+  const a = await run(441), b = await run(7); t(id, n, a === 1 && b === 0, `界=${a}（应1） 标准=${b}（应0）`);
+});
+T('R16', '反间：目标先选花色，再从周瑜手牌中暗抽一张', async (id, n) => {
+  const g = game([{ ids: [12] }, {}], [[/选择一种花色/, 'spade'], [/反间.*chooseCardFrom/, { zone: 'hand', index: 1 }]]); const [p, q] = g.players;
+  const c1 = C('sha', 'spade', 3), c2 = C('shan', 'heart', 2); p.hand = [c1, c2]; const a = find(g, 0, { skill: 'fanjian' });
+  await act(g, 0, { skill: 'fanjian' }, [1]);
+  const who = g.asks.filter((x) => /反间/.test(x.reason)).map((x) => x.seat + ':' + x.type).join();
+  t(id, n, a && !a.needsCards && who === '1:chooseOption,1:chooseCardFrom' && q.hand.some((c) => c.id === c2.id) && p.hand[0].id === c1.id && q.hp === 3 && !dup(g).length, `询问=${who} 目标hp=${q.hp}（应3）`);
+});
+T('R17', '骁果：可以弃手牌里的装备；没有装备只能受伤', async (id, n) => {
+  const run = async (hand) => { let o = null; const g = game([{}, {}], [[/【袭爵】/, 'yes'], [/骁果：请选择/, (p, r) => { o = r.options.map((x) => x.id); return o[0]; }]]); const [p, q] = g.players; q.skills.push('j_xijue'); q.marks.jue = 2; q.hand = [C('sha', 'club', 3)]; p.hand = hand; await g.phaseEnd(p); return { o, hp: p.hp, hand: p.hand.length, got: q.hand.length }; };
+  const a = await run([C('bagua', 'club', 2)]), b = await run([C('sha', 'club', 2)]);
+  t(id, n, a.o && a.o.includes('equip') && a.hand === 0 && a.hp === 4 && a.got === 1 && b.o.join() === 'damage' && b.hp === 3, JSON.stringify({ a, b }));
+});
+T('R18', '缔盟：手牌数相等也能发动，弃 0 张；两人都没有手牌时不能', async (id, n) => {
+  const g = game([{ ids: [49] }, {}, {}]); const [p, a, b] = g.players; const none = !find(g, 0, { skill: 'dimeng' });
+  const x = C('sha', 'club', 2), y = C('tao', 'heart', 3); a.hand = [x]; b.hand = [y];
+  const ok = await act(g, 0, { skill: 'dimeng' }, [1, 2]);
+  t(id, n, none && ok && a.hand[0].id === y.id && b.hand[0].id === x.id && !p.hand.length && !asked(g, /缔盟/).length, `无牌时无入口=${none} 交换=${a.hand[0].name}/${b.hand[0].name}`);
+});
+
 async function probe(per) {
   require(path.join(base, 'ai.js'));
   const std = []; for (let i = 1; i <= 25; i++) std.push(i);

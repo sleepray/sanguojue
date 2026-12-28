@@ -110,6 +110,8 @@ const duanliangMiss = duanliangKeys.filter((k) => duanliangTxt.indexOf(k) < 0);
 ok(duanliangMiss.length === 0 && duanliangTxt.indexOf('距离为2') < 0,
   '断粮说明为 3.7.4 官方版关键句' + (duanliangMiss.length ? '：缺 ' + duanliangMiss.join('、') : '（无残留移动版距离2）'));
 
+ok(/回复1点体力后，你移去一张「不屈」牌/.test(SD['不屈'] || ''), '不屈说明写明回复后移去「不屈」牌');
+
 // 复核13 K2：天香按 3.7.4 标准小乔绑定版本（list1.sgs a=30 j=382 → list6.sgs a=382）新版文案
 const tianxiangTxt = SD['天香'] || '';
 const tianxiangKeys = ['防止此伤害', '受到伤害来源的1点伤害并摸X张牌', '失去1点体力并获得你弃置的牌', '至多为5'];

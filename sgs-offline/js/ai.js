@@ -1477,7 +1477,8 @@
         }
         case 'fanjian': {
           if (!hand.length || !enemies.length) return 0;
-          return enemies.some((q) => q.hp <= 1) ? 11 : 8 - this.holdValue(this.cheapest(hand)[0]) * 0.4;
+          // 给哪张由对方暗抽，按手牌的平均价值算代价
+          return enemies.some((q) => q.hp <= 1) ? 11 : 8 - hand.reduce((x, c) => x + this.holdValue(c), 0) / hand.length * 0.4;
         }
         case 'dimeng': return this.dimengPlan(cands) ? 7 : 0;
         case 'lijian': {
@@ -1868,7 +1869,7 @@
           const c = hand.find((x) => x.name === 'shandian') || hand.find((x) => x.name === 'shan');
           return c ? [c.id] : [];
         }
-        case 'qingnang': case 'fanjian': case 'lijian':
+        case 'qingnang': case 'lijian':
           return low().slice(0, 1).map((c) => c.id);
         case 'jieyin':
           return low().slice(0, 2).map((c) => c.id);
@@ -1990,6 +1991,8 @@
           return t.length ? [t[0].q.seat] : [];
         }
         case 'quhu': { const t = this.quhuTarget(cands); return t ? [t.seat] : []; }
+        case 'shen_yeyan': // 候选含自己和队友，只打敌人，先收残血
+          return this.rankTargets(cands.filter((q) => this.isEnemy(q)), (q) => this.scoreTarget(q) + (q.hp <= 1 ? 20 : 0)).slice(0, 3).map((x) => x.q.seat);
         case 'tianyi': {
           const e = cands.filter((q) => !this.isFriend(q) && q.hand.length)
             .sort((x, y) => (x.hand.length - y.hand.length) || (this.scoreTarget(y) - this.scoreTarget(x)));
@@ -2304,8 +2307,7 @@
       for (const k of Object.keys(p.equips)) {
         const c = p.equips[k];
         if (!c) continue;
-        const cur = q.equips[k];
-        if (!cur || (EQUIP_VALUE[cur.name] || 4) <= (EQUIP_VALUE[c.name] || 4) + 1) return true;
+        if (!q.equips[k]) return true; // 只能置入空的装备栏
       }
       return false;
     }

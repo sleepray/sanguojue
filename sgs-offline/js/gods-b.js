@@ -111,11 +111,10 @@
       this.log('【业炎】本局已经发动过（限定技）', 'info');
       return;
     }
-    const cands = this.alivePlayers.filter((q) => q.seat !== p.seat);
-    if (!cands.length) return;
+    const cands = this.alivePlayers; // 原文「一至三名角色」，包括自己
     let chosen = ((act && act.targets) || [])
       .map((s) => this.players[s])
-      .filter((q) => q && q.alive && q.seat !== p.seat)
+      .filter((q) => q && q.alive)
       .filter((q, i, arr) => arr.findIndex((x) => x.seat === q.seat) === i)
       .slice(0, 3);
     if (!chosen.length) {
@@ -126,13 +125,13 @@
       });
       chosen = (ts || [])
         .map((s) => this.players[s])
-        .filter((q) => q && q.alive && q.seat !== p.seat)
+        .filter((q) => q && q.alive)
         .filter((q, i, arr) => arr.findIndex((x) => x.seat === q.seat) === i)
         .slice(0, 3);
     }
     if (!chosen.length) { this.log('【业炎】：未选择目标，取消发动', 'info'); return; }
     // FAQ：业炎伤害从神周瑜起按行动顺序结算，与点选目标的先后无关
-    chosen = this.aliveOrder(p.seat).filter((q) => chosen.includes(q));
+    chosen = this.aliveOrder(p.seat, true).filter((q) => chosen.includes(q));
 
     // 逐目标分配点数（总和 ≤3）。选项按 1..n 再 0 排列：AI 无对应分支时默认取首项，
     // 会自然选择「每名目标各 1 点」，不会因为默认 0 点而白废限定技。
@@ -225,8 +224,7 @@
     if (!p || !p.alive || typeof push !== 'function') return;
     if (!hasSkill(p, 'shen_yeyan')) return;
     if ((p.once && p.once.shen_yeyan) || (p.used && p.used.shen_yeyan)) return;
-    const cands = this.alivePlayers.filter((q) => q.seat !== p.seat).map((q) => q.seat);
-    if (!cands.length) return;
+    const cands = this.alivePlayers.map((q) => q.seat);
     push({
       kind: 'skill', skill: 'shen_yeyan',
       label: '业炎（限定技）：分配至多3点火焰伤害',

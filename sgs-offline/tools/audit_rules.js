@@ -1246,7 +1246,7 @@ function lastRescueSave(g) {
     p.marks.buqu = [old];
     g.deck = [fail];
     g.handler = async () => null;
-    p.hp = 0;
+    p.hp = -1; // 已有 1 张（体力 0），再扣 1 点
     await g.dying(p, null);
     const onMark = p.marks.buqu.some((c) => c.id === fail.id);
     const inDiscard = g.discardPile.some((c) => c.id === fail.id);
@@ -1589,32 +1589,32 @@ function lastRescueSave(g) {
     let decl = null;
     g.handler = async (pl, req) => {
       if (req.type === 'chooseOption' && req.options && req.options.some((o) => o.id === 'yes')) return 'no';
-      if (req.type === 'chooseOption' && /声明一张牌/.test(req.reason || '')) { decl = req.options.map((o) => o.id); return 'shan'; }
+      if (req.type === 'chooseOption' && /声明一张牌/.test(req.reason || '')) { decl = req.options.map((o) => o.id); return 'wuzhong'; }
       return null;
     };
+    g.deck = [C('sha', 'club', 2), C('sha', 'club', 3)]; p.hp = 2; g.players[1].hand = [C('sha', 'club', 9)]; g.players[1].equips.weapon = C('qilin', 'heart', 5); // 让每种牌都有合法目标
     await g.useSkillAction(p, { skill: 'guhuo', cards: [phys.id], targets: [] });
-    const need = ['shan', 'wuxie', 'wugu', 'jiu', 'jiedao', 'huogong', 'tiesuo', 'sha', 'tao', 'wuzhong', 'guohe', 'shunshou', 'juedou', 'nanman', 'wanjian', 'taoyuan', 'huosha', 'leisha'];
+    const need = ['wugu', 'jiu', 'jiedao', 'huogong', 'tiesuo', 'sha', 'tao', 'wuzhong', 'guohe', 'shunshou', 'juedou', 'nanman', 'wanjian', 'taoyuan', 'huosha', 'leisha'];
     const hasAll = need.every((n) => decl && decl.indexOf(n) >= 0);
-    const noBad = !decl || !decl.some((n) => ['lebu', 'bingliang', 'qinglong', 'bagua'].indexOf(n) >= 0);
-    const noEffect = g.logs.some((e) => /只能在响应时使用/.test(e.text));
-    t('T92', '蛊惑声明表', hasAll && noBad && noEffect && p.hand.length === 0,
-      '声明选项数=' + (decl ? decl.length : 0) + '，含全部基本/普通锦囊=' + hasAll + '，排除装备/延时=' + noBad + '，闪无效果日志=' + noEffect);
+    const noBad = !decl || !decl.some((n) => ['lebu', 'bingliang', 'qinglong', 'bagua', 'shan', 'wuxie', 'zhadan'].indexOf(n) >= 0);
+    t('T92', '蛊惑声明表', hasAll && noBad && p.hand.length === 2,
+      '声明选项数=' + (decl ? decl.length : 0) + '，含全部基本/普通锦囊=' + hasAll + '，排除装备/延时/响应牌=' + noBad + '，无中生有后手牌=' + p.hand.length + '（应2）');
   }
 
-  // T93 蛊惑声明【无懈可击】真牌红桃被质疑：质疑者失1体力，仍按红桃结算（无效果）
+  // T93 蛊惑声明真牌红桃被质疑：质疑者失1体力，仍按红桃结算
   {
     const g = game([{ name: '于吉', skills: ['guhuo'], hp: 3, maxHp: 3 }, { name: '甲', skills: [] }, { name: '乙', skills: [] }]);
     const p = g.players[0];
-    const phys = C('wuxie', 'heart', 11);
-    p.hand = [phys];
+    const phys = C('wuzhong', 'heart', 7);
+    p.hand = [phys]; g.deck = [C('sha', 'club', 2), C('sha', 'club', 3)];
     g.handler = async (pl, req) => {
-      if (req.type === 'chooseOption' && /声明一张牌/.test(req.reason || '')) return 'wuxie';
+      if (req.type === 'chooseOption' && /声明一张牌/.test(req.reason || '')) return 'wuzhong';
       if (req.type === 'chooseOption' && /是否质疑/.test(req.reason || '')) return pl.seat === 1 ? 'yes' : 'no';
       return null;
     };
     await g.useSkillAction(p, { skill: 'guhuo', cards: [phys.id], targets: [] });
-    t('T93', '蛊惑无懈真牌质疑', g.players[1].hp === 3 && g.discardPile.some((c) => c.id === phys.id) && g.logs.some((e) => /只能在响应时使用/.test(e.text)),
-      '真牌红桃被质疑：甲hp=' + g.players[1].hp + '（应3，扣1），牌进弃牌堆=' + g.discardPile.some((c) => c.id === phys.id) + '，红桃仍结算(无效果日志)');
+    t('T93', '蛊惑真牌红桃被质疑仍结算', g.players[1].hp === 3 && g.discardPile.some((c) => c.id === phys.id) && p.hand.length === 2,
+      '真牌红桃被质疑：甲hp=' + g.players[1].hp + '（应3，扣1），牌进弃牌堆=' + g.discardPile.some((c) => c.id === phys.id) + '，红桃仍结算：摸牌后手牌=' + p.hand.length + '（应2）');
   }
 
   // T94 蛊惑声明【五谷丰登】真牌非红桃被质疑：质疑者失1体力，但不结算
@@ -2271,7 +2271,7 @@ function lastRescueSave(g) {
       '准备阶段询问=' + startAfter + '（应0），判定阶段询问=' + judgeAsk + '（应1），skip.judge/draw=' + p.skip.judge + '/' + p.skip.draw + '，甲hp=' + q.hp + '（应3）');
   }
 
-  // T134 神速②：摸牌阶段开始时发动，弃装备+视为杀+跳过出牌，摸牌仍正常
+  // T134 神速②：摸牌阶段与出牌阶段之间发动，弃装备+视为杀+跳过出牌，摸牌仍正常
   {
     const g = game([{ name: '夏侯渊', skills: ['shensu'] }, { name: '甲', skills: [] }]);
     const p = g.players[0], q = g.players[1];
@@ -2285,8 +2285,9 @@ function lastRescueSave(g) {
       if (req.type === 'chooseTargets' && /神速②/.test(req.reason || '')) return [1];
       return null;
     };
-    await g.phaseDraw(p);
-    t('T134', '神速②改为摸牌阶段开始', asked === 1 && p.equips.weapon === null && p.skip.play === true && p.flags.shensu2Used === true && q.hp === 3 && p.hand.length === 2,
+    await g.phaseDraw(p); const early = asked;
+    await g.phasePlay(p);
+    t('T134', '神速②在摸牌之后、出牌之前', early === 0 &&  asked === 1 && p.equips.weapon === null && p.skip.play === true && p.flags.shensu2Used === true && q.hp === 3 && p.hand.length === 2,
       '询问=' + asked + '（应1），武器=' + p.equips.weapon + '（应null），skip.play=' + p.skip.play + '，甲hp=' + q.hp + '，摸牌后手牌=' + p.hand.length + '（应2）');
   }
 
@@ -2317,8 +2318,8 @@ function lastRescueSave(g) {
       return null;
     };
     await g.phaseJudge(p);
-    t('T136', '巧变跳过判定', p.skip.judge === true && p.flags.qiaobian === true && p.hand.length === 1 && g.discardPile.some((c) => c.id === c1.id),
-      'skip.judge=' + p.skip.judge + '，flags=' + p.flags.qiaobian + '，手牌=' + p.hand.length + '（应1），弃牌堆含所选=' + g.discardPile.some((c) => c.id === c1.id));
+    t('T136', '巧变跳过判定', p.skip.judge === true && p.hand.length === 1 && g.discardPile.some((c) => c.id === c1.id),
+      'skip.judge=' + p.skip.judge + '，手牌=' + p.hand.length + '（应1），弃牌堆含所选=' + g.discardPile.some((c) => c.id === c1.id));
   }
 
   // T137 巧变：摸牌阶段跳过并至多获得两名角色各一张手牌
@@ -2388,7 +2389,7 @@ function lastRescueSave(g) {
       '无技能判定阶段询问=' + g._asks.length + '（应0），出牌阶段神速②/巧变入口=' + !noSkillActs + '（应false）');
   }
 
-  // T141 巧变每回合一次：跳过判定后不再询问摸牌阶段
+  // T141 巧变没有次数限制：跳过判定后仍可跳过摸牌阶段
   {
     const g = game([{ name: '张郃', skills: ['qiaobian'] }, { name: '甲', skills: [] }]);
     const p = g.players[0];
@@ -2401,8 +2402,8 @@ function lastRescueSave(g) {
     };
     await g.skillPhaseHook(p, 'judge');
     await g.skillPhaseHook(p, 'draw');
-    t('T141', '巧变每回合一次', asked === 1 && p.skip.draw !== true,
-      '询问次数=' + asked + '（应1），skip.draw=' + p.skip.draw + '（应false）');
+    t('T141', '巧变不同阶段可各发动一次', asked === 2 && p.skip.draw === true,
+      '询问次数=' + asked + '（应2），skip.draw=' + p.skip.draw + '（应true）');
   }
 
   // ================= 变体扩展包（默认关闭） =================
@@ -3870,9 +3871,10 @@ function lastRescueSave(g) {
     g.deck = [C('tao', 'heart', 4)];
     g.handler = async (pl, req) => {
       if (req.type === 'chooseOption' && /质疑/.test(req.reason || '')) return 'no';
+      if (/声明一张牌/.test(req.reason || '')) return 'taoyuan';
       return null;
     };
-    await g.useSkillAction(p, { skill: 'guhuo', cards: [c.id], declare: 'tao', targets: [] });
+    await g.useSkillAction(p, { skill: 'guhuo', cards: [c.id], targets: [] });
     t('T222', '连营-蛊惑最后手牌', p.hand.length === 1 && g.logs.some((l) => /连营/.test(l.text)), '手牌=' + p.hand.length + '（应1）');
   }
 
@@ -5777,7 +5779,7 @@ function lastRescueSave(g) {
     const g = game([{ name: '卧龙诸葛亮', skills: ['bazhen', 'huoji', 'kanpo'] }, { name: '甲', skills: [] }]);
     const p = g.players[0];
     const redLebu = g.makeCard('lebu', 'heart', 6, 9101);
-    p.hand = [redLebu];
+    p.hand = [redLebu]; g.players[1].hand = [C('sha', 'club', 3)]; // 最后一张手牌不能对自己用【火攻】
     const acts = g.buildPlayActions(p);
     const ok = acts.some((a) => a && a.as === 'huogong' && (a.subcards || []).indexOf(redLebu.id) >= 0);
     t('T313', '火计可用红色延时锦囊', ok, '红色【乐不思蜀】可当火攻=' + ok);
@@ -5827,7 +5829,7 @@ function lastRescueSave(g) {
     const g = game([{ name: '卧龙诸葛亮', skills: ['huoji'], hp: 3 }, { name: '甲', skills: [] }]);
     const p = g.players[0];
     const hg = g.makeCard('huogong', 'club', 5, 9601);
-    p.hand = [hg];
+    p.hand = [hg, g.makeCard('sha', 'club', 6, 9602)];
     const legal = g.legalTargetsFor(p, 'huogong', null, [hg]);
     t('T320', '火攻可对自己使用', legal.indexOf(p.seat) >= 0, '合法目标=' + JSON.stringify(legal) + '（应含' + p.seat + '）');
   }

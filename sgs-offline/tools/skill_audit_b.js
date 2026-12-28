@@ -94,15 +94,15 @@ T('28a', async () => {
 T('28b', async () => { // 「弃置一张装备牌」没有限定装备区
   const g = game([{ id: 28 }, {}]); const [p, q] = g.players; const w = C('qinggang', 'spade', 6); p.hand = [w];
   g.h = (pl, r) => (/神速②/.test(r.reason) && r.type === 'chooseOption' ? 'yes' : r.need === 'discardEquip' ? { cardId: r.options[0].cardId } : undefined);
-  await g.phaseDraw(p);
+  await g.phaseDraw(p); await g.phasePlay(p);
   t('28b', '神速②可弃置手牌里的装备牌', inPile(g, w) === 1 && q.hp === 3 && p.skip.play === true, `弃牌堆=${inPile(g, w)} 目标体力=${q.hp}（应3）`);
 });
 T('28c', async () => { // 装备区的装备：触发失去装备钩子；取消选牌不付代价
   const g = game([{ id: 28, id2: 0 }, {}]); const [p, q] = g.players; p.skills.push('xiaoji'); const w = C('qilin', 'heart', 5); p.equips.weapon = w;
   g.h = (pl, r) => (/神速②/.test(r.reason) && r.type === 'chooseOption' ? 'yes' : r.need === 'discardEquip' ? null : undefined);
-  await g.phaseDraw(p); const kept = p.equips.weapon === w && !p.skip.play && q.hp === 4;
+  await g.phaseDraw(p); await g.phasePlay(p); const kept = p.equips.weapon === w && !p.skip.play && q.hp === 4;
   p.hand = []; g.h = (pl, r) => (/神速②/.test(r.reason) && r.type === 'chooseOption' ? 'yes' : r.need === 'discardEquip' ? { cardId: w.id } : undefined);
-  await g.phaseDraw(p);
+  await g.phaseDraw(p); await g.phasePlay(p);
   t('28c', '神速②取消不付代价；弃装备区触发枭姬、攻击范围回到1', kept && p.hand.length === 4 && g.attackRange(p) === 1, `取消后保留=${kept} 手牌=${p.hand.length}（枭姬2+摸2=4） 范围=${g.attackRange(p)}`);
 });
 T('28d', async () => { // 首回合跳过/替换摸牌后，-1 不得顺延到第二回合
@@ -166,10 +166,10 @@ T('31a', async () => {
 });
 T('31b', async () => {
   const g = game([{ id: 31, hp: 1 }, {}]); const [p, q] = g.players;
-  await g.damage({ source: q, target: p, amount: 1 }); await g.recover(p, 1, p);
-  const kept = p.marks.buqu.length; const snap = JSON.parse(JSON.stringify(g.snapshot()));
+  await g.damage({ source: q, target: p, amount: 1 }); const kept = p.marks.buqu.length, kid = p.marks.buqu[0].id;
+  const snap = JSON.parse(JSON.stringify(g.snapshot())); await g.recover(p, 1, p);
   const g2 = new SGS.Game({ mode: '8p', seed: 1, humanSeat: -1, onUpdate() {} }); g2.restore(snap);
-  t('31b', '不屈牌：回复后保留（现行文本无移除）、读档保持', p.hp === 1 && kept === 1 && g2.players[0].marks.buqu[0].id === p.marks.buqu[0].id, `体力=${p.hp} 不屈牌=${kept} 读档=${g2.players[0].marks.buqu.length}`);
+  t('31b', '不屈牌：读档保持；回复到 1 点体力时全部移去', p.hp === 1 && kept === 1 && !p.marks.buqu.length && g2.players[0].marks.buqu[0].id === kid, `体力=${p.hp} 不屈牌=${kept} 读档=${g2.players[0].marks.buqu.length}`);
 });
 // ---------------- 32 张角 雷击 / 鬼道 / 黄天 ----------------
 T('32a', async () => { // 使用闪、打出闪、八卦阵、蛊惑闪都触发一次
@@ -494,7 +494,7 @@ async function probe(n) {
       const take = g.takeTurn.bind(g); let total = 0; const errs = [];
       g.takeTurn = async () => {
         await take(); if (g.over) return;
-        const all = [...g.deck, ...g.discardPile, ...g.players.flatMap((p) => [...p.hand, ...Object.values(p.equips).filter(Boolean), ...p.judges, ...(p.marks.buqu || []), ...(p.marks.exile || [])])];
+        const all = [...g.deck, ...g.discardPile, ...g.players.flatMap((p) => [...p.hand, ...Object.values(p.equips).filter(Boolean), ...p.judges, ...(p.marks.buqu || []), ...(p.marks.exile || []), ...(p.marks.tian || []), ...(p.marks.stars || [])])];
         const ids = new Set(all.map((c) => c.id)); if (!total) total = all.length;
         if (all.length !== total || ids.size !== total) errs.push(`回合${g.turnCount} 牌数=${all.length} 去重=${ids.size} 应=${total}`);
         for (const p of g.players) if (p.alive && p.hp <= 0 && !p.skills.includes('buqu')) errs.push(`${p.general.name} 体力${p.hp}仍存活`);
