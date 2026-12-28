@@ -19,6 +19,7 @@
  *   node tools/layout_check.js --scene=judge --viewport=792x323 --v4-control --no-shot
  *     # 复核9 V4 对照组：判定标签回 left:6/bottom:6（必须报 P1「判定标签压牌名文字」）。
  *   node tools/layout_check.js --scene=flip --viewport=792x323 --v5-control --no-shot
+ *   node tools/layout_check.js --scene=play15 --viewport=792x323 --cover-control --no-shot   # 对照组：盖住手牌露出的左端，必须报「遮挡」
  *     # 复核9 V5 对照组：去掉翻面名字条深色底（792 对比度必须 <4.5:1，报 P1）。
  *   node tools/layout_check.js --scene=wugu_tray            # 9 视口 × 五谷亮出/选牌中/询问无懈，G2 托盘断言
  *   node tools/layout_check.js --scene=wugu_tray --viewport=792x323 --no-shot
@@ -3078,7 +3079,7 @@ async function runSpecialScene(page, vp, mode, scene, whitelist) {
     }
   }, { scene: scene, mode: mode, aim8p: !!A.aim8p });
   await sleep(350);
-  const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
+  const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, coverControl: !!A['cover-control'], mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
   found.idle = { idle: true, residue: [] };
   if (found.railAudit) console.log('V2_RAIL', vp.id, mode, scene, JSON.stringify(found.railAudit));
   if (scene === 'realtarget' && mode === '5p') {
@@ -3756,7 +3757,7 @@ async function runScene(page, vp, mode, scene, whitelist) {
   }
   const idle = await waitForIdle(page, 5000);
   await sleep(80);
-  const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
+  const found = await page.evaluate(auditPage, { whitelist, keySel: SELECTOR_KEY, textSel: SELECTOR_TEXT, clickSel: SELECTOR_INTERACTIVE, overlaySel: OVERLAY_SEL, scene, mode, coverControl: !!A['cover-control'], mobile: OLD_MOBILE_IDS.indexOf(vp.id) >= 0, mobileLandscape: MOBILE_LANDSCAPE.indexOf(vp.id) >= 0, highres: HIGH_RES_IDS.indexOf(vp.id) >= 0, vp: { width: vp.width, height: vp.height } });
   found.idle = idle;
   if (found.railAudit) console.log('V2_RAIL', vp.id, mode, scene, JSON.stringify(found.railAudit));
   if (skillMoreAudit) {
@@ -3996,6 +3997,13 @@ function auditPage(opts) {
   }
   // 1) 关键元素越界/遮挡/尺寸/字号/截断
   const key = Array.from(document.querySelectorAll(opts.keySel)).filter(e => visible(e) && overlayAllowed(e) && inContext(e));
+  // 对照组 --cover-control：拿一块板盖住手牌区露出来的左端，必须报「遮挡」
+  if (opts.coverControl) {
+    const w = rect(document.querySelector('.hand-wrap')), b = document.createElement('div');
+    b.id = '__cover_control__';
+    b.style.cssText = `position:fixed;z-index:9999;left:${w.left}px;top:${w.top}px;width:${Math.round((w.right - w.left) * 0.25)}px;height:${w.bottom - w.top}px`;
+    document.body.appendChild(b);
+  }
   key.forEach(e => {
     const r = rect(e), c = getComputedStyle(e);
     const outX = r.left < -2 || r.right > vw + 2;
@@ -4025,7 +4033,14 @@ function auditPage(opts) {
     if (getComputedStyle(e).pointerEvents === 'none') return;
     // elementFromPoint center + corners；浮层/抽屉容器有透明边角，只检查中心
     const isOverlayBox = e.matches('.wugu-tray,.judge-overlay,.pindian-overlay,.rescue-banner,.hand-reveal,.reveal-box,.log-panel,.settings-panel,.modal,.modal-mask,.resume-overlay');
-    const pts = [[r.left + r.width / 2, r.top + r.height / 2], [r.left + 2, r.top + 2], [r.right - 2, r.top + 2], [r.left + 2, r.bottom - 2], [r.right - 2, r.bottom - 2]];
+    // 横向滚动的手牌区会裁掉两端的牌：只在露出来的那部分取点，整张都在外面的不查（滚动后能看到）
+    let v = r;
+    const wrap = e.matches('.hand-card') && e.closest('.hand-wrap');
+    if (wrap && getComputedStyle(wrap).overflowX !== 'visible') {
+      const w = rect(wrap); v = { left: Math.max(r.left, w.left), right: Math.min(r.right, w.right), top: r.top, bottom: r.bottom };
+      if (v.right - v.left < 5) return;
+    }
+    const pts = [[(v.left + v.right) / 2, (v.top + v.bottom) / 2], [v.left + 2, v.top + 2], [v.right - 2, v.top + 2], [v.left + 2, v.bottom - 2], [v.right - 2, v.bottom - 2]];
     pts.forEach((pt, i) => {
       if (isOverlayBox && i > 0) return;
       const x = Math.max(0, Math.min(vw - 1, pt[0])), y = Math.max(0, Math.min(vh - 1, pt[1]));

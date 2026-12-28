@@ -215,7 +215,7 @@ function scanRequest(req, game, viewerSeat, report, mode) {
 async function runOneGame(mode, seed, report, stats) {
   const n = MODE_PLAYERS[mode] || 8;
   const game = new SGS.Game({
-    mode, seed, humanSeat: -1, agents: [], paceFactor: 0, mulligan: false,
+    mode, seed, humanSeat: -1, agents: [], paceFactor: 0, mulligan: false, dual: DUAL,
     onUpdate() {},
   });
   game.pause = async () => {};
@@ -291,7 +291,7 @@ if (require.main === module) {
     if (json) {
       console.log(JSON.stringify(res, null, 1));
     } else {
-      console.log('[AI-VISION] games=' + res.games + ' modes=' + res.modes.join('/') + ' × ' + res.gamesPerMode + ' turns=' + res.turns + ' ms=' + res.ms);
+      console.log('[AI-VISION] ' + (DUAL ? '双将' : '单将') + ' games=' + res.games + ' modes=' + res.modes.join('/') + ' × ' + res.gamesPerMode + ' turns=' + res.turns + ' ms=' + res.ms);
       if (res.errors.length) {
         console.log('[AI-VISION] ERRORS ' + res.errors.length);
         res.errors.slice(0, 3).forEach((e) => console.log('  ' + e.mode + ' seed=' + e.seed + ' ' + String(e.error).split('\n')[0]));
