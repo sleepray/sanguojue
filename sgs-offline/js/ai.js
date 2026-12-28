@@ -37,10 +37,11 @@
   const LEVELS = {
     // jitter：评分抖动（越大越容易选错）；wuxie/peachFriend/shaRespond：该出时真的会出的概率；
     // miss：每次出牌时漏看最好那一手的概率；
+    // search：出牌前先推演几回合再定（只有 hard；推演里的角色都按 normal 打，所以不会层层嵌套）；
     // plan：是否按「先摸、再拆、再装备、后出杀」安排先后；threat：对强力武将的重视程度；deduce：排除法推身份
     easy: { name: 'easy', threshold: 1.1, jitter: 8, miss: 0.5, shaRespond: 0.85, shanRespond: 0.88, peachFriend: 0.85, wuxie: 0.5, pindian: 'random', trackThreat: false, threat: 0, plan: false, deduce: false },
     normal: { name: 'normal', threshold: 0.8, jitter: 4, miss: 0.35, shaRespond: 1, shanRespond: 1, peachFriend: 1, wuxie: 0.8, pindian: 'high', trackThreat: true, threat: 0.6, plan: true, deduce: true },
-    hard: { name: 'hard', threshold: 0.7, jitter: 0, miss: 0, shaRespond: 1, shanRespond: 1, peachFriend: 1, wuxie: 1, pindian: 'high', trackThreat: true, threat: 1, plan: true, deduce: true },
+    hard: { name: 'hard', threshold: 0.7, jitter: 0, miss: 0, shaRespond: 1, shanRespond: 1, peachFriend: 1, wuxie: 1, pindian: 'high', trackThreat: true, threat: 1, plan: true, deduce: true, search: true },
   };
 
   // 任务 3b：AI 私有打法风格。只按 seed + 座位 + 自身角色确定性抽取，不写回玩家数据/存档；
@@ -182,14 +183,23 @@
     get alive() { return this.game.alivePlayers; }
     rnd() { return this.game.rng(); }
     chance(rate) { return this.rnd() < rate; }
-    async delay(mult) {
+    async delay(mult, spent) {
       if (!this.speed) return;
-      await SGS.sleep(Math.round(this.speed * (mult == null ? 1 : mult) + Math.random() * 40));
+      await SGS.sleep(Math.max(0, Math.round(this.speed * (mult == null ? 1 : mult) + Math.random() * 40 - (spent || 0))));
       // 思考途中被暂停/切后台：停在这里，恢复后再行动
       if (this.game && this.game.waitIfPaused) await this.game.waitIfPaused();
     }
 
     async decide(req) {
+      // 困难档要推演：先想好再停顿，想的时间算在停顿里，总等待和其他档差不多
+      if (req.type === 'play' && this.speed && !req.noDelay && this.searches()) {
+        const t0 = Date.now();
+        this.ensureStyle();
+        this.scanPublicEvents();
+        const act = await this.choosePlay(req);
+        await this.delay(1, Date.now() - t0);
+        return act;
+      }
       if (!req.noDelay) await this.delay(req.type === 'play' ? 1 : 0.55);
       this.ensureStyle();
       this.scanPublicEvents();
@@ -842,6 +852,14 @@
       // 否则会出现「有牌却直接结束」「放走能斩的主公」这种明显的傻事
       if (this.level.miss && ranked.length > 1 && !(ranked[0].a.as === 'tao' && this.p.hp <= 1) &&
         !ranked.some((x) => x.s >= 14) && this.chance(this.level.miss)) ranked.shift();
+      if (this.searches()) {
+        const cands = this.planCandidates(ranked);
+        if (cands.length > 1) {
+          const best = await this.planPlay(cands);
+          if (best.kind !== 'end') this.noteOwnJudgePlacement(best);
+          return best;
+        }
+      }
       for (const item of ranked) {
         const built = this.materialize(item.a);
         if (this.actionFeasible(item.a, built)) { this.noteOwnJudgePlacement(built); return built; }
@@ -2980,6 +2998,130 @@
       return n;
     }
   }
+
+  // ---------------- 困难档推演 ----------------
+  /* 每次出牌：取规则打法排在前面的几手（连同「直接结束」和换个目标），各自在副本里打完本回合、
+   * 再走几个回合，比较局面。副本由 game.imagineFor 重洗过暗牌和暗身份，不含真实信息。
+   * n：每手推演几次；turns：往后走几回合；width：取几手；alt：每手最多换几个目标；
+   * z：要比规则首选好出几个标准误才改主意；min：时限到了至少要有几轮才采用；
+   * 时限只在界面对局里有，取停顿时长的九成，限制在 msLow～msHigh 毫秒；slice：连续算这么久就让出主线程。 */
+  const PLAN = { n: 12, turns: 4, width: 4, alt: 2, z: 1, min: 6, msLow: 500, msHigh: 900, slice: 10 };
+  AI.planStat = { calls: 0, changed: 0, cut: 0, errors: 0, maxMs: 0 };
+
+  // 局面好坏（0～1，seat 这一方的角度）。只用在副本上，副本里的身份是重新分配过的
+  function planWorth(s, seat) {
+    const me = s.players[seat], r = me.role;
+    const lordSide = (x) => x === 'lord' || x === 'loyalist';
+    if (s.over) return s.winner == null ? 0.4 : (s.winner === r || (s.winner === 'lord' && r === 'loyalist')) ? 1 : 0;
+    let v = 0, tot = 0;
+    for (const q of s.players) {
+      let w = lordSide(r) ? (lordSide(q.role) ? 1 : -1) : q.role === r ? 1 : (r === 'rebel' && q.role === 'renegade') ? -0.3 : -1;
+      if (q.role === 'lord' || q.role === 'landlord') w *= 1.6;
+      if (q === me) w *= 1.1;
+      tot += Math.abs(w) * 9;
+      if (q.alive) v += w * (2.2 + Math.min(q.hp, 6) * 1.25 + Math.min(q.hand.length, 8) * 0.62 + equipsOf(q).length * 0.7 - (q.judges || []).length * 0.8 - (q.flipped ? 1.2 : 0));
+    }
+    return 1 / (1 + Math.exp(-v / (tot * 0.16)));
+  }
+
+  // 在一份副本里先出 act，再按普通档打完本回合和之后 turns 个回合
+  async function planOut(g, seat, act, seed, scores, turns) {
+    const s = g.imagineFor(seat, seed, scores);
+    let first = true;
+    s.agents = s.players.map((q) => {
+      const ai = new AI(s, q.seat, { speed: 0, level: 'normal' });
+      ai.infer = { scores: Object.assign({}, scores), seen: new WeakSet(), turn: s.turnCount };
+      return ai;
+    });
+    const mine = s.agents[seat];
+    s.agents[seat] = {
+      decide: (req) => {
+        if (first && req.type === 'play') { first = false; return JSON.parse(JSON.stringify(act)); }
+        return mine.decide(req);
+      },
+    };
+    const p = s.players[seat];
+    await s.phasePlay(p); await s.flushHooks();
+    if (!s.over && p.alive && !p.skip.discard) await s.phaseDiscard(p);
+    await s.flushHooks();
+    if (!s.over && p.alive) await s.phaseEnd(p);
+    if (!s.over) await s.returnExile();
+    await s.flushHooks();
+    for (let t = 0; t < turns && !s.over; t++) { s.currentSeat = s.nextAliveSeat(s.currentSeat); await s.takeTurn(); }
+    return planWorth(s, seat);
+  }
+
+  // 内奸不推演：要控场而不是抢优势，推演只会多出平局，仍按规则打。
+  // 5p 单将主公也不推演：都推演时主公方 58.6%，超出 35～55%；只让主公按规则打是 51.0 / 36.6 / 12.0
+  AI.prototype.searches = function () {
+    const g = this.game, r = this.p.role;
+    return !!this.level.search && r !== 'renegade' && !(r === 'lord' && g.mode === '5p' && !g.dualMode);
+  };
+
+  AI.prototype.planCandidates = function (ranked) {
+    const g = this.game, out = [], keys = new Set();
+    const add = (m) => {
+      const k = [m.kind, m.skill, m.as, (m.cards || []).join(), (m.targets || []).join('>')].join('|');
+      if (!keys.has(k)) { keys.add(k); out.push(m); }
+    };
+    let taken = 0;
+    for (const it of ranked) {
+      if (taken >= PLAN.width) break;
+      const m = this.materialize(it.a);
+      if (!this.actionFeasible(it.a, m)) continue;
+      add(m); taken++;
+      if (it.a.kind === 'card' && it.a.needsTargets && m.targets.length === 1 && it.a.as !== 'jiedao' && it.a.as !== 'tiesuo') {
+        (it.a.targetCandidates || []).map((x) => g.players[x])
+          .filter((q) => q && q.alive && q.seat !== m.targets[0] && !this.isFriend(q))
+          .sort((x, y) => x.hp - y.hp || x.seat - y.seat).slice(0, PLAN.alt)
+          .forEach((q) => add(Object.assign({}, m, { targets: [q.seat] })));
+      }
+    }
+    add({ kind: 'end' });
+    return out;
+  };
+
+  // 从候选里挑一手；cands[0] 是规则打法的首选，推演没有明显更好的、超时或出错都用它
+  AI.prototype.planPlay = async function (cands) {
+    const g = this.game, stat = AI.planStat, live = this.speed > 0;
+    const scores = Object.assign({}, this.infer && this.infer.scores);
+    this._planSeq = (this._planSeq || 0) + 1;
+    const base = (Math.imul((g.seed | 0) ^ 0x2545f491, 2654435761) ^ Math.imul(this.seat + 1, 40503) ^ Math.imul(g.turnCount * 64 + this._planSeq, 2246822519)) >>> 0;
+    const res = cands.map(() => []);
+    const t0 = Date.now(), limit = Math.min(PLAN.msHigh, Math.max(PLAN.msLow, this.speed * 0.9));
+    let mark = t0, rounds = 0;
+    stat.calls++;
+    try {
+      // 每一轮所有候选用同一副重洗的牌，成对比较；只有界面对局（speed > 0）才让出主线程和看时限
+      sim: for (; rounds < PLAN.n; rounds++) {
+        const row = [];
+        for (const c of cands) {
+          row.push(await planOut(g, this.seat, c, (base + rounds * 7919) >>> 0, scores, PLAN.turns));
+          if (!live) continue;
+          if (Date.now() - mark >= PLAN.slice) { await SGS.sleep(0); mark = Date.now(); }
+          if (g.over) return cands[0];
+          if (Date.now() - t0 > limit) { stat.cut++; break sim; }
+        }
+        row.forEach((v, k) => res[k].push(v));
+      }
+    } catch (e) {
+      stat.errors++;
+      if (stat.errors <= 3 && global.console) global.console.warn('[SGS] 推演出错，改用规则打法', e);
+      return cands[0];
+    }
+    stat.maxMs = Math.max(stat.maxMs, Date.now() - t0);
+    const n = res[0].length;
+    if (n < PLAN.min) return cands[0];
+    let pick = 0, gain = 0;
+    for (let k = 1; k < cands.length; k++) {
+      const d = res[k].map((v, i) => v - res[0][i]);
+      const m = d.reduce((a, b) => a + b, 0) / n;
+      const se = Math.sqrt(d.reduce((a, b) => a + (b - m) * (b - m), 0) / Math.max(1, n - 1) / n);
+      if (m - PLAN.z * se > gain) { gain = m - PLAN.z * se; pick = k; }
+    }
+    if (pick) stat.changed++;
+    return cands[pick];
+  };
 
   // 供文档/调试使用（不改变调用契约）
   AI.LEVELS = Object.keys(LEVELS);

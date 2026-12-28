@@ -1365,6 +1365,63 @@
       this.log(`对局结束：${this.winText}`, 'system');
       this.emit();
     }
+    /* 困难档推演用：给 seat 一份「在他看来可能是这样」的对局副本，真实对局不变。
+     * 看不见的牌（他人手牌、扣在武将牌上的牌、牌堆）先混在一起按 id 排序再重洗，
+     * 未公开的身份也重新分配，所以副本与真实分布无关：AI 拿不到任何暗信息。
+     * 随机数用自己的一路，不动 this.rng（否则会改变真实对局后面的摸牌和判定）。
+     * scores：该角色对各座位的公开推断（正数偏主公方），只影响身份分配的倾向。 */
+    imagineFor(seat, seed, scores) {
+      const rng = mulberry32(seed >>> 0);
+      const plain = (o) => JSON.parse(JSON.stringify(o));
+      const mix = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+      const s = new Game({
+        mode: this.mode, seed: (seed ^ 0x5bd1e995) >>> 0, humanSeat: -1, dual: this.dualMode, dualGod: this.dualGod,
+        cardPack: this.cardPack, packs: this.packs, duelPool: this.duelPool, ddzScene: this.ddzScene,
+        extras: this.extrasEnabled, trackLordHistory: false,
+      });
+      const me = this.players[seat];
+      s.players = this.players.map((p) => {
+        const q = Object.assign({}, p);
+        q.candidates = [];
+        for (const k of ['hand', 'equips', 'judges', 'marks', 'flags', 'used', 'skip', 'skills', 'dualInactiveSkills']) if (p[k]) q[k] = plain(p[k]);
+        return q;
+      });
+      s.discardPile = plain(this.discardPile);
+      const pool = plain(this.deck), slots = [];
+      for (const q of s.players) {
+        if (q.seat === seat || this.canSeeHand(me, this.players[q.seat])) continue;
+        for (const [o, k] of [[q, 'hand'], [q.marks || {}, 'stars'], [q.marks || {}, 'exile']]) {
+          if (Array.isArray(o[k]) && o[k].length) { slots.push([o, k, o[k].length]); pool.push(...o[k]); }
+        }
+        const h = q.marks && q.marks.huashen; // 左慈只留已亮出的化身，没亮的不公开
+        if (h && Array.isArray(h.options)) { h.options = [h.options[h.active]].filter(Boolean); h.active = 0; }
+      }
+      pool.sort((a, b) => a.id - b.id);
+      mix(pool);
+      for (const [o, k, n] of slots) o[k] = pool.splice(0, n);
+      s.deck = pool;
+      if (this._isIdentityDraft) {
+        const hid = s.players.filter((q) => q.seat !== seat && q.seat !== this.lordSeat && !q.revealed);
+        const left = this.modeDef.roles.slice();
+        for (const q of s.players) if (hid.indexOf(q) < 0) { const i = left.indexOf(q.role); if (i >= 0) left.splice(i, 1); }
+        left.sort();
+        const sign = me.role === 'rebel' ? -1 : 1;
+        let best = null, top = -Infinity;
+        for (let t = 0; t < 6; t++) { // 抽 6 种分配，按与公开推断相符的程度加权取一种
+          const r = mix(left.slice());
+          let v = 0;
+          hid.forEach((q, i) => { const sc = ((scores && scores[q.seat]) || 0) * sign; v += r[i] === 'loyalist' ? sc : r[i] === 'rebel' ? -sc : 0; });
+          v = v * 0.6 - Math.log(-Math.log(rng() || 1e-9));
+          if (v > top) { top = v; best = r; }
+        }
+        hid.forEach((q, i) => { q.role = best[i]; });
+      }
+      s.lordSeat = this.lordSeat; s.lordGeneral = this.lordGeneral;
+      s.turnCount = this.turnCount; s.currentSeat = this.currentSeat; s.cardSeq = this.cardSeq;
+      s.ddzMultiplier = this.ddzMultiplier; s.ddzFierceAnnounced = true;
+      s.started = true; s.phase = this.phase; s.extraTurnSeat = null;
+      return s;
+    }
 
     snapshot() {
       // 选将阶段（主公选将中 / 其他人选将中）存档必须保留 candidates，否则读档后选将页是空的；

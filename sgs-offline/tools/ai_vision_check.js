@@ -5,6 +5,7 @@
  *   node tools/ai_vision_check.js                 # 默认 5 模式 × 50 局
  *   node tools/ai_vision_check.js 5               # 5 局/模式（调试）
  *   node tools/ai_vision_check.js 50 --json       # 输出 JSON
+ *   node tools/ai_vision_check.js 5 --level=hard  # 困难档（带推演，慢，局数取小）
  *
  * 原理：给每个 AI 一份只读 Proxy 视图（game / players / hand / deck / req），
  * 记录 AI 读取任何未公开信息的位置（ai.js 行号）。违规数必须为 0。
@@ -18,6 +19,7 @@ const base = path.join(__dirname, '..', 'js');
 for (const f of ['skilldesc', 'data', 'game', 'cards', 'skills', 'ai']) require(path.join(base, f + '.js'));
 const SGS = globalThis.SGS;
 const DUAL = process.argv.includes('--dual');
+const LEVEL = (process.argv.find((a) => a.startsWith('--level=')) || '--level=normal').slice(8);
 
 const MODE_PLAYERS = { '8p': 8, '5p': 5, '1v1': 2, '2v2': 4, '3v3': 6, ddz: 3 };
 const MODES = ['8p', '5p', '3v3', 'ddz', '1v1'];
@@ -222,7 +224,7 @@ async function runOneGame(mode, seed, report, stats) {
   const agents = [];
   for (let seat = 0; seat < n; seat++) {
     const vision = makeVision(game, seat, report, mode);
-    const ai = new SGS.AI(vision.game, seat, { speed: 0, aiLevel: 'normal' });
+    const ai = new SGS.AI(vision.game, seat, { speed: 0, aiLevel: LEVEL });
     agents.push({
       decide(req) {
         scanRequest(req, game, seat, report, mode);
@@ -274,6 +276,9 @@ async function runVisionAudit(opts = {}) {
     }
     if (opts.onMode) opts.onMode(mode);
   }
+  // 推演出错会退回规则打法，不会让对局报错，所以单独算一条
+  const planErr = SGS.AI.planStat ? SGS.AI.planStat.errors : 0;
+  if (planErr) stats.errors.push({ mode: '-', seed: '-', error: '推演出错 ' + planErr + ' 次' });
   const violations = report.list();
   return {
     games: stats.games, turns: stats.turns, ms: Date.now() - t0,
@@ -291,7 +296,7 @@ if (require.main === module) {
     if (json) {
       console.log(JSON.stringify(res, null, 1));
     } else {
-      console.log('[AI-VISION] ' + (DUAL ? '双将' : '单将') + ' games=' + res.games + ' modes=' + res.modes.join('/') + ' × ' + res.gamesPerMode + ' turns=' + res.turns + ' ms=' + res.ms);
+      console.log('[AI-VISION] ' + (DUAL ? '双将' : '单将') + ' ' + LEVEL + ' games=' + res.games + ' modes=' + res.modes.join('/') + ' × ' + res.gamesPerMode + ' turns=' + res.turns + ' ms=' + res.ms);
       if (res.errors.length) {
         console.log('[AI-VISION] ERRORS ' + res.errors.length);
         res.errors.slice(0, 3).forEach((e) => console.log('  ' + e.mode + ' seed=' + e.seed + ' ' + String(e.error).split('\n')[0]));

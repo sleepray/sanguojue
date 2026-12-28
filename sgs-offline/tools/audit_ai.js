@@ -21,6 +21,7 @@ function setup(names, roles, mode = '5p') {
     p.hand = []; p.equips = { weapon: null, armor: null, offhorse: null, defhorse: null, treasure: null }; p.judges = []; p.flags = {}; p.marks = {}; p.skip = {}; p.alive = true;
   });
   g.lordSeat = roles.indexOf('lord'); g.currentSeat = 0; g.phase = 'play'; g.turnCount = 6;
+  g.buildDeck(); // 要有正常牌堆：困难档会推演后几回合，空牌堆里【无中生有】确实不值得用
   return g;
 }
 const mk = (g, name, suit, rank) => g.makeCard(name, suit, rank);

@@ -48,6 +48,7 @@ const WHITE = path.join(__dirname, 'layout_whitelist.json');
 
 const VIEWPORTS = [
   { id: '792x323', width: 792, height: 323 },
+  { id: '865x411', width: 865, height: 411 }, // 1440×3200 挖孔屏（小米 15 Ultra 一类）让开挖孔后的页面大小
   { id: '915x412', width: 915, height: 412 },
   { id: '997x448', width: 997, height: 448 },
   { id: '1067x480', width: 1067, height: 480 },
@@ -57,7 +58,7 @@ const VIEWPORTS = [
   { id: '1280x800', width: 1280, height: 800 },
   { id: '1376x1032', width: 1376, height: 1032 },
 ];
-const OLD_MOBILE_IDS = ['792x323', '915x412', '997x448', '720x619'];
+const OLD_MOBILE_IDS = ['792x323', '865x411', '915x412', '997x448', '720x619'];
 const HIGH_RES_IDS = ['1067x480', '1280x576', '1600x720'];
 const MOBILE_LANDSCAPE = OLD_MOBILE_IDS.concat(HIGH_RES_IDS);
 const FULL_MODES = ['8p', '3v3'];
@@ -92,6 +93,7 @@ const onlyScene = A.scene && A.scene !== 'all' ? String(A.scene).split(',') : nu
 const MENU_MODES = ['5p', '8p', '1v1', '2v2', '3v3', 'ddz'];
 const MENU_VPS = [
   { id: '792x323', width: 792, height: 323 },
+  { id: '865x411', width: 865, height: 411 },
   { id: '915x412', width: 915, height: 412 },
   { id: '997x448', width: 997, height: 448 },
   { id: '998x448', width: 998, height: 448 },
