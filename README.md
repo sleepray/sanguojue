@@ -2,7 +2,7 @@
 
 离线单机三国杀：原生 HTML/CSS/JS Web 版本体 + Android WebView 壳。
 
-- **当前版本：1.1.4（2026-12-25）**，分支 `main`
+- **当前版本：1.1.4（2026-12-25，安装包 2026-12-28 更新）**，分支 `main`
 - 发布：<https://github.com/sleepray/sanguojue/releases/tag/v1.1.4>
 - 下载：[`sgs-offline-1.1.4-v32.apk`](https://github.com/sleepray/sanguojue/releases/download/v1.1.4/sgs-offline-1.1.4-v32.apk)
 
@@ -42,7 +42,7 @@ cd sgs-offline-apk
 # 输出 sgs-offline-apk/artifacts/sgs-offline.apk
 ```
 
-1.1.4 发布包：versionCode 32 / versionName 1.1.4，144,251,819 B，SHA-256 `8553cecab2899f94c64d1f3eef850bd91b5a906c9e02f106376da8f0d2ebd353`。详见 [`docs/1.1.4-发版说明.md`](sgs-offline/docs/1.1.4-发版说明.md)。
+1.1.4 发布包：versionCode 32 / versionName 1.1.4，144,252,058 B，SHA-256 `880f8b2ea2650e59f1b286952bfe3c0ce5e496706fce43052dcca41765bb8025`。详见 [`docs/1.1.4-发版说明.md`](sgs-offline/docs/1.1.4-发版说明.md)。
 
 ## 验证
 
