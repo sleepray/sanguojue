@@ -58,7 +58,7 @@
 
 ## 6. 安全区与系统字体
 
-1. `index.html:5` 使用 `viewport-fit=cover`；`css/style.css:2313-2318` 等使用 `env(safe-area-inset-*)`，顶部/底部栏避开刘海与手势条；pick-bar 顶部也加了 `env(safe-area-inset-top)`（`css/style.css` B2 段）。
+1. `index.html:5` 使用 `viewport-fit=cover`；`css/style.css:2313-2318` 等使用 `env(safe-area-inset-*)`，顶部/底部栏避开刘海与手势条；pick-bar 顶部也加了 `env(safe-area-inset-top)`（`css/style.css` B2 段）。横屏挖孔统一由 `css/cutout.css` 处理：底色铺满全屏，座位、选将卡等避开摄像头，顶栏和玩家区只避圆角。
 2. `MainActivity.kt:90` 已固定 `textZoom = 100`，系统字体放大不会改变 WebView 文本缩放；无需人工决策。
 3. 横竖屏切换需保持：顶栏/按钮不超出视口、弹窗居中、设置面板在右；实测 323×792、412×915、619×792、915×412、1280×800 的顶栏按钮均在视口内，弹窗矩形未越界。
 
