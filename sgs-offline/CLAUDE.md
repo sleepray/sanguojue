@@ -1,9 +1,9 @@
 # sgs-offline 项目说明（Claude Code 每次启动自动读取）
 
-纯离线三国杀：原生 HTML/CSS/JS + Android WebView 壳（../sgs-offline-apk）。当前版本 **1.1.4**（versionCode 32，2026-12-25 发布），代码在 `main`；开发时从 `main` 新开分支，合并后删除。
+纯离线三国杀：原生 HTML/CSS/JS + Android WebView 壳（../sgs-offline-apk）。当前版本 **1.1.5**（versionCode 33，2026-12-29 发布），代码在 `main`；开发时从 `main` 新开分支，合并后删除。
 
 ## 开始工作前先读
-0. `docs/1.1.4-发版说明.md` 与 `docs/项目现状.md`：当前版本的变化、已知问题和验证基线。
+0. `docs/1.1.5-发版说明.md` 与 `docs/项目现状.md`：当前版本的变化、已知问题和验证基线。
 1. `docs/1.1.0-设计决策记录.md`：必读，避免推翻已定方案；重点看「平衡第三轮 / 复核3」「复核4」。
 2. `docs/1.1.0-收尾1报告.md`：复核3（V1～V11）与复核4（W1～W4、技能语音、统一回归、APK）。
 3. `docs/1.1.0-平衡报告.md`：平衡第三轮 B5～B8 与复核4 B9。
@@ -19,6 +19,7 @@
 - js/ui.js 渲染与弹窗（.seat-role 身份牌、身份标记菜单）
 - js/main.js 菜单、存档（sgs.save.v1）、SGS_BACK()、SGS_APP_PAUSE(paused,{keepAudio})
 - js/audio.js 音频挂起
+- js/record.js 战绩（sgs.record.v1）与胜负判断 `SGS_RECORD.outcome()`
 - css/style.css（@media 很多且层层覆盖，改样式前先确认实际生效的规则）
 - ../sgs-offline-apk/app/src/main/kotlin/io/sanguoduel/offline/MainActivity.kt 原生壳（锁定横屏 sensorLandscape）
 
@@ -282,7 +283,7 @@
   - 不相压：技能文字由 `placeSkillBanner()` 实测避开阶段大字、亮牌、濒死提示（下、上、左、右依次试），不要改回写死的 top 百分比。
   - 晃动加泛红只表示受伤，被无懈只高亮。电脑和托管使用【借刀杀人】也要画两段指示线。
 - **悬停说明**：座位重画后旧元素收不到 `mouseout`，由 `hoverTipTarget` 在鼠标移到没有说明的地方时补收，座位整块重画和只换身份珠两种情况都要管（U30）。
-- 以上由 `tools/ui_probe.js --walk-check`（U01～U32）覆盖。
+- 以上由 `tools/ui_probe.js --walk-check`（U01～U35）覆盖。
 - **手牌「遮挡」只在露出的部分取点**：横向滚动时两端的牌被手牌区裁掉一截，`layout_check` 按裁剩的矩形取样（旧版在 play15 误报 8 条）。对照组 `--cover-control` 盖住露出的左端，必须报错。
 - **`qa_e2e` 要在电脑空闲时跑**：T28、T38、T40 依赖 0.1～2 秒的时窗，与其他测试同时跑会误报。
 
@@ -317,3 +318,12 @@
 - **改 `searches()`、`PLAN` 或 `imagineFor()` 必跑**：`audit_plan`、`ai_vision_check --level=hard`（单将和 `--dual`）、5p 单将全员困难胜率（主公方、反贼都在 35%～55%）、困难对普通对打。
 - **挖孔只在 `css/cutout.css` 处理**，用 `--cut-l` / `--cut-r`：底色必须铺满全屏，只让内容避开，不要把整个页面往里推（用户 2026-12-29 否掉）。安卓壳不得拦截或消费 insets，否则安全区恒为 0。
 - **新增贴边的内容**要让开 `--cut-l` / `--cut-r`，并跑 `cutout_check`（对照组 `--control`、`--control=push` 必须报错）。左右翻转靠 `watchCutout()` 补发 `resize`，不要删。
+
+### 战绩（2026-12-29）
+- **胜负只由 `SGS_RECORD.outcome(g, seat)` 判断**，结算页和战绩共用，不要各写一份。单挑投降时双方都活着，要看 `g.winner`，不能按存活人数当成平局。
+- **什么算一局**：真人打到结算、投降、中途退出（算负）；自动演示不算；托管照算。同一局读档重打只留最后一次结果，按「种子 + 模式 + 武将」认。
+- **先记战绩再渲染**：`js/main.js` 两处 `onUpdate` 都是先 `SGS_RECORD.add()` 再 `UI.render()`，结算页那行累计才是最新的。
+- **单挑和组队局的 `role` 只是座位标记**，不能当身份统计（`roleOf()`）。
+- 数据只存本机，最多 2000 局；写不进去时在结算页说明，不影响对局。
+- 挖孔屏：页面被 `--cut-l/--cut-r` 推开后，`.saves-mask` 要往外补回来（`css/cutout.css`），否则摄像头那侧不会变暗；U34 有检查。
+- 面板外框沿用 `.saves-panel`，样式在 `css/save-107.css`。检查用 `ui_probe --walk-check --walk-only=U33,U34,U35`，对照组加 `--rec-control`，三项都必须报错。

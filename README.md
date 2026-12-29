@@ -2,9 +2,9 @@
 
 离线单机三国杀：原生 HTML/CSS/JS Web 版本体 + Android WebView 壳。
 
-- **当前版本：1.1.4（2026-12-25，安装包 2026-12-28 更新）**，分支 `main`
-- 发布：<https://github.com/sleepray/sanguojue/releases/tag/v1.1.4>
-- 下载：[`sgs-offline-1.1.4-v32.apk`](https://github.com/sleepray/sanguojue/releases/download/v1.1.4/sgs-offline-1.1.4-v32.apk)
+- **当前版本：1.1.5（2026-12-29）**，分支 `main`
+- 发布：<https://github.com/sleepray/sanguojue/releases/tag/v1.1.5>
+- 下载：[`sgs-offline-1.1.5-v33.apk`](https://github.com/sleepray/sanguojue/releases/download/v1.1.5/sgs-offline-1.1.5-v33.apk)
 
 ## 特性
 
@@ -12,11 +12,12 @@
 - 6 种模式：八人身份局 / 五人身份局 / 单挑（经典、新1V1、全武将）/ 2v2 / 3v3 / 斗地主
 - 双将：身份局、单挑、2v2、3v3；身份局主公两步选将、其他角色按官方顺序混回后发候选；斗地主地主双将
 - 标准 57 名武将 + 可选扩展/变体包；标准 108 张与标准 + 军争 160 张牌堆
+- 战绩统计：各模式、身份、难度、武将的胜率和最近 50 局，只存本机
 - 自动存档 + 3 个手动槽位、「继续游戏 / 读取存档」、旧版存档迁移
 - AI 不读取未公开身份/他人手牌/牌堆顺序；有公开行为阵营推断
 - 手机横屏 HUD、新首页（可选武将立绘）、座位外挂装备栏、手牌横向滑动、技能列上下滑动、暂停/后台冻结
 
-版本变更见 [`sgs-offline/docs/1.1.4-发版说明.md`](sgs-offline/docs/1.1.4-发版说明.md)。
+版本变更见 [`sgs-offline/docs/1.1.5-发版说明.md`](sgs-offline/docs/1.1.5-发版说明.md)。
 
 ## 目录
 
@@ -42,7 +43,7 @@ cd sgs-offline-apk
 # 输出 sgs-offline-apk/artifacts/sgs-offline.apk
 ```
 
-1.1.4 发布包：versionCode 32 / versionName 1.1.4，146,820,761 B，SHA-256 `712ab645b240ed479de3c8239075dc08a646053fb4140b0df5e06c97f8c4fa80`。详见 [`docs/1.1.4-发版说明.md`](sgs-offline/docs/1.1.4-发版说明.md)。
+1.1.5 发布包：versionCode 33 / versionName 1.1.5，146,754,401 B，SHA-256 `002ae55e0fc2694413b5c968bb017dd51e505387e3f2013f47bf75869ff0c98c`。详见 [`docs/1.1.5-发版说明.md`](sgs-offline/docs/1.1.5-发版说明.md)。
 
 ## 验证
 
@@ -58,7 +59,7 @@ node tools/audit_fallback.js --games=300  # 2400/2400，自然兜底 0
 
 ## 文档
 
-- [`sgs-offline/docs/1.1.4-发版说明.md`](sgs-offline/docs/1.1.4-发版说明.md)
+- [`sgs-offline/docs/1.1.5-发版说明.md`](sgs-offline/docs/1.1.5-发版说明.md)
 - [`sgs-offline/docs/1.1.3-发版说明.md`](sgs-offline/docs/1.1.3-发版说明.md)
 - [`sgs-offline/docs/1.1.2-发版说明.md`](sgs-offline/docs/1.1.2-发版说明.md)
 - [`sgs-offline/docs/1.1.1-发版说明.md`](sgs-offline/docs/1.1.1-发版说明.md)
