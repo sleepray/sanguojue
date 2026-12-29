@@ -39,3 +39,5 @@
 #screen-result { border: 0 solid transparent; border-left-width: var(--cut-l); border-right-width: var(--cut-r); background-origin: border-box; }
 #modal-root .modal-mask, .general-info-root .modal-mask,
 .sel-detail-mask, .saves-panel { box-sizing: border-box; border: 0 solid transparent; border-left-width: var(--cut-l); border-right-width: var(--cut-r); background-origin: border-box; }
+/* 存档、战绩的遮罩是单独一层，要盖到摄像头那一侧 */
+.saves-mask { left: calc(-1 * var(--cut-l)); right: calc(-1 * var(--cut-r)); }

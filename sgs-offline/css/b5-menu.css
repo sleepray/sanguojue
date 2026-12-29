@@ -211,6 +211,7 @@
   font-size: 13px; letter-spacing: 0; color: #eadfc4; text-shadow: 0 1px 4px #000, 0 0 2px #000;
 }
 #screen-menu #btn-saves { margin-right: auto; }
+#screen-menu #btn-record { min-width: 48px; }
 #screen-menu .b5-small-btn.is-hidden { display: none; }
 #screen-menu .b5-small-btn .b5-btn-main { font: inherit; letter-spacing: 0; }
 #screen-menu .b5-small-btn .b5-btn-sub { display: none; }

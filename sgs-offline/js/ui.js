@@ -996,8 +996,8 @@
   // 弹层打开时按键只归弹层：Esc 关掉最上面一层，Enter 不落到底下的牌桌
   // （焦点在弹层按钮上时，Enter 仍由浏览器触发该按钮）。返回 true 表示已处理。
   function overlayKey(esc) {
-    const saves = document.querySelector('#saves-panel.is-open');
-    if (saves) { if (esc) { const b = saves.querySelector('#saves-close'); if (b) b.click(); } return true; }
+    const saves = document.querySelector('.saves-panel.is-open'); // 存档、战绩
+    if (saves) { if (esc) { const b = saves.querySelector('.saves-x'); if (b) b.click(); } return true; }
     if (esc && global.SGS_HERO && global.SGS_HERO.close()) return true;
     if (fatalError) return true;
     if (confirmOpen) { if (esc) { const b = els.modalRoot.querySelector('[data-c="0"]'); if (b) b.click(); } return true; }
@@ -6739,24 +6739,10 @@
     resultFor = g;
     hideTip();
     closeChooser();
-    const human = g.players[humanSeat];
     const duel = g.mode === '1v1';
     const ddz = g.mode === 'ddz';
-    const humanSide = human && (duel || ddz || g.teamMode ? human.role : (human.role === 'loyalist' ? 'lord' : human.role));
-    let outcome = '对局结束';
-    let duelWin = null;
-    if (duel) {
-      const alive = (g.players || []).filter(function (p) { return p.alive; });
-      if (alive.length === 1) duelWin = alive[0].seat === humanSeat;
-      else if (!alive.length) duelWin = false;
-    }
-    if (duel) {
-      outcome = duelWin == null ? '平局' : (duelWin ? '胜利' : '失败');
-    } else if (g.winner == null) {
-      outcome = '平局';
-    } else {
-      outcome = humanSide === g.winner ? '胜利' : '失败';
-    }
+    const won = global.SGS_RECORD.outcome(g, humanSeat);
+    const outcome = won < 0 ? '平局' : won ? '胜利' : '失败';
     if (els.resultPlayers) { els.resultPlayers.classList.toggle('is-duel', duel); els.resultPlayers.classList.toggle('is-ddz', ddz); }
     playSfxKey(outcome === '胜利' ? 'win' : outcome === '失败' ? 'lose' : 'draw');
     els.resultTitle.textContent = outcome;
@@ -6770,8 +6756,10 @@
     } catch (e) { /* ignore */ }
     els.resultSub.textContent = (g.winText || '对局结束') + ' · 共 ' + (g.turnCount || 0) + ' 回合' + mvpText;
 
-    const duelAlive = duel ? (g.players || []).find(function (p) { return p.alive; }) : null;
-    const winnerRoles = duel ? (duelWin != null && duelAlive ? [duelAlive.role] : []) : (g.winner === 'lord' ? ['lord', 'loyalist'] : [g.winner]);
+    const recordEl = q('result-record');
+    if (recordEl) recordEl.textContent = global.SGS_RECORD.line(g);
+
+    const winnerRoles = g.winner === 'lord' ? ['lord', 'loyalist'] : [g.winner];
     els.resultPlayers.innerHTML = (g.players || []).map(function (p) {
       const gen = p.general;
       const win = winnerRoles.indexOf(p.role) >= 0;

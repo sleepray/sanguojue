@@ -9,7 +9,7 @@
  *   5) 全局屏幕唯一：主菜单→选将→返回→对局→退出→结算→主菜单，每步可见 .screen 必须恰好 1 个
  *   6) 手牌选中上抬：注入 chooseCards 后点击手牌，上移≥10px、完整在 .hand-wrap padding-box 内、再点回落
  *   7) 说明浮层：启动制衡/点装备格不自动弹；装备格中心不被浮层遮挡；点 ⓘ 显示、pointerdown 先关闭、长按仍显示
- *  12) 界面走查修复 U01～U32（存档误删、键盘穿透弹层、菜单超高、手牌裁切与可达、文案等），可用 --walk-check 单独跑
+ *  12) 界面走查修复 U01～U35（存档误删、键盘穿透弹层、菜单超高、手牌裁切与可达、文案等），可用 --walk-check 单独跑
  *   8) 读秒只显示一处：出牌/响应/选牌/弹窗四类请求，在 792×323 / 997×448 / 1280×800 / 1376×1032 验证
  *
  * 用法：
@@ -43,6 +43,7 @@ function parseArgs(argv) {
     if (a === '--float-check') out.floatCheck = true;
     else if (a === '--voice-check') out.voiceCheck = true;
     else if (a === '--walk-check') out.walkCheck = true;
+    else if (a === '--rec-control') out.recControl = true;
     else if (a.indexOf('--walk-only=') === 0) { out.walkCheck = true; out.walkOnly = a.slice('--walk-only='.length); }
     else if (a === '--base-url') out.baseUrl = argv[++i];
     else if (a.indexOf('--base-url=') === 0) out.baseUrl = a.slice('--base-url='.length);
@@ -1592,6 +1593,7 @@ async function probeButtonsAndPick(page) {
 
 /* ---------------- 12. 1.1.3 之后的界面走查修复（存档 / 键盘 / 菜单 / 手牌 / 文案） ----------------
  * 单独运行：node tools/ui_probe.js --walk-check [--walk-only=U05,U06]
+ * 战绩对照组：--walk-only=U33,U34,U35 --rec-control（换回旧胜负判断和旧排版，三项都必须报错）
  * 每条都用真实点击 / 键盘 / 触摸触发；局面用 game.makeCard 注入固定下来，不依赖随机。 */
 const WALK_VIEWS = [[792, 323], [915, 412], [997, 448], [1067, 480], [1280, 576], [1600, 720], [720, 619], [1280, 800], [1376, 1032]];
 
@@ -1977,6 +1979,108 @@ async function probeWalk(page) {
       const r = await ev(() => window.__u32);
       ck(a.按钮.includes('本回合不问') === canMute && !a.出屏 && !a.相压 && !a.压座位 && !a.截断 && a.点得到 && (canMute ? !!(r && r.mute) : r === 'null'), tag + '/' + w + 'x' + h + (canMute ? '/只有转化牌' : '/有真无懈'), { a, r });
     }
+  });
+
+  if (args.recControl) await page.evaluateOnNewDocument(() => window.addEventListener('load', () => {
+    const now = SGS_RECORD.outcome;
+    SGS_RECORD.outcome = (g, seat) => g.mode === '1v1' && g.players.filter((p) => p.alive).length > 1 ? -1 : now(g, seat);
+    document.head.insertAdjacentHTML('beforeend', '<style>.saves-mask{left:0!important;right:0!important}.rec-dialog{height:100vh!important;max-height:none!important;max-width:none!important}#screen-result .result-players{grid-template-columns:repeat(2,1fr)!important;max-height:none!important}</style>');
+  }));
+  await run('U33', '战绩：如实记录', async (tag) => {
+    const dir = path.join(__dirname, '..', 'out', 'ui', 'latest'); fs.mkdirSync(dir, { recursive: true });
+    const games = () => ev(() => SGS_RECORD.read());
+    const shot = (n) => page.screenshot({ path: path.join(dir, 'U33_' + n + '.jpg'), type: 'jpeg', quality: 80 });
+    // 胜负口径：每种模式逐个身份核对；单挑投降时双方都活着，也要算负
+    const bad = await (async () => { await clean(); return ev(() => {
+      const P = (r, alive, i) => ({ role: r, alive, seat: i }), out = [];
+      const t = (mode, roles, winner, want, dead) => roles.forEach((r, i) => { const g = { mode, winner, players: roles.map((x, j) => P(x, !(dead || []).includes(j), j)) }; const o = SGS_RECORD.outcome(g, i); if (o !== want[i]) out.push([mode, winner, r, o]); });
+      const five = ['lord', 'loyalist', 'rebel', 'rebel', 'renegade'];
+      t('5p', five, 'lord', [1, 1, 0, 0, 0]); t('5p', five, 'rebel', [0, 0, 1, 1, 0]); t('5p', five, 'renegade', [0, 0, 0, 0, 1]); t('5p', five, null, [-1, -1, -1, -1, -1]);
+      t('8p', five, 'lord', [1, 1, 0, 0, 0], [1]);
+      t('ddz', ['landlord', 'farmer', 'farmer'], 'farmer', [0, 1, 1]); t('ddz', ['landlord', 'farmer', 'farmer'], 'landlord', [1, 0, 0]);
+      t('2v2', ['team0', 'team1', 'team1', 'team0'], 'team1', [0, 1, 1, 0]); t('3v3', ['team0', 'team1'], 'team0', [1, 0]);
+      t('1v1', ['loyalist', 'rebel'], 'rebel', [0, 1], [0]); t('1v1', ['loyalist', 'rebel'], 'loyalist', [1, 0], [1]); t('1v1', ['loyalist', 'rebel'], 'rebel', [0, 1]); t('1v1', ['loyalist', 'rebel'], null, [-1, -1]);
+      return out;
+    }); })();
+    ck(!bad.length, tag + '：各模式各身份胜负正确', bad);
+    // 真实投降：记一条负，结算页写明累计；读回同一局再打完只留最后一次
+    await view(915, 412); await clean(); await realDuel();
+    await ev(() => document.querySelector('#btn-surrender').click()); await click('#modal-root [data-c="1"]'); await screenIs('result'); await sleep(700);
+    const s = await ev(() => ({ 标题: document.querySelector('#result-title').textContent, 行: document.querySelector('#result-record').textContent }));
+    const g1 = await games();
+    ck(s.标题 === '失败' && s.行 === '单挑战绩：0 胜 1 负 · 胜率 0%' && g1.length === 1 && g1[0].w === 0 && g1[0].m === '1v1' && g1[0].a === 'normal', tag + '：投降记一负，结算页显示累计', { s, g1 });
+    await shot('result_1v1');
+    const redo = await ev(() => { const mk = (seed, winner) => ({ over: true, seed, mode: '5p', humanSeat: 0, winner, turnCount: 6, stats: { damage: { 0: 3 } }, players: [{ seat: 0, role: 'rebel', alive: true, general: { id: 1 } }] }); const a = mk(7, 'lord'), b = mk(7, 'rebel'), c = mk(8, 'rebel'); [a, a, b, b, c].forEach((x) => SGS_RECORD.add(x, 'hard')); return SGS_RECORD.read().filter((r) => r.m === '5p').map((r) => [r.id, r.w, r.d]); });
+    ck(JSON.stringify(redo) === '[[7,1,3],[8,1,3]]', tag + '：同一局只算最后一次，不重复计', redo);
+    // 电脑代打到终局：战绩与结算标题一致
+    await clean(); await realDuel(); await ev(() => { SGS_UI._state().game.pause = () => Promise.resolve(); document.querySelector('#btn-trust').click(); }); await screenIs('result', 90000); await sleep(300);
+    const nat = await ev(() => ({ t: document.querySelector('#result-title').textContent, r: SGS_RECORD.read().map((x) => x.w), n: SGS_UI._state().game.turnCount }));
+    ck(nat.r.length === 1 && nat.r[0] === { 胜利: 1, 失败: 0, 平局: -1 }[nat.t], tag + '：打到终局的结果与结算页一致', nat);
+    // 演示局不记
+    await clean(); await page.goto(args.baseUrl + '?demo=1&mode=1v1&fast=1&speed=0&seed=5', { waitUntil: 'load' }); await screenIs('result', 60000);
+    ck(!(await games()).length && await ev(() => document.querySelector('#result-record').textContent) === '', tag + '：自动演示不计入', await games());
+    // 数据坏了、存储写不进去
+    const odd = await ev(() => { localStorage.setItem('sgs.record.v1', '{bad'); const a = SGS_RECORD.read().length; localStorage.setItem('sgs.record.v1', JSON.stringify({ games: [null, 3, { m: 'x' }, { m: '5p', w: 1, g: 99999, t: 0 }] })); const b = SGS_RECORD.read().length; SGS_RECORD.open(); document.querySelector('[data-view="gen"]').click(); const n = document.querySelector('.rec-body').textContent; SGS_RECORD.close(); const o = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('full'); }; const g = { over: true, seed: 1, mode: '5p', humanSeat: 0, winner: 'lord', players: [{ seat: 0, role: 'lord', alive: true, general: { id: 1 } }] }; SGS_RECORD.add(g, 'easy'); const c = SGS_RECORD.line(g); Storage.prototype.setItem = o; return { a, b, n, c }; });
+    ck(odd.a === 0 && odd.b === 1 && /未知武将/.test(odd.n) && /没有计入/.test(odd.c), tag + '：坏数据不报错，存不下会说明', odd);
+
+    await clean();
+  });
+
+  await run('U34', '战绩页看得全、点得到', async (tag) => {
+    const dir = path.join(__dirname, '..', 'out', 'ui', 'latest'); fs.mkdirSync(dir, { recursive: true });
+    const games = () => ev(() => SGS_RECORD.read());
+    const shot = (n) => page.screenshot({ path: path.join(dir, 'U33_' + n + '.jpg'), type: 'jpeg', quality: 80 });
+    for (const [w, h] of WALK_VIEWS) {
+      const v = '/' + w + 'x' + h;
+      await view(w, h); await clean(); await page.reload({ waitUntil: 'load' }); await sleep(250);
+      await click('#btn-record'); const empty = await ev(() => document.querySelector('.rec-body').textContent);
+      ck(/还没有战绩/.test(empty), tag + '：空战绩有说明' + v, empty);
+      // 1200 局、全部武将，名字最长的双将排在最近一局
+      await ev(() => { const G = SGS_DATA.GENERALS, M = ['5p', '8p', 'ddz', '1v1', '2v2', '3v3'], R = { '5p': ['lord', 'loyalist', 'rebel', 'renegade'], ddz: ['landlord', 'farmer'] }; R['8p'] = R['5p']; const L = G.slice().sort((a, b) => SGS_DATA.generalLabel(b).length - SGS_DATA.generalLabel(a).length); const games = Array.from({ length: 1200 }, (_, i) => { const m = M[i % 6], r = R[m] || ['team0', 'team1'], x = { id: i, t: 1.79e12 + i * 6e5, m, a: ['easy', 'normal', 'hard'][i % 7 % 3], r: r[(i / 6 | 0) % r.length], g: G[i * 7 % G.length].id, w: i % 97 === 0 ? -1 : +(i % 5 < 3), n: 10 + i % 90, d: i % 13 }; if (i % 4 === 1) x.s = G[(i * 7 + 5) % G.length].id; if (i > 1195) { x.m = '8p'; x.r = 'renegade'; x.g = L[0].id; x.s = L[1].id; x.a = 'normal'; } return x; }); localStorage.setItem('sgs.record.v1', JSON.stringify({ v: 1, games })); SGS_RECORD.close(); });
+      await click('#btn-record');
+      for (const vw of ['sum', 'gen', 'last']) {
+        await click('.rec-views [data-view="' + vw + '"]');
+        await page.waitForFunction(() => [...document.querySelectorAll('.rec-body img')].slice(0, 12).every((x) => x.complete), { timeout: 5000 }).catch(() => {});
+        const r = await ev(() => {
+          const d = document.querySelector('.rec-dialog'), D = d.getBoundingClientRect(), B = document.querySelector('.rec-body'), out = [];
+          if (D.left < 0 || D.top < 0 || D.right > innerWidth || D.bottom > innerHeight) out.push('面板出屏');
+          d.querySelectorAll('button').forEach((b) => { const q = b.getBoundingClientRect(); if (!b.contains(document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2))) out.push('点不到 ' + b.textContent); if (b.scrollWidth > b.clientWidth + 1) out.push('截断 ' + b.textContent); const pt = [q.top - 3, q.bottom + 3].filter((y) => b.contains(document.elementFromPoint(q.left + q.width / 2, y))).length; if (q.height + pt * 5 < 40) out.push('太小 ' + b.textContent + q.height); });
+          d.querySelectorAll('.rec-row').forEach((x) => { const k = [...x.children].map((c) => [c, c.getBoundingClientRect()]); k.forEach(([c, q], i) => { if (i && q.left < k[i - 1][1].right - 1) out.push('相压 ' + x.textContent); if (c.tagName === 'B' && c.scrollWidth > c.clientWidth + 1) out.push('名字截断 ' + c.textContent); }); if (x.scrollWidth > x.clientWidth + 1) out.push('行溢出 ' + x.textContent); });
+          d.querySelectorAll('.rec-dialog *').forEach((x) => { if (parseFloat(getComputedStyle(x).fontSize) < 12) out.push('字太小 ' + x.className); });
+          [...document.querySelectorAll('.rec-body img')].slice(0, 12).forEach((x) => { if (!x.naturalWidth) out.push('没图 ' + x.src); });
+          const rows = d.querySelectorAll('.rec-row'); B.scrollTop = 1e6; const last = rows[rows.length - 1].getBoundingClientRect(); if (last.bottom > B.getBoundingClientRect().bottom + 2) out.push('最后一行够不到'); B.scrollTop = 0;
+          if (B.clientHeight < 130) out.push('列表太矮 ' + B.clientHeight);
+          if (/undefined|NaN|null|loyalist|team0|未知/.test(d.textContent)) out.push('内部文字');
+          return { out: [...new Set(out)].slice(0, 6), rows: rows.length };
+        });
+        ck(!r.out.length && r.rows > 5, tag + '：' + vw + v, r);
+        await shot(w + 'x' + h + '_' + vw);
+      }
+      const cut = await ev(async () => { const st = document.documentElement.style, out = []; for (const [l, rr] of [[49, 0], [0, 49]]) { st.setProperty('--cut-l', l + 'px'); st.setProperty('--cut-r', rr + 'px'); await new Promise((f) => setTimeout(f, 250)); const q = document.querySelector('.rec-dialog').getBoundingClientRect(); const k = document.querySelector('#record-panel .saves-mask').getBoundingClientRect(); if (q.left < l || q.right > innerWidth - rr || k.left > 0 || k.right < innerWidth) out.push([l, rr, q.left, q.right, k.left, k.right]); } st.removeProperty('--cut-l'); st.removeProperty('--cut-r'); return out; });
+      ck(!cut.length, tag + '：挖孔在左在右都不压面板，遮罩铺满' + v, cut);
+      await click('.rec-modes [data-mode="1v1"]');
+      const one = await ev(() => { const g = SGS_RECORD.read().filter((x) => x.m === '1v1'), t = document.querySelector('.rec-total').textContent; document.querySelector('[data-view="sum"]').click(); return { ok: t.includes('对局 ' + g.length) && t.includes(g.filter((x) => x.w === 1).length + ' 胜 '), 组: [...document.querySelectorAll('.rec-group h4')].map((x) => x.textContent).join() }; });
+      ck(one.ok && one.组 === 'AI 难度,选将', tag + '：按模式筛选，单挑不列身份' + v, one);
+      await click('.rec-clear'); const n1 = (await games()).length; await click('.rec-clear'); const n2 = (await games()).length;
+      ck(n1 === 1200 && n2 === 0, tag + '：清空要点两次' + v, [n1, n2]);
+      const on = () => ev(() => document.querySelector('#record-panel').classList.contains('is-open'));
+      await page.keyboard.press('Escape'); const e1 = await on(); await click('#btn-record'); const back = await ev(() => SGS_BACK()); const e2 = await on(); await click('#btn-record'); await click('#record-panel .saves-x'); const e3 = await on();
+      ck(!e1 && back === true && !e2 && !e3 && await ev(() => SGS_UI._state().screen === 'menu'), tag + '：Esc、返回键、× 都只关面板' + v, [e1, back, e2, e3]);
+    }
+    await clean();
+  });
+
+  await run('U35', '结算页战绩行不挤按钮', async (tag) => {
+    const dir = path.join(__dirname, '..', 'out', 'ui', 'latest'); fs.mkdirSync(dir, { recursive: true });
+    const shot = (n) => page.screenshot({ path: path.join(dir, 'U33_' + n + '.jpg'), type: 'jpeg', quality: 80 });
+    for (const [w, h] of WALK_VIEWS) for (const mode of ['8p', '1v1']) {
+      await view(w, h); await frozen(mode);
+      await ev(() => { const g = SGS_UI._state().game; g.recorded = null; g.surrender(0); g.recorded = null; SGS_RECORD.add(g, 'normal'); SGS_UI.showScreen('game'); SGS_UI.bindGame(g); SGS_UI.showResult(g); }); await sleep(800);
+      const r = await ev(() => { const q = (s) => document.querySelector(s).getBoundingClientRect(), l = q('#result-record'), p = q('#result-players'), a = q('.result-actions'), t = q('#result-title'); return { 标题: t.top >= 0, 有: l.height > 8, 顺序: p.bottom <= l.top + 1 && l.bottom <= a.top + 1, 屏内: a.bottom <= innerHeight && l.left >= 0 && l.right <= innerWidth, 字: document.querySelector('#result-record').textContent }; });
+      ck(r.标题 && r.有 && r.顺序 && r.屏内, tag + '/' + mode + '/' + w + 'x' + h, r);
+      await shot('result_' + mode + '_' + w + 'x' + h);
+    }
+    await clean();
   });
 
   await run('U17', '顶栏写明还差什么', async (tag) => {

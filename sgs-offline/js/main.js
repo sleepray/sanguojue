@@ -489,6 +489,7 @@
       ...lordHistoryOpts(true, menu.mode),
       onUpdate: function (g) {
         if (mySession !== session) return;
+        if (g.over) global.SGS_RECORD.add(g, menu.aiLevel); // 先记战绩，结算页要显示累计
         try { UI.render(g); } catch (err) { console.error(err); UI.showError(err); }
         if (g.started && !battleBgmOn) {
           battleBgmOn = true;
@@ -819,6 +820,7 @@
     });
     const btnSaves = q('btn-saves');
     if (btnSaves) btnSaves.addEventListener('click', function () { openSavesPanel('load'); });
+    q('btn-record').addEventListener('click', global.SGS_RECORD.open);
   }
 
   /* 左列放不下时提示「下面还有」，滑到底就收起（scrollHeight 在下一帧才稳定） */
@@ -1032,6 +1034,7 @@
       ...lordHistoryOpts(!opts.demo, menu.mode),
       onUpdate: function (g) {
         if (mySession !== session) return;
+        if (g.over && !opts.demo) global.SGS_RECORD.add(g, menu.aiLevel);
         try { UI.render(g); } catch (err) { console.error(err); UI.showError(err); }
         if (g.started && !battleBgmOn) {
           battleBgmOn = true;
@@ -1272,6 +1275,7 @@
         if (!d) return false;
         // 存档面板最上层，先关闭
         if (savesPanelMode) { closeSavesPanel(); return true; }
+        if (global.SGS_RECORD.close()) return true;
         if (global.SGS_HERO && global.SGS_HERO.close()) return true;
         // 「更多」菜单最上层，先关闭
         const mm = d.getElementById('more-menu');
