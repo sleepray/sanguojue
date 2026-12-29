@@ -1449,9 +1449,25 @@
     } catch (e) { /* ignore */ }
   }
 
+  /* 挖孔屏左右翻转时页面尺寸不变，浏览器不会发 resize。
+     用一个宽高等于左右让开宽度的隐形元素盯着，变了就补发一次，让座位等重新排。 */
+  function watchCutout() {
+    if (typeof global.ResizeObserver === 'undefined') return;
+    const probe = document.createElement('i');
+    probe.className = 'cut-probe';
+    probe.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(probe);
+    let last = null;
+    new global.ResizeObserver(function () {
+      const now = probe.offsetWidth + ',' + probe.offsetHeight;
+      if (last !== null && now !== last) global.dispatchEvent(new Event('resize'));
+      last = now;
+    }).observe(probe);
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () { initAudio(); boot(); registerSW(); });
+    document.addEventListener('DOMContentLoaded', function () { initAudio(); boot(); watchCutout(); registerSW(); });
   } else {
-    boot(); registerSW();
+    boot(); watchCutout(); registerSW();
   }
 })(typeof window !== 'undefined' ? window : globalThis);

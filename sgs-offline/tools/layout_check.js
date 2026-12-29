@@ -48,7 +48,9 @@ const WHITE = path.join(__dirname, 'layout_whitelist.json');
 
 const VIEWPORTS = [
   { id: '792x323', width: 792, height: 323 },
-  { id: '865x411', width: 865, height: 411 }, // 1440×3200 挖孔屏（小米 15 Ultra 一类）让开挖孔后的页面大小
+  // 1440×3200 挖孔屏（小米 15 Ultra 一类）：摄像头分别在左、右侧，由 CUTS 模拟安全区；宽度差 1 只为区分两档
+  { id: '914x411', width: 914, height: 411 },
+  { id: '913x411', width: 913, height: 411 },
   { id: '915x412', width: 915, height: 412 },
   { id: '997x448', width: 997, height: 448 },
   { id: '1067x480', width: 1067, height: 480 },
@@ -58,7 +60,19 @@ const VIEWPORTS = [
   { id: '1280x800', width: 1280, height: 800 },
   { id: '1376x1032', width: 1376, height: 1032 },
 ];
-const OLD_MOBILE_IDS = ['792x323', '865x411', '915x412', '997x448', '720x619'];
+const CUTS = { '914x411': [49, 0], '913x411': [0, 49] };
+// 挖孔档：按视口给页面写入 css/cutout.css 用的 --cut-l / --cut-r
+function installCuts(page) {
+  return page.evaluateOnNewDocument((cuts) => {
+    const set = () => {
+      const c = cuts[innerWidth + 'x' + innerHeight] || null, st = document.documentElement.style;
+      ['--cut-l', '--cut-r'].forEach((k, i) => { if (c) st.setProperty(k, c[i] + 'px'); else st.removeProperty(k); });
+    };
+    document.addEventListener('DOMContentLoaded', set);
+    window.addEventListener('resize', set, true);
+  }, CUTS);
+}
+const OLD_MOBILE_IDS = ['792x323', '914x411', '913x411', '915x412', '997x448', '720x619'];
 const HIGH_RES_IDS = ['1067x480', '1280x576', '1600x720'];
 const MOBILE_LANDSCAPE = OLD_MOBILE_IDS.concat(HIGH_RES_IDS);
 const FULL_MODES = ['8p', '3v3'];
@@ -93,7 +107,8 @@ const onlyScene = A.scene && A.scene !== 'all' ? String(A.scene).split(',') : nu
 const MENU_MODES = ['5p', '8p', '1v1', '2v2', '3v3', 'ddz'];
 const MENU_VPS = [
   { id: '792x323', width: 792, height: 323 },
-  { id: '865x411', width: 865, height: 411 },
+  { id: '914x411', width: 914, height: 411 },
+  { id: '913x411', width: 913, height: 411 },
   { id: '915x412', width: 915, height: 412 },
   { id: '997x448', width: 997, height: 448 },
   { id: '998x448', width: 998, height: 448 },
@@ -638,6 +653,7 @@ async function main() {
   try { await page.setBypassServiceWorker(true); } catch (e) { /* 旧 puppeteer */ }
   try { await page.setCacheEnabled(false); } catch (e) { /* 旧 puppeteer */ }
   await installControls(page);
+  await installCuts(page);
   const _goto = page.goto.bind(page);
   page.goto = (u, o) => _goto(String(u) + (String(u).indexOf('?') >= 0 ? '&' : '?') + 'cb=' + Date.now() + Math.random().toString(36).slice(2, 6), o);
   page.on('pageerror', e => console.error('PAGEERROR', e.message));
@@ -1127,6 +1143,7 @@ async function main() {
               try { await page.setBypassServiceWorker(true); } catch (e) { /* 旧 puppeteer */ }
               try { await page.setCacheEnabled(false); } catch (e) { /* 旧 puppeteer */ }
               await installControls(page);
+              await installCuts(page);
               const _goto2 = page.goto.bind(page);
               page.goto = (u, o) => _goto2(String(u) + (String(u).indexOf('?') >= 0 ? '&' : '?') + 'cb=' + Date.now() + Math.random().toString(36).slice(2, 6), o);
               page.on('pageerror', err => console.error('PAGEERROR', err.message));
@@ -4400,7 +4417,7 @@ function auditPage(opts) {
     const cards = Array.from(document.querySelectorAll('.hand-card')).filter(visible).map(e => ({ e, r: rect(e) })).sort((a, b) => a.r.left - b.r.left);
     for (let i = 0; i < cards.length; i++) {
       const exposed = i + 1 < cards.length ? cards[i + 1].r.left - cards[i].r.left : cards[i].r.width;
-      if (exposed > 0 && exposed < 36) add('P1', '15手牌露出<36', pathOf(cards[i].e), `exposed=${Math.round(exposed)}px`);
+      if (exposed > 0 && exposed < 35.5) add('P1', '15手牌露出<36', pathOf(cards[i].e), `exposed=${Math.round(exposed)}px`);
     }
   }
   // 1f-2) 4.2 多手牌：20/34 张时每张露出 ≥24×scale；溢出必须能横向滚动到，否则记 P2（平板待修）

@@ -5845,6 +5845,17 @@ function archiveFailShots(runLog) {
             try { const d = JSON.parse(localStorage.getItem('sgs.save.auto') || 'null'); return d && d.meta ? d.meta.marks || null : null; } catch (e) { return null; }
           });
           if (m && Object.keys(want).every((k) => m[k] === want[k])) return m;
+          // 等别人行动时，自己可能被问到（如随机到张昭张纮的【固政】、被杀要出闪）；不答对局就停着，等不到存档
+          const asked = await cdp.eval(() => {
+            const st = SGS_UI._state(), req = st.pending && st.pending.req;
+            if (!req || req.type === 'play') return null;
+            const opts = req.options || [];
+            if (req.type === 'chooseCards') SGS_UI.answerPending((req.cards || []).slice(0, req.min || 0).map((c) => c.id));
+            else if (req.type === 'chooseOption' && opts.length) SGS_UI.answerPending(opts[opts.length - 1].id);
+            else SGS_UI.answerPending(null);
+            return req.type;
+          });
+          if (asked) row.notes.push('途中代答 ' + asked);
           await sleep(250);
         }
         return null;

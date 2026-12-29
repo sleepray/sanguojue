@@ -45,7 +45,8 @@ class MainActivity : Activity() {
         setContentView(root)
         // DecorView 尚未 attach 时 getInsetsController 会 NPE；延后到首帧后再全屏
         window.decorView.post { goFullscreen() }
-        avoidDisplayCutout(root)
+        // 刘海/挖孔：WebView 铺满全屏，由页面用 env(safe-area-inset-*) 避让（css/cutout.css）。
+        // 不要在这里拦截或消费 insets，否则页面拿到的安全区恒为 0。
         webView.loadUrl(ASSET_URL)
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
@@ -104,30 +105,6 @@ class MainActivity : Activity() {
         }
     }
 
-
-    /**
-     * 刘海/挖孔：把整个 WebView 往里收，让开挖孔那一侧，空出来的边条露出 root 的深色底。
-     * 不能用 webView.setPadding：网页内容不理会它。左右翻转时系统会重新派发 insets，自动换边。
-     */
-    @Suppress("DEPRECATION")
-    private fun avoidDisplayCutout(root: FrameLayout) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
-        root.setOnApplyWindowInsetsListener { _, insets ->
-            val cut = insets.displayCutout
-            val lp = webView.layoutParams as FrameLayout.LayoutParams
-            val l = cut?.safeInsetLeft ?: 0
-            val t = cut?.safeInsetTop ?: 0
-            val r = cut?.safeInsetRight ?: 0
-            val b = cut?.safeInsetBottom ?: 0
-            if (lp.leftMargin != l || lp.topMargin != t || lp.rightMargin != r || lp.bottomMargin != b) {
-                lp.setMargins(l, t, r, b)
-                webView.layoutParams = lp
-            }
-            // 已经让开了，不再往下传，免得页面的 env(safe-area-inset-*) 又避让一次
-            insets.consumeDisplayCutout().consumeSystemWindowInsets()
-        }
-        root.requestApplyInsets()
-    }
 
     @Suppress("DEPRECATION")
     private fun goFullscreen() {

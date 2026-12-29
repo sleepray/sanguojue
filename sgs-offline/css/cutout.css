@@ -1,0 +1,41 @@
+/* ============================================================
+   挖孔屏：背景铺满全屏，只让内容避开摄像头
+   --cut-l / --cut-r 是左右两侧要让开的宽度，没有挖孔时为 0，对原布局没有影响。
+   横屏时摄像头在侧边正中：座位、选将卡等会碰到它的内容让开整个宽度；
+   顶栏和玩家区在上下两头，碰不到，只为屏幕圆角多留一点（--corner-*）。
+   ============================================================ */
+:root {
+  --cut-l: env(safe-area-inset-left, 0px);
+  --cut-r: env(safe-area-inset-right, 0px);
+  --corner-l: min(var(--cut-l), 16px);
+  --corner-r: min(var(--cut-r), 16px);
+}
+
+/* js/main.js 的 watchCutout() 靠它发现左右换边 */
+.cut-probe { position: fixed; left: 0; top: 0; width: var(--cut-l); height: var(--cut-r); visibility: hidden; pointer-events: none; }
+
+/* 牌桌底色铺满，座位和牌桌中央一起让开 */
+#screen-game .seats { left: var(--cut-l); right: var(--cut-r); }
+#screen-game .table > .action-bar { margin-right: var(--cut-r) !important; }
+#screen-game .table > .table-center { margin-left: calc((var(--cut-l) - var(--cut-r)) / 2); }
+
+@media (orientation: landscape) and (max-height: 640px) {
+  #screen-game .topbar {
+    padding-left: calc(6px + var(--corner-l));
+    padding-right: calc(6px + var(--corner-r));
+  }
+  #screen-game .human {
+    padding-left: calc(8px * var(--ui-scale, 1) + var(--corner-l)) !important;
+    padding-right: calc(6px + var(--corner-r)) !important;
+  }
+}
+
+/* 右侧抽屉：底色贴边，内容让开 */
+.log-panel, .settings-panel { box-sizing: border-box; padding-right: var(--cut-r); }
+
+/* 首页（菜单带 zoom，留白要除回去）、选将、结算、弹窗 */
+#screen-menu .b5-menu { border: 0 solid transparent; border-left-width: calc(var(--cut-l) / var(--ui-scale, 1)); border-right-width: calc(var(--cut-r) / var(--ui-scale, 1)); }
+#screen-select { padding-left: calc(14px + var(--cut-l)); padding-right: calc(14px + var(--cut-r)); }
+#screen-result { border: 0 solid transparent; border-left-width: var(--cut-l); border-right-width: var(--cut-r); background-origin: border-box; }
+#modal-root .modal-mask, .general-info-root .modal-mask,
+.sel-detail-mask, .saves-panel { box-sizing: border-box; border: 0 solid transparent; border-left-width: var(--cut-l); border-right-width: var(--cut-r); background-origin: border-box; }
