@@ -180,6 +180,10 @@
     ],
     "zhadan": [
       "card/zhadan.mp3"
+    ],
+    "chongzhu": [
+      "card/chongzhu_male_1.mp3",
+      "card/chongzhu_female_1.mp3"
     ]
   },
   "cardFallback": "sfx/sfx_card_play.mp3",
@@ -1368,11 +1372,11 @@
     }
   ],
   "stats": {
-    "clips": 184,
-    "bytes": 9431968,
-    "cardClips": 99,
-    "cardKeys": 37,
-    "cardsWithBothGenders": 20,
+    "clips": 186,
+    "bytes": 9440100,
+    "cardClips": 101,
+    "cardKeys": 38,
+    "cardsWithBothGenders": 21,
     "cardsGenderOnly": {
       "maleOnly": [],
       "femaleOnly": []
@@ -1728,6 +1732,15 @@
       "neutral": [
         "card/zhadan.mp3"
       ]
+    },
+    "chongzhu": {
+      "male": [
+        "card/chongzhu_male_1.mp3"
+      ],
+      "female": [
+        "card/chongzhu_female_1.mp3"
+      ],
+      "neutral": []
     }
   },
   "cardGenderPolicy": {

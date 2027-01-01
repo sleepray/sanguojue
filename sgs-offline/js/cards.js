@@ -353,6 +353,9 @@
       }
       // 铁索重铸
       if (asName === 'tiesuo' && targets.length === 0) {
+        // 重铸不是使用，不能推 use 事件；单独推 recast 让界面播「重铸」语音
+        this.recent.push({ kind: 'recast', seat: p.seat, card: asName, gender: p.gender });
+        if (this.recent.length > 200) this.recent.shift();
         this.toDiscard(cards);
         this.drawCards(p, 1, '铁索重铸');
         this.log(`${this.nameOf(p)} 重铸【铁索连环】摸一张牌`, 'info');
@@ -376,7 +379,7 @@
       targets = await this.fenweiFilter(vc, targets);
       // 冲阵（SP 赵云）：龙胆转化使用时获得对方一张手牌
       if ((skill === 'longdan' || skill === 'j_longdan') && targets && targets[0] && targets[0] !== p) await this.chongzhenGain(p, targets[0]);
-      this.table.push(vc);
+      this.putTable(vc, p);
       await this.resolveVirtualCard(p, vc, targets, act);
       this.table = this.table.filter((c) => c !== vc);
       if (asName === 'nanman' && !vc.keep) {
@@ -983,7 +986,7 @@
                 if (wushenSha) { vc2.name = 'sha'; vc2.nature = 'normal'; } // 红桃【火杀】也只按普通【杀】处理
                 await this.afterLoseCards(p, [shaCard], true);
                 await this.yajiaoTrigger(p, shaCard);
-                this.table.push(vc2);
+                this.putTable(vc2, p);
                 await this.fireHook('cardUsed', p, vc2, [target]);
                 // 技能播报：青龙追加的【杀】用龙胆/武圣转化时，同样算一次转化使用
                 if (p.alive && vc2.skill) this.announceSkill(p, vc2.skill);
@@ -1168,7 +1171,7 @@
           used = true;
           const vc2 = this.slashFromResponse(-6, r);
           vc2._wushen = r.skill === 'shen_wushen' || (killer.skills.includes('shen_wushen') && vc2.suit === 'heart');
-          this.table.push(vc2);
+          this.putTable(vc2, killer);
           await this.resolveSlash(killer, vc2, [victim]);
           this.table = this.table.filter((c) => c !== vc2);
         }

@@ -2654,6 +2654,13 @@ async function runSkillMatrixScene(page, vp, mode, scene, whitelist) {
     catch (e) { lastErr = e; await sleep(300); }
   }
   if (!started) throw lastErr;
+  // 定住对局：不然检查途中电脑还在出牌，换上的武将可能弹出观星等面板盖住牌桌，造成误报
+  await page.evaluate(async () => {
+    const g = SGS_UI._state().game;
+    g.agents.forEach((a) => { a.decide = () => new Promise(() => {}); });
+    if (SGS_UI._state().pending) SGS_UI.answerPending(null);
+    await new Promise((r) => setTimeout(r, 400));
+  });
   const issues = [], matrix = [];
   for (const fx of SKILL_FIXTURES) {
     const meta = await page.evaluate(({ fx }) => {

@@ -6946,6 +6946,38 @@ function lastRescueSave(g) {
     t('T384' + (yes ? 'a' : 'b'), '夷灭' + (yes ? '发动报一次' : '不发动不报'), n === (yes ? 1 : 0), `战报=${n}`);
   }
 
+  // T385 存档带上电脑的敌友判断：读档后的下一回合要和不读档时一模一样；对照组去掉这份记忆，必须不一样
+  {
+    const mk = (o) => { const g = new SGS.Game(Object.assign({ mode: '5p', cardPack: 'full', humanSeat: -1, onUpdate() {} }, o)); g.agents = [0, 1, 2, 3, 4].map((i) => new SGS.AI(g, i, { speed: 0 })); return g; };
+    const strip = (s) => JSON.stringify(Object.assign({}, s, { logs: 0, players: s.players.map((p) => Object.assign({}, p, { candidates: 0 })) }));
+    const saves = []; const g = mk({ seed: 500, onSnapshot(s) { if (!s.draft) saves.push(JSON.stringify(s)); } });
+    await g.start();
+    const next = async (raw, drop) => {
+      const s = JSON.parse(raw), got = []; if (drop) { delete s.ai; s.recent = []; }
+      const h = mk({ seed: s.seed, onSnapshot(x) { got.push(JSON.stringify(x)); if (got.length > 1) h.over = true; } });
+      h.restore(s); await h.resume(); return got[1];
+    };
+    let n = 0, same = 0, lost = 0, bad = 0;
+    for (let i = 4; i < saves.length - 1 && n < 16; i += 2) {
+      n++; const want = JSON.parse(saves[i + 1]), full = await next(saves[i]), blank = await next(saves[i], true);
+      if (full && strip(JSON.parse(full)) === strip(want)) same++;
+      const cards = (x) => JSON.stringify([x.deck, x.discardPile, x.players.map((p) => [p.hp, p.hand])]);
+      if (!blank) bad++; else if (cards(JSON.parse(blank)) !== cards(want)) lost++;
+    }
+    t('T385', '读档后电脑记得敌友', n >= 10 && same === n && lost > 0 && !bad, `抽查=${n} 一致=${same} 对照组走样=${lost}（应>0） 旧存档读不了=${bad}（应0）`);
+  }
+
+  // T386 损坏存档读档前就能认出来；完好的、没有电脑记忆的旧存档照常放行
+  {
+    const g = new SGS.Game({ mode: '5p', cardPack: 'full', humanSeat: -1, seed: 7, onUpdate() {}, onSnapshot(s) { if (!s.draft) { raw = raw || JSON.stringify(s); g.over = true; } } });
+    let raw = null; g.agents = [0, 1, 2, 3, 4].map((i) => new SGS.AI(g, i, { speed: 0 })); await g.start();
+    const ok = (fn) => { const s = JSON.parse(raw); fn(s); return SGS.validSnapshot(s); };
+    const good = ok(() => {}) && ok((s) => { delete s.ai; delete s.recent; delete s.rngState; });
+    const broken = { 模式未知: (s) => { s.mode = 'abc'; }, 少一人: (s) => { s.players.pop(); }, 座位越界: (s) => { s.currentSeat = 99; }, 缺武将: (s) => { s.players[2].general = null; }, 缺手牌: (s) => { delete s.players[1].hand; }, 缺牌堆: (s) => { delete s.deck; }, 体力不是数: (s) => { s.players[0].hp = null; } };
+    const miss = Object.keys(broken).filter((k) => ok(broken[k])).concat(SGS.validSnapshot(null) || SGS.validSnapshot({}) ? ['空'] : []);
+    t('T386', '损坏存档读档前认出', good && !miss.length, `完好放行=${good} 漏掉=${miss.join('、') || '无'}`);
+  }
+
   const pass = results.filter((r) => r.pass).length;
   const fails = results.filter((r) => !r.pass);
   const total = results.length + skips.length;

@@ -517,6 +517,10 @@ img { display: block; }
   background: rgba(4, 6, 8, .55);
   text-shadow: 0 2px 10px #000;
 }
+.seat-dead.is-dying .seat-art, .portrait-frame.is-dead.is-dying { animation: deathFade .55s ease-out both; }
+.seat-dead.is-dying::before { animation: deathMark .45s ease-out .2s both; }
+.portrait-frame.is-dead.is-dying::after { animation: deathMark .45s ease-out .2s both; }
+.seat-dead.is-dying .seat-role { animation: deathRole .5s ease-out .3s both; }
 .seat-hit { animation: hitShake .45s ease; }
 .seat-hit .seat-art { animation: hitFlash .5s ease; }
 
@@ -558,8 +562,9 @@ img { display: block; }
   width: 104px; height: 144px; border-radius: 6px; overflow: hidden; position: relative;
   background: #111; border: 1px solid rgba(216,179,106,.5);
   box-shadow: 0 18px 40px rgba(0,0,0,.65), 0 0 30px rgba(216,179,106,.16);
-  animation: cardFlyIn .367s cubic-bezier(.2,.8,.2,1) both;
 }
+/* 只有新打出的牌飞入，起点由 flyPlayedCard() 写入 */
+.played-card.is-new { animation: cardFlyIn .367s cubic-bezier(.2,.8,.2,1) both; }
 .played-card img { width: 100%; height: 100%; object-fit: cover; }
 .played-card .pc-name {
   position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 6px 5px;
@@ -579,7 +584,13 @@ img { display: block; }
   text-shadow: 0 2px 8px #000, 0 0 18px rgba(0,0,0,.8);
   animation: floatUp 1.15s ease-out both; white-space: nowrap;
 }
-.fx-float.is-damage { color: #ff6b58; }
+.fx-float.is-damage {
+  color: #ff6b58;
+  /* 红字落在红色立绘上看不清，四周加一圈深色描边 */
+  text-shadow: 1.5px 0 #1a0505, -1.5px 0 #1a0505, 0 1.5px #1a0505, 0 -1.5px #1a0505, 1px 1px #1a0505, -1px 1px #1a0505, 1px -1px #1a0505, -1px -1px #1a0505, 0 2px 8px #000, 0 0 16px #000;
+}
+.fx-float.is-big { font-size: 40px; }
+@media (min-height: 641px) { .fx-float.is-damage { font-size: 40px; } .fx-float.is-damage.is-big { font-size: 54px; } }
 .fx-float.is-fire { color: #ffa14e; }
 .fx-float.is-thunder { color: #9ad4ff; }
 .fx-float.is-heal { color: #6fe09a; }
@@ -1032,9 +1043,9 @@ img { display: block; }
 @keyframes toastIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes toastOut { to { opacity: 0; transform: translateY(-10px); } }
 @keyframes cardFlyIn {
-  0% { opacity: 0; transform: translateY(46px) scale(.72) rotate(-6deg); }
-  60% { opacity: 1; }
-  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0); }
+  0% { opacity: 0; transform: translate(var(--fly-x, 0px), var(--fly-y, 46px)) scale(.5) rotate(-6deg); }
+  20% { opacity: 1; }
+  100% { opacity: 1; transform: translate(0, 0) scale(1) rotate(0); }
 }
 @keyframes targetPulse {
   0%, 100% { box-shadow: 0 0 0 2px rgba(111,191,160,.26), 0 0 24px rgba(111,191,160,.18), 0 10px 26px rgba(0,0,0,.55); }
@@ -1059,6 +1070,10 @@ img { display: block; }
   60% { transform: translate(-50%, -50%) translateX(-3px); }
   80% { transform: translate(-50%, -50%) translateX(2px); }
 }
+@keyframes deathFade { from { filter: grayscale(0) brightness(1.15); } }
+@keyframes deathMark { from { opacity: 0; } }
+/* 用单独的 scale 属性，不碰身份珠自己的 transform 定位 */
+@keyframes deathRole { 0% { scale: .4; } 60% { scale: 1.25; } 100% { scale: 1; } }
 @keyframes hitFlash {
   0% { filter: none; }
   25% { filter: brightness(1.4) sepia(.4) saturate(2.4) hue-rotate(-18deg); }

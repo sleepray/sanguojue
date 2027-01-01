@@ -7,6 +7,8 @@
   const D = global.SGS_DATA;
   const { CARDS, DECK_SPEC, GENERALS, SUITS, DUEL_POOL, NEW_DUEL_GENERALS, NEW_DUEL_BASE_NAMES } = D;
 
+  // 桌面上每张牌是谁用的（只给界面标名字）。放在对局对象外面：不进存档，也不影响规则和推演副本
+  const TABLE_SEAT = new WeakMap();
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function mulberry32(a) {
@@ -198,6 +200,12 @@
       const tail = extra == null ? '' : String(extra);
       return this.log(`${this.nameOf(p)} 发动【${name}】${tail}`, 'skill');
     }
+    // 把使用中的牌放到桌面，并记下使用者（借刀杀人等场合，使用者不是当前回合角色）
+    putTable(card, player) {
+      if (player) TABLE_SEAT.set(card, player.seat);
+      this.table.push(card);
+    }
+    tableSeatOf(card) { return TABLE_SEAT.get(card); }
     emit() { try { this.onUpdate(this); } catch (e) { console.error(e); } }
     setPaused(v) {
       this.paused = !!v;
@@ -1444,7 +1452,9 @@
         players: JSON.parse(JSON.stringify(players)),
         deck: JSON.parse(JSON.stringify(this.deck || [])),
         discardPile: JSON.parse(JSON.stringify(this.discardPile || [])),
-        table: [], recent: [], logs: (this.logs || []).slice(-80),
+        table: [], recent: JSON.parse(JSON.stringify(this.recent || [])), logs: (this.logs || []).slice(-80),
+        // 电脑对各家敌友的判断：不存的话读档后全部忘光
+        ai: (this.agents || []).map((a) => (a && a.exportMemory ? a.exportMemory() : null)),
         stats: JSON.parse(JSON.stringify(this.stats || {})),
       };
       if (draftActive) {
@@ -1528,7 +1538,9 @@
         }
       }
       this.table = [];
-      this.recent = [];
+      // 旧存档没有这两项：电脑从零开始判断
+      this.recent = Array.isArray(snap.recent) ? snap.recent.slice() : [];
+      (Array.isArray(snap.ai) ? snap.ai : []).forEach((m, i) => { const a = this.agents[i]; if (a && a.importMemory) a.importMemory(m); });
       this.logs = snap.logs || [];
       this.stats = snap.stats || {};
       this.turnCount = snap.turnCount || 0;
@@ -2647,7 +2659,7 @@
                 const victim = ts && this.players[ts[0]];
                 if (victim && victim.alive) {
                   const vc = { id: -24, name: 'juedou', type: 'trick', subtype: null, nature: 'normal', suit: 'none', rank: 0, color: 'none', cards: [] };
-                  this.table.push(vc);
+                  this.putTable(vc, source);
                   await this.useAsDuel(source, vc, victim);
                   this.table = this.table.filter((c) => c !== vc);
                 }
@@ -3514,5 +3526,16 @@
 
   global.SGS.Game = Game;
   global.SGS.MODES = MODES;
+  // 存档能不能读：只查缺了就必然报错的字段，读档前先拦下来，好提示「存档损坏」
+  global.SGS.validSnapshot = function (s) {
+    const m = s && MODES[s.mode];
+    if (!m || !Array.isArray(s.players) || s.players.length !== m.roles.length) return false;
+    const seatOk = (v, min) => v == null || (Number.isInteger(v) && v >= min && v < s.players.length);
+    if (!seatOk(s.currentSeat, 0) || !seatOk(s.lordSeat, -1)) return false;
+    if (s.draft && s.draft.active) return s.players.every((p) => p && typeof p === 'object');
+    if (!Array.isArray(s.deck) || !Array.isArray(s.discardPile)) return false;
+    return s.players.every((p) => p && typeof p === 'object' && p.general && p.general.id != null &&
+      Array.isArray(p.hand) && Array.isArray(p.judges) && Array.isArray(p.skills) && Number.isFinite(p.hp) && Number.isFinite(p.maxHp));
+  };
   global.SGS.sleep = sleep;
 })(typeof window !== 'undefined' ? window : globalThis);

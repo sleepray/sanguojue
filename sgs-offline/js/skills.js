@@ -148,11 +148,11 @@
         const ts = await this.ask(p, { type: 'chooseTargets', player: p, reason: '仁德：选择【杀】的目标', candidates: this.legalTargetsFor(p, 'sha', null), min: 1, max: 1 });
         const t = ts && this.players[ts[0]];
         if (!t) return;
-        this.table.push(vc);
+        this.putTable(vc, p);
         await this.resolveSlash(p, vc, [t]);
         this.table = this.table.filter((c) => c !== vc);
       } else if (ch === 'tao') {
-        this.table.push(vc);
+        this.putTable(vc, p);
         await this.resolveTao(p, vc, p);
         this.table = this.table.filter((c) => c !== vc);
       } else {
@@ -453,7 +453,7 @@
           p.used.shizhan = (p.used.shizhan || 0) + 1;
           const vc = { id: -22, name: 'juedou', type: 'trick', subtype: null, nature: 'normal', suit: 'none', rank: 0, color: 'none', cards: [] };
           this.announceSkill(p, '势斩', `，令 ${this.nameOf(t)} 视为对其使用【决斗】`);
-          this.table.push(vc);
+          this.putTable(vc, t);
           await this.useAsDuel(t, vc, p);
           this.table = this.table.filter((c) => c !== vc);
           return;
@@ -848,7 +848,7 @@
                 this.log(`${this.nameOf(a)} 响应【激将】，摸一张牌`, 'skill');
                 await this.jijiangReward(a); // ②：回合外打出【杀】可令主公摸一张
               }
-              this.table.push(c);
+              this.putTable(c, p);
               await this.resolveSlash(p, c, targets);
               this.table = this.table.filter((x) => x !== c);
               return;
@@ -908,7 +908,7 @@
           await this.afterLoseCards(p, cards, true);
           const vc = { id: cards[0].id, name: 'wanjian', type: 'trick', suit: this.suitOf(p, cards[0]), rank: cards[0].rank, color: this.colorOf(p, cards[0]), cards: cards.slice(), skill: 'luanji', _inDiscard: true };
           this.announceSkill(p, '乱击');
-          this.table.push(vc);
+          this.putTable(vc, p);
           // 统一入口：乱击是「使用普通锦囊牌」，集智/无谋/奋威等必须触发
           await this.fireHook('cardUsed', p, vc, this.alivePlayers.filter((q) => q.seat !== p.seat));
           await this.resolveAOE(p, vc, await this.fenweiFilter(vc, this.alivePlayers.filter((q) => q.seat !== p.seat)), 'shan', 1);
@@ -923,7 +923,7 @@
           const r = await this.askForSha(t, { reason: `【挑衅】：对 ${this.nameOf(p)} 使用一张【杀】，否则其弃你一张牌`, mustUse: false, forcedTarget: p.seat, opponent: p.seat });
           if (r) {
             const vc = this.slashFromResponse(-7, r);
-            this.table.push(vc);
+            this.putTable(vc, t);
             await this.resolveSlash(t, vc, [p]);
             this.table = this.table.filter((c) => c !== vc);
           } else {
@@ -972,7 +972,7 @@
             const r = await this.askForSha(q, { reason: `【乱武】：对 ${this.nameOf(tgt)} 使用一张【杀】，否则失去 1 点体力`, mustUse: false, forcedTarget: tgt.seat, opponent: tgt.seat });
             if (r) {
               const vc = this.slashFromResponse(-8, r);
-              this.table.push(vc);
+              this.putTable(vc, q);
               await this.resolveSlash(q, vc, [tgt]);
               this.table = this.table.filter((c) => c !== vc);
             } else await this.loseHp(q, 1, '乱武');
@@ -1170,7 +1170,7 @@
           const vc = { id: phys.id, name: dn, type: CARDS[dn].type, suit: this.suitOf(p, phys), rank: phys.rank, color: this.colorOf(p, phys), cards: [phys], skill: 'guhuo', nature: CARDS[dn].nature || 'normal' };
           await this.fireHook('cardUsed', p, vc, tgt ? [tgt] : []);
           if (!p.alive) { this.toDiscard([phys]); return; }
-          this.table.push(vc);
+          this.putTable(vc, p);
           await this.resolveVirtualCard(p, vc, await this.fenweiFilter(vc, tgt), {});
           this.table = this.table.filter((c) => c !== vc);
           // 巨象：蛊惑声明的【南蛮入侵】结算结束后由祝融获得
@@ -1184,7 +1184,7 @@
           p.hand = p.hand.filter((c) => !cards.some((x) => x.id === c.id));
           await this.afterLoseCards(p, cards, true);
           const vc = Object.assign({ id: cards[0].id, name: 'sha', type: 'basic', nature: 'normal', skill: 'zhangba' }, this.slashFace(p, cards));
-          this.table.push(vc);
+          this.putTable(vc, p);
           await this.resolveSlash(p, vc, targets);
           this.table = this.table.filter((c) => c !== vc);
           if (!vc.keep) this.toDiscard(vc.cards);

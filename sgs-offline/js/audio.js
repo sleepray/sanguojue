@@ -154,6 +154,13 @@
     }).catch(function () { /* 静默 */ });
   }
 
+  /** 电话结束后，浏览器内核会自动恢复被它打断的声音，绕过这里的暂停和静音：一响就按回去。 */
+  function keepQuiet(el) {
+    el.addEventListener('play', function () {
+      if (state.suspended || !state.enabled) { try { el.pause(); } catch (e) { /* 静默 */ } }
+    });
+  }
+
   function getAudio(path) {
     var url = toUrl(path);
     if (!url || state.broken[url]) return null;
@@ -166,6 +173,7 @@
         el.addEventListener('error', function () {
           state.broken[url] = true;   // 文件不存在或解码失败：以后不再尝试
         });
+        keepQuiet(el);
         state.pool[url] = el;
       } catch (e) {
         state.broken[url] = true;
@@ -183,6 +191,7 @@
       el.preload = 'auto';
       el.src = url;
       el.addEventListener('error', function () { state.broken[url] = true; });
+      keepQuiet(el);
       state.pool[url] = el;
       el.load();
     } catch (e) { /* 静默 */ }
@@ -429,6 +438,7 @@
           el.loop = true;
           el.volume = state.bgmVolume;
           el.addEventListener('error', function () { state.broken[url] = true; });
+          keepQuiet(el);
           state.bgmEl = el;
           state.bgmKey = url;
           var pr = el.play();

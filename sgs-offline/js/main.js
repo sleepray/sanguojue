@@ -235,7 +235,7 @@
     if (!raw) return { status: 'empty' };
     let d = null;
     try { d = JSON.parse(raw); } catch (e) { return { status: 'corrupt', bytes: byteLength(raw) }; }
-    if (!d || !d.snapshot || !Array.isArray(d.snapshot.players) || !d.snapshot.players.length || !d.snapshot.mode) {
+    if (!d || !SGS.validSnapshot(d.snapshot)) {
       return { status: 'corrupt', bytes: byteLength(raw) };
     }
     const snap = d.snapshot;
@@ -243,7 +243,7 @@
       status: 'ok', bytes: byteLength(raw),
       save: {
         v: d.v || 1, kind: d.kind || 'auto', time: Number(d.time) || 0,
-        mode: d.mode || snap.mode,
+        mode: SGS.MODES[d.mode] ? d.mode : snap.mode,
         meta: (d.meta && typeof d.meta === 'object') ? d.meta : buildSaveMeta(snap, Number(d.time) || Date.now()),
         snapshot: snap,
       },
@@ -1080,6 +1080,8 @@
 
   function humanAgent(mySession, ai) {
     return {
+      exportMemory: function () { return ai ? ai.exportMemory() : null; }, // 托管时替玩家出牌的电脑，记忆也随存档走
+      importMemory: function (m) { if (ai) ai.importMemory(m); },
       decide: function (req) {
         if (mySession !== session) return Promise.resolve(null);
         const askHuman = function () {
@@ -1343,7 +1345,7 @@
           const ti = document.getElementById('resume-title');
           const su = document.getElementById('resume-sub');
           if (ti) ti.textContent = '游戏已暂停';
-          if (su) su.textContent = opts.keepAudio ? '牌局与读秒已暂停，背景音乐继续' : '离开应用期间牌局已冻结';
+          if (su) su.textContent = opts.keepAudio ? '牌局与读秒已暂停，背景音乐继续' : (opts.call ? '来电期间牌局已冻结' : '离开应用期间牌局已冻结');
         }
       } catch (e) { /* ignore */ }
     };
@@ -1361,6 +1363,8 @@
       const ov = document.getElementById('resume-overlay');
       const frozenByOverlay = !!(ov && ov.classList.contains('is-on'));
       if (frozenByOverlay) return;
+      // 没有遮罩就不会再有人点「继续」，这里要清掉暂停标记，否则之后取消静音会被 applyMute 再次挂起
+      global.__SGS_LAST_PAUSE = false;
       const A = global.SGS_AUDIO;
       if (A && typeof A.resume === 'function') { try { A.resume(); } catch (e) { /* ignore */ } }
     };

@@ -788,9 +788,7 @@
 @media (min-width: 1401px) and (max-height: 760px) {
   #screen-game .judge-box { max-height: 245px; }
 }
-/* 1.4 判定浮层期间中央技能文字让位。伤害/回复/牌数浮字贴着座位显示，不能藏：
-   判定后马上受伤（闪电、刚烈）时藏掉就看不到扣了多少血 */
-#screen-game:has(.judge-overlay.is-on) .skill-banner { opacity: 0 !important; visibility: hidden !important; }
+/* 1.4 判定浮层期间不隐藏任何提示：技能文字由 placeSkillBanner() 挪开，伤害/回复/牌数浮字贴着座位显示 */
 /* 1.6 中央牌底部只保留点数框，牌名用卡图书法；出牌人标签始终在牌上方 */
 #screen-game .played-card .hc-name { display: none !important; }
 #screen-game .played-card .pc-src {
@@ -1087,6 +1085,34 @@
   #screen-game #action-bar.has-ask .bar-title {
     white-space: normal; overflow: visible; letter-spacing: 0;
     font-size: calc(12px * var(--ui-scale, 1)); line-height: calc(15px * var(--ui-scale, 1));
+  }
+}
+
+/* 三个按钮（带「本回合不问」）会伸到桌面牌上：矮屏把牌挪进问题和按钮之间的空位，多张叠成一摞、只留最新一张的来源；
+   稍高的屏幕只差几像素，上移即可。243px = 三个按钮连间隔的宽度，156px / 312px = 动作栏的 right。 */
+@media (orientation: landscape) and (max-height: 640px) {
+  #screen-game:has(#action-bar.has-ask [data-act="resp-mute"]) .played-cards { margin-top: -7px; }
+  #screen-game.mode-1v1:has(#action-bar.has-ask [data-act="resp-mute"]) .played-cards { margin-top: -12px; }
+}
+@media (orientation: landscape) and (max-height: 400px) {
+  #screen-game:has(#action-bar.has-ask [data-act="resp-mute"]) .played-cards {
+    --slot-w: calc(clamp(66px, 20.5vh, 86px) * .75);
+    left: auto; right: calc(156px + 243px + 8px); margin-top: 0; gap: 0; transform: translateY(-50%);
+  }
+  #screen-game.mode-1v1:has(#action-bar.has-ask [data-act="resp-mute"]) .played-cards { margin-top: 0; }
+  #screen-game.mode-2v2:has(#action-bar.has-ask [data-act="resp-mute"]) .played-cards { right: auto; left: calc(100% - var(--seat-w) - 192px); }
+  #screen-game:has(#action-bar.has-ask [data-act="resp-mute"]) .played-card + .played-card { margin-left: calc(5px - var(--slot-w)) !important; }
+  #screen-game:has(#action-bar.has-ask [data-act="resp-mute"]) .played-card:not(:last-child) .pc-src { visibility: hidden; }
+  #screen-game #action-bar.has-ask:has([data-act="resp-mute"]) .bar-prompt {
+    max-width: 23.5vw; margin-right: calc(clamp(66px, 20.5vh, 86px) * .75 + 16px);
+  }
+}
+/* 2v2 动作栏偏左，问题框会压住左边座位：问题只写在顶栏，放不下时折成两行 */
+@media (orientation: landscape) and (max-height: 640px) and (max-width: 1400px) {
+  #screen-game.mode-2v2 #action-bar.has-ask .bar-prompt { display: none !important; }
+  #screen-game.mode-2v2:has(#action-bar.has-ask) .tb-prompt {
+    display: -webkit-box !important; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    white-space: normal; line-height: 1.35;
   }
 }
 

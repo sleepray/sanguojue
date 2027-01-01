@@ -138,6 +138,7 @@
   let judgeShownAt = 0;
   let judgeTimer = 0;
   let judgeShowing = false;
+  let stageSeq = 0;
   let handLayoutTimer = 0;
   let logNewCount = 0;
   let flowSeenLogs = new WeakSet();
@@ -836,7 +837,15 @@
         if (typeof st.bgm === 'number') A.bgmVolume = st.bgm / 100;
         if (typeof st.sfx === 'number') A.volume = st.sfx / 100;
       }
-      if (st.anim === false) document.body.classList.add('reduce-motion');
+      // 没在游戏里设过「动画」就跟随系统的「减弱动画」；设过以游戏内为准
+      const mq = global.matchMedia ? global.matchMedia('(prefers-reduced-motion: reduce)') : null;
+      const follow = function () {
+        const set = readSettings().anim;
+        document.body.classList.toggle('reduce-motion', typeof set === 'boolean' ? !set : !!(mq && mq.matches));
+        if (els.setAnim) els.setAnim.checked = !document.body.classList.contains('reduce-motion');
+      };
+      follow();
+      if (mq && mq.addEventListener) mq.addEventListener('change', follow);
       if (st.pace && hooks.onPaceChange) hooks.onPaceChange(st.pace);
     } catch (e) { /* ignore */ }
   }
@@ -1072,6 +1081,11 @@
       clearFlowFx();
       closeGeneralInfo();
     }
+    // 遮罩在各页之外，离开对局时要自己收起
+    if (name !== 'game' && name !== 'select') {
+      const ov = document.getElementById('resume-overlay');
+      if (ov) ov.classList.remove('is-on');
+    }
     if (name === 'game') { handDirty = false; scheduleLayout(); }
   }
 
@@ -1124,7 +1138,7 @@
     closeGeneralInfo();
     clearJudgeOverlay();
     clearFlowFx();
-    last.tableSig = ''; last.hp = {}; last.actionHTML = ''; last.modalHTML = '';
+    last.tableSig = ''; last.tableCards = null; if (els.played) els.played.innerHTML = ''; last.hp = {}; last.actionHTML = ''; last.modalHTML = '';
     meArtKey = ''; handDirty = false;
     if (els.logBody) els.logBody.innerHTML = '';
     try {
@@ -1884,11 +1898,27 @@
     if (els.wuguTitle) els.wuguTitle.textContent = wuguDefaultTitle || '五谷丰登 · 亮出';
   }
 
+  /* 桌面中央一次只放一样：亮牌和判定牌按先来后到轮流显示，期间桌面牌先收起。
+     两边各有队列，info.stageNo 是到达顺序；任一边还有排队时，正在显示的那张缩短停留。 */
+  function stageWaiting() { return revealQueue.length + judgeQueue.length; }
+  function pumpStage() {
+    if (revealShowing || judgeShowing) return;
+    const r = revealQueue[0], j = judgeQueue[0];
+    if (els.played) els.played.classList.toggle('is-cover', !!(r || j));
+    if (j && (!r || j.stageNo < r.stageNo)) showNextJudge();
+    else if (r) showNextReveal();
+  }
+  function onStageQueued() {
+    if (revealTimer) armRevealTimer();
+    if (judgeTimer) armJudgeTimer();
+    pumpStage();
+  }
+
   function queueReveal(info) {
     if (!info) return;
+    info.stageNo = ++stageSeq;
     revealQueue.push(info);
-    if (!revealShowing) showNextReveal();
-    else if (revealTimer) armRevealTimer();
+    onStageQueued();
   }
 
   /* 1.1.2 修复1 A2/A3：收集当前真实可见的座位内容矩形。
@@ -2167,19 +2197,8 @@
   }
 
   function showNextReveal() {
-    if (!els.revealBox) return;
-    if (!revealQueue.length) {
-      revealShowing = false;
-      els.revealBox.classList.remove('is-on');
-      if (els.played) els.played.classList.remove('is-cover');
-      const sg0 = q('screen-game');
-      if (sg0) sg0.classList.remove('is-revealing');
-      // 1.1.2 修复1 A2：reveal 可能临时缩过托盘（见 placeRevealForWugu 的 ② 分支），收层后恢复。
-      placeWuguTray();
-      return;
-    }
+    if (!els.revealBox || !revealQueue.length) return;
     revealShowing = true;
-    if (els.played) els.played.classList.add('is-cover');
     const sg = q('screen-game');
     if (sg) sg.classList.add('is-revealing');
     const info = revealQueue.shift();
@@ -2213,13 +2232,19 @@
   // 后面还有牌等着亮时每张只停 600ms，免得动画落后对局好几秒；最后一张照常 950ms
   function armRevealTimer() {
     if (revealTimer) clearTimeout(revealTimer);
-    const hold = revealQueue.length ? 600 : 950;
+    const hold = stageWaiting() ? 600 : 950;
     revealTimer = setTimeout(function () {
       revealTimer = 0;
       if (els.revealBox) els.revealBox.classList.remove('is-on');
       setTimeout(function () {
-        if (revealShowing) { revealShowing = false; showNextReveal(); }
-      }, revealQueue.length ? 80 : 160);
+        if (!revealShowing) return;
+        revealShowing = false;
+        const sg = q('screen-game');
+        if (sg && !revealQueue.length) sg.classList.remove('is-revealing');
+        // 1.1.2 修复1 A2：reveal 可能临时缩过托盘（见 placeRevealForWugu 的 ② 分支），收层后恢复。
+        if (!revealQueue.length) placeWuguTray();
+        pumpStage();
+      }, stageWaiting() ? 80 : 160);
     }, Math.max(0, revealShownAt + hold - Date.now()));
   }
 
@@ -2301,6 +2326,8 @@
     revealQueue = [];
     revealShowing = false;
     if (els.revealBox) els.revealBox.classList.remove('is-on');
+    if (els.played) els.played.classList.remove('is-cover');
+    if (els.screenGame) els.screenGame.classList.remove('is-revealing');
     clearWugu();
   }
 
@@ -2526,9 +2553,9 @@
     if (/闪电/.test(info.reason || '')) {
       try { sfx('playCard', 'shandian'); } catch (e) { /* ignore */ }
     }
+    info.stageNo = ++stageSeq;
     judgeQueue.push(info);
-    if (!judgeShowing) showNextJudge();
-    else if (judgeTimer) armJudgeTimer();
+    onStageQueued();
   }
 
   // 判定浮层统一布局：顶排座位（含外挂栏）下沿 +4 与玩家区上沿 -6 之间居中；
@@ -2571,12 +2598,7 @@
   }
 
   function showNextJudge() {
-    if (!els.judgeOverlay) return;
-    if (!judgeQueue.length) {
-      judgeShowing = false;
-      els.judgeOverlay.classList.remove('is-on');
-      return;
-    }
+    if (!els.judgeOverlay || !judgeQueue.length) return;
     judgeShowing = true;
     const info = judgeQueue.shift();
     if (els.judgeReason) els.judgeReason.textContent = info.reason || '判定';
@@ -2603,6 +2625,7 @@
     layoutJudgeOverlay();
     void els.judgeOverlay.offsetWidth;
     els.judgeOverlay.classList.add('is-on');
+    placeSkillBanner();
 
     judgeShownAt = Date.now();
     armJudgeTimer();
@@ -2610,13 +2633,13 @@
   // 连续判定（洛神等）：后面还有时每张停 850ms，最后一张照常 1.5s
   function armJudgeTimer() {
     if (judgeTimer) clearTimeout(judgeTimer);
-    const hold = judgeQueue.length ? 850 : 1500;
+    const hold = stageWaiting() ? 850 : 1500;
     judgeTimer = setTimeout(function () {
       judgeTimer = 0;
       if (els.judgeOverlay) els.judgeOverlay.classList.remove('is-on');
       setTimeout(function () {
-        if (judgeShowing) { judgeShowing = false; showNextJudge(); }
-      }, judgeQueue.length ? 80 : 180);
+        if (judgeShowing) { judgeShowing = false; pumpStage(); }
+      }, stageWaiting() ? 80 : 180);
     }, Math.max(0, judgeShownAt + hold - Date.now()));
   }
 
@@ -2661,7 +2684,7 @@
     sfx('playCard', ev.card, ev.gender || (player && player.gender));
   }
 
-  // 技能文字避开同时出现的阶段大字、亮牌、濒死提示：实测后依次试它们的下方、上方、左侧、右侧，取不碰武将的位置。
+  // 技能文字避开同时出现的阶段大字、亮牌、判定牌、濒死提示：实测后依次试它们的下方、上方、左侧、右侧，取不碰武将的位置。
   // 移开后不再移回，直到这几行消失（避免文字来回跳）。
   function placeSkillBanner() {
     const el = els.skillBanner;
@@ -2670,6 +2693,7 @@
     const obs = [];
     if (els.phaseBanner && els.phaseBanner.classList.contains('is-on') && !els.screenGame.classList.contains('is-revealing')) obs.push(boxOf(els.phaseBanner));
     if (els.revealBox && els.revealBox.classList.contains('is-on')) obs.push(boxOf(els.revealBox));
+    if (els.judgeOverlay && els.judgeOverlay.classList.contains('is-on')) obs.push(boxOf(els.judgeOverlay));
     const rescue = q('rescue-banner');
     if (rescue && rescue.classList.contains('is-on')) obs.push(boxOf(rescue));
     const list = obs.filter(Boolean);
@@ -5120,6 +5144,18 @@
   function hideChooser() { closeChooser(); }
 
   /* ---------- 中央出牌 / 阶段 ---------- */
+  // 新打出的牌从使用者那里飞到桌面：自己从手牌区，别人从座位
+  function flyPlayedCard(node, seat) {
+    const src = seat === humanSeat ? els.hand && els.hand.parentElement : seatEls.get(seat);
+    const a = src && src.getBoundingClientRect(), b = node.getBoundingClientRect();
+    if (a && a.width && b.width) {
+      const k = b.width / (node.offsetWidth || b.width); // 页面有缩放时换回本地像素
+      node.style.setProperty('--fly-x', Math.round((a.left + a.width / 2 - b.left - b.width / 2) / k) + 'px');
+      node.style.setProperty('--fly-y', Math.round((a.top + a.height / 2 - b.top - b.height / 2) / k) + 'px');
+    }
+    node.classList.add('is-new');
+  }
+
   function renderCenter(g) {
     const phase = PHASE_CN[g.phase] || '准备';
     if (els.orbitPhase.textContent !== phase) els.orbitPhase.textContent = phase;
@@ -5135,21 +5171,38 @@
         els.played.innerHTML = '';
       } else {
         const recentUse = (g.recent || []).slice().reverse().find(function (e) { return e.kind === 'use'; });
-        const srcSeat = recentUse && recentUse.seat != null ? recentUse.seat : g.currentSeat;
-        const srcName = srcSeat != null && g.players[srcSeat] ? displayName(g.players[srcSeat]) : '';
+        const useSeat = recentUse && recentUse.seat != null ? recentUse.seat : g.currentSeat;
+        const before = last.tableCards || [];
         const shown = table.slice(-4);
         els.played.classList.toggle('is-stacked', table.length > 4);
-        els.played.innerHTML = shown.map(function (c) {
+        // 只增删有变化的牌：还在桌上的牌保留原节点，不重播入场
+        const kept = new Map();
+        Array.prototype.slice.call(els.played.children).forEach(function (n) {
+          if (n._card && shown.indexOf(n._card) >= 0) kept.set(n._card, n);
+          else els.played.removeChild(n);
+        });
+        shown.forEach(function (c, i) {
+          if (kept.has(c)) return;
+          const own = g.tableSeatOf ? g.tableSeatOf(c) : null;
+          const srcSeat = own != null ? own : useSeat;
+          const srcName = srcSeat != null && g.players[srcSeat] ? displayName(g.players[srcSeat]) : '';
           const def = cardDef(c.name);
           const tag = c.skill ? sourceName(c.skill) : (c.virtual ? '转化' : '');
           const srcLabel = [srcName, tag].filter(Boolean).join(' · ');
-          return '<div class="played-card' + (def.name.length >= 4 ? ' is-four' : '') + '" data-tip="' + esc(cardTip(c)) + '">' +
+          const box = document.createElement('div');
+          box.innerHTML = '<div class="played-card' + (def.name.length >= 4 ? ' is-four' : '') + '" data-tip="' + esc(cardTip(c)) + '">' +
             (srcLabel ? '<span class="pc-src">' + esc(srcLabel) + '</span>' : '') +
             cardFaceHTML(c) +
             (!srcName && tag ? '<span class="pc-tag">' + esc(tag) + '</span>' : '') + '</div>';
-        }).join('');
+          const node = box.firstChild;
+          node._card = c;
+          els.played.insertBefore(node, els.played.children[i] || null);
+          // 牌多时被挤出去、又重新露出来的旧牌不算新牌
+          if (before.indexOf(c) < 0) flyPlayedCard(node, srcSeat);
+        });
         // 出牌音效统一由 recent use 事件驱动（覆盖 AI/装备/锦囊）
       }
+      last.tableCards = table.slice();
     }
   }
 
@@ -6544,6 +6597,25 @@
     chainFx._t = setTimeout(function () { if (els.chain) els.chain.innerHTML = ''; }, 1800);
   }
 
+  // 刚发生的这次掉血是火焰还是雷电伤害；失去体力和普通伤害返回空
+  function newDamageNature(g, seat) {
+    const list = g.recent || [];
+    const from = last.recentTail ? list.lastIndexOf(last.recentTail) + 1 : 0;
+    for (let i = list.length - 1; i >= from; i--) {
+      const ev = list[i];
+      if (ev && ev.kind === 'damage' && ev.seat === seat) return ev.nature === 'fire' || ev.nature === 'thunder' ? ev.nature : '';
+    }
+    return '';
+  }
+
+  // 阵亡：褪色、浮出「阵亡」、翻出身份。只在刚阵亡时播，读档进来的不播
+  function playDeath(seat) {
+    const el = seatAnchor(seat);
+    if (!el) return;
+    el.classList.add('is-dying');
+    setTimeout(function () { el.classList.remove('is-dying'); }, 1000);
+  }
+
   function detectEffects(g) {
     if (!g.players || !g.players.length) return;
     if (effectsGame !== g) {
@@ -6584,8 +6656,9 @@
       if (prev != null && p.hp !== prev) {
         const diff = p.hp - prev;
         if (diff < 0) {
-          floatAt(p.seat, '-' + (-diff), 'is-damage');
-          ringAt(p.seat, 'rgba(255,92,72,.85)');
+          const nature = newDamageNature(g, p.seat);
+          floatAt(p.seat, '-' + (-diff), 'is-damage' + (nature ? ' is-' + nature : '') + (diff <= -2 ? ' is-big' : ''));
+          ringAt(p.seat, nature === 'fire' ? 'rgba(255,161,78,.9)' : nature === 'thunder' ? 'rgba(154,212,255,.9)' : 'rgba(255,92,72,.85)');
           const gen = p.general;
           // 开局 1.5s 内只同步血量/飘字，不播受伤语音，避免进入牌局误触发
           const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -6650,7 +6723,7 @@
     }
     last.judgeLogLen = judgeLogs.length;
     last.judgeLogTail = judgeLogs.length ? judgeLogs[judgeLogs.length - 1] : null;
-    if (judgeQueue.length && !judgeShowing) showNextJudge();
+    pumpStage();
 
     // 通用卡牌流动效 / 五谷亮牌 / 响应亮牌
     const flowLogs = g.logs || [];
@@ -6681,6 +6754,11 @@
         showRescue(ev);
         // 濒死救人：save 事件带桃/酒的物理牌名；有技能语音（急救/龙胆）时只播技能语音。
         if (ev.phase === 'save' && ev.card) playCardVoiceEvent(ev, g.players[ev.seat]);
+        continue;
+      }
+      if (ev.kind === 'recast') {
+        // 重铸：没有找到官方录音，播语音合成的「重铸」（按性别各一条）。
+        sfx('playCard', 'chongzhu', ev.gender);
         continue;
       }
       if (ev.kind === 'respond') {
@@ -6715,6 +6793,7 @@
         if (info) queueJudge(info);
       } else if (ev.kind === 'death') {
         delete seatMarks[ev.seat];
+        playDeath(ev.seat);
         const p = g.players[ev.seat];
         const name = p ? displayName(p) : '角色';
         toast(name + ' 阵亡');

@@ -9,7 +9,7 @@
  *   5) 全局屏幕唯一：主菜单→选将→返回→对局→退出→结算→主菜单，每步可见 .screen 必须恰好 1 个
  *   6) 手牌选中上抬：注入 chooseCards 后点击手牌，上移≥10px、完整在 .hand-wrap padding-box 内、再点回落
  *   7) 说明浮层：启动制衡/点装备格不自动弹；装备格中心不被浮层遮挡；点 ⓘ 显示、pointerdown 先关闭、长按仍显示
- *  12) 界面走查修复 U01～U35（存档误删、键盘穿透弹层、菜单超高、手牌裁切与可达、文案等），可用 --walk-check 单独跑
+ *  12) 界面走查修复 U01～U41（存档误删、键盘穿透弹层、菜单超高、手牌裁切与可达、文案等），可用 --walk-check 单独跑
  *   8) 读秒只显示一处：出牌/响应/选牌/弹窗四类请求，在 792×323 / 997×448 / 1280×800 / 1376×1032 验证
  *
  * 用法：
@@ -44,6 +44,9 @@ function parseArgs(argv) {
     else if (a === '--voice-check') out.voiceCheck = true;
     else if (a === '--walk-check') out.walkCheck = true;
     else if (a === '--rec-control') out.recControl = true;
+    else if (a === '--fx-control') out.fxControl = true;
+    else if (a === '--save-control') out.saveControl = true;
+    else if (a === '--life-control') out.lifeControl = true;
     else if (a.indexOf('--walk-only=') === 0) { out.walkCheck = true; out.walkOnly = a.slice('--walk-only='.length); }
     else if (a === '--base-url') out.baseUrl = argv[++i];
     else if (a.indexOf('--base-url=') === 0) out.baseUrl = a.slice('--base-url='.length);
@@ -1593,7 +1596,10 @@ async function probeButtonsAndPick(page) {
 
 /* ---------------- 12. 1.1.3 之后的界面走查修复（存档 / 键盘 / 菜单 / 手牌 / 文案） ----------------
  * 单独运行：node tools/ui_probe.js --walk-check [--walk-only=U05,U06]
+ * 动效对照组：--walk-only=U36 --fx-control（换回旧样式和旧标注，必须报错）
  * 战绩对照组：--walk-only=U33,U34,U35 --rec-control（换回旧胜负判断和旧排版，三项都必须报错）
+ * 存档与小屏对照组：--walk-only=U37,U38,U39 --save-control（放行损坏存档、撤掉让位样式、恢复 2v2 问题框，必须报错）
+ * 切后台对照组：--walk-only=U40,U41 --life-control（遮罩放回牌桌里、回前台不清暂停标记，两项都必须报错）
  * 每条都用真实点击 / 键盘 / 触摸触发；局面用 game.makeCard 注入固定下来，不依赖随机。 */
 const WALK_VIEWS = [[792, 323], [915, 412], [997, 448], [1067, 480], [1280, 576], [1600, 720], [720, 619], [1280, 800], [1376, 1032]];
 
@@ -1979,6 +1985,110 @@ async function probeWalk(page) {
       const r = await ev(() => window.__u32);
       ck(a.按钮.includes('本回合不问') === canMute && !a.出屏 && !a.相压 && !a.压座位 && !a.截断 && a.点得到 && (canMute ? !!(r && r.mute) : r === 'null'), tag + '/' + w + 'x' + h + (canMute ? '/只有转化牌' : '/有真无懈'), { a, r });
     }
+  });
+
+  if (args.saveControl) await page.evaluateOnNewDocument(() => {
+    window.SGS = {}; // 启动时就要用到，得赶在 game.js 之前占住
+    Object.defineProperty(window.SGS, 'validSnapshot', { get: () => (s) => !!(s && Array.isArray(s.players) && s.players.length && s.mode), set() {} });
+    window.addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<style>#screen-game .played-cards.played-cards{margin-top:0!important;left:50%!important;right:auto!important;transform:translate(-50%,-50%)!important}#screen-game#screen-game.mode-2v2 #action-bar.has-ask .bar-prompt{display:flex!important}#screen-game#screen-game#screen-game.mode-2v2 .tb-prompt{display:block!important;white-space:nowrap!important}</style>'));
+  });
+  await run('U37', '部分损坏的存档提示「存档损坏」，不报运行错误', async (tag) => {
+    await clean(); await realDuel(); const raw = await autoRaw();
+    const cases = { 缺武将: (s) => { s.players[1].general = null; }, 座位越界: (s) => { s.currentSeat = 99; }, 缺手牌: (s) => { delete s.players[1].hand; }, 模式未知: (s) => { s.mode = 'abc'; }, 完好: () => {} };
+    for (const k of Object.keys(cases)) {
+      const d = JSON.parse(raw); cases[k](d.snapshot); d.mode = d.snapshot.mode;
+      await page.goto(args.baseUrl + '?screen=menu', { waitUntil: 'load' }); await ev((v) => localStorage.setItem('sgs.save.auto', v), JSON.stringify(d));
+      await page.reload({ waitUntil: 'load' }); await sleep(400);
+      const r = await ev(() => ({ 提示: Array.from(document.querySelectorAll('#toast-root .toast')).map((x) => x.textContent).join('/') }));
+      r.可继续 = await contVisible();
+      if (k === '完好') { await click('#btn-continue'); r.进入对局 = await screenIs('game', 5000); ck(r.可继续 && r.进入对局 && !r.提示, tag + '/' + k, r); }
+      else ck(!r.可继续 && /存档损坏/.test(r.提示), tag + '/' + k, r);
+    }
+  });
+
+  await run('U38', '小屏「本回合不问」时按钮、问题不压桌面牌', async (tag) => {
+    const dir = path.join(__dirname, '..', 'out', 'ui', 'latest'); fs.mkdirSync(dir, { recursive: true });
+    for (const [w, h] of [[792, 323], [800, 360], [844, 390], [915, 412], [997, 448]]) for (const mode of ['8p', '2v2', '1v1']) {
+      await view(w, h); await frozen(mode);
+      for (const n of [1, 3]) {
+        const r = await ev(async (n) => {
+          const g = SGS_UI._state().game, me = g.players[g.humanSeat]; g.table = []; SGS_UI.render(g);
+          for (let i = 0; i < n; i++) g.putTable(g.makeCard(i ? 'wuxie' : 'guohe', 'spade', 3 + i, 9850 + i), g.players[1]);
+          SGS_UI.render(g);
+          SGS_UI.request({ type: 'response', need: 'wuxie', player: me, reason: '【过河拆桥】 对 卧龙诸葛亮 即将生效，是否使用【无懈可击】？', options: [], canMute: true, targetSeat: 1 }, () => {});
+          await new Promise((r) => setTimeout(r, 450));
+          const R = (x) => x.getBoundingClientRect(), hit = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+          const cards = Array.from(document.querySelectorAll('#played-cards .played-card')).map(R), top = Array.from(document.querySelectorAll('#action-bar button, #action-bar .bar-prompt')).map(R);
+          return { 牌: cards.length, 相压: top.some((b) => cards.some((c) => hit(b, c))), 牌压座位: Array.from(document.querySelectorAll('#seats .seat')).some((s) => cards.some((c) => hit(R(s), c))) };
+        }, n);
+        if (!args.saveControl) await page.screenshot({ path: path.join(dir, `U38_${w}x${h}_${mode}_${n}.jpg`), type: 'jpeg', quality: 70 });
+        ck(r.牌 >= n && !r.相压 && !r.牌压座位, tag + '/' + mode + '/' + w + 'x' + h + '/' + n + '张', r);
+      }
+    }
+  });
+
+  await run('U39', '2v2 手机横屏：问题只写在顶栏，写得全、不压座位', async (tag) => {
+    const dir = path.join(__dirname, '..', 'out', 'ui', 'latest'); fs.mkdirSync(dir, { recursive: true });
+    const long = '卧龙诸葛亮 对 神·司马懿 使用【顺手牵羊】（由 太史慈、徐盛 抵消后再次生效），是否使用【无懈可击】抵消这一次的效果？';
+    for (const [w, h] of [[792, 323], [844, 390], [915, 412], [997, 448], [1067, 480], [1280, 576], [720, 619]]) {
+      await view(w, h); await frozen('2v2');
+      for (const [name, spec] of [['响应', { type: 'response', need: 'shan', reason: '【杀】对你使用，请打出一张【闪】', respond: 1 }], ['长句', { type: 'response', need: 'wuxie', reason: long, canMute: true }], ['选手牌', { type: 'chooseCards', min: 1, max: 1, reason: '【制衡】请选择要弃置的手牌' }]]) {
+        await ev((spec) => {
+          const g = SGS_UI._state().game, me = g.players[g.humanSeat]; me.hand = ['shan', 'sha', 'tao'].map((n, i) => g.makeCard(n, 'heart', 3 + i, 9870 + i));
+          SGS_UI.request(Object.assign({ player: me, options: spec.respond ? [{ cardId: 9870, as: 'shan' }] : [], cards: me.hand.slice() }, spec), () => {}); SGS_UI.render(g);
+        }, spec);
+        await sleep(400);
+        const r = await ev((want) => {
+          const t = document.querySelector('#tb-prompt'), b = t.getBoundingClientRect(), box = document.querySelector('#action-bar .bar-prompt'), R = (x) => x.getBoundingClientRect(), hit = (a, b) => a.width && a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+          const tops = [box].concat(Array.from(document.querySelectorAll('#action-bar button'))).filter(Boolean).map(R);
+          return { 顶栏全: t.textContent.indexOf(want) === 0 && t.scrollWidth <= t.clientWidth + 1 && t.scrollHeight <= t.clientHeight + 1, 顶栏内: b.top >= 0 && b.bottom <= R(document.querySelector('#screen-game .topbar')).bottom + 1, 压座位: Array.from(document.querySelectorAll('#seats .seat')).some((s) => tops.some((x) => hit(x, R(s)))), 高: Math.round(b.height) };
+        }, spec.reason);
+        if (!args.saveControl) await page.screenshot({ path: path.join(dir, `U39_${w}x${h}_${name}.jpg`), type: 'jpeg', quality: 70 });
+        ck(r.顶栏全 && r.顶栏内 && !r.压座位, tag + '/' + w + 'x' + h + '/' + name, r);
+      }
+    }
+  });
+
+  // 切后台：安卓壳依次调用 SGS_APP_PAUSE(true) 和 SGS_APP_FOREGROUND()
+  if (args.lifeControl) await page.evaluateOnNewDocument(() => window.addEventListener('load', () => {
+    document.querySelector('#screen-game').appendChild(document.querySelector('#resume-overlay'));
+    const add = HTMLMediaElement.prototype.addEventListener;
+    HTMLMediaElement.prototype.addEventListener = function (t, ...a) { if (t !== 'play') add.call(this, t, ...a); };
+    const old = window.SGS_APP_FOREGROUND;
+    window.SGS_APP_FOREGROUND = () => { const was = window.__SGS_LAST_PAUSE; old(); window.__SGS_LAST_PAUSE = was; };
+  }));
+  await run('U40', '选将时切后台：回来能看到暂停提示，点继续恢复', async (tag) => {
+    const dir = path.join(__dirname, '..', 'out', 'ui', 'latest'); fs.mkdirSync(dir, { recursive: true });
+    const look = () => ev(() => {
+      const b = document.querySelector('#btn-resume'), r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, g = SGS_UI._state().game;
+      return { 可点: r.width > 0 && document.elementFromPoint(x, y) === b, 屏内: r.top >= 0 && r.bottom <= innerHeight, 暂停: !!(g && g.paused), 屏: SGS_UI._state().screen };
+    });
+    for (const [w, h] of [[792, 323], [915, 412], [1376, 1032]]) {
+      await view(w, h); await page.goto(args.baseUrl + '?mode=5p&screen=select&seed=11', { waitUntil: 'load' });
+      if (!await reqIs('chooseGeneral')) throw new Error('未进入选将');
+      await ev(() => { SGS_APP_PAUSE(true); }); await sleep(300); await ev(() => SGS_APP_FOREGROUND()); await sleep(300);
+      const a = await look();
+      if (!args.lifeControl) await page.screenshot({ path: path.join(dir, `U40_${w}x${h}.jpg`), type: 'jpeg', quality: 70 });
+      ck(a.可点 && a.屏内 && a.暂停 && a.屏 === 'select', tag + '/' + w + 'x' + h, a);
+      if (!a.可点) continue;
+      await page.click('#btn-resume'); await sleep(300);
+      const c = await look(); ck(!c.可点 && !c.暂停 && c.屏 === 'select', tag + '/' + w + 'x' + h + '/继续后', c);
+      await ev(() => { SGS_APP_PAUSE(true); SGS_UI.showScreen('menu'); }); await sleep(200);
+      const m = await look(); ck(!m.可点, tag + '/' + w + 'x' + h + '/回主菜单不留遮罩', m);
+    }
+  });
+  await run('U41', '主菜单切后台回来，静音再打开仍有音乐', async (tag) => {
+    const id = await page.evaluateOnNewDocument(() => { const A = window.Audio; window.__au = []; window.Audio = function (...a) { const e = new A(...a); window.__au.push(e); return e; }; window.Audio.prototype = A.prototype; });
+    const on = () => ev(() => window.__au.filter((e) => e.loop && !e.paused).length);
+    await clean(); await page.reload({ waitUntil: 'load' }); await page.mouse.click(5, 5); await sleep(700);
+    const a = await on(); await ev(() => SGS_APP_PAUSE(true)); await sleep(200); const b = await on();
+    // 电话结束后内核会自己恢复被打断的音乐：暂停期间必须被按回去
+    await ev(() => { window.__au.filter((e) => e.loop).forEach((e) => { e.play().catch(() => {}); }); }); await sleep(300); const k = await on();
+    await ev(() => SGS_APP_FOREGROUND()); await sleep(400); const c = await on();
+    for (const v of [true, false]) { await ev((v) => { const m = document.querySelector('#set-mute'); m.checked = v; m.dispatchEvent(new Event('change')); }, v); await sleep(400); }
+    const d = await on(); await page.removeScriptToEvaluateOnNewDocument(id.identifier);
+    ck(k === 0, tag + '/暂停期间不被自动恢复', { 在响: k });
+    ck(a === 1 && b === 0 && c === 1 && d === 1, tag, { 开始: a, 后台: b, 回来: c, 静音再打开: d });
   });
 
   if (args.recControl) await page.evaluateOnNewDocument(() => window.addEventListener('load', () => {
@@ -2407,21 +2517,22 @@ async function probeWalk(page) {
     for (const [w, h] of [[792, 323], [915, 412], [1280, 800], [1600, 720]]) {
       if (process.env.U27_VP && process.env.U27_VP !== w + 'x' + h) continue; // 单独复查某个视口用
       await boot(w, h, false, '8p');
-      for (const k of ['phase', 'reveal', 'rescue', 'late']) {
+      for (const k of ['phase', 'reveal', 'rescue', 'late', 'judge']) {
         const r = await ev(async (k) => {
           const old = __g.phase, sk = () => { __say(__nm(1) + ' 发动【制衡】', 'skill'); __say(__nm(2) + ' 发动【丈八蛇矛】', 'skill'); };
           if (k !== 'late') sk();
           if (k === 'phase') { __g.phase = old === 'draw' ? 'discard' : 'draw'; __g.emit(); }
           if (k === 'reveal' || k === 'late') __say(__nm(2) + ' 打出 【闪】♦2', 'respond');
+          if (k === 'judge') __say(__nm(1) + ' 判定（洛神）：【杀】♠7', 'judge');
           if (k === 'rescue') { __g.recent.push({ kind: 'rescue', phase: 'ask', seat: 1, dyingSeat: 2 }); __g.emit(); }
           if (k === 'late') { await __wait(150); sk(); }
           await __wait(420);
           const box = (s) => [...document.querySelectorAll(s)].filter((n) => __op(n) > 0.4).map((n) => n.getBoundingClientRect());
-          const a = box('.skill-line'), b = box(k === 'phase' ? '#phase-banner.is-on .pb-title' : k === 'rescue' ? '#rescue-banner.is-on' : '#reveal-box.is-on .reveal-card, #reveal-box.is-on .reveal-meta');
+          const a = box('.skill-line'), b = box(k === 'phase' ? '#phase-banner.is-on .pb-title' : k === 'rescue' ? '#rescue-banner.is-on' : k === 'judge' ? '#judge-overlay.is-on .judge-face, #judge-overlay.is-on .judge-meta' : '#reveal-box.is-on .reveal-card, #reveal-box.is-on .reveal-meta');
           const hud = box('.topbar, #human-panel, #action-bar:not(:empty), #seats .seat, #seats .seat-equip-list');
           const x = (p, q) => Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1;
           const out = { lines: a.length, other: b.length, over: a.filter((p) => b.some((q) => x(p, q))).length, hud: a.filter((p) => hud.some((q) => x(p, q))).length };
-          document.querySelectorAll('.skill-line').forEach((n) => n.remove()); await __wait(800); __g.phase = old; __g.emit(); await __wait(850); return out;
+          document.querySelectorAll('.skill-line').forEach((n) => n.remove()); await __wait(k === 'judge' ? 1500 : 800); __g.phase = old; __g.emit(); await __wait(850); return out;
         }, k);
         ck(r.lines === 2 && r.other > 0 && !r.over && !r.hud, tag + '：技能文字避让 ' + k + '/' + w + 'x' + h, r);
       }
@@ -2429,6 +2540,94 @@ async function probeWalk(page) {
     await boot(915, 412, true);
     const rm = await ev(async () => { __say(__nm(1) + ' 发动【制衡】', 'skill'); __say(__nm(2) + ' 摸了 2 张牌', 'draw'); await __wait(400); const o = ['.skill-line', '.flow-float'].map((s) => { const n = document.querySelector(s); return n ? __op(n) : 0; }); document.body.classList.remove('reduce-motion'); return o; });
     ck(rm.every((o) => o > 0.9), tag + '：减弱动效时技能文字和牌数提示仍看得见', rm);
+  });
+
+  await run('U36', '动效：中央不叠牌、旧牌不重播、来源标对、伤害分色、阵亡过渡、重铸有语音', async (tag) => {
+    const boot = async (w, h) => {
+      await view(w, h); await frozen('8p', 91); await sleep(700);
+      await ev((bad) => {
+        document.body.classList.remove('no-anim');
+        const g = window.__g = SGS_UI._state().game;
+        window.__nm = (i) => g.players[i].general.name;
+        window.__wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        window.__say = (t, k) => { g.log(t, k); g.emit(); };
+        window.__box = (s) => [...document.querySelectorAll(s)].filter((n) => { let o = 1; for (let x = n; x && x.nodeType === 1; x = x.parentElement) { const c = getComputedStyle(x); if (c.visibility === 'hidden' || c.display === 'none') return false; o *= +c.opacity; } return o > 0.4; }).map((n) => n.getBoundingClientRect());
+        window.__hit = (a, b) => a.some((p) => b.some((q) => Math.min(p.right, q.right) - Math.max(p.left, q.left) > 2 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 2));
+        if (bad) { // 对照组：桌面牌不收起、每张都重播、来源取不到、伤害一律普通、阵亡不过渡、重铸不推事件、不跟随系统
+          const s = document.createElement('style');
+          s.textContent = '.played-cards.is-cover{opacity:1!important;visibility:visible!important}.played-card{animation:cardFlyIn .367s both!important}.is-dying,.is-dying *,.is-dying::before{animation:none!important}';
+          document.head.appendChild(s);
+          g.tableSeatOf = () => null;
+          const put = g.putTable; g.putTable = function (c, w) { document.querySelector('#played-cards').innerHTML = ''; put.call(this, c, w); }; // 旧做法：整块重建
+          const push = g.recent.push; g.recent.push = function (e) { if (e.kind === 'recast') return this.length; if (e.nature) e.nature = 'normal'; return push.call(this, e); };
+        }
+      }, !!args.fxControl);
+    };
+    for (const [w, h] of [[792, 323], [915, 412], [1280, 800], [1600, 720]]) {
+      await boot(w, h);
+      const at = tag + ' ' + w + 'x' + h + '：';
+      const over = await ev(async () => {
+        const seen = { judge: 0, reveal: 0, jr: 0, jp: 0, rp: 0, order: [] };
+        __g.putTable(__g.makeCard('sha', 'spade', 7), __g.players[3]); __g.emit(); await __wait(450);
+        __say(__nm(2) + ' 判定（八卦阵）：【杀】♦9', 'judge'); await __wait(120); __say(__nm(2) + ' 打出 【闪】♦2', 'respond');
+        for (let t = performance.now(); performance.now() - t < 2600;) {
+          const j = __box('#judge-overlay.is-on .judge-face'), r = __box('#reveal-box.is-on .reveal-card'), p = __box('.played-card');
+          if (j.length && !seen.judge++) seen.order.push('judge'); if (r.length && !seen.reveal++) seen.order.push('reveal');
+          if (__hit(j, r)) seen.jr++; if (__hit(j, p)) seen.jp++; if (__hit(r, p)) seen.rp++;
+          await __wait(30);
+        }
+        seen.back = __box('.played-card').length; __g.table = []; __g.emit(); return seen;
+      });
+      ck(over.order.join() === 'judge,reveal' && !over.jr && !over.jp && !over.rp && over.back === 1, at + '判定、亮牌先后显示，不互相盖，之后桌面牌回来', over);
+      const card = await ev(async () => {
+        const mid = (r) => [r.left + r.width / 2, r.top + r.height / 2], near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+        __g.recent.push({ kind: 'use', seat: 3, card: 'jiedao', targets: [1, 2] }); __g.putTable(__g.makeCard('jiedao', 'club', 12), __g.players[3]); __g.emit(); await __wait(500);
+        __g.putTable(__g.makeCard('sha', 'diamond', 6), __g.players[1]); __g.emit();
+        const n = [...document.querySelectorAll('.played-card')], fly = n.map((x) => x.getAnimations().filter((a) => a.animationName === 'cardFlyIn' && a.playState === 'running')[0]);
+        const o = { who: n.map((x) => (x.querySelector('.pc-src') || {}).textContent), want: [__nm(3), __nm(1)], fly: fly.map(Boolean) };
+        if (fly[1]) { fly[1].pause(); fly[1].currentTime = 0; o.off = Math.round(near(mid(n[1].getBoundingClientRect()), mid(document.querySelector('.seat[data-seat="1"]').getBoundingClientRect()))); fly[1].play(); }
+        await __wait(450); __g.table = []; __g.emit(); return o;
+      });
+      ck(card.who.every((x, i) => String(x).indexOf(card.want[i]) === 0), at + '借刀后打出的【杀】标打出者的名字', card);
+      ck(card.fly.join() === 'false,true', at + '只有新牌飞入，旧牌不重播', card);
+      ck(card.off <= 6, at + '新牌从出牌人座位飞出', card);
+      const dmg = await ev(async () => {
+        const out = [];
+        for (const [seat, n, nature] of [[3, 2, 'fire'], [4, 1, 'thunder'], [5, 1, 'normal']]) { __g.players[seat].hp -= n; __g.recent.push({ kind: 'damage', seat, amount: n, nature }); __g.emit(); const f = [...document.querySelectorAll('.fx-float.is-damage')].pop(); out.push([getComputedStyle(f).color, f.classList.contains('is-big')]); }
+        __g.players[2].hp--; __g.emit(); const f = [...document.querySelectorAll('.fx-float.is-damage')].pop(); out.push([getComputedStyle(f).color, f.classList.contains('is-big')]);
+        return out;
+      });
+      ck(new Set(dmg.map((d) => d[0])).size === 3 && dmg[2][0] === dmg[3][0] && dmg.map((d) => d[1]).join() === 'true,false,false,false', at + '火、雷、普通伤害三种颜色，2 点以上放大', dmg);
+      const dead = await ev(async () => {
+        await __wait(600); const p = __g.players[5], el = document.querySelector('.seat[data-seat="5"]'), r0 = el.querySelector('.seat-role').getBoundingClientRect();
+        p.hp = 0; p.alive = false; p.revealed = true; __g.recent.push({ kind: 'death', seat: 5 }); __g.emit();
+        const an = el.getAnimations({ subtree: true }).map((a) => a.animationName).filter((x) => /^death/.test(x || '')).sort(); await __wait(1150);
+        const r1 = el.querySelector('.seat-role').getBoundingClientRect();
+        return { an, left: el.classList.contains('is-dying'), gray: getComputedStyle(el.querySelector('.seat-art')).filter, move: Math.round(Math.abs(r0.left + r0.width / 2 - r1.left - r1.width / 2)) };
+      });
+      ck(dead.an.join() === 'deathFade,deathMark,deathRole' && !dead.left && /grayscale\(1\)/.test(dead.gray) && dead.move <= 1, at + '阵亡有褪色过渡，结束后停在灰色、身份珠不移位', dead);
+    }
+    // 重铸：走真实规则函数，只播一次「重铸」语音，男女声各有录音，且不算「使用」
+    const re = await ev(async () => {
+      const p = __g.players[0], c = __g.makeCard('tiesuo', 'club', 12), got = [], old = SGS_AUDIO.playCard; p.hand.push(c);
+      SGS_AUDIO.playCard = (k, s) => got.push([k, s]); const n = __g.recent.filter((e) => e.kind === 'use').length, paused = __g.paused; __g.paused = false;
+      await Promise.race([__g.useVirtualCard(p, [c], 'tiesuo', null, [], null), __wait(4000)]); __g.emit(); await __wait(100); SGS_AUDIO.playCard = old; __g.paused = paused;
+      const idx = (await (await fetch('assets/audio_index.json')).json()).cardsGender.chongzhu, files = [];
+      for (const f of [idx.male[0], idx.female[0]]) files.push((await fetch('assets/audio/' + f)).status);
+      return { files, got, gender: p.gender, used: __g.recent.filter((e) => e.kind === 'use').length - n };
+    });
+    ck(re.files.join() === '200,200' && re.got.length === 1 && re.got[0][0] === 'chongzhu' && re.got[0][1] === re.gender && re.used === 0, tag + '：重铸播一次「重铸」语音，不记作使用', re);
+    // 减弱动画：没设过就跟随系统，设过以游戏内为准
+    const rm = async (sys, saved) => {
+      await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: args.fxControl ? 'no-preference' : sys }]);
+      await page.goto(args.baseUrl + '?screen=menu', { waitUntil: 'load' });
+      await ev((v) => { localStorage.clear(); if (v !== null) SGS_UI.writeSettings({ anim: v }); }, saved);
+      await page.reload({ waitUntil: 'load' }); await sleep(300);
+      return ev(() => document.body.classList.contains('reduce-motion'));
+    };
+    const got = [await rm('reduce', null), await rm('no-preference', null), await rm('reduce', true), await rm('no-preference', false)];
+    await page.emulateMediaFeatures([]); await ev(() => localStorage.clear());
+    ck(got.join() === 'true,false,false,true', tag + '：没设过「动画」时跟随系统，设过以游戏内为准', got);
   });
 
   await run('U24', '选目标、发不发动支持 Enter / Esc，且不会连点误答', async (tag) => {

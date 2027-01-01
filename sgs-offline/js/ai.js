@@ -165,6 +165,9 @@
   // 地主第二武将里明显拖后腿的 id（随机搭配自对弈 6800 局，胜率比平均低 25 个百分点以上）
   const DDZ_SECOND_BAD = [11, 18, 28, 45, 49, 201];
 
+  // 随存档保存的私有记忆（对各家敌友的判断、自己放的判定牌等）；风格由种子和座位算出，不用存
+  const MEMORY_KEYS = ['_renSignals', '_renPrevEvent', '_ownJudge', '_jieyinTargetSeat', '_jijiangTurn', '_planSeq', '_playActions', '_yinghunFoe'];
+
   class AI {
     constructor(game, seat, opts = {}) {
       this.game = game;
@@ -178,6 +181,27 @@
       this._guhuoName = null;
       this.style = null;        // 私有风格名（不写玩家数据；统计工具可读）
       this.styleRoll = null;    // 0..99，便于复现/审计
+    }
+    // 存档：看过的事件只记到 recent 的第几条，读回时按同一份 recent 还原
+    exportMemory() {
+      const out = {};
+      if (this.infer) {
+        const rec = this.game.recent || [], seen = this.infer.seen;
+        let n = 0;
+        if (seen) rec.forEach((ev, i) => { if (ev && typeof ev === 'object' && seen.has(ev)) n = i + 1; });
+        out.infer = { scores: this.infer.scores || {}, turn: this.infer.turn, seen: n };
+      }
+      for (const k of MEMORY_KEYS) if (this[k] != null) out[k] = this[k];
+      return JSON.parse(JSON.stringify(out));
+    }
+    importMemory(mem) {
+      if (!mem || typeof mem !== 'object') return;
+      const m = JSON.parse(JSON.stringify(mem));
+      for (const k of MEMORY_KEYS) if (m[k] != null) this[k] = m[k];
+      if (!m.infer) return;
+      const seen = new WeakSet();
+      (this.game.recent || []).slice(0, m.infer.seen || 0).forEach((ev) => { if (ev && typeof ev === 'object') seen.add(ev); });
+      this.infer = { scores: m.infer.scores || {}, turn: m.infer.turn == null ? null : m.infer.turn, seen };
     }
     get p() { return this.game.players[this.seat]; }
     get alive() { return this.game.alivePlayers; }

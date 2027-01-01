@@ -444,13 +444,6 @@
         <div class="pd-result" id="pd-result"></div>
       </div>
     </div>
-    <div class="resume-overlay" id="resume-overlay">
-      <div class="resume-card">
-        <div class="resume-title" id="resume-title">游戏已暂停</div>
-        <div class="resume-sub" id="resume-sub">离开应用期间牌局已冻结</div>
-        <button class="btn btn-primary" id="btn-resume">继续游戏</button>
-      </div>
-    </div>
   </section>
 
   <!-- ================= 结算 ================= -->
@@ -467,6 +460,15 @@
       </div>
     </div>
   </section>
+
+  <!-- 暂停遮罩：选将和牌桌共用，不能放进某个 .screen 里，否则另一页看不到 -->
+  <div class="resume-overlay" id="resume-overlay">
+    <div class="resume-card">
+      <div class="resume-title" id="resume-title">游戏已暂停</div>
+      <div class="resume-sub" id="resume-sub">离开应用期间牌局已冻结</div>
+      <button class="btn btn-primary" id="btn-resume">继续游戏</button>
+    </div>
+  </div>
 
 </div>
 
