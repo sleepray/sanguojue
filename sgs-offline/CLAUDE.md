@@ -1,9 +1,9 @@
 # sgs-offline 项目说明（Claude Code 每次启动自动读取）
 
-纯离线三国杀：原生 HTML/CSS/JS + Android WebView 壳（../sgs-offline-apk）。当前版本 **1.1.5**（versionCode 33，2026-12-29 发布），代码在 `main`；开发时从 `main` 新开分支，合并后删除。
+纯离线三国杀：原生 HTML/CSS/JS + Android WebView 壳（../sgs-offline-apk）。当前版本 **1.1.6**（versionCode 34，2027-01-01 发布），代码在 `main`；开发时从 `main` 新开分支，合并后删除。
 
 ## 开始工作前先读
-0. `docs/1.1.5-发版说明.md` 与 `docs/项目现状.md`：当前版本的变化、已知问题和验证基线。
+0. `docs/1.1.6-发版说明.md` 与 `docs/项目现状.md`：当前版本的变化、已知问题和验证基线。
 1. `docs/1.1.0-设计决策记录.md`：必读，避免推翻已定方案；重点看「平衡第三轮 / 复核3」「复核4」。
 2. `docs/1.1.0-收尾1报告.md`：复核3（V1～V11）与复核4（W1～W4、技能语音、统一回归、APK）。
 3. `docs/1.1.0-平衡报告.md`：平衡第三轮 B5～B8 与复核4 B9。

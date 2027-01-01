@@ -2,8 +2,8 @@
 
 一个完全离线的三国杀单机实现：原生 HTML/CSS/JS，无需联网、无需后端；同一套代码通过 Android WebView 壳打包为 APK。
 
-- **当前版本：1.1.5**（2026-12-29，分支 `main`）
-- 发布：<https://github.com/sleepray/sanguojue/releases/tag/v1.1.5>
+- **当前版本：1.1.6**（2027-01-01，分支 `main`）
+- 发布：<https://github.com/sleepray/sanguojue/releases/tag/v1.1.6>
 - 牌堆：标准 108 张、标准 + 军争 160 张
 - 武将：标准 57 名；可另选扩展武将/变体包
 - 模式：八人身份局、五人身份局、单挑（1v1）、2v2、3v3、斗地主
@@ -14,13 +14,14 @@
 
 ---
 
-## 1.1.5 主要变化
+## 1.1.6 主要变化
 
-- **战绩统计**：首页「战绩」可看各模式、身份、难度、武将的胜率和最近 50 局；结算页显示本模式累计胜负。
-- **修正**：单挑投降误写「平局」；窄屏八人局结算页出屏；挖孔屏打开存档时一侧没有变暗。
-- **验证**：qa 77/77、走查 327/0、布局 11 种屏幕 P0=0。
+- **来电会暂停**：来电话或接通语音聊天时，牌局、倒计时和声音都停下，挂断后点继续。
+- **不丢牌局**：改系统字体不掉牌桌，系统清掉游戏画面时不闪退；读档后电脑记得敌友。
+- **动效**：亮牌和判定牌不再互相遮挡，伤害按类型分色，阵亡有过渡；重铸有配音（合成语音）。
+- **验证**：qa 77/77、走查 424/0、布局 11 种屏幕 P0=0。
 
-完整变更见 [`docs/1.1.5-发版说明.md`](docs/1.1.5-发版说明.md)。
+完整变更见 [`docs/1.1.6-发版说明.md`](docs/1.1.6-发版说明.md)。
 
 ---
 
@@ -67,7 +68,7 @@ cd sgs-offline-apk
 # 输出 sgs-offline-apk/artifacts/sgs-offline.apk
 ```
 
-APK 锁定横屏（`sensorLandscape`）。当前发布包：`1.1.5`（versionCode 33），约 147 MB；下载与 SHA-256 见根目录 README 与 [`docs/1.1.5-发版说明.md`](docs/1.1.5-发版说明.md)。
+APK 锁定横屏（`sensorLandscape`）。当前发布包：`1.1.6`（versionCode 34），约 147 MB；下载与 SHA-256 见根目录 README 与 [`docs/1.1.6-发版说明.md`](docs/1.1.6-发版说明.md)。
 
 ---
 
@@ -127,17 +128,17 @@ node tools/qa_e2e.js                 # 页面 E2E（约 18 分钟）
 node tools/ui_probe.js               # 交互/暂停/静音/求桃等
 node tools/pause_check.js            # 暂停冻结
 node tools/ai_vision_check.js        # AI 视野 Proxy 审计
-node tools/layout_check.js           # 7 视口布局检测
+node tools/layout_check.js           # 11 视口布局检测
 ```
 
-当前基线（1.1.4）：audit_rules `434/434`；audit_dual `88/88`；qa_e2e `77/77`；layout 9 视口 P0=0、P1=10（8 条已知误报、2 条旧版已有）。
+当前基线（1.1.6）：audit_rules `440/440`；audit_dual `88/88`；qa_e2e `77/77`；layout 11 视口 P0=0、P1=2（旧版已有）。
 
 ---
 
 ## 文档
 
 - [`docs/1.1.0-设计决策记录.md`](docs/1.1.0-设计决策记录.md)：已定方案与经验教训
-- [`docs/1.1.5-发版说明.md`](docs/1.1.5-发版说明.md)、[`docs/1.1.4-发版说明.md`](docs/1.1.4-发版说明.md)、[`docs/1.1.3-发版说明.md`](docs/1.1.3-发版说明.md)、[`docs/1.1.2-发版说明.md`](docs/1.1.2-发版说明.md)、[`docs/1.1.1-发版说明.md`](docs/1.1.1-发版说明.md)、[`docs/1.1.0-复核13报告.md`](docs/1.1.0-复核13报告.md)
+- [`docs/1.1.6-发版说明.md`](docs/1.1.6-发版说明.md)、[`docs/1.1.5-发版说明.md`](docs/1.1.5-发版说明.md)、[`docs/1.1.4-发版说明.md`](docs/1.1.4-发版说明.md)、[`docs/1.1.3-发版说明.md`](docs/1.1.3-发版说明.md)、[`docs/1.1.2-发版说明.md`](docs/1.1.2-发版说明.md)、[`docs/1.1.1-发版说明.md`](docs/1.1.1-发版说明.md)、[`docs/1.1.0-复核13报告.md`](docs/1.1.0-复核13报告.md)
 - [`docs/1.0.7-发版说明.md`](docs/1.0.7-发版说明.md)：面向玩家的更新说明
 - [`docs/1.0.7-第五轮报告.md`](docs/1.0.7-第五轮报告.md)、[`docs/1.0.7-第六轮报告.md`](docs/1.0.7-第六轮报告.md)：修复、AI 平衡、APK 信息
 - [`docs/手机横屏布局示意v6.png`](docs/手机横屏布局示意v6.png)：牌桌参照图

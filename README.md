@@ -2,9 +2,9 @@
 
 离线单机三国杀：原生 HTML/CSS/JS Web 版本体 + Android WebView 壳。
 
-- **当前版本：1.1.5（2026-12-29）**，分支 `main`
-- 发布：<https://github.com/sleepray/sanguojue/releases/tag/v1.1.5>
-- 下载：[`sgs-offline-1.1.5-v33.apk`](https://github.com/sleepray/sanguojue/releases/download/v1.1.5/sgs-offline-1.1.5-v33.apk)
+- **当前版本：1.1.6（2027-01-01）**，分支 `main`
+- 发布：<https://github.com/sleepray/sanguojue/releases/tag/v1.1.6>
+- 下载：[`sgs-offline-1.1.6-v34.apk`](https://github.com/sleepray/sanguojue/releases/download/v1.1.6/sgs-offline-1.1.6-v34.apk)
 
 ## 特性
 
@@ -17,7 +17,7 @@
 - AI 不读取未公开身份/他人手牌/牌堆顺序；有公开行为阵营推断
 - 手机横屏 HUD、新首页（可选武将立绘）、座位外挂装备栏、手牌横向滑动、技能列上下滑动、暂停/后台冻结
 
-版本变更见 [`sgs-offline/docs/1.1.5-发版说明.md`](sgs-offline/docs/1.1.5-发版说明.md)。
+版本变更见 [`sgs-offline/docs/1.1.6-发版说明.md`](sgs-offline/docs/1.1.6-发版说明.md)。
 
 ## 目录
 
@@ -43,22 +43,23 @@ cd sgs-offline-apk
 # 输出 sgs-offline-apk/artifacts/sgs-offline.apk
 ```
 
-1.1.5 发布包：versionCode 33 / versionName 1.1.5，146,754,401 B，SHA-256 `002ae55e0fc2694413b5c968bb017dd51e505387e3f2013f47bf75869ff0c98c`。详见 [`docs/1.1.5-发版说明.md`](sgs-offline/docs/1.1.5-发版说明.md)。
+1.1.6 发布包：versionCode 34 / versionName 1.1.6，146,758,130 B，SHA-256 `391579f9aac76974e58f9d7c395faf4025a0f4f923cbb9ea925ff0726bb386e8`。详见 [`docs/1.1.6-发版说明.md`](sgs-offline/docs/1.1.6-发版说明.md)。
 
 ## 验证
 
 ```bash
 cd sgs-offline
-node tools/audit_rules.js       # 434/434，skip=0
+node tools/audit_rules.js       # 440/440，skip=0
 node tools/audit_dual.js        # 88/88
 node tools/qa_e2e.js            # 77/77
 node tools/verify_data.js       # ALL PASS
-node tools/layout_check.js      # 9 视口 P0=0、P1=10（8 条已知误报、2 条旧版已有）
+node tools/layout_check.js      # 11 视口 P0=0、P1=2（旧版已有）
 node tools/audit_fallback.js --games=300  # 2400/2400，自然兜底 0
 ```
 
 ## 文档
 
+- [`sgs-offline/docs/1.1.6-发版说明.md`](sgs-offline/docs/1.1.6-发版说明.md)
 - [`sgs-offline/docs/1.1.5-发版说明.md`](sgs-offline/docs/1.1.5-发版说明.md)
 - [`sgs-offline/docs/1.1.3-发版说明.md`](sgs-offline/docs/1.1.3-发版说明.md)
 - [`sgs-offline/docs/1.1.2-发版说明.md`](sgs-offline/docs/1.1.2-发版说明.md)
