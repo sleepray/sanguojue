@@ -2,8 +2,12 @@ package io.sanguoduel.offline
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -11,6 +15,7 @@ import android.view.WindowManager
 import android.webkit.WebSettings
 import android.util.Log
 import android.webkit.ConsoleMessage
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -51,6 +56,17 @@ class MainActivity : Activity() {
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
                 return !url.startsWith("file://")
+            }
+            // 内存紧张时系统会单独清掉网页进程；不处理的话整个应用会闪退。
+            // 重建页面后回到主菜单，可从自动存档继续。
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.w("SGS_LIFE", "renderer gone, crashed=${detail.didCrash()}")
+                rendererGone = true
+                callHandler.removeCallbacks(callPoll)
+                root.removeView(view)
+                view.destroy()
+                recreate()
+                return true
             }
             override fun onPageFinished(view: WebView, url: String) {
                 splash.animate().alpha(0f).setDuration(220).withEndAction {
@@ -136,7 +152,7 @@ class MainActivity : Activity() {
     private var backPending = false
 
     private fun handleBack() {
-        if (!::webView.isInitialized) { finish(); return }
+        if (!::webView.isInitialized || rendererGone) { finish(); return }
         if (backPending) return
         backPending = true
         webView.evaluateJavascript(
@@ -154,22 +170,59 @@ class MainActivity : Activity() {
     }
 
     private var backgroundPaused = false
+    private var rendererGone = false
+
+    // 横屏来电只弹一条横幅，应用不失去焦点，所以要自己看通话状态（不需要任何权限）
+    private val callHandler = Handler(Looper.getMainLooper())
+    private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    private var inCall = false
+    // 上次看到的通话状态：进游戏前就开着的语音聊天不算来电，不能因此静音
+    private var seenBusy = false
+    private val callPoll = object : Runnable {
+        override fun run() {
+            checkCall()
+            callHandler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun checkCall() {
+        if (rendererGone || backgroundPaused) return
+        val busy = audioManager.mode != AudioManager.MODE_NORMAL
+        if (busy == seenBusy) return
+        seenBusy = busy
+        inCall = busy
+        Log.i("SGS_LIFE", "call state busy=$busy")
+        // 来电：牌局、读秒、声音一起停；挂断后牌局仍等玩家点“继续游戏”，菜单里则恢复音乐
+        webView.evaluateJavascript(
+            if (busy) "window.SGS_APP_PAUSE && SGS_APP_PAUSE(true,{call:true});"
+            else "window.SGS_APP_FOREGROUND && SGS_APP_FOREGROUND();", null)
+    }
+
+    /** 回到前台时恢复菜单声音；还在通话就保持安静，挂断后由 checkCall 恢复。 */
+    private fun notifyForeground() {
+        val mode = audioManager.mode
+        inCall = mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL ||
+            (inCall && mode != AudioManager.MODE_NORMAL)
+        seenBusy = mode != AudioManager.MODE_NORMAL
+        if (!inCall) webView.evaluateJavascript("window.SGS_APP_FOREGROUND && SGS_APP_FOREGROUND();", null)
+    }
 
     override fun onResume() {
         super.onResume()
+        if (rendererGone) return
         backgroundPaused = false
         webView.resumeTimers()
         webView.onResume()
         // 不在这里恢复引擎：等玩家点“继续游戏”，避免恢复瞬间快进；
         // 但如果当前没有暂停遮罩（菜单/选将/AI 回合被切后台），必须把音频恢复回来
-        webView.evaluateJavascript(
-            "window.SGS_APP_FOREGROUND && SGS_APP_FOREGROUND();",
-            null
-        )
+        notifyForeground()
+        callHandler.removeCallbacks(callPoll)
+        callHandler.postDelayed(callPoll, 1000)
         goFullscreen()
     }
 
     override fun onPause() {
+        callHandler.removeCallbacks(callPoll)
         pauseForBackground()
         super.onPause()
     }
@@ -183,26 +236,26 @@ class MainActivity : Activity() {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) {
             pauseForBackground()
-        } else if (backgroundPaused && ::webView.isInitialized) {
+        } else if (backgroundPaused && !rendererGone && ::webView.isInitialized) {
             // 只丢失焦点（下拉通知栏、系统弹窗、分屏拖动）时 Activity 不会走 onResume，
             // 这里必须把 WebView 的计时器与渲染恢复回来，否则关掉通知栏后整个界面点击无响应。
             backgroundPaused = false
             webView.resumeTimers()
             webView.onResume()
-            webView.evaluateJavascript("window.SGS_APP_FOREGROUND && SGS_APP_FOREGROUND();", null)
+            notifyForeground()
             android.util.Log.i("SGS_LIFE", "focus regained: webview resumed")
         }
     }
 
     private fun pauseForBackground() {
-        if (!::webView.isInitialized || backgroundPaused) return
+        if (!::webView.isInitialized || rendererGone || backgroundPaused) return
         backgroundPaused = true
         android.util.Log.i("SGS_LIFE", "pauseForBackground")
         // 必须在暂停计时器之前把暂停状态送进 JS；回调确认后再冻结 WebView
         webView.evaluateJavascript("window.SGS_APP_PAUSE && SGS_APP_PAUSE(true); window.__SGS_LAST_PAUSE = true;", android.webkit.ValueCallback { value ->
             android.util.Log.i("SGS_LIFE", "pause JS callback=$value")
             webView.postDelayed({
-                if (backgroundPaused) {
+                if (backgroundPaused && !rendererGone) {
                     webView.pauseTimers()
                     webView.onPause()
                     android.util.Log.i("SGS_LIFE", "pauseTimers applied")
@@ -212,7 +265,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (::webView.isInitialized) {
+        if (::webView.isInitialized && !rendererGone) {
             (webView.parent as? android.view.ViewGroup)?.removeView(webView)
             webView.destroy()
         }
